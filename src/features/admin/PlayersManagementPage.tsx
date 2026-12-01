@@ -275,7 +275,10 @@ export const PlayersManagementPage: React.FC = () => {
           const assignedTeam = playerTeamMap[player.id];
           return (
             <div key={player.id} className="relative group">
-              <PlayerCard player={player} badgeLabel={player.registration_status.replace('_', ' ')} />
+              <PlayerCard
+                player={player}
+                badgeLabel={assignedTeam ? assignedTeam.name : player.registration_status.replace('_', ' ')}
+              />
 
               {/* Team badge + Action bar */}
               <div className="mt-2 flex items-center justify-between gap-2">
