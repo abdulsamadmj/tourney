@@ -887,6 +887,46 @@ class LocalTournamentStore {
 
 const localStore = new LocalTournamentStore();
 
+/**
+ * Resizes and compresses an image file in the browser using an offscreen canvas.
+ */
+async function compressImageToWebp(file: File, maxDimension = 600, quality = 0.82): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    bitmap.close();
+    throw new Error('Failed to initialize image compression canvas.');
+  }
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (webpBlob) => {
+        if (webpBlob) {
+          resolve(webpBlob);
+          return;
+        }
+        // Fallback to JPEG if WebP encoding isn't supported
+        canvas.toBlob(
+          (jpgBlob) => (jpgBlob ? resolve(jpgBlob) : reject(new Error('Image compression failed.'))),
+          'image/jpeg',
+          quality
+        );
+      },
+      'image/webp',
+      quality
+    );
+  });
+}
+
 // ============================================================================
 // DATA SERVICE IMPLEMENTATION
 // ============================================================================
@@ -1173,6 +1213,41 @@ export const dataService = {
     localStore.auctionPlayers = localStore.auctionPlayers.filter(ap => ap.player_id !== playerId);
     localStore.teamMembers = localStore.teamMembers.filter(tm => tm.player_id !== playerId);
     localStore.saveToStorage();
+  },
+
+  async uploadPlayerPhoto(file: File, tournamentId: string): Promise<string> {
+    if (!isSupabaseConfigured()) {
+      throw new Error('Supabase must be configured to upload player photos.');
+    }
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      throw new Error('Only JPG, PNG, or WebP images are allowed.');
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      throw new Error('Original image must be smaller than 20 MB.');
+    }
+
+    // Auto-resize & compress in-browser (max 600px, WebP/JPEG) to save storage & load fast
+    const compressedBlob = await compressImageToWebp(file, 600, 0.82);
+    if (compressedBlob.size > 5 * 1024 * 1024) {
+      throw new Error('Compressed image still exceeds 5 MB.');
+    }
+
+    const ext = compressedBlob.type === 'image/webp' ? 'webp' : 'jpg';
+    const filePath = `${tournamentId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('player-photos')
+      .upload(filePath, compressedBlob, {
+        contentType: compressedBlob.type,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage.from('player-photos').getPublicUrl(filePath);
+    return data.publicUrl;
   },
 
   // 4. AUCTION SYSTEM
