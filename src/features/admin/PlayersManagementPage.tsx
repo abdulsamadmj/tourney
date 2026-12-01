@@ -31,11 +31,6 @@ export const PlayersManagementPage: React.FC = () => {
   const [position, setPosition] = useState<PlayerPosition>('FWD');
   const [playerNumber, setPlayerNumber] = useState<number>(10);
   const [rating, setRating] = useState<number>(80);
-  const [pace, setPace] = useState<number>(75);
-  const [shooting, setShooting] = useState<number>(75);
-  const [passing, setPassing] = useState<number>(75);
-  const [defense, setDefense] = useState<number>(75);
-  const [physical, setPhysical] = useState<number>(75);
   const [notes, setNotes] = useState('');
   const [regStatus, setRegStatus] = useState<RegistrationStatus>('auction_pool');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -64,11 +59,6 @@ export const PlayersManagementPage: React.FC = () => {
     setPosition('FWD');
     setPlayerNumber(10);
     setRating(80);
-    setPace(75);
-    setShooting(75);
-    setPassing(75);
-    setDefense(75);
-    setPhysical(75);
     setNotes('');
     setRegStatus('auction_pool');
     setIsAddModalOpen(true);
@@ -82,11 +72,6 @@ export const PlayersManagementPage: React.FC = () => {
     setPosition(p.position);
     setPlayerNumber(p.player_number || 10);
     setRating(p.rating || 80);
-    setPace(p.stats?.pace || 75);
-    setShooting(p.stats?.shooting || 75);
-    setPassing(p.stats?.passing || 75);
-    setDefense(p.stats?.defense || 75);
-    setPhysical(p.stats?.physical || 75);
     setNotes(p.notes || '');
     setRegStatus(p.registration_status);
     setIsEditModalOpen(true);
@@ -110,7 +95,7 @@ export const PlayersManagementPage: React.FC = () => {
         position,
         player_number: playerNumber,
         rating,
-        stats: { pace, shooting, passing, defense, physical },
+        stats: {},
         notes: notes || null,
         registration_status: regStatus,
       });
@@ -136,7 +121,7 @@ export const PlayersManagementPage: React.FC = () => {
         position,
         player_number: playerNumber,
         rating,
-        stats: { pace, shooting, passing, defense, physical },
+        stats: {},
         notes: notes || null,
         registration_status: regStatus,
       });
@@ -374,70 +359,6 @@ export const PlayersManagementPage: React.FC = () => {
                 placeholder="https://..."
                 className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
               />
-            </div>
-          </div>
-
-          {/* 5-Attribute Mini Sliders */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-700 block mb-2 font-display">
-              Skill Attributes
-            </span>
-            <div className="grid grid-cols-5 gap-2 text-center text-xs">
-              <div>
-                <label className="block text-[10px] text-slate-600 font-bold uppercase mb-1">Pace ({pace})</label>
-                <input
-                  type="range"
-                  min="40"
-                  max="99"
-                  value={pace}
-                  onChange={(e) => setPace(parseInt(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-600 font-bold uppercase mb-1">Shooting ({shooting})</label>
-                <input
-                  type="range"
-                  min="40"
-                  max="99"
-                  value={shooting}
-                  onChange={(e) => setShooting(parseInt(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-600 font-bold uppercase mb-1">Passing ({passing})</label>
-                <input
-                  type="range"
-                  min="40"
-                  max="99"
-                  value={passing}
-                  onChange={(e) => setPassing(parseInt(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-600 font-bold uppercase mb-1">Defense ({defense})</label>
-                <input
-                  type="range"
-                  min="40"
-                  max="99"
-                  value={defense}
-                  onChange={(e) => setDefense(parseInt(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] text-slate-600 font-bold uppercase mb-1">Physical ({physical})</label>
-                <input
-                  type="range"
-                  min="40"
-                  max="99"
-                  value={physical}
-                  onChange={(e) => setPhysical(parseInt(e.target.value))}
-                  className="w-full accent-emerald-600"
-                />
-              </div>
             </div>
           </div>
 

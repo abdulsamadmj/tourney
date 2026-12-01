@@ -258,30 +258,6 @@ export const AdminAuctionController: React.FC = () => {
                         {currentPlayer.notes}
                       </p>
                     )}
-
-                    {/* Stats 5-bar */}
-                    <div className="grid grid-cols-5 gap-2 py-2 px-3 rounded-xl bg-slate-50 border border-slate-200 text-center font-display">
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-bold">PAC</span>
-                        <span className="text-xs font-bold text-slate-800">{currentPlayer.stats?.pace || 70}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-bold">SHO</span>
-                        <span className="text-xs font-bold text-slate-800">{currentPlayer.stats?.shooting || 70}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-bold">PAS</span>
-                        <span className="text-xs font-bold text-slate-800">{currentPlayer.stats?.passing || 70}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-bold">DEF</span>
-                        <span className="text-xs font-bold text-slate-800">{currentPlayer.stats?.defense || 70}</span>
-                      </div>
-                      <div>
-                        <span className="text-[10px] text-slate-400 block uppercase font-bold">PHY</span>
-                        <span className="text-xs font-bold text-slate-800">{currentPlayer.stats?.physical || 70}</span>
-                      </div>
-                    </div>
                   </div>
                 </div>
 

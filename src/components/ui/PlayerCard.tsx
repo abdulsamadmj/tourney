@@ -102,37 +102,13 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
 
       {/* Info & Stats */}
       <div className="relative p-4 pt-1 z-10 bg-white">
-        <div className="mb-3">
+        <div className="mb-1">
           <h4 className="text-base font-bold text-slate-900 tracking-tight truncate group-hover:text-emerald-700 transition-colors">
             {player.full_name}
           </h4>
           {player.nickname && (
             <p className="text-xs text-emerald-700 font-medium italic truncate">"{player.nickname}"</p>
           )}
-        </div>
-
-        {/* 5-Attribute Mini Stat Bar */}
-        <div className="grid grid-cols-5 gap-1.5 py-2 px-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center font-display">
-          <div>
-            <div className="text-[10px] text-slate-400 font-bold uppercase">PAC</div>
-            <div className="text-xs font-bold text-slate-800">{stats.pace ?? 70}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-bold uppercase">SHO</div>
-            <div className="text-xs font-bold text-slate-800">{stats.shooting ?? 70}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-bold uppercase">PAS</div>
-            <div className="text-xs font-bold text-slate-800">{stats.passing ?? 70}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-bold uppercase">DEF</div>
-            <div className="text-xs font-bold text-slate-800">{stats.defense ?? 70}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-bold uppercase">PHY</div>
-            <div className="text-xs font-bold text-slate-800">{stats.physical ?? 70}</div>
-          </div>
         </div>
 
         {/* Price / Assignment Footer */}
