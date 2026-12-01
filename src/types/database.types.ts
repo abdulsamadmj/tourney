@@ -1,0 +1,267 @@
+export type Json =
+  | string
+  | number
+  | boolean
+  | null
+  | { [key: string]: Json | undefined }
+  | Json[]
+
+export type TournamentStatus = 'draft' | 'registration' | 'auction' | 'ready' | 'in_progress' | 'completed';
+export type UserRole = 'admin' | 'captain';
+export type PlayerPosition = 'GK' | 'DEF' | 'MID' | 'FWD' | 'ALL_ROUNDER';
+export type RegistrationStatus = 'pre_registered' | 'auction_pool' | 'withdrawn';
+export type AuctionPlayerStatus = 'upcoming' | 'in_ring' | 'sold' | 'unsold' | 'passed';
+export type MatchStatus = 'scheduled' | 'live' | 'completed' | 'postponed' | 'cancelled';
+export type MatchStage = 'group' | 'quarter_final' | 'semi_final' | 'third_place' | 'final';
+export type MatchEventType = 'goal' | 'yellow_card' | 'red_card' | 'own_goal' | 'penalty_goal' | 'substitution';
+export type TournamentFormat = 'round_robin' | 'group_knockout' | 'straight_knockout';
+
+export interface Tournament {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  logo_url: string | null;
+  banner_url: string | null;
+  venue_name: string;
+  venue_address: string;
+  tournament_date: string;
+  start_time: string;
+  end_time: string;
+  status: TournamentStatus;
+  is_public: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TournamentSettings {
+  id: string;
+  tournament_id: string;
+  max_teams: number;
+  initial_registered_players_per_team: number;
+  min_squad_size: number;
+  max_squad_size: number;
+  players_on_field: number;
+  allow_edit_teams_after_auction: boolean;
+  token_budget_per_team: number;
+  min_starting_bid: number;
+  bid_increment: number;
+  min_player_acquisition_price: number;
+  max_players_per_team_auction: number;
+  can_pass: boolean;
+  nomination_by: 'admin' | 'captain';
+  match_duration_minutes: number;
+  half_duration_minutes: number;
+  break_duration_minutes: number;
+  default_time_between_matches_minutes: number;
+  extra_time_enabled: boolean;
+  penalties_enabled: boolean;
+  format: TournamentFormat;
+  num_groups: number;
+  teams_advancing_per_group: number;
+  points_win: number;
+  points_draw: number;
+  points_loss: number;
+  tie_breaker_rules: string[];
+  extra_settings: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Profile {
+  id: string;
+  display_name: string;
+  email: string | null;
+  avatar_url: string | null;
+  role: UserRole;
+  phone: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Team {
+  id: string;
+  tournament_id: string;
+  name: string;
+  slug: string;
+  logo_url: string | null;
+  primary_color: string;
+  secondary_color: string;
+  captain_user_id: string | null;
+  status: 'active' | 'inactive' | 'disqualified';
+  created_at: string;
+  updated_at: string;
+  captain?: Profile;
+  wallet?: TeamWallet;
+  members?: TeamMember[];
+}
+
+export interface TeamWallet {
+  id: string;
+  tournament_id: string;
+  team_id: string;
+  allocated_tokens: number;
+  spent_tokens: number;
+  updated_at: string;
+}
+
+export interface TokenTransaction {
+  id: string;
+  tournament_id: string;
+  team_id: string;
+  transaction_type: 'initial_allocation' | 'auction_spend' | 'adjustment' | 'refund';
+  amount: number;
+  reference_id: string | null;
+  description: string | null;
+  created_at: string;
+}
+
+export interface PlayerStats {
+  pace?: number;
+  shooting?: number;
+  passing?: number;
+  defense?: number;
+  physical?: number;
+  [key: string]: number | undefined;
+}
+
+export interface Player {
+  id: string;
+  tournament_id: string;
+  full_name: string;
+  nickname: string | null;
+  photo_url: string | null;
+  position: PlayerPosition;
+  player_number: number | null;
+  rating: number;
+  stats: PlayerStats;
+  notes: string | null;
+  registration_status: RegistrationStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TeamMember {
+  id: string;
+  tournament_id: string;
+  team_id: string;
+  player_id: string;
+  assignment_type: 'pre_registered' | 'auction_acquired' | 'captain' | 'replacement';
+  acquisition_price: number;
+  jersey_number: number | null;
+  assigned_at: string;
+  player?: Player;
+  team?: Team;
+}
+
+export interface Auction {
+  id: string;
+  tournament_id: string;
+  status: 'pending' | 'active' | 'paused' | 'completed';
+  current_player_id: string | null;
+  current_bid: number;
+  current_bidder_team_id: string | null;
+  bid_count: number;
+  timer_seconds: number;
+  timer_started_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  updated_at: string;
+  current_player?: Player;
+  current_bidder_team?: Team;
+}
+
+export interface AuctionPlayer {
+  id: string;
+  tournament_id: string;
+  player_id: string;
+  order_index: number;
+  status: AuctionPlayerStatus;
+  starting_bid: number;
+  final_price: number | null;
+  winning_team_id: string | null;
+  auctioned_at: string | null;
+  player?: Player;
+  winning_team?: Team;
+}
+
+export interface Bid {
+  id: string;
+  tournament_id: string;
+  auction_id: string;
+  player_id: string;
+  team_id: string;
+  captain_user_id: string | null;
+  amount: number;
+  created_at: string;
+  team?: Team;
+  captain?: Profile;
+}
+
+export interface TournamentGroup {
+  id: string;
+  tournament_id: string;
+  name: string;
+  order_index: number;
+  teams?: Team[];
+}
+
+export interface Match {
+  id: string;
+  tournament_id: string;
+  group_id: string | null;
+  home_team_id: string | null;
+  away_team_id: string | null;
+  stage: MatchStage;
+  match_number: number;
+  scheduled_at: string | null;
+  status: MatchStatus;
+  venue: string;
+  home_score: number;
+  away_score: number;
+  winner_team_id: string | null;
+  is_knockout: boolean;
+  next_match_id: string | null;
+  next_match_slot: 'home' | 'away' | null;
+  current_minute: number;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  home_team?: Team;
+  away_team?: Team;
+  winner_team?: Team;
+  events?: MatchEvent[];
+}
+
+export interface MatchEvent {
+  id: string;
+  match_id: string;
+  team_id: string;
+  player_id: string | null;
+  assist_player_id: string | null;
+  event_type: MatchEventType;
+  minute: number;
+  description: string | null;
+  created_at: string;
+  player?: Player;
+  assist_player?: Player;
+  team?: Team;
+}
+
+export interface StandingsRow {
+  tournament_id: string;
+  group_id: string | null;
+  group_name: string | null;
+  team_id: string;
+  team_name: string;
+  team_logo: string | null;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  goals_for: number;
+  goals_against: number;
+  goal_difference: number;
+  points: number;
+}
