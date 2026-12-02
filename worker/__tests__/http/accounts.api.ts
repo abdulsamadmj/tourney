@@ -1,10 +1,20 @@
 /**
  * WP2: organiser sign-up and invite landing against wrangler dev (localhost: Turnstile skipped,
  * RATE_LIMITS off). Rate limits and Turnstile on a public host: worker/__tests__/tenancy.test.ts.
+ * Phase 2 (AUTH_PLATFORM_PLAN.md 3.2, WP-B): credential row and password_hash mirror, the sign-up
+ * mode from the platform settings, password/set, config.google. Google flows: google.api.ts.
  */
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { SessionPayload, TournamentSummary } from '../../../src/types/tenancy';
 import { BASE, Client, anon, fixtures, login, signUp } from './harness';
+import { lit, setSettings, sql } from './localD1';
+
+/** The user's credential hash equals auth_users.password_hash (rollback mirror), and there is exactly one. */
+const mirrored = (userId: string) =>
+  sql<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'credential'
+      WHERE u.id = ${lit(userId)} AND a.password = u.password_hash AND u.password_hash LIKE 'pbkdf2_sha256$%'`,
+  )[0].n === 1;
 
 type ErrorBody = { error: string; code: string; details?: { field?: string } };
 
@@ -86,6 +96,45 @@ describe('POST /api/auth/signup', () => {
     expect((await u.get<TournamentSummary[]>('/api/tournaments')).body).toEqual([]);
     expect((await u.get(`/api/tournaments/${fixtures.TA.id}/members`)).status).toBe(403);
     expect((await u.del(`/api/tournaments/${fixtures.TA.id}`, { confirm_name: 'Alpha Cup' })).status).toBe(403);
+  });
+});
+
+describe('phase 2: credential accounts, sign-up mode setting, password/set', () => {
+  afterAll(() => setSettings({ signup_mode: null }));
+
+  it('sign-up writes a credential row mirrored to auth_users.password_hash; a password change updates both', async () => {
+    const u = await signUp('mirror');
+    expect(mirrored(u.userId)).toBe(true);
+    const [audit] = sql<{ n: number }>(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.signup' AND target_id = ${lit(u.userId)}`);
+    expect(audit.n).toBe(1);
+    const before = sql<{ h: string }>(`SELECT password_hash AS h FROM auth_users WHERE id = ${lit(u.userId)}`)[0].h;
+    expect((await u.post('/api/auth/password', { current_password: 'signup-password-1', new_password: 'changed-password-2' })).status).toBe(200);
+    expect(mirrored(u.userId)).toBe(true);
+    expect(sql<{ h: string }>(`SELECT password_hash AS h FROM auth_users WHERE id = ${lit(u.userId)}`)[0].h).not.toBe(before);
+    expect((await u.get<SessionPayload>('/api/auth/me')).body.user).toMatchObject({ has_password: true, google_linked: false, must_change_password: false });
+  });
+
+  it('config: sign-up is the stricter of SIGNUP_MODE and the signup_mode setting; Google is off by default', async () => {
+    const config = async () => (await anon().get<SessionPayload>('/api/auth/me')).body.config;
+    // The Worker has (fake) Google keys, but the setting google_signin defaults to off.
+    expect(await config()).toMatchObject({ signup: 'open', google: false });
+    setSettings({ signup_mode: 'invite' });
+    expect((await config()).signup).toBe('invite');
+    const none = await anon().post<ErrorBody>('/api/auth/signup', { email: fresh(), password: 'signup-password-1', display_name: 'Needs Invite' });
+    expect([none.status, none.body.code]).toEqual([403, 'signup_closed']);
+    setSettings({ signup_mode: 'closed' });
+    expect((await config()).signup).toBe('closed');
+    // Signed-in payloads carry the same config.
+    expect((await (await login(fixtures.B)).get<SessionPayload>('/api/auth/me')).body.config.signup).toBe('closed');
+    setSettings({ signup_mode: null });
+    expect((await config()).signup).toBe('open');
+  });
+
+  it('password/set refuses an account that already has a password', async () => {
+    const c = await login(fixtures.B);
+    const r = await c.post<ErrorBody>('/api/auth/password/set', { new_password: 'another-password-1' });
+    expect([r.status, r.body.code]).toEqual([400, 'password_already_set']);
+    expect((await anon().post('/api/auth/password/set', { new_password: 'another-password-1' })).status).toBe(401);
   });
 });
 

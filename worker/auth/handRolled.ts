@@ -10,11 +10,11 @@
  *   URL-encoded, HttpOnly, SameSite=Lax, Path=/, Max-Age = SESSION_TTL_DAYS; better-auth's format.
  * - Passwords: our PBKDF2 (password.ts), hash in auth_accounts.password (provider 'credential'),
  *   mirrored to auth_users.password_hash. One PBKDF2 per sign-in attempt, also for unknown emails.
- * - Google: authorization code flow with PKCE (S256) and a state that is single use, expires in
- *   10 minutes, lives in auth_verifications and is bound to this browser by a signed `tf.state`
- *   cookie. The ID token is decoded, not verified: it arrives over TLS straight from Google's token
- *   endpoint in exchange for our code + secret + verifier (OpenID Connect Core 3.1.3.7), as
- *   better-auth does on this flow. No Google token is stored.
+ * - Google: authorization code flow with PKCE (S256), a nonce echoed in the ID token, and a state
+ *   that is single use, expires in 10 minutes, lives in auth_verifications and is bound to this
+ *   browser by a signed `tf.state` cookie. The ID token is decoded, not verified: it arrives over
+ *   TLS straight from Google's token endpoint in exchange for our code + secret + verifier (OpenID
+ *   Connect Core 3.1.3.7), as better-auth does on this flow. No Google token is stored.
  * - Implicit linking (a Google sign-in whose email matches an existing account) only when the local
  *   email is verified and Google says the address is verified; otherwise `account_not_linked`.
  * - Every multi-row write is one D1 batch (atomic), unlike better-auth's sequential writes.
@@ -107,6 +107,16 @@ export function googleIdentity(claims: Record<string, unknown> | null, clientId:
   };
 }
 
+/**
+ * The ID token's `nonce` claim matches the one sent on /authorize. Google always echoes it. The fake
+ * Google of the tests (GOOGLE_OAUTH_MOCK, honoured on localhost only) does not, so a missing claim
+ * is tolerated there only; a wrong one never is.
+ */
+export function nonceMatches(claim: unknown, expected: string | undefined, mocked: boolean): boolean {
+  if (claim === expected) return true;
+  return mocked && claim === undefined;
+}
+
 /** A same-site path, or the fallback. */
 function samePath(next: unknown, fallback: string): string {
   return typeof next === 'string' && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : fallback;
@@ -114,6 +124,8 @@ function samePath(next: unknown, fallback: string): string {
 
 interface OAuthState {
   codeVerifier: string;
+  /** OpenID Connect nonce sent on /authorize; the ID token must carry it back. */
+  nonce?: string;
   intent: 'continue' | 'link';
   allowSignUp: boolean;
   next: string;
@@ -308,8 +320,10 @@ export function createEngine(config: EngineConfig): AuthEngine {
       }
       const state = randomAlnum(32);
       const codeVerifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+      const nonce = randomAlnum(32);
       const value: OAuthState = {
         codeVerifier,
+        nonce,
         intent: o.intent,
         allowSignUp: o.intent === 'continue' && o.allowSignUp,
         next: samePath(o.next, o.intent === 'link' ? '/account' : '/dashboard'),
@@ -329,6 +343,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
         state,
         code_challenge: await pkceChallenge(codeVerifier),
         code_challenge_method: 'S256',
+        nonce,
         prompt: 'select_account',
       }).toString();
       return { url: url.toString(), setCookies: [`${cookieName('state')}=${await signCookieValue(state, secret)}${attrs(STATE_SECONDS)}`] };
@@ -380,8 +395,9 @@ export function createEngine(config: EngineConfig): AuthEngine {
       } catch {
         idToken = null;
       }
-      const g = googleIdentity(decodeJwtClaims(idToken), clientId);
-      if (!g) return fail(errorTarget, 'google_failed', [clearState]);
+      const claims = decodeJwtClaims(idToken);
+      const g = googleIdentity(claims, clientId);
+      if (!g || !nonceMatches(claims?.nonce, st.nonce, googleMock !== null)) return fail(errorTarget, 'google_failed', [clearState]);
       const at = new Date().toISOString();
       const linked = await db
         .prepare(`SELECT user_id FROM auth_accounts WHERE provider_id = 'google' AND account_id = ?`)

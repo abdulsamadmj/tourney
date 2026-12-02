@@ -11,14 +11,19 @@
  *   node scripts/cf-create-user.ts --email you@club.com --add-membership --tournament <slug> [--tournament-role owner]
  *
  * Organisers (role admin):
+ *   - get `name` and a 'credential' sign-in method (auth_accounts, migration 0006) holding the
+ *     PBKDF2 hash, mirrored to auth_users.password_hash for the previous Worker;
  *   - become the owner of every tournament that has no owner yet (so the first admin on a fresh
  *     database owns the seeded tournament, docs/cloudflare/DEPLOY.md);
- *   - become the platform admin when the database has none (abuse handling);
+ *   - become the platform admin (platform_role 'admin', mirrored to is_platform_admin) when the
+ *     database has none (abuse handling, the /platform console);
  *   - with --tournament <slug|id>, also get that role there (default admin). An owner role is
  *     only given when the tournament has no owner, otherwise the account becomes a co-admin;
  *     the script prints the role that resulted.
  * Captains are bound to one tournament (profiles.tournament_id): the --team's tournament, or
- * --tournament. One of the two is required.
+ * --tournament. One of the two is required. They sign in with invite links only: no credential row.
+ * --reset-password updates both hash locations (organisers) and ends the account's sessions of both
+ * kinds (auth_sessions and sessions).
  *
  * The password comes from $TF_PASSWORD if set (keeps it out of shell history), otherwise
  * a random one is generated and printed once. It is hashed here (PBKDF2, same format as
@@ -141,16 +146,26 @@ const mustChange = flag('must-change') || (role === 'captain' && generated) ? 1 
 
 let sql: string;
 let userId: string | null = null;
+const userOf = `(SELECT id FROM auth_users WHERE email = ${q(email)})`;
+/** The 'credential' row of an organiser (create or update), same shape as the 0006 backfill. */
+const credentialSql = (userIdSql: string) => `INSERT INTO auth_accounts (id, account_id, provider_id, user_id, password, created_at, updated_at)
+  SELECT 'cred_' || u.id, u.id, 'credential', u.id, ${q(hash)}, ${q(now)}, ${q(now)}
+    FROM auth_users u JOIN profiles p ON p.id = u.id
+   WHERE u.id = ${userIdSql} AND p.role = 'admin'
+  ON CONFLICT (provider_id, account_id) DO UPDATE SET password = excluded.password, updated_at = excluded.updated_at;`;
 if (reset) {
-  sql = `UPDATE auth_users SET password_hash = ${q(hash)}, must_change_password = ${mustChange}, disabled = 0, updated_at = ${q(now)} WHERE email = ${q(email)};
-DELETE FROM sessions WHERE user_id = (SELECT id FROM auth_users WHERE email = ${q(email)});`;
+  sql = `UPDATE auth_users SET password_hash = ${q(hash)}, must_change_password = ${mustChange}, disabled = 0, disabled_reason = NULL, disabled_until = NULL, updated_at = ${q(now)} WHERE email = ${q(email)};
+${credentialSql(userOf)}
+DELETE FROM sessions WHERE user_id = ${userOf};
+DELETE FROM auth_sessions WHERE user_id = ${userOf};`;
 } else {
   const name = opt('name')?.trim() || email;
   userId = crypto.randomUUID();
   const id = q(userId);
-  // Accounts made by the platform operator count as verified.
-  sql = `INSERT INTO auth_users (id, email, password_hash, must_change_password, email_verified_at, created_at, updated_at)
-  VALUES (${id}, ${q(email)}, ${q(hash)}, ${mustChange}, ${q(now)}, ${q(now)}, ${q(now)});
+  // email_verified stays 0: nobody proved the address, and a verified flag is what lets a Google
+  // account with the same address link itself in (docs/design/AUTH_PLATFORM_PLAN.md 2.3).
+  sql = `INSERT INTO auth_users (id, email, password_hash, name, must_change_password, email_verified_at, created_at, updated_at)
+  VALUES (${id}, ${q(email)}, ${q(hash)}, ${q(name)}, ${mustChange}, ${q(now)}, ${q(now)}, ${q(now)});
 INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at)
   VALUES (${id}, ${q(name)}, ${q(email)}, ${q(role)}, ${captainTournamentId ? q(captainTournamentId) : 'NULL'}, ${q(now)}, ${q(now)});`;
   if (role === 'captain' && team) {
@@ -161,8 +176,9 @@ INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, 
 INSERT INTO tournament_members (tournament_id, user_id, role, created_at)
   SELECT t.id, ${id}, 'owner', ${q(now)} FROM tournaments t
    WHERE NOT EXISTS (SELECT 1 FROM tournament_members m WHERE m.tournament_id = t.id AND m.role = 'owner');
-UPDATE auth_users SET is_platform_admin = 1
- WHERE id = ${id} AND NOT EXISTS (SELECT 1 FROM auth_users WHERE is_platform_admin = 1);`;
+${credentialSql(id)}
+UPDATE auth_users SET platform_role = 'admin', is_platform_admin = 1
+ WHERE id = ${id} AND NOT EXISTS (SELECT 1 FROM auth_users WHERE platform_role = 'admin' OR is_platform_admin = 1);`;
     if (tournament) {
       sql += `\n${membershipSql(tournament.id, id)}`;
     }
@@ -172,10 +188,13 @@ UPDATE auth_users SET is_platform_admin = 1
 d1File(sql, `does ${email} already exist? use --reset-password`);
 
 // Confirm the account exists with the new hash (an UPDATE on an unknown email is silent).
-const check = d1<{ n: number; platform: number }>(
-  `SELECT COUNT(*) AS n, MAX(is_platform_admin) AS platform FROM auth_users WHERE email = ${q(email)} AND password_hash = ${q(hash)}`,
+const check = d1<{ n: number; platform: number; organiser: number; credential: number }>(
+  `SELECT COUNT(*) AS n, MAX(u.platform_role = 'admin') AS platform, MAX(p.role = 'admin') AS organiser,
+          SUM((SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential' AND a.password = ${q(hash)})) AS credential
+     FROM auth_users u LEFT JOIN profiles p ON p.id = u.id WHERE u.email = ${q(email)} AND u.password_hash = ${q(hash)}`,
 )[0];
 if (check?.n !== 1) fail(`no account with email ${email} was updated`);
+if (check.organiser === 1 && check.credential !== 1) fail(`the credential row of ${email} was not written`);
 
 console.log(`${reset ? 'Password reset' : `Created ${role}`} ${email} in ${target.slice(2)} D1 "${db}"${team ? `, captain of team ${team}` : ''}.`);
 if (!reset && role === 'admin' && userId) {
