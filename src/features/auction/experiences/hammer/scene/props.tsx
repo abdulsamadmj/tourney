@@ -20,11 +20,31 @@ export type PropKind = 'gk' | 'def' | 'mid' | 'fwd' | 'all';
 const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
 /** Downloaded models (see public/assets/3d/CREDITS.md). */
 const MODEL = {
-  /** "Sneakers" by Teh_Bucket (OpenGameArt, CC0): a pair; studs are added in code. */
-  boots: `${BASE}assets/3d/hammer/props/boot.glb`,
-  /** "Glove" by Quaternius (Poly Pizza, CC0): recoloured as a keeper glove. */
-  glove: `${BASE}assets/3d/hammer/props/glove.glb`,
+  /** "Soccer Shoe Collection 2" by FredPW (Sketchfab, CC BY 4.0), modified: the black and gold
+   *  boot only, logo painted out, WebP textures, meshopt. Mirrored in code for the pair. */
+  boot: `${BASE}assets/3d/hammer/props/boot.glb`,
+  /** "Goalkeeper Galaxy Gloves" by cbarreiro (Sketchfab, CC BY 4.0), modified: decimated to
+   *  23k triangles, WebP textures, meshopt. Split into left / right in code. */
+  gloves: `${BASE}assets/3d/hammer/props/gloves.glb`,
 };
+
+/** Split a mesh's triangles by the sign of their centroid x (a fused left / right pair). */
+function splitByX(geo: THREE.BufferGeometry): [THREE.BufferGeometry, THREE.BufferGeometry] {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const idx = geo.index ? (geo.index.array as ArrayLike<number>) : Array.from({ length: pos.count }, (_, i) => i);
+  const left: number[] = [];
+  const right: number[] = [];
+  for (let i = 0; i < idx.length; i += 3) {
+    const cx = (pos.getX(idx[i]) + pos.getX(idx[i + 1]) + pos.getX(idx[i + 2])) / 3;
+    (cx < 0 ? left : right).push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  const mk = (list: number[]) => {
+    const g = geo.clone();
+    g.setIndex(list);
+    return g;
+  };
+  return [mk(left), mk(right)];
+}
 
 /** Smooth a low-poly mesh: weld by position and recompute normals (UVs dropped). */
 function smoothed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -193,6 +213,174 @@ function buildShinPad(m: Mats): THREE.Group {
 }
 
 /* ------------------------------------------------------------------------------------------
+   Shin guard (retail slip-in style): a moulded hard-plastic shell (tapered, wrapping, slightly
+   concave lengthwise, raised centre ridge, bevelled dark rim, printed chevron graphic) over an
+   inset EVA foam backing with a bumpy surface, and two short black strap tabs.
+   Built upright: length along +y (ankle at y = 0), convex face toward +z.
+   ------------------------------------------------------------------------------------------ */
+
+const GUARD = { H: 0.19, R: 0.06, shell: 0.0035, foam: 0.0085 } as const;
+
+/** Half-angle (radians) of the outline at height v (0 ankle .. 1 knee): rounded, tapered. */
+function guardSpan(v: number): number {
+  const width = 0.58 + 0.36 * Math.pow(v, 0.8);
+  const round = Math.pow(1 - Math.pow(Math.abs(2 * v - 1), 5), 1 / 5);
+  return width * round;
+}
+
+/** Point on the guard surface at (u in -1..1 across, v in 0..1 along), pushed out by `off`. */
+function guardPoint(u: number, v: number, off: number, ridge = true): [number, number, number] {
+  const R = GUARD.R * (0.86 + 0.14 * v);
+  const phi = u * guardSpan(v);
+  // Raised centre ridge along the shin (fades out at both ends).
+  const rid = ridge ? 0.0028 * Math.exp(-Math.pow(phi / 0.13, 2)) * Math.sin(Math.PI * Math.min(1, Math.max(0, (v - 0.06) / 0.88))) : 0;
+  // Slight lengthwise concavity: the ends sit forward of the middle.
+  const bow = 0.012 * Math.pow(2 * v - 1, 2);
+  const r = R + off + rid;
+  return [r * Math.sin(phi), v * GUARD.H, r * Math.cos(phi) - GUARD.R + bow];
+}
+
+/**
+ * A closed thin layer between two offsets of the guard surface. Groups: 0 = outer face,
+ * 1 = inner face, 2 = rim. Outer face carries (u, v) UVs for the printed graphic.
+ */
+function guardLayer(inner: number, outer: number, inset: number, NU: number, NV: number, ridge: boolean): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[][] = [[], [], []];
+  const v0 = inset * 0.5;
+  const v1 = 1 - inset * 0.5;
+  const ku = 1 - inset;
+  const grid = (off: number, ri: boolean) => {
+    const base = pos.length / 3;
+    for (let j = 0; j <= NV; j++)
+      for (let i = 0; i <= NU; i++) {
+        const u = (-1 + (2 * i) / NU) * ku;
+        const v = v0 + ((v1 - v0) * j) / NV;
+        pos.push(...guardPoint(u, v, off, ri));
+        uv.push(i / NU, j / NV);
+      }
+    return base;
+  };
+  const o = grid(outer, ridge);
+  const n = grid(inner, false);
+  const at = (b: number, i: number, j: number) => b + j * (NU + 1) + i;
+  for (let j = 0; j < NV; j++)
+    for (let i = 0; i < NU; i++) {
+      idx[0].push(at(o, i, j), at(o, i + 1, j), at(o, i + 1, j + 1), at(o, i, j), at(o, i + 1, j + 1), at(o, i, j + 1));
+      idx[1].push(at(n, i, j), at(n, i + 1, j + 1), at(n, i + 1, j), at(n, i, j), at(n, i, j + 1), at(n, i + 1, j + 1));
+    }
+  const loop: [number, number][] = [];
+  for (let i = 0; i <= NU; i++) loop.push([i, 0]);
+  for (let j = 1; j <= NV; j++) loop.push([NU, j]);
+  for (let i = NU - 1; i >= 0; i--) loop.push([i, NV]);
+  for (let j = NV - 1; j >= 1; j--) loop.push([0, j]);
+  for (let k = 0; k < loop.length; k++) {
+    const [i0, j0] = loop[k];
+    const [i1, j1] = loop[(k + 1) % loop.length];
+    idx[2].push(at(o, i0, j0), at(n, i0, j0), at(n, i1, j1), at(o, i0, j0), at(n, i1, j1), at(o, i1, j1));
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  const all = [...idx[0], ...idx[1], ...idx[2]];
+  geo.setIndex(all);
+  geo.addGroup(0, idx[0].length, 0);
+  geo.addGroup(idx[0].length, idx[1].length, 1);
+  geo.addGroup(idx[0].length + idx[1].length, idx[2].length, 2);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Printed graphic for the shell face: ivory base, a crimson chevron band, charcoal pinstripes. */
+function guardGraphic(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 512;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ECE7DB';
+  g.fillRect(0, 0, 256, 512);
+  // Canvas y runs down; texture v runs up, so the knee (v = 1) is at the top of the canvas.
+  const chevron = (y: number, h: number, color: string) => {
+    g.fillStyle = color;
+    g.beginPath();
+    g.moveTo(0, y + 46);
+    g.lineTo(128, y);
+    g.lineTo(256, y + 46);
+    g.lineTo(256, y + 46 + h);
+    g.lineTo(128, y + h);
+    g.lineTo(0, y + 46 + h);
+    g.closePath();
+    g.fill();
+  };
+  chevron(150, 34, '#9E2246');
+  chevron(196, 8, '#2B2F2D');
+  chevron(112, 6, '#2B2F2D');
+  // A fine centre line along the ridge.
+  g.fillStyle = 'rgba(43,47,45,0.35)';
+  g.fillRect(126, 260, 4, 190);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
+/** Soft bumpy EVA foam surface (bump map). */
+function foamBump(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#808080';
+  g.fillRect(0, 0, 128, 128);
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 260; i++) {
+    const r = 2 + rnd() * 4;
+    const v = 140 + rnd() * 80;
+    g.fillStyle = `rgba(${v},${v},${v},0.6)`;
+    g.beginPath();
+    g.arc(rnd() * 128, rnd() * 128, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(3, 5);
+  return t;
+}
+
+function guardMaterials() {
+  const shell = new THREE.MeshPhysicalMaterial({ map: guardGraphic(), roughness: 0.32, clearcoat: 0.8, clearcoatRoughness: 0.12, envMapIntensity: 0.7 });
+  const shellBack = new THREE.MeshStandardMaterial({ color: '#D9D3C6', roughness: 0.6 });
+  const rim = new THREE.MeshStandardMaterial({ color: '#3B3F3D', roughness: 0.45 });
+  const foam = new THREE.MeshStandardMaterial({ color: '#2A2D2C', roughness: 0.95, bumpMap: foamBump(), bumpScale: 1.2 });
+  const strap = new THREE.MeshStandardMaterial({ color: '#1C1E1D', roughness: 0.9, side: THREE.DoubleSide });
+  return { shell, shellBack, rim, foam, strap };
+}
+type GuardMats = ReturnType<typeof guardMaterials>;
+
+function buildShinGuard(gm: GuardMats): THREE.Group {
+  const g = new THREE.Group();
+  // Hard shell: outer printed face, plain inner face, dark bevelled rim. (~4.9k tris)
+  const shell = new THREE.Mesh(guardLayer(0, GUARD.shell, 0, 28, 40, true), [gm.shell, gm.shellBack, gm.rim]);
+  // EVA foam backing on the concave side, inset so the shell rim stands proud. (~2.4k tris)
+  const foam = new THREE.Mesh(guardLayer(-GUARD.foam, -0.0004, 0.012, 20, 28, false), [gm.foam, gm.foam, gm.foam]);
+  // Two short black strap tabs at the sides near the knee end.
+  const tabGeo = new THREE.BoxGeometry(0.004, 0.018, 0.022);
+  for (const side of [-1, 1]) {
+    const v = 0.74;
+    const [x, y, z] = guardPoint(side, v, -0.002, false);
+    const tab = new THREE.Mesh(tabGeo, gm.strap);
+    tab.position.set(x + side * 0.004, y, z - 0.008);
+    tab.rotation.y = side * guardSpan(v);
+    g.add(tab);
+  }
+  shell.castShadow = foam.castShadow = true;
+  shell.receiveShadow = foam.receiveShadow = true;
+  g.add(shell, foam);
+  return g;
+}
+
+/* ------------------------------------------------------------------------------------------
    Football boot: lofted leather upper (a shaped sphere), sole, brass studs, laces, collar
    Built with the heel at -x, toe at +x, sole at y = 0.
    ------------------------------------------------------------------------------------------ */
@@ -289,8 +477,8 @@ function buildBoot(m: Mats): THREE.Group {
 export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boolean; paused: boolean }> = ({ kind, x, reduced, paused }) => {
   const m = useMaterials();
   const { invalidate } = useThree();
-  const bootsSrc = useGLTF(MODEL.boots);
-  const gloveSrc = useGLTF(MODEL.glove);
+  const bootSrc = useGLTF(MODEL.boot);
+  const glovesSrc = useGLTF(MODEL.gloves);
   const sets = useMemo(() => {
     // Goalkeeper gloves: the downloaded glove, stood up (fingers up, backhand to camera) as a
     // mirrored pair, re-skinned in keeper colours.
@@ -311,58 +499,64 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
 
     // Goalkeeper gloves: the downloaded glove lying palm-down (as the source model lies), a
     // splayed pair with fingers toward the camera and a charcoal + crimson keeper wrist strap.
-    const mkGlove = (mirror: boolean) => {
-      const raw = gloveSrc.scene.clone(true);
-      raw.traverse(o => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.geometry = smoothed(mesh.geometry);
-          mesh.material = m.ivory;
-          mesh.castShadow = true;
-          mesh.receiveShadow = true;
-        }
+    // Goalkeeper gloves (downloaded model): the fused pair is split into left and right, and
+    // each glove lies palm-down on the baize, splayed, fingers toward the camera.
+    const gloveParts = (() => {
+      const meshes: THREE.Mesh[] = [];
+      glovesSrc.scene.updateMatrixWorld(true);
+      glovesSrc.scene.traverse(o => {
+        if ((o as THREE.Mesh).isMesh) meshes.push(o as THREE.Mesh);
       });
-      // Padded keeper look: thicker than the source glove (its y is the thickness).
-      raw.scale.set(1.12, 1.7, 1);
-      const { group, box } = fitModel(raw, 0.17);
-      const size = box.getSize(new THREE.Vector3());
-      const cx = box.getCenter(new THREE.Vector3()).x;
-      const cuffW = size.x * 0.66;
-      const cuffH = size.y * 0.9;
-      // The wrist is the source model's -z end.
-      const cuff = new THREE.Mesh(new RoundedBoxGeometry(cuffW, cuffH, 0.046, 3, 0.012), m.latex);
-      cuff.position.set(cx * 0.4, cuffH / 2, box.min.z + 0.026);
-      const strap = new THREE.Mesh(new RoundedBoxGeometry(cuffW * 1.03, cuffH * 1.06, 0.017, 2, 0.006), m.accent);
-      strap.position.set(cuff.position.x, cuffH * 0.53, box.min.z + 0.03);
-      cuff.castShadow = strap.castShadow = true;
-      group.add(cuff, strap);
-      if (mirror) group.scale.x *= -1;
-      return group;
+      const lefts: THREE.Mesh[] = [];
+      const rights: THREE.Mesh[] = [];
+      meshes.forEach(mesh => {
+        const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+        const [l, r] = splitByX(g);
+        lefts.push(new THREE.Mesh(l, mesh.material));
+        rights.push(new THREE.Mesh(r, mesh.material));
+      });
+      return [lefts, rights];
+    })();
+    const mkGlove = (side: 0 | 1) => {
+      const g = new THREE.Group();
+      gloveParts[side].forEach(mesh => {
+        const c = mesh.clone();
+        c.castShadow = true;
+        c.receiveShadow = true;
+        g.add(c);
+      });
+      // The source gloves stand upright facing +z: lay them back so the backhand faces up.
+      const holder = new THREE.Group();
+      holder.add(g);
+      holder.rotation.x = -Math.PI / 2;
+      return fitModel(holder, 0.23).group;
     };
+    // Fingers out to the sides (a V with the wrists together) so the long side faces the low
+    // camera; each glove rolled a little toward the lens. One shows its backhand, one its palm.
     const gloves = new THREE.Group();
-    // Slightly tilted toward the camera (wrist end resting a touch higher on its cuff) so the
-    // backhands read from the low main shot.
-    gloves.add(lay(mkGlove(false), -34, -0.058, 0.0, [15, 3]), lay(mkGlove(true), 28, 0.064, -0.02, [17, -4]));
+    gloves.add(lay(mkGlove(0), 72, -0.075, 0.0, [0, 0], 0), lay(mkGlove(1), -70, 0.08, -0.01, [0, 0], 0));
+    gloves.children.forEach((g, i) => {
+      // Roll about the glove's own length (its local z after laying down).
+      const tilt = g.children[0] as THREE.Group;
+      tilt.rotation.z = (i === 0 ? 1 : -1) * 22 * D2R;
+      // Re-drop onto the baize after the roll (lowest point exactly at y = 0).
+      g.updateMatrixWorld(true);
+      g.position.y -= new THREE.Box3().setFromObject(g).min.y;
+    });
     void buildGlove;
 
-    // Shin pads: lying on their backs (convex face up), one crossing slightly over the other.
-    const mkPad = () => {
-      const pad = buildShinPad(m);
-      pad.traverse(o => {
-        const mesh = o as THREE.Mesh;
-        if (mesh.isMesh) mesh.receiveShadow = true;
-      });
-      const holder = new THREE.Group();
-      holder.add(pad);
-      // Built upright (length +y, convex toward +z): lay it on its back.
-      holder.rotation.x = -Math.PI / 2;
-      return holder;
-    };
+    // Shin guards: one lying on its back (graphic face up), one on its side behind it with its
+    // face toward the camera, leaning back a little. Both dropped onto the baize.
+    const gm = guardMaterials();
     const pads = new THREE.Group();
-    const padA = lay(mkPad(), 74, -0.02, 0.03, [16, 0]);
-    // The second pad rests across the first: tilted so its far end lies on pad A, near end on the baize.
-    const padB = lay(mkPad(), 22, 0.055, -0.045, [22, 6], 0);
-    pads.add(padA, padB);
+    const onBack = new THREE.Group();
+    onBack.add(buildShinGuard(gm));
+    onBack.rotation.x = -Math.PI / 2; // length away from the lens, face up
+    const onSide = new THREE.Group();
+    onSide.add(buildShinGuard(gm));
+    onSide.rotation.z = Math.PI / 2; // length along x, face still toward the lens
+    pads.add(lay(onBack, 38, -0.075, 0.03, [10, 0]), lay(onSide, -12, 0.075, -0.035, [-14, 0]));
+    void buildShinPad;
 
     const ballGeo = new THREE.SphereGeometry(BALL_R, 64, 32);
     const mkBall = (scale = 1) => {
@@ -375,66 +569,29 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
     const ball = new THREE.Group();
     ball.add(mkBall());
 
-    // Football boots: the downloaded pair with leather-ish material tweaks and brass studs.
-    const mkBoots = (len: number) => {
-      const raw = bootsSrc.scene.clone(true);
+    // Football boots (downloaded model): one black and gold boot plus its mirror image, both on
+    // their studs, side-on so the profile and studs read.
+    const mkBoot = (len: number, mirror: boolean) => {
+      const raw = bootSrc.scene.clone(true);
       raw.traverse(o => {
         const mesh = o as THREE.Mesh;
         if (mesh.isMesh) {
-          const src = mesh.material as THREE.MeshStandardMaterial;
-          const mat = new THREE.MeshPhysicalMaterial({ map: src.map, roughness: 0.48, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 });
-          mesh.material = mat;
           mesh.castShadow = true;
+          mesh.receiveShadow = true;
         }
       });
-      const fit = fitModel(raw, len);
-      // Studs: find each shoe of the pair (left / right of centre) and put brass studs under it.
-      fit.group.updateMatrixWorld(true);
-      const sides = [new THREE.Box3(), new THREE.Box3()];
-      const v = new THREE.Vector3();
-      fit.group.traverse(o => {
-        const mesh = o as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const p = mesh.geometry.attributes.position as THREE.BufferAttribute;
-        for (let i = 0; i < p.count; i++) {
-          v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
-          sides[v.x < 0 ? 0 : 1].expandByPoint(v);
-        }
-      });
-      const studH = 0.011;
-      const studGeo = new THREE.CylinderGeometry(0.0055, 0.0068, studH, 14);
-      sides.forEach(sb => {
-        if (sb.isEmpty()) return;
-        const cx = (sb.min.x + sb.max.x) / 2;
-        const half = (sb.max.x - sb.min.x) * 0.28;
-        const L = sb.max.z - sb.min.z;
-        [0.12, 0.24, 0.62, 0.74, 0.86].forEach((f, k) => {
-          for (const s of k === 4 ? [0] : [-1, 1]) {
-            const st = new THREE.Mesh(studGeo, m.stud);
-            st.position.set(cx + s * half, -studH / 2, sb.min.z + f * L);
-            st.castShadow = true;
-            fit.group.add(st);
-          }
-        });
-      });
-      const lifted = new THREE.Group();
-      fit.group.position.y = studH;
-      lifted.add(fit.group);
-      return { group: lifted };
+      const { group } = fitModel(raw, len);
+      if (mirror) group.scale.x *= -1;
+      return group;
     };
-    // Side-on (profile) so the studs and the sole read; the pair overlaps a little.
     const boot = new THREE.Group();
-    const b1 = mkBoots(0.27);
-    b1.group.rotation.y = -62 * D2R;
-    boot.add(b1.group);
+    boot.add(lay(mkBoot(0.26, false), -64, -0.02, 0.03), lay(mkBoot(0.26, true), -50, 0.05, -0.06));
 
     const all = new THREE.Group();
-    const b2 = mkBoots(0.22);
-    b2.group.rotation.y = -58 * D2R;
-    b2.group.position.set(-0.04, 0, -0.02);
+    all.add(lay(mkBoot(0.22, false), -60, -0.05, 0.02), lay(mkBoot(0.22, true), -48, 0.0, -0.06));
     const bb = mkBall(0.78);
-    bb.position.set(0.11, BALL_R * 0.78, 0.06);
-    all.add(b2.group, bb);
+    bb.position.set(0.12, BALL_R * 0.78, 0.06);
+    all.add(bb);
     void buildBoot;
 
     const byKind: Record<PropKind, THREE.Group> = { gk: gloves, def: pads, mid: ball, fwd: boot, all };
@@ -445,7 +602,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
       });
     });
     return byKind;
-  }, [m, bootsSrc, gloveSrc]);
+  }, [m, bootSrc, glovesSrc]);
 
   const root = useRef<THREE.Group>(null);
   const S = useRef({ shown: kind, out: null as PropKind | null, t0: -1e12 });
