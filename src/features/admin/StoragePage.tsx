@@ -379,7 +379,7 @@ export const StoragePage: React.FC = () => {
   const [values, setValues] = useState<FormValues>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [guideOpen, setGuideOpen] = useState(false);
-  const [result, setResult] = useState<{ can_save: boolean; mode: 'public' | 'private'; steps: StorageVerifyStep[] } | null>(null);
+  const [result, setResult] = useState<{ can_save: boolean; mode: 'public' | 'private'; steps: StorageVerifyStep[]; dns_unchecked?: string[] } | null>(null);
   const [acceptPrivate, setAcceptPrivate] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [migration, setMigration] = useState<{ total: number; done: number; failed: number; running: boolean } | null>(null);
@@ -469,7 +469,7 @@ export const StoragePage: React.FC = () => {
       setView(saved);
       const r = await storageApi.verify(tournament.id);
       setView(r.view);
-      setResult({ can_save: r.can_save, mode: r.mode, steps: r.steps });
+      setResult({ can_save: r.can_save, mode: r.mode, steps: r.steps, dns_unchecked: r.dns_unchecked });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'invalid_storage_settings') {
         const field = (err.details as { field?: string } | undefined)?.field ?? 'form';
@@ -810,6 +810,11 @@ export const StoragePage: React.FC = () => {
 
                 {result && (
                   <div className="space-y-3">
+                    {!!result.dns_unchecked?.length && (
+                      <p className="text-xs text-muted" data-testid="storage-dns-unchecked">
+                        We could not look up {result.dns_unchecked.join(', ')} to confirm it is a public address. If the steps above passed, this is safe to ignore.
+                      </p>
+                    )}
                     {!result.can_save && (
                       <p className="text-sm text-bad flex items-start gap-2">
                         <CircleX className="w-4 h-4 mt-0.5 shrink-0" /> Fix the first failing step, then test again. Nothing is switched over until the test passes.

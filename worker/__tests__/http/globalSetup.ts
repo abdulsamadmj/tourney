@@ -94,7 +94,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
       '--persist-to', persist, '--var', 'RATE_LIMITS:off', '--var', `DEFAULT_TOURNAMENT_SLUG:${fixtures.TA.slug}`,
       '--var', `BETTER_AUTH_SECRET:${authSecret}`, '--var', `GOOGLE_CLIENT_ID:${FAKE_CLIENT_ID}`,
       '--var', `GOOGLE_CLIENT_SECRET:${FAKE_CLIENT_SECRET}`, '--var', `GOOGLE_OAUTH_MOCK:${google.base}`,
-      '--var', 'STORAGE_TEST_LOOPBACK:on',
+      '--var', 'STORAGE_TEST_LOOPBACK:on', '--var', `STORAGE_TEST_DOH_URL:${google.base}/dns-query`,
       '--show-interactive-dev-session=false',
     ],
     { cwd: ROOT, env: ENV, detached: true, stdio: ['ignore', 'pipe', 'pipe'] },

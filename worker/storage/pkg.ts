@@ -10,6 +10,7 @@ export {
   openCredential,
   serializeSealed,
   parseSealed,
+  resealIfStale,
   SecretError,
   type Keyring,
 } from '../../packages/storage/src/secrets';

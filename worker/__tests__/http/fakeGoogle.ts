@@ -11,6 +11,11 @@
  *                      (on the redirect flow better-auth only decodes it)
  *   GET  /__requests   what was received: authorize query strings and token request bodies
  *   POST /__reset      forget recorded requests and pending codes
+ *
+ * It also plays a DNS-over-HTTPS resolver for the storage endpoint check (worker/storage/dns.ts,
+ * STORAGE_TEST_DOH_URL = <base>/dns-query), so no test reaches a real resolver:
+ *   POST /__dns        {"<name>": {"A": ["104.16.1.1"], "AAAA": [...]}} (merged into the table)
+ *   GET  /dns-query    ?name=&type=A|AAAA, application/dns-json; unknown names answer NXDOMAIN
  */
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -58,6 +63,7 @@ export interface FakeGoogle {
 export function startFakeGoogle(port = 0, host = '127.0.0.1'): Promise<FakeGoogle> {
   let next: GoogleClaims | { error: 'access_denied' } = { sub: 'google-sub-default', email: 'default@gmail.example', email_verified: true, name: 'Default Google' };
   const codes = new Map<string, GoogleClaims>();
+  const dns: Record<string, { A?: string[]; AAAA?: string[] }> = {};
   const recorded = { authorize: [] as Record<string, string>[], token: [] as Record<string, string>[] };
 
   const server = createServer(async (req, res) => {
@@ -72,6 +78,18 @@ export function startFakeGoogle(port = 0, host = '127.0.0.1'): Promise<FakeGoogl
         return send(200, { ok: true });
       }
       if (req.method === 'GET' && url.pathname === '/__requests') return send(200, recorded);
+      if (req.method === 'POST' && url.pathname === '/__dns') {
+        Object.assign(dns, JSON.parse((await readBody(req)) || '{}'));
+        return send(200, { ok: true });
+      }
+      if (req.method === 'GET' && url.pathname === '/dns-query') {
+        const name = (url.searchParams.get('name') ?? '').toLowerCase();
+        const type = url.searchParams.get('type') === 'AAAA' ? 'AAAA' : 'A';
+        const entry = dns[name];
+        if (!entry) return send(200, { Status: 3, Answer: [] }, { 'content-type': 'application/dns-json' });
+        const Answer = (entry[type] ?? []).map(data => ({ name, type: type === 'A' ? 1 : 28, TTL: 60, data }));
+        return send(200, { Status: 0, Answer }, { 'content-type': 'application/dns-json' });
+      }
       if (req.method === 'POST' && url.pathname === '/__reset') {
         recorded.authorize.length = 0;
         recorded.token.length = 0;

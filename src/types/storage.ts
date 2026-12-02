@@ -156,6 +156,11 @@ export interface StorageVerifyResult {
   mode: 'public' | 'private';
   steps: StorageVerifyStep[];
   cleaned_up: boolean;
+  /**
+   * Hosts whose DNS-over-HTTPS lookup failed, so the private-address check could not run (a soft
+   * warning; a host that resolves into private space is refused with 400 instead).
+   */
+  dns_unchecked?: string[];
   view: StorageView;
 }
 

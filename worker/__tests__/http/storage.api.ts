@@ -13,7 +13,7 @@ import { createServer as netServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeS3 } from '../../../packages/storage/test/fakes/s3';
 import type { StorageMigrateResult, StorageVerifyResult, StorageView } from '../../../src/types/storage';
-import { BASE, Client, anon, captain, createTournament, fixtures as F, login, signUp, type ApiResult } from './harness';
+import { BASE, Client, GOOGLE, anon, captain, createTournament, fixtures as F, login, signUp, type ApiResult } from './harness';
 
 const AK = 'AKIDTENANTAPI0000001';
 const SECRET = 'tenant-api-secret-000000000000000000001';
@@ -206,6 +206,28 @@ describe('saving settings', () => {
     }
     expect((await c.request('PUT', S(id), { provider: 'nope', fields: {} })).status).toBe(400);
     expect((await c.get<StorageView>(S(id))).body.backend).toBeNull();
+  });
+
+  it('resolves the endpoint over DNS-over-HTTPS: a private answer is refused, an unanswered lookup only warns', async () => {
+    const { c, id } = await owner('dns');
+    // The fake resolver (fakeGoogle.ts /dns-query, STORAGE_TEST_DOH_URL); no real resolver is asked.
+    await fetch(`${GOOGLE}/__dns`, {
+      method: 'POST',
+      body: JSON.stringify({ 'inside.example-store.com': { A: ['10.0.0.5'] }, 'outside.example-store.com': { A: ['104.16.1.1'] }, 'cdn-inside.example-store.com': { AAAA: ['fd00::1'] } }),
+    });
+    const inside = await c.request<{ code: string; details: { field: string; hint: string } }>('PUT', S(id), { provider: 'generic', fields: genericFields({ endpoint: 'https://inside.example-store.com' }) });
+    expect(inside.status).toBe(400);
+    expect(inside.body).toMatchObject({ code: 'invalid_storage_settings', details: { field: 'endpoint', hint: 'endpoint_private_address' } });
+    const pub = await c.request<{ details: { field: string } }>('PUT', S(id), {
+      provider: 'generic',
+      fields: genericFields({ endpoint: 'https://outside.example-store.com', publicBaseUrl: 'https://cdn-inside.example-store.com/photos' }),
+    });
+    expect(pub.status).toBe(400);
+    expect(pub.body.details.field).toBe('publicBaseUrl');
+    expect((await c.get<StorageView>(S(id))).body.backend).toBeNull();
+    // A public answer saves; so does a name the resolver cannot answer (soft: the test would fail on its own).
+    expect((await c.request('PUT', S(id), { provider: 'generic', fields: genericFields({ endpoint: 'https://outside.example-store.com', publicBaseUrl: undefined }) })).status).toBe(200);
+    expect((await c.request('PUT', S(id), { provider: 'generic', fields: genericFields({ endpoint: 'https://unknown.example-store.com', publicBaseUrl: undefined }) })).status).toBe(200);
   });
 
   it('never returns a secret, keeps saved keys on edit, and refuses a new key ID without its secret', async () => {
@@ -428,8 +450,16 @@ describe('fail closed, capped fallback, copying', () => {
     expect((await media(`/media/${inBucket.body.key}`)).status).toBe(302);
     expect((await upload(c, id)).body.backend).toBe('platform');
 
+    // A player saved with the bucket's own public URL (what the upload returned).
+    expect(inBucket.body.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/__pub\//);
+    const player = await c.post<{ id: string; photo_url: string }>('/api/players', { tournament_id: id, full_name: 'Direct Url', position: 'MID', photo_url: inBucket.body.url });
+    expect(player.status).toBe(201);
+
     const back = await c.post<StorageMigrateResult>(S(id, '/migrate'));
     expect(back.body).toMatchObject({ direction: 'to_platform', copied: 1, remaining: 0, done: true });
+    // Once copied back, the stored URL follows the object (not the old bucket).
+    const players = (await c.get<{ id: string; photo_url: string | null }[]>(`/api/tournaments/${id}/players`)).body;
+    expect(players.find(x => x.id === player.body.id)?.photo_url).toBe(`/media/${inBucket.body.key}`);
     const served = await media(`/media/${inBucket.body.key}`, '?copied-back');
     expect(served.status).toBe(200);
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(PNG);

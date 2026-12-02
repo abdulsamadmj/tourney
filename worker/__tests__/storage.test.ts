@@ -9,10 +9,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeS3 } from '../../packages/storage/test/fakes/s3';
 import { validateUpload } from '../routes/media';
 import { storageInfo } from '../platform/storage';
-import { driverForBackend, openDriver, type BackendRow } from '../storage/backends';
+import { driverForBackend, openDriver, resealStatement, type BackendRow } from '../storage/backends';
+import { DOH_URL, checkEndpointDns } from '../storage/dns';
 import { kekConfigured, storageKeyring } from '../storage/keyring';
 import { loopbackEnabled, rewriteLoopback } from '../storage/loopback';
-import { sealCredential, serializeSealed, SecretError } from '../storage/pkg';
+import { openCredential, parseSealed, sealCredential, serializeSealed, SecretError } from '../storage/pkg';
 import {
   FALLBACK_MAX_CAP_BYTES,
   PLATFORM_BACKEND_ID,
@@ -134,7 +135,7 @@ describe('test-only loopback', () => {
   it('no deployed config sets the test flags', () => {
     for (const file of ['wrangler.jsonc', 'wrangler.demo.jsonc']) {
       const text = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8');
-      expect(text, file).not.toMatch(/STORAGE_TEST_LOOPBACK|GOOGLE_OAUTH_MOCK/);
+      expect(text, file).not.toMatch(/STORAGE_TEST_LOOPBACK|STORAGE_TEST_DOH_URL|GOOGLE_OAUTH_MOCK/);
     }
   });
 });
@@ -306,5 +307,100 @@ describe('upload check', () => {
     expect(validateUpload('image/gif', gif)).toMatchObject({ status: 415 });
     const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
     expect(validateUpload('image/png', png)).toEqual({ ext: 'png' });
+  });
+});
+
+// ------------------------------------------------------------------------------- DNS check
+
+/** A DoH resolver answering from `table`; records the URLs it was asked. */
+function fakeDoh(table: Record<string, { A?: string[]; AAAA?: string[] }>, seen: string[] = [], fail = false) {
+  return async (input: Request | string | URL) => {
+    const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+    seen.push(u.href);
+    if (fail) throw new TypeError('network down');
+    const name = u.searchParams.get('name') ?? '';
+    const type = u.searchParams.get('type') === 'AAAA' ? 'AAAA' : 'A';
+    const e = table[name];
+    if (!e) return Response.json({ Status: 3 });
+    return Response.json({ Status: 0, Answer: (e[type] ?? []).map((data) => ({ type: type === 'A' ? 1 : 28, data })) });
+  };
+}
+
+describe('endpoint DNS check (second SSRF layer)', () => {
+  const targets = { endpoint: 'https://s3.example-store.com', publicBaseUrl: 'https://cdn.example-store.com/photos' };
+
+  it('asks Cloudflare DoH in production and accepts public answers', async () => {
+    const seen: string[] = [];
+    const r = await checkEndpointDns({ env: env(), url: PROD }, targets, fakeDoh({ 's3.example-store.com': { A: ['104.16.1.1'] }, 'cdn.example-store.com': { AAAA: ['2606:4700::1'] } }, seen));
+    expect(r.unchecked).toEqual([]);
+    expect(seen.every((u) => u.startsWith(`${DOH_URL}?`))).toBe(true);
+    expect(seen).toHaveLength(4); // A and AAAA for each host
+  });
+
+  it('refuses a name that resolves into private or reserved space, naming the field', async () => {
+    for (const [ip, field, table] of [
+      ['10.0.0.5', 'endpoint', { 's3.example-store.com': { A: ['10.0.0.5'] }, 'cdn.example-store.com': { A: ['104.16.1.1'] } }],
+      ['169.254.169.254', 'publicBaseUrl', { 's3.example-store.com': { A: ['104.16.1.1'] }, 'cdn.example-store.com': { A: ['169.254.169.254'] } }],
+      ['::ffff:127.0.0.1', 'endpoint', { 's3.example-store.com': { A: ['104.16.1.1'], AAAA: ['::ffff:127.0.0.1'] } }],
+    ] as const) {
+      await expect(checkEndpointDns({ env: env(), url: PROD }, targets, fakeDoh(table)), ip).rejects.toMatchObject({
+        status: 400,
+        code: 'invalid_storage_settings',
+        details: { field, hint: 'endpoint_private_address' },
+      });
+    }
+  });
+
+  it('a failed lookup is a soft warning, not a block', async () => {
+    expect((await checkEndpointDns({ env: env(), url: PROD }, targets, fakeDoh({}, [], true))).unchecked).toEqual(['s3.example-store.com', 'cdn.example-store.com']);
+    // NXDOMAIN (no answer) is soft too.
+    expect((await checkEndpointDns({ env: env(), url: PROD }, { endpoint: targets.endpoint }, fakeDoh({}))).unchecked).toEqual(['s3.example-store.com']);
+  });
+
+  it('test mode never reaches the real resolver: loopback hosts are skipped, others go to STORAGE_TEST_DOH_URL or nowhere', async () => {
+    const seen: string[] = [];
+    const loop = { endpoint: 'https://s3.loop4952.storage-fake.dev', publicBaseUrl: 'https://pub.loop4952.storage-fake.dev/x' };
+    expect(await checkEndpointDns({ env: env({ STORAGE_TEST_LOOPBACK: 'on' }), url: LOCAL }, { ...loop }, fakeDoh({}, seen))).toEqual({ unchecked: [] });
+    expect(await checkEndpointDns({ env: env({ STORAGE_TEST_LOOPBACK: 'on' }), url: LOCAL }, targets, fakeDoh({}, seen))).toEqual({ unchecked: [] });
+    expect(seen).toEqual([]);
+    await checkEndpointDns({ env: env({ STORAGE_TEST_LOOPBACK: 'on', STORAGE_TEST_DOH_URL: 'http://127.0.0.1:4975/dns-query' }), url: LOCAL }, { endpoint: targets.endpoint }, fakeDoh({ 's3.example-store.com': { A: ['104.16.1.1'] } }, seen));
+    expect(seen[0]).toMatch(/^http:\/\/127\.0\.0\.1:4975\/dns-query\?/);
+    // The override is ignored off test mode.
+    seen.length = 0;
+    await checkEndpointDns({ env: env({ STORAGE_TEST_DOH_URL: 'http://127.0.0.1:4975/dns-query' }), url: PROD }, { endpoint: targets.endpoint }, fakeDoh({ 's3.example-store.com': { A: ['104.16.1.1'] } }, seen));
+    expect(seen[0]?.startsWith(DOH_URL)).toBe(true);
+  });
+});
+
+// ------------------------------------------------------------------------------- KEK rotation
+
+describe('KEK rotation: re-seal on use', () => {
+  const k1 = btoa('0123456789abcdef0123456789abcdef');
+  const k2 = btoa('fedcba9876543210fedcba9876543210');
+
+  /** D1 that hands back the prepared SQL and its bindings. */
+  const captureDb = () => ({ prepare: (sql: string) => ({ bind: (...args: unknown[]) => ({ sql, args }) }) }) as unknown as D1Database;
+
+  it('a row sealed under an older KEK is re-sealed under the newest; a current row is left alone', async () => {
+    const ring1 = await storageKeyring({ env: env({ CRED_KEK_V1: k1 }), url: PROD });
+    const ctx = (field: string) => ({ tenantId: 'tour-1', credentialId: 'backend-1', field });
+    const row = await sealedRow({
+      access_key_id_sealed: serializeSealed(await sealCredential(ring1, 'AKIDTENANT00000000001', ctx('accessKeyId'))),
+      secret_sealed: serializeSealed(await sealCredential(ring1, 'tenant-secret-0000000000000000000000001', ctx('secretAccessKey'))),
+      key_version: 1,
+    });
+    const both = env({ CRED_KEK_V1: k1, CRED_KEK_V2: k2, DB: captureDb() });
+    const st = (await resealStatement({ env: both, url: PROD }, row)) as unknown as { sql: string; args: unknown[] };
+    expect(st.sql).toMatch(/UPDATE storage_backends SET secret_sealed = \?, access_key_id_sealed = \?, key_version = \?.* WHERE id = \? AND key_version = \?/);
+    const [secret, access, version, , id, oldVersion] = st.args as [string, string, number, string, string, number];
+    expect([version, id, oldVersion]).toEqual([2, 'backend-1', 1]);
+    const ring2 = await storageKeyring({ env: both, url: PROD });
+    expect(parseSealed(secret).keyVersion).toBe(2);
+    expect(parseSealed(access).keyVersion).toBe(2);
+    expect(await openCredential(ring2, parseSealed(secret), ctx('secretAccessKey'))).toBe('tenant-secret-0000000000000000000000001');
+    expect(await openCredential(ring2, parseSealed(access), ctx('accessKeyId'))).toBe('AKIDTENANT00000000001');
+    // Already current: nothing to write. Only V1 configured: nothing either.
+    expect(await resealStatement({ env: both, url: PROD }, { ...row, secret_sealed: secret, access_key_id_sealed: access, key_version: 2 })).toBeNull();
+    expect(await resealStatement({ env: env({ CRED_KEK_V1: k1, DB: captureDb() }), url: PROD }, row)).toBeNull();
   });
 });

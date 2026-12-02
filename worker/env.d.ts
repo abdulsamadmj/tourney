@@ -29,4 +29,9 @@ interface Env {
    * localhost. Never set in wrangler.jsonc.
    */
   STORAGE_TEST_LOOPBACK?: string;
+  /**
+   * Tests only: a fake DNS-over-HTTPS resolver for the storage endpoint check (worker/storage/dns.ts).
+   * Honoured only while STORAGE_TEST_LOOPBACK is in force. Never set in wrangler.jsonc.
+   */
+  STORAGE_TEST_DOH_URL?: string;
 }

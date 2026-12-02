@@ -28,6 +28,7 @@ import { storageAuditStatement } from '../storage/audit';
 import {
   currentBackend,
   driverForBackend,
+  resealStatement,
   openDriver,
   platformDriver,
   storageView,
@@ -35,6 +36,7 @@ import {
   type BackendRow,
   type StoredConfig,
 } from '../storage/backends';
+import { checkEndpointDns } from '../storage/dns';
 import { storageKeyring } from '../storage/keyring';
 import {
   buildStorageConfig,
@@ -236,6 +238,8 @@ export async function save(c: Ctx, p: Params): Promise<Response> {
   const built = buildStorageConfig(provider, input, { blockedHosts });
   if (!built.ok) throw invalidSettings(preset, built.error);
   const config = built.value;
+  // Second SSRF layer: the names must not resolve into private space (a failed lookup is a soft warning).
+  const dns = config.kind === 's3' ? await checkEndpointDns(c, { endpoint: config.endpoint, publicBaseUrl: config.publicBaseUrl }) : { unchecked: [] };
 
   // Non-secret parts.
   let stored: StoredConfig;
@@ -322,7 +326,7 @@ export async function save(c: Ctx, p: Params): Promise<Response> {
       action: 'save',
       result: 'ok',
       backend: { id, provider, endpoint_host: endpointHost, key_id_hint: keyIdHint },
-      detail: { bucket, replaced: cur && !inPlace ? cur.id : null, in_place: inPlace },
+      detail: { bucket, replaced: cur && !inPlace ? cur.id : null, in_place: inPlace, ...(dns.unchecked.length ? { dns: 'unchecked' } : {}) },
     }),
   );
   await db.batch(stmts);
@@ -356,6 +360,9 @@ export async function verify(c: Ctx, p: Params): Promise<Response> {
   const cur = await currentBackend(db, p.id);
   if (!cur) throw noBucket();
   await storageRate(c, 'storage_verify', p.id, cur.provider === 'generic' ? STORAGE_RATE.verifyGeneric : STORAGE_RATE.verify);
+  // Re-resolve before connecting: a name that pointed outside at save time may point inside now.
+  const stored = storedConfig(cur) as { kind: string; endpoint?: string; publicBaseUrl?: string };
+  const dns = stored.kind === 's3' ? await checkEndpointDns(c, { endpoint: stored.endpoint, publicBaseUrl: stored.publicBaseUrl }) : { unchecked: [] };
   const driver = await openDriver(c, cur);
   const report = await verifyConnection(driver, {
     provider: cur.provider as ProviderId,
@@ -375,7 +382,10 @@ export async function verify(c: Ctx, p: Params): Promise<Response> {
   // A bucket in use recovers on a passing test and fails on a failing one; a new one stays 'unverified'.
   const status = cur.status === 'unverified' ? 'unverified' : report.canSave ? 'active' : 'failed';
   const now = nowIso();
+  // KEK rotation: keys that just worked are re-sealed under the current KEK (no-op when current).
+  const reseal = report.canSave ? await resealStatement(c, cur) : null;
   await db.batch([
+    ...(reseal ? [reseal] : []),
     db
       .prepare(
         `UPDATE storage_backends SET last_verified_at = ?, last_verify_ok = ?, last_verify = ?, mode = ?, capabilities = ?, last_error_code = ?,
@@ -396,6 +406,7 @@ export async function verify(c: Ctx, p: Params): Promise<Response> {
     mode: report.mode,
     steps,
     cleaned_up: report.cleanedUp,
+    ...(dns.unchecked.length ? { dns_unchecked: dns.unchecked } : {}),
     view: await storageView(c, p.id, true),
   };
   return json(result);
@@ -484,6 +495,8 @@ export async function migrate(c: Ctx, p: Params): Promise<Response> {
   let failed = 0;
   let missing = 0;
   const errors: { key: string; code: string }[] = [];
+  /** [the source bucket's public URL, /media/<key>] for each copied object (see below). */
+  const relink: [string, string][] = [];
   for (const [backendId, group] of byBackend) {
     const src = await driverForBackend(c, backendId, drivers);
     const byKey = new Map(group.map(r => [r.key, r]));
@@ -506,6 +519,11 @@ export async function migrate(c: Ctx, p: Params): Promise<Response> {
         if (target.direction === 'to_platform') {
           stmts.push(db.prepare('UPDATE tournaments SET media_bytes = media_bytes + ?, media_count = media_count + 1 WHERE id = ?').bind(size, p.id));
         }
+        // An upload to a public bucket stored that bucket's own URL in photo_url / logo_url. Once the
+        // file has moved, point those back at /media/<key>, which follows the object wherever it lives
+        // (otherwise the photo keeps loading from the old bucket, and breaks when its owner deletes it).
+        const direct = src.publicUrl?.(r.key);
+        if (direct) relink.push([direct, `/media/${r.key.split('/').map(encodeURIComponent).join('/')}`]);
       } else if (r.status === 'missing_source') {
         missing++;
         stmts.push(db.prepare(`UPDATE media_objects SET status = 'missing' WHERE id = ?`).bind(row.id));
@@ -514,6 +532,18 @@ export async function migrate(c: Ctx, p: Params): Promise<Response> {
         errors.push({ key: r.key, code: r.errorCode ?? r.status });
       }
     }
+  }
+  if (relink.length) {
+    const map = JSON.stringify(relink);
+    const to = (col: string, table: string) =>
+      `(SELECT json_extract(e.value, '$[1]') FROM json_each(?1) e WHERE json_extract(e.value, '$[0]') = ${table}.${col})`;
+    const hit = (col: string) => `${col} IN (SELECT json_extract(value, '$[0]') FROM json_each(?1))`;
+    stmts.push(
+      db.prepare(`UPDATE players SET photo_url = ${to('photo_url', 'players')} WHERE tournament_id = ?2 AND ${hit('photo_url')}`).bind(map, p.id),
+      db.prepare(`UPDATE teams SET logo_url = ${to('logo_url', 'teams')} WHERE tournament_id = ?2 AND ${hit('logo_url')}`).bind(map, p.id),
+      db.prepare(`UPDATE tournaments SET logo_url = ${to('logo_url', 'tournaments')} WHERE id = ?2 AND ${hit('logo_url')}`).bind(map, p.id),
+      db.prepare(`UPDATE tournaments SET banner_url = ${to('banner_url', 'tournaments')} WHERE id = ?2 AND ${hit('banner_url')}`).bind(map, p.id),
+    );
   }
   stmts.push(
     storageAuditStatement(c, {

@@ -20,6 +20,11 @@ export function loopbackEnabled(c: { env: Env; url: URL }): boolean {
   return (c.env.STORAGE_TEST_LOOPBACK ?? '').trim().toLowerCase() === 'on';
 }
 
+/** A `<label>.loop<port>.storage-fake.dev` host (only meaningful while loopbackEnabled). */
+export function isLoopbackHost(host: string): boolean {
+  return HOST.test(host.toLowerCase());
+}
+
 /** The loopback URL for `url`, or `url` unchanged when its host is not a loopback test host. */
 export function rewriteLoopback(url: string): string {
   let u: URL;

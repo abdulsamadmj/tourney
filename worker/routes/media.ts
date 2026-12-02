@@ -26,7 +26,7 @@ import { HttpError, badRequest, json, notFound, nowIso } from '../http';
 import { GLOBAL_MEDIA_CAP_BYTES, MAX_MEDIA_BYTES_PER_TOURNAMENT, MAX_MEDIA_OBJECTS_PER_TOURNAMENT } from '../limits';
 import { MEDIA_BUCKETS } from '../schema';
 import { storageAuditStatement } from '../storage/audit';
-import { backendById, currentBackend, openDriver, outcomeStatement, type BackendRow } from '../storage/backends';
+import { backendById, currentBackend, openDriver, outcomeStatement, resealStatement, type BackendRow } from '../storage/backends';
 import { bucketedSignTime, isStorageError, safeImageHeaders, validateUpload as checkImage, type ImageType, type StorageDriver } from '../storage/pkg';
 import {
   PLATFORM_BACKEND_ID,
@@ -182,6 +182,9 @@ async function putTenant(c: Ctx, u: Upload, row: BackendRow, fallbackOk: boolean
   ];
   const ok = outcomeStatement(db, row, 'ok');
   if (ok) stmts.push(ok);
+  // KEK rotation: keys that just worked are re-sealed under the current KEK (no-op when current).
+  const reseal = await resealStatement(c, row);
+  if (reseal) stmts.push(reseal);
   await db.batch(stmts);
   const publicUrl = row.mode === 'public' ? driver.publicUrl?.(u.key) : null;
   return json({ key: u.key, url: publicUrl || workerMediaUrl(u.key), backend: 'tenant', fallback: false }, 201);

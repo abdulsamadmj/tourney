@@ -25,6 +25,8 @@ import {
   parseSealed,
   providerFacts,
   providerPreset,
+  resealIfStale,
+  serializeSealed,
   type AzureConfig,
   type FetchLike,
   type ProviderId,
@@ -144,6 +146,25 @@ export async function openDriver(c: ReqCtx, row: BackendRow): Promise<StorageDri
     }
   };
   return createDriver(config, { fetch: boundFetch, allowInsecureHttp: loop, onEvent });
+}
+
+/**
+ * KEK rotation (README "Secrets"): a row sealed under an older CRED_KEK_V<n> is re-sealed under the
+ * current one. Called after a successful connection test or upload, so rotating the KEK needs no
+ * owner to re-save anything. Returns the UPDATE (guarded by the old key_version, so two concurrent
+ * requests cannot interleave), or null when the row is already current.
+ */
+export async function resealStatement(c: ReqCtx, row: BackendRow): Promise<D1PreparedStatement | null> {
+  const keyring = await storageKeyring(c);
+  if (row.key_version === keyring.current) return null;
+  const ctx = (field: string) => ({ tenantId: row.tournament_id, credentialId: row.id, field });
+  const secretField = row.kind === 'azure' ? 'sasToken' : 'secretAccessKey';
+  const secret = await resealIfStale(keyring, parseSealed(row.secret_sealed), ctx(secretField));
+  const access = row.access_key_id_sealed ? await resealIfStale(keyring, parseSealed(row.access_key_id_sealed), ctx('accessKeyId')) : null;
+  if (!secret) return null;
+  return c.env.DB.prepare(
+    `UPDATE storage_backends SET secret_sealed = ?, access_key_id_sealed = ?, key_version = ?, updated_at = ? WHERE id = ? AND key_version = ?`,
+  ).bind(serializeSealed(secret), access ? serializeSealed(access) : row.access_key_id_sealed, keyring.current, nowIso(), row.id, row.key_version);
 }
 
 /** Driver for an object's backend id: platform R2 or a storage_backends row (null when the row is gone). */
