@@ -22,7 +22,7 @@ import {
   userRoleTone,
   type UserActionKey,
 } from './format';
-import { Avatar, ConfirmDialog, ErrorState, errorMessage, useAction } from './ui';
+import { Avatar, ConfirmDialog, ErrorState, errorCode, errorMessage, useAction } from './ui';
 
 const ACTION_META: Record<UserActionKey, { label: string; icon: LucideIcon; danger?: boolean }> = {
   sign_out: { label: 'Sign out everywhere', icon: LogOut },
@@ -73,6 +73,8 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
   const [reason, setReason] = useState('');
   const [tempPassword, setTempPassword] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  /** 409 owns_tournaments: what must be transferred or deleted first (shown in the delete dialog). */
+  const [owned, setOwned] = useState<OwnsTournamentsDetails['tournaments'] | null>(null);
   const { busy, run } = useAction();
 
   const load = useCallback(async () => {
@@ -161,19 +163,23 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
         break;
       }
       case 'delete': {
+        let blocked = false;
         const ok = await run(key, () => platformApi.deleteUser(row.id, del.value), {
           done: 'Account deleted',
           detail: `${name} and their sign-in methods are gone.`,
           fail: 'Could not delete the account',
           onError: err => {
-            if (err instanceof ApiError && err.code === 'owns_tournaments') {
-              const list = (err.details as OwnsTournamentsDetails | undefined)?.tournaments ?? [];
+            if (errorCode(err) === 'owns_tournaments') {
+              const list = ((err as ApiError).details as OwnsTournamentsDetails | undefined)?.tournaments ?? [];
+              setOwned(list);
+              blocked = true;
               const names = list.map(t => t.name).join(', ');
               return `They own ${names || 'tournaments'}. Transfer or delete ${list.length === 1 ? 'it' : 'them'} first.`;
             }
             return undefined;
           },
         });
+        if (blocked) return; // keep the dialog open with the list
         if (ok) onChanged?.(null);
         break;
       }
@@ -362,7 +368,12 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
           </Block>
 
           {/* Activity */}
-          <Block title="Activity" drawer={drawer} count={detail?.activity.length}>
+          <Block
+            title="Activity"
+            drawer={drawer}
+            count={detail?.activity.length}
+            link={{ to: `/platform/audit?target=${encodeURIComponent(`user:${row.id}`)}`, label: 'Audit log' }}
+          >
             {!detail ? (
               <Pending />
             ) : detail.activity.length === 0 ? (
@@ -384,6 +395,7 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
           onClose={() => {
             setPending(null);
             setReason('');
+            setOwned(null);
           }}
           onConfirm={() => perform(pending)}
           busy={busy === pending}
@@ -394,6 +406,24 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
           typed={pending === 'delete' ? { value: del.value, kind: del.kind, label: del.kind === 'email' ? 'Email address' : 'Name' } : undefined}
           testId={`confirm-${pending.replace(/_/g, '-')}`}
         >
+          {pending === 'delete' && owned && (
+            <div className="border-l-2 border-warn pl-3 space-y-1.5" role="alert" data-testid="delete-owns-tournaments">
+              <p className="text-sm text-ink">
+                {row.name} still owns {owned.length === 1 ? 'this tournament' : `these ${owned.length} tournaments`}. Transfer or delete{' '}
+                {owned.length === 1 ? 'it' : 'them'} first:
+              </p>
+              <ul className="text-sm space-y-0.5">
+                {owned.map(t => (
+                  <li key={t.id}>
+                    <Link to={`/platform/tournaments?q=${encodeURIComponent(t.slug)}`} className="text-ink underline decoration-line underline-offset-2 hover:decoration-accent">
+                      {t.name}
+                    </Link>
+                    <span className="text-muted font-mono text-xs ml-2">/{t.slug}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {pending === 'disable' && (
             <label className="block space-y-1.5">
               <span className="text-xs text-muted">Reason (optional, kept with the account)</span>
@@ -407,7 +437,7 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
       <Modal isOpen={tempPassword !== null} onClose={() => setTempPassword(null)} title="Temporary password" maxWidth="sm">
         <div className="space-y-4" data-testid="temp-password-dialog">
           <p className="text-sm text-muted">
-            Give this to {row.name} privately. It is shown once and is not stored in the audit log. They must choose a new password when they sign in.
+            Give this to {row.name} privately. It will not be shown again, and it is not kept anywhere, not even in the audit log. They must choose a new password when they sign in with it.
           </p>
           <div className="flex items-stretch gap-2">
             <code className="flex-1 min-w-0 font-mono text-[17px] text-ink bg-bg border border-line rounded-card-sm px-3 py-2.5 break-all select-all" data-testid="temp-password">
@@ -436,11 +466,22 @@ const Pending: React.FC = () => (
   </div>
 );
 
-const Block: React.FC<{ title: string; drawer: boolean; count?: number; children: React.ReactNode }> = ({ title, drawer, count, children }) =>
+const Block: React.FC<{ title: string; drawer: boolean; count?: number; link?: { to: string; label: string }; children: React.ReactNode }> = ({
+  title,
+  drawer,
+  count,
+  link,
+  children,
+}) =>
   drawer ? (
     <section className="py-3" aria-label={title}>
-      <p className="tf-label px-5 pb-1 flex items-center justify-between">
-        <span>{title}</span>
+      <p className="tf-label px-5 pb-1 flex items-center gap-3">
+        <span className="flex-1">{title}</span>
+        {link && (
+          <Link to={link.to} className="hover:text-ink">
+            {link.label} →
+          </Link>
+        )}
         {count != null && <span className="font-mono">{count}</span>}
       </p>
       <div className="[&_li]:!px-5">{children}</div>
@@ -449,7 +490,14 @@ const Block: React.FC<{ title: string; drawer: boolean; count?: number; children
     <section className="tf-panel" aria-label={title}>
       <header className="tf-panel-head">
         <span>{title}</span>
-        {count != null && <span className="font-mono text-[11px]">{count}</span>}
+        <span className="flex items-center gap-3">
+          {link && (
+            <Link to={link.to} className="text-[11px]">
+              {link.label} →
+            </Link>
+          )}
+          {count != null && <span className="font-mono text-[11px]">{count}</span>}
+        </span>
       </header>
       {children}
     </section>

@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowRightLeft, Ban, ChevronRight, ExternalLink, Eye, EyeOff, Settings2, Trash2, UserCheck, type LucideIcon } from 'lucide-react';
+import { ArrowRightLeft, Ban, ChevronRight, ExternalLink, Eye, EyeOff, ScrollText, Settings2, Trash2, UserCheck, type LucideIcon } from 'lucide-react';
 import { Tag, LiveIndicator } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { ApiError } from '@/lib/cloudflare/api';
 import { platformApi } from '@/lib/cloudflare/platform';
 import { tPath } from '@/lib/tournament/paths';
 import type { PlatformTournamentQuery, PlatformTournamentRow, PlatformUserRow } from '@/types/platform';
@@ -19,7 +18,7 @@ import {
   tournamentState,
 } from './format';
 import { usePagedList } from './usePagedList';
-import { Avatar, ConfirmDialog, Dot, Drawer, EmptyState, ErrorState, LoadMore, LoadingRows, SearchBox, errorMessage, useAction, useDebounced } from './ui';
+import { Avatar, ConfirmDialog, Dot, Drawer, EmptyState, ErrorState, LoadMore, LoadingRows, SearchBox, errorCode, errorMessage, useAction, useDebounced } from './ui';
 
 type StatusFilter = NonNullable<PlatformTournamentQuery['status']> | '';
 const STATUSES: { value: StatusFilter; label: string }[] = [
@@ -226,15 +225,16 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
   const { busy, run } = useAction();
   const [pending, setPending] = useState<TAction | null>(null);
   const [reason, setReason] = useState('');
-  const [force, setForce] = useState(false);
-  const live = t.auction_status === 'active';
+  /** The server said the auction is live (409 auction_live): the next confirm sends force. */
+  const [liveConflict, setLiveConflict] = useState(false);
+  const live = t.auction_status === 'active' || liveConflict;
   const st = tournamentState(t);
   const storage = storageView(t.storage);
 
   const close = () => {
     setPending(null);
     setReason('');
-    setForce(false);
+    setLiveConflict(false);
   };
 
   const toggleVisibility = async () => {
@@ -248,13 +248,26 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
   };
 
   const disable = async () => {
+    // A live auction (known from the row, or reported by the server) is confirmed in this dialog first.
+    const force = live;
+    let conflict = false;
     const ok = await run('disable', () => platformApi.disableTournament(t.id, { reason: reason.trim() || undefined, force: force || undefined }), {
       done: 'Tournament disabled',
       detail: `${t.name} is not found for the public; its organisers see a disabled notice.`,
       fail: 'Could not disable the tournament',
-      onError: err => (err instanceof ApiError && err.status === 409 ? 'Its auction is live. Tick "Disable anyway" to stop it.' : undefined),
+      onError: err => {
+        if (!force && errorCode(err) === 'auction_live') {
+          conflict = true;
+          return false;
+        }
+        return undefined;
+      },
     });
-    if (ok) onChanged({ ...t, disabled: true, disabled_at: new Date().toISOString(), disabled_reason: reason.trim() || null });
+    if (conflict) {
+      setLiveConflict(true); // keep the dialog open on the "Disable anyway" step
+      return;
+    }
+    if (ok) onChanged({ ...t, disabled: true, disabled_at: new Date().toISOString(), disabled_reason: reason.trim() || null, auction_status: t.auction_status });
     close();
   };
 
@@ -268,15 +281,16 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
       done: 'Tournament deleted',
       detail: `${t.name}, its teams, players and media are gone.`,
       fail: 'Could not delete the tournament',
-      onError: err => (err instanceof ApiError && err.code === 'auction_live' ? 'Its auction is live. Disable it or wait until the auction ends.' : undefined),
+      onError: err => (errorCode(err) === 'auction_live' ? 'Its auction is live. Disable the tournament first, or wait until the auction ends.' : undefined),
     });
     close();
     if (ok) onChanged(null);
   };
 
-  const actions: { key: TAction | 'open' | 'admin'; label: string; icon: LucideIcon; danger?: boolean; href?: string; external?: boolean; onClick?: () => void }[] = [
+  const actions: { key: TAction | 'open' | 'admin' | 'history'; label: string; icon: LucideIcon; danger?: boolean; href?: string; external?: boolean; onClick?: () => void }[] = [
     { key: 'open', label: 'Open public page', icon: ExternalLink, href: tPath(t.slug), external: true },
     { key: 'admin', label: 'Open admin', icon: Settings2, href: tPath(t.slug, '/admin') },
+    { key: 'history', label: 'Audit history', icon: ScrollText, href: `/platform/audit?target=${encodeURIComponent(`tournament:${t.id}`)}` },
     { key: 'visibility', label: t.is_public ? 'Hide from the public' : 'Show to the public', icon: t.is_public ? EyeOff : Eye, onClick: () => void toggleVisibility() },
     t.disabled
       ? { key: 'enable', label: 'Enable tournament', icon: UserCheck, onClick: () => void enable() }
@@ -383,7 +397,7 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
         busy={busy === 'disable'}
         title="Disable this tournament?"
         body={`${t.name} disappears for the public, and its organisers and captains see a "disabled by the platform" notice. Nothing is deleted; you can enable it again.`}
-        confirmLabel="Disable"
+        confirmLabel={live ? 'Disable anyway' : 'Disable'}
         tone="danger"
         testId="confirm-tournament-disable"
       >
@@ -392,12 +406,9 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
           <input className="tf-input" value={reason} onChange={e => setReason(e.target.value)} maxLength={200} placeholder="Reported content" />
         </label>
         {live && (
-          <label className="flex items-start gap-2.5 text-sm text-ink">
-            <input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} className="mt-0.5 accent-[var(--accent)]" data-testid="disable-force" />
-            <span>
-              Disable anyway <span className="block text-xs text-warn">Its auction is live right now and will stop.</span>
-            </span>
-          </label>
+          <p className="text-sm text-warn border-l-2 border-warn pl-3" role="alert" data-testid="disable-live-warning">
+            Its auction is live right now. Disabling stops it for every captain mid-bid.
+          </p>
         )}
       </ConfirmDialog>
 

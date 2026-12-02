@@ -4,21 +4,19 @@ import { Button } from '@/components/ui/Button';
 import { Tag } from '@/components/ui/Badge';
 import { PageLoader } from '@/components/ui/Loader';
 import { platformApi } from '@/lib/cloudflare/platform';
-import type { AbuseReport, PlatformSettings, PlatformSettingsResponse } from '@/types/platform';
-import { formatRelative, LIMIT_FIELDS, settingsDiff, signupModeNote, SIGNUP_MODES, validateSettings } from './format';
+import type { PlatformSettings, PlatformSettingsResponse } from '@/types/platform';
+import { LIMIT_FIELDS, settingsDiff, signupModeNote, SIGNUP_MODES, validateSettings } from './format';
 import { ConfirmDialog, ErrorState, Switch, errorMessage, useAction } from './ui';
 
 /**
- * /platform/settings: sign-up mode, Google sign-in, the three platform limits (saved together after a
- * confirm that lists every change), and the suspicious sign-ups of the last 7 days.
+ * /platform/settings: sign-up mode, Google sign-in and the three platform limits, saved together after a
+ * confirm that lists every change.
  */
 export const PlatformSettingsPage: React.FC = () => {
   const [data, setData] = useState<PlatformSettingsResponse | null>(null);
   const [draft, setDraft] = useState<PlatformSettings | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const [abuse, setAbuse] = useState<AbuseReport | null>(null);
-  const [disableIp, setDisableIp] = useState<string | null>(null);
   const { busy, run } = useAction();
 
   const load = useCallback(async () => {
@@ -30,7 +28,6 @@ export const PlatformSettingsPage: React.FC = () => {
     } catch (err) {
       setFailed(errorMessage(err));
     }
-    platformApi.abuse().then(setAbuse, () => setAbuse(null));
   }, []);
 
   useEffect(() => {
@@ -59,20 +56,6 @@ export const PlatformSettingsPage: React.FC = () => {
       setDraft(r.settings);
     }
   };
-
-  const doDisableIp = async () => {
-    if (!disableIp) return;
-    const ip = disableIp;
-    const r = await run('ip', () => platformApi.disableIp(ip), {
-      done: r => `${r.disabled.length} account${r.disabled.length === 1 ? '' : 's'} disabled`,
-      detail: r => (r.skipped.length ? `Skipped ${r.skipped.length} platform admin${r.skipped.length === 1 ? '' : 's'}.` : `Every recent sign-up from ${ip}.`),
-      fail: 'Could not disable those accounts',
-    });
-    setDisableIp(null);
-    if (r) platformApi.abuse().then(setAbuse, () => undefined);
-  };
-
-  const suspicious = (abuse?.signups_by_ip ?? []).filter(s => s.count > 1).slice(0, 8);
 
   return (
     <div className="space-y-5 max-w-3xl pb-20" data-testid="platform-settings">
@@ -168,31 +151,6 @@ export const PlatformSettingsPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Suspicious sign-ups */}
-      <section className="tf-panel" aria-label="Suspicious sign-ups">
-        <header className="tf-panel-head">
-          <span>Suspicious sign-ups</span>
-          <span className="text-[11px]">Last 7 days</span>
-        </header>
-        {suspicious.length === 0 ? (
-          <p className="px-4 py-4 text-sm text-muted">No address created more than one account.</p>
-        ) : (
-          <ul className="divide-y divide-line">
-            {suspicious.map(s => (
-              <li key={s.ip} className="flex items-center gap-3 px-4 py-3 text-sm" data-testid="abuse-row">
-                <span className="font-mono text-ink min-w-0 flex-1 truncate">{s.ip}</span>
-                <span className="text-xs text-muted font-mono tabular-nums shrink-0">
-                  {s.count} accounts · {formatRelative(s.last_at)}
-                </span>
-                <Button variant="ghost" size="sm" className="!text-bad shrink-0" onClick={() => setDisableIp(s.ip)}>
-                  Disable
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
       {/* Save bar */}
       {diff.changes.length > 0 && (
         <div className="sticky bottom-4 z-20">
@@ -238,16 +196,6 @@ export const PlatformSettingsPage: React.FC = () => {
         testId="settings-confirm"
       />
 
-      <ConfirmDialog
-        open={disableIp !== null}
-        onClose={() => setDisableIp(null)}
-        onConfirm={doDisableIp}
-        busy={busy === 'ip'}
-        title="Disable these accounts?"
-        body={`Disables every account that signed up from ${disableIp ?? ''} in the last 7 days and signs them out. Platform admins are skipped.`}
-        confirmLabel="Disable accounts"
-        tone="danger"
-      />
     </div>
   );
 };

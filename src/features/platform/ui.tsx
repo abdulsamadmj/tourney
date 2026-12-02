@@ -11,7 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
 import { ApiError } from '@/lib/cloudflare/api';
-import { initials, typedConfirmMatches, type Tone } from './format';
+import { errorText, initials, typedConfirmMatches, type Tone } from './format';
 
 // ---------------------------------------------------------------- errors and actions
 
@@ -19,9 +19,14 @@ import { initials, typedConfirmMatches, type Tone } from './format';
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 501) return 'This part of the platform API is not available yet.';
-    return err.message;
+    return errorText(err.code, err.message);
   }
   return err instanceof Error ? err.message : String(err);
+}
+
+/** The API error code of a failed request ('' for anything else). */
+export function errorCode(err: unknown): string {
+  return err instanceof ApiError ? err.code : '';
 }
 
 /**
@@ -35,7 +40,13 @@ export function useAction() {
     async <T,>(
       key: string,
       fn: () => Promise<T>,
-      msg: { done?: string | ((v: T) => string); detail?: string | ((v: T) => string | undefined); fail: string; onError?: (err: unknown) => string | undefined },
+      msg: {
+        done?: string | ((v: T) => string);
+        detail?: string | ((v: T) => string | undefined);
+        fail: string;
+        /** Custom toast text; `false` handles the error without a toast (e.g. a confirm-and-retry step). */
+        onError?: (err: unknown) => string | false | undefined;
+      },
     ): Promise<T | undefined> => {
       setBusy(key);
       try {
@@ -47,7 +58,8 @@ export function useAction() {
         }
         return v;
       } catch (err) {
-        toast.error(msg.fail, msg.onError?.(err) ?? errorMessage(err));
+        const custom = msg.onError?.(err);
+        if (custom !== false) toast.error(msg.fail, custom ?? errorMessage(err));
         return undefined;
       } finally {
         setBusy(null);

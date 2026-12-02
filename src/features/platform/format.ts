@@ -7,6 +7,7 @@ import type {
   AbuseReport,
   AuditAction,
   AuditEntry,
+  AuditTargetType,
   PlatformOverview,
   PlatformSettings,
   PlatformSettingKey,
@@ -167,13 +168,28 @@ export function actionTone(action: string): Tone {
   return 'muted';
 }
 
+/** Action groups the API accepts in `action` (matches `<group>.*`). */
+export const AUDIT_GROUPS: readonly { value: AuditGroup; label: string }[] = [
+  { value: 'user', label: 'All account actions' },
+  { value: 'tournament', label: 'All tournament actions' },
+  { value: 'setting', label: 'All settings changes' },
+  { value: 'impersonation', label: 'All view-as sessions' },
+  { value: 'abuse', label: 'All abuse actions' },
+];
+export type AuditGroup = 'user' | 'tournament' | 'setting' | 'impersonation' | 'abuse';
+
+export function isAuditGroup(v: string): v is AuditGroup {
+  return AUDIT_GROUPS.some(g => g.value === v);
+}
+
 export interface AuditFilter {
-  action: AuditAction | '';
-  /** Actor email (contains, case-insensitive). */
+  /** An exact action or a group. */
+  action: AuditAction | AuditGroup | '';
+  /** What the admin typed: an email (or part of one). */
   actor: string;
-  /** Target id or label (contains, case-insensitive). */
+  /** `type:id`, a bare type, or text matched against target ids and labels. */
   target: string;
-  /** Inclusive day bounds, `YYYY-MM-DD` (UTC). */
+  /** Inclusive day bounds, `YYYY-MM-DD` (UTC). Applied in the browser only. */
   from: string;
   to: string;
 }
@@ -181,6 +197,7 @@ export interface AuditFilter {
 export const EMPTY_AUDIT_FILTER: AuditFilter = { action: '', actor: '', target: '', from: '', to: '' };
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TARGET_TYPES: readonly AuditTargetType[] = ['user', 'tournament', 'setting', 'session'];
 
 /** Day inputs -> ISO bounds: `since` is the start of `from`, `until` the end of `to` (UTC). */
 export function dayBounds(from: string, to: string): { since?: string; until?: string } {
@@ -193,35 +210,55 @@ export function dayBounds(from: string, to: string): { since?: string; until?: s
   return out;
 }
 
-/** Query sent to GET /api/platform/audit (empty values dropped). */
-export function auditQuery(f: AuditFilter): { action?: AuditAction; actor?: string; target?: string; since?: string; until?: string } {
-  const { since, until } = dayBounds(f.from, f.to);
+/**
+ * The target box: `user:<id>` / `tournament` (a type) go to the API, which matches type and id
+ * exactly; anything else is free text matched in the browser against target ids and labels.
+ */
+export function parseTargetFilter(text: string): { server?: string; type?: AuditTargetType; id?: string; text?: string } {
+  const t = text.trim();
+  if (!t) return {};
+  const colon = t.indexOf(':');
+  if (colon > 0) {
+    const type = t.slice(0, colon) as AuditTargetType;
+    const id = t.slice(colon + 1).trim();
+    if (TARGET_TYPES.includes(type)) return { server: id ? `${type}:${id}` : type, type, id: id || undefined };
+  }
+  if (TARGET_TYPES.includes(t as AuditTargetType)) return { server: t, type: t as AuditTargetType };
+  return { text: t.toLowerCase() };
+}
+
+/**
+ * Query for GET /api/platform/audit. `actorId` is the actor's user id once the typed email resolves to
+ * one account (the API filters on actor_user_id); dates are not an API filter.
+ */
+export function auditQuery(f: AuditFilter, actorId?: string | null): { action?: AuditAction | AuditGroup; actor?: string; target?: string } {
   return {
     action: f.action || undefined,
-    actor: f.actor.trim() || undefined,
-    target: f.target.trim() || undefined,
-    since,
-    until,
+    actor: actorId || undefined,
+    target: parseTargetFilter(f.target).server,
   };
 }
 
 /**
- * The same filter applied in the browser, so the list is right even where the server ignores a
- * parameter (actor and dates are additions to the 3.3 contract).
+ * The same filter applied in the browser: the parts the API cannot do (email text, target labels,
+ * dates) and, harmlessly, the parts it already did.
  */
-export function filterAudit(entries: AuditEntry[], f: AuditFilter): AuditEntry[] {
+export function filterAudit(entries: AuditEntry[], f: AuditFilter, actorId?: string | null): AuditEntry[] {
   const actor = f.actor.trim().toLowerCase();
-  const target = f.target.trim().toLowerCase();
+  const target = parseTargetFilter(f.target);
   const { since, until } = dayBounds(f.from, f.to);
   const sinceMs = since ? Date.parse(since) : null;
   const untilMs = until ? Date.parse(until) : null;
   return entries.filter(e => {
-    if (f.action && e.action !== f.action) return false;
-    if (actor && !(e.actor_email ?? '').toLowerCase().includes(actor) && (e.actor_user_id ?? '') !== f.actor.trim()) return false;
-    if (target) {
-      const hay = `${e.target_id ?? ''} ${e.target_label ?? ''}`.toLowerCase();
-      if (!hay.includes(target)) return false;
+    if (f.action) {
+      if (isAuditGroup(f.action) ? !e.action.startsWith(`${f.action}.`) : e.action !== f.action) return false;
     }
+    if (actorId) {
+      if (e.actor_user_id !== actorId) return false;
+    } else if (actor && !(e.actor_email ?? '').toLowerCase().includes(actor) && (e.actor_user_id ?? '').toLowerCase() !== actor) return false;
+    if (target.type && e.target_type !== target.type) return false;
+    if (target.id && e.target_id !== target.id) return false;
+    if (target.text && !`${e.target_id ?? ''} ${e.target_label ?? ''}`.toLowerCase().includes(target.text)) return false;
     if (sinceMs != null || untilMs != null) {
       const at = parse(e.at)?.getTime();
       if (at == null) return false;
@@ -234,6 +271,43 @@ export function filterAudit(entries: AuditEntry[], f: AuditFilter): AuditEntry[]
 
 export function isAuditFilterEmpty(f: AuditFilter): boolean {
   return !f.action && !f.actor.trim() && !f.target.trim() && !f.from && !f.to;
+}
+
+/** Filter from `?action=&target=&actor=` (links from a user or tournament to its history). */
+export function auditFilterFromParams(p: URLSearchParams): AuditFilter {
+  const action = p.get('action') ?? '';
+  return {
+    ...EMPTY_AUDIT_FILTER,
+    action: (AUDIT_ACTIONS as readonly string[]).includes(action) || isAuditGroup(action) ? (action as AuditFilter['action']) : '',
+    target: p.get('target') ?? '',
+    actor: p.get('actor') ?? '',
+  };
+}
+
+// ---------------------------------------------------------------- errors
+
+const ERROR_CODES: Record<string, string> = {
+  cannot_target_self: 'You cannot do that to your own account.',
+  platform_admin_target: 'Not possible on a platform admin. Remove their admin role first.',
+  last_platform_admin: 'At least one platform admin must remain.',
+  captain_account: 'Not available for captain accounts.',
+  target_disabled: 'That account is disabled. Enable it first.',
+  email_mismatch: 'The confirmation did not match. Type it exactly as shown.',
+  auction_live: 'Its auction is live right now.',
+  sign_in_again: 'Your session is too old for this. Sign out, sign in again, then retry.',
+  owns_tournaments: 'They still own tournaments. Transfer or delete those first.',
+  not_found: 'It no longer exists. Refresh the list.',
+};
+
+/**
+ * Plain words for an API error: the server's own sentence when it sent one, else the line for its
+ * code, else the fallback.
+ */
+export function errorText(code: string | null | undefined, serverMessage: string | null | undefined, fallback = 'Something went wrong.'): string {
+  const msg = (serverMessage ?? '').trim();
+  const generic = !msg || /^Request failed \(\d+\)$/.test(msg);
+  if (!generic) return msg;
+  return (code && ERROR_CODES[code]) || msg || fallback;
 }
 
 /** Pretty JSON for the details expander ("" when there is nothing to show). */

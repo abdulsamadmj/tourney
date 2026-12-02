@@ -2,7 +2,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   AUDIT_ACTIONS,
+  AUDIT_GROUPS,
   EMPTY_AUDIT_FILTER,
+  auditFilterFromParams,
+  errorText,
+  parseTargetFilter,
   actionLabel,
   actionTone,
   auctionLabel,
@@ -149,13 +153,34 @@ describe('audit helpers', () => {
     expect(dayBounds('junk', '')).toEqual({});
   });
 
-  it('builds the query without empty values', () => {
-    expect(auditQuery(EMPTY_AUDIT_FILTER)).toEqual({ action: undefined, actor: undefined, target: undefined, since: undefined, until: undefined });
-    expect(auditQuery({ action: 'user.delete', actor: ' a@b.c ', target: '', from: '2026-12-01', to: '' })).toMatchObject({
+  it('builds the API query: action or group, actor user id, and only targets the API can match', () => {
+    expect(auditQuery(EMPTY_AUDIT_FILTER)).toEqual({ action: undefined, actor: undefined, target: undefined });
+    expect(auditQuery({ action: 'user.delete', actor: ' a@b.c ', target: '', from: '2026-12-01', to: '' })).toEqual({
       action: 'user.delete',
-      actor: 'a@b.c',
-      since: '2026-12-01T00:00:00.000Z',
+      actor: undefined, // an email is not an actor id; it narrows the loaded rows instead
+      target: undefined,
     });
+    expect(auditQuery({ ...EMPTY_AUDIT_FILTER, action: 'tournament', target: 'user:u-1' }, 'u-admin')).toEqual({
+      action: 'tournament',
+      actor: 'u-admin',
+      target: 'user:u-1',
+    });
+    expect(auditQuery({ ...EMPTY_AUDIT_FILTER, target: 'Summer Cup' }).target).toBeUndefined();
+  });
+
+  it('parses the target box', () => {
+    expect(parseTargetFilter('')).toEqual({});
+    expect(parseTargetFilter(' user:u-1 ')).toEqual({ server: 'user:u-1', type: 'user', id: 'u-1' });
+    expect(parseTargetFilter('tournament:')).toEqual({ server: 'tournament', type: 'tournament', id: undefined });
+    expect(parseTargetFilter('setting')).toEqual({ server: 'setting', type: 'setting' });
+    expect(parseTargetFilter('Summer Cup')).toEqual({ text: 'summer cup' });
+    expect(parseTargetFilter('team:42')).toEqual({ text: 'team:42' });
+  });
+
+  it('reads the filter from link parameters, ignoring unknown actions', () => {
+    expect(auditFilterFromParams(new URLSearchParams('target=user%3Au-1&action=user'))).toMatchObject({ target: 'user:u-1', action: 'user' });
+    expect(auditFilterFromParams(new URLSearchParams('action=nope')).action).toBe('');
+    expect(AUDIT_GROUPS.map(g => g.value)).toEqual(['user', 'tournament', 'setting', 'impersonation', 'abuse']);
   });
 
   it('filters loaded entries by action, actor, target and date', () => {
@@ -171,6 +196,13 @@ describe('audit helpers', () => {
     expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, target: 't-9' }).map(r => r.id)).toEqual([2]);
     expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, from: '2026-11-15', to: '2026-11-30' }).map(r => r.id)).toEqual([2]);
     expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, to: '2026-11-01' }).map(r => r.id)).toEqual([3]);
+    // groups, typed targets and a resolved actor id, mirroring the API
+    expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, action: 'user' }).map(r => r.id)).toEqual([1, 3]);
+    expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, target: 'tournament' }).map(r => r.id)).toEqual([2]);
+    expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, target: 'tournament:t-9' }).map(r => r.id)).toEqual([2]);
+    expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, target: 'user:t-9' }).map(r => r.id)).toEqual([]);
+    expect(filterAudit(rows, { ...EMPTY_AUDIT_FILTER, actor: 'admin@tourney.app' }, 'u-admin').map(r => r.id)).toEqual([1, 2]);
+    expect(filterAudit(rows, EMPTY_AUDIT_FILTER, 'u-other').map(r => r.id)).toEqual([]);
   });
 
   it('knows when the filter is empty and pretty-prints details', () => {
@@ -180,6 +212,19 @@ describe('audit helpers', () => {
     expect(detailJson(null)).toBe('');
     expect(detailJson({})).toBe('');
     expect(detailJson({ reason: 'spam' })).toBe('{\n  "reason": "spam"\n}');
+  });
+});
+
+describe('error wording', () => {
+  it('keeps the server sentence and falls back to plain words per code', () => {
+    expect(errorText('cannot_target_self', 'You cannot disable your own account.')).toBe('You cannot disable your own account.');
+    for (const code of ['cannot_target_self', 'platform_admin_target', 'last_platform_admin', 'captain_account', 'target_disabled', 'email_mismatch', 'auction_live', 'sign_in_again']) {
+      const text = errorText(code, 'Request failed (400)');
+      expect(text, code).not.toMatch(/Request failed|_/);
+    }
+    expect(errorText('sign_in_again', '')).toMatch(/sign in again/i);
+    expect(errorText('weird_code', 'Request failed (500)')).toBe('Request failed (500)');
+    expect(errorText(null, '')).toBe('Something went wrong.');
   });
 });
 

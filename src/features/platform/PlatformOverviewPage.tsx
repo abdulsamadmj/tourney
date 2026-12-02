@@ -6,8 +6,9 @@ import { Tag } from '@/components/ui/Badge';
 import { platformApi } from '@/lib/cloudflare/platform';
 import type { AbuseReport, PlatformOverview, SignupMode } from '@/types/platform';
 import { AuditLine } from './AuditParts';
-import { formatCount, formatStorageOfCap, ratio, signupWindows, SIGNUP_MODES } from './format';
+import { formatCount, formatRelative, formatStorageOfCap, ratio, signupWindows, SIGNUP_MODES } from './format';
 import { ConfirmDialog, EmptyState, ErrorState, Switch, errorMessage, useAction } from './ui';
+import { Button } from '@/components/ui/Button';
 
 const MODE_TONE: Record<SignupMode, 'good' | 'warn' | 'bad'> = { open: 'good', invite: 'warn', closed: 'bad' };
 
@@ -28,6 +29,7 @@ export const PlatformOverviewPage: React.FC = () => {
   const [abuse, setAbuse] = useState<AbuseReport | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [confirmPause, setConfirmPause] = useState<null | boolean>(null);
+  const [disableIp, setDisableIp] = useState<string | null>(null);
   const { busy, run } = useAction();
 
   const load = useCallback(async () => {
@@ -61,6 +63,21 @@ export const PlatformOverviewPage: React.FC = () => {
     if (r) setData(d => (d ? { ...d, signup_mode: r.effective_signup_mode } : d));
   };
 
+  const doDisableIp = async () => {
+    if (!disableIp) return;
+    const ip = disableIp;
+    const r = await run('ip', () => platformApi.disableIp(ip), {
+      done: v => `${v.disabled.length} account${v.disabled.length === 1 ? '' : 's'} disabled`,
+      detail: v => (v.skipped.length ? `Skipped ${v.skipped.length} platform admin${v.skipped.length === 1 ? '' : 's'}.` : `Every sign-up from ${ip} in the last 7 days.`),
+      fail: 'Could not disable those accounts',
+    });
+    setDisableIp(null);
+    if (r) platformApi.abuse().then(setAbuse, () => undefined);
+  };
+
+  /** Addresses that created more than one account in the last 7 days. */
+  const suspicious = (abuse?.signups_by_ip ?? []).filter(s => s.count > 1).slice(0, 5);
+
   return (
     <div className="space-y-5" data-testid="platform-overview">
       {/* Counts */}
@@ -88,10 +105,11 @@ export const PlatformOverviewPage: React.FC = () => {
             <header className="tf-panel-head">
               <span>Sign-ups</span>
             </header>
-            <div className="grid grid-cols-3 divide-x divide-line">
+            {/* Windows the API does not report (signups_30d today) are left out rather than shown as a dash. */}
+            <div className={`grid divide-x divide-line ${signups.d30 == null ? 'grid-cols-2' : 'grid-cols-3'}`}>
               <Figure label="Today" value={formatCount(signups.today)} testId="overview-signups-today" />
               <Figure label="7 days" value={signups.d7 == null ? '-' : formatCount(signups.d7)} testId="overview-signups-7d" />
-              <Figure label="30 days" value={signups.d30 == null ? '-' : formatCount(signups.d30)} testId="overview-signups-30d" />
+              {signups.d30 != null && <Figure label="30 days" value={formatCount(signups.d30)} testId="overview-signups-30d" />}
             </div>
           </section>
 
@@ -134,6 +152,38 @@ export const PlatformOverviewPage: React.FC = () => {
               </li>
             </ul>
           </section>
+
+          {/* Abuse */}
+          {abuse && (
+            <section className="tf-panel" aria-label="Abuse" data-testid="overview-abuse">
+              <header className="tf-panel-head">
+                <span>Abuse</span>
+                <span className="text-[11px]">Last 7 days</span>
+              </header>
+              {suspicious.length === 0 ? (
+                <p className="px-4 py-3 text-sm text-muted">No address created more than one account.</p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {suspicious.map(s => (
+                    <li key={s.ip} className="flex items-center gap-3 px-4 py-2.5 text-sm" data-testid="abuse-row">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-mono text-ink truncate">{s.ip}</span>
+                        <span className="block text-[11.5px] text-muted">
+                          {s.count} sign-ups · last {formatRelative(s.last_at)}
+                        </span>
+                      </span>
+                      <Button variant="ghost" size="sm" className="!text-bad shrink-0" onClick={() => setDisableIp(s.ip)} data-testid="abuse-disable-ip">
+                        Disable
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="px-4 py-2.5 border-t border-line text-[11.5px] text-muted">
+                Older than 30 days: {formatCount(abuse.idle_accounts.length)} organisers without a tournament · {formatCount(abuse.empty_tournaments.length)} tournaments without teams
+              </p>
+            </section>
+          )}
         </div>
 
         {/* Recent activity */}
@@ -170,6 +220,18 @@ export const PlatformOverviewPage: React.FC = () => {
         confirmLabel={confirmPause ? 'Pause sign-ups' : 'Open sign-ups'}
         tone={confirmPause ? 'danger' : 'primary'}
         testId="overview-pause-confirm"
+      />
+
+      <ConfirmDialog
+        open={disableIp !== null}
+        onClose={() => setDisableIp(null)}
+        onConfirm={doDisableIp}
+        busy={busy === 'ip'}
+        title="Disable these accounts?"
+        body={`Disables and signs out every account that signed up from ${disableIp ?? ''} in the last 7 days. Platform admins are skipped. You can enable each one again from Users.`}
+        confirmLabel="Disable accounts"
+        tone="danger"
+        testId="abuse-confirm"
       />
     </div>
   );
