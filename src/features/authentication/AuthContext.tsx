@@ -8,7 +8,7 @@ import { DEFAULT_TOURNAMENT_ID, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import { NotSupported } from '@/lib/tournament/errors';
 import type { Profile, Team, UserRole } from '@/types/database.types';
-import type { AppConfig, Membership, SessionPayload, SignupInput } from '@/types/tenancy';
+import type { AppConfig, ImpersonationInfo, Membership, SessionPayload, SignupInput } from '@/types/tenancy';
 
 // ============================================================================
 // DEMO MODE (role switching without accounts) is active only when either:
@@ -96,8 +96,16 @@ interface AuthContextType {
   memberships: Membership[];
   /** The tournament a captain account belongs to. */
   captainTournament: { id: string; slug: string; name: string } | null;
-  /** Platform configuration (sign-up mode, Turnstile key, default tournament, limits). */
+  /** Platform configuration (sign-up mode, Turnstile key, default tournament, limits, Google). */
   config: AppConfig;
+  /** Set while a platform admin views the app as another user (read-only). Null otherwise. */
+  impersonation: ImpersonationInfo | null;
+  /** The account is a platform admin (the `/platform` console). False while impersonating. */
+  isPlatformAdmin: boolean;
+  /** The account has a password (`user.has_password`). False on demo / Supabase. */
+  hasPassword: boolean;
+  /** A Google account is connected (`user.google_linked`). */
+  googleLinked: boolean;
   /** Organiser account (profiles.role === 'admin'): dashboard, create tournaments. Not a per-tournament right. */
   isOrganiser: boolean;
   /** @deprecated Alias of isOrganiser. Per-tournament rights: useTournament().isManager. */
@@ -137,6 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [workerMemberships, setWorkerMemberships] = useState<Membership[]>([]);
   const [workerCaptainTournament, setWorkerCaptainTournament] = useState<SessionPayload['captainTournament']>(null);
   const [remoteConfig, setRemoteConfig] = useState<AppConfig | null>(null);
+  const [impersonation, setImpersonation] = useState<ImpersonationInfo | null>(null);
   const [supabaseMemberships, setSupabaseMemberships] = useState<Membership[]>([]);
   // Demo: one membership per tournament in the offline store (the demo admin owns them all).
   const [demoMemberships, setDemoMemberships] = useState<Membership[]>(() => (CLOUDFLARE ? [] : localDemoMemberships()));
@@ -173,6 +182,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCaptainTeam(captain ? s.captainTeam : null);
     setWorkerCaptainTournament(captain ? (s.captainTournament ?? null) : null);
     setWorkerMemberships(signedIn && !captain ? (s.memberships ?? []) : []);
+    setImpersonation(signedIn ? (s.impersonation ?? null) : null);
     if (s.config) setRemoteConfig(s.config);
   };
 
@@ -413,6 +423,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCaptainTeam(null);
     setWorkerMemberships([]);
     setWorkerCaptainTournament(null);
+    setImpersonation(null);
     setSupabaseMemberships([]);
     if (DEMO_ACTIVE) localStorage.removeItem('tinker_demo_role');
   };
@@ -473,6 +484,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ? DEMO_CAPTAIN_TOURNAMENT
       : null; // Supabase: one tournament, reached through config.default_tournament_slug
   const config: AppConfig = offlineDemo ? DEMO_CONFIG : (remoteConfig ?? FALLBACK_CONFIG);
+  // Phase 2 account facts exist on the Cloudflare session only; elsewhere they are false.
+  const accountFacts = CLOUDFLARE ? (user as Partial<NonNullable<SessionPayload['user']>> | null) : null;
+  const isPlatformAdmin = Boolean(accountFacts?.is_platform_admin);
+  const hasPassword = Boolean(accountFacts?.has_password);
+  const googleLinked = Boolean(accountFacts?.google_linked);
 
   return (
     <AuthContext.Provider
@@ -484,6 +500,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         memberships,
         captainTournament,
         config,
+        impersonation: CLOUDFLARE ? impersonation : null,
+        isPlatformAdmin,
+        hasPassword,
+        googleLinked,
         isOrganiser,
         isAdmin: isOrganiser,
         isCaptain,

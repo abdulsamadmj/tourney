@@ -1,5 +1,5 @@
 /** Worker auth calls (cookie session). Used by AuthContext when VITE_BACKEND=cloudflare. */
-import type { SessionPayload, SignupInput } from '@/types/tenancy';
+import type { GoogleStartInput, GoogleStartResult, SessionPayload, SetPasswordInput, SignupInput } from '@/types/tenancy';
 import { get, post } from './api';
 import { clearTournamentViewers } from './dataService';
 
@@ -28,4 +28,14 @@ export const workerAuth = {
   invite: (token: string) => sessionChange(() => post<SessionPayload & { redirect: string }>('/api/auth/invite', { token })),
   changePassword: (current_password: string, new_password: string) =>
     post<{ success: boolean }>('/api/auth/password', { current_password, new_password }),
+  /** First password of a Google-only account. Errors: bad_request, password_already_set. */
+  setPassword: (new_password: string) => post<{ success: boolean }>('/api/auth/password/set', { new_password } satisfies SetPasswordInput),
+  /**
+   * POST /api/auth/google/start -> the Google consent URL (the state cookie is set on the response).
+   * The caller then navigates there with a full-page `window.location.assign(url)`.
+   * Errors: google_off (404), rate_limited, forbidden (link needs an organiser session).
+   */
+  googleStart: (input: GoogleStartInput) => post<GoogleStartResult>('/api/auth/google/start', input),
+  /** Disconnect Google. Error: last_sign_in_method (400) when it is the only way in. */
+  googleUnlink: () => post<{ success: boolean }>('/api/auth/google/unlink'),
 };
