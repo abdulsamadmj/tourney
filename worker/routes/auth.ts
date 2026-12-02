@@ -1,5 +1,5 @@
 /** /api/auth/*: email + password sign-in with cookie sessions (replaces Supabase Auth). */
-import { DUMMY_HASH, hashPassword, passwordProblem, verifyPassword } from '../auth/password';
+import { DUMMY_HASH, hashPassword, iterationsFrom, passwordProblem, verifyPassword } from '../auth/password';
 import { clearSessionCookie, clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
@@ -92,7 +92,7 @@ export async function changePassword(c: Ctx): Promise<Response> {
   await db.batch([
     db
       .prepare('UPDATE auth_users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?')
-      .bind(await hashPassword(next as string), now, actor.userId),
+      .bind(await hashPassword(next as string, iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS)), now, actor.userId),
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(actor.userId, c.session!.sessionId),
   ]);
   return json({ success: true });

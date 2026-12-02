@@ -119,4 +119,15 @@ export default {
     if (url.pathname.startsWith('/media/')) return media.serve(request, env, exec);
     return env.ASSETS.fetch(request);
   },
+
+  /** Daily cron: drop expired sessions and sign-in attempts older than a day. */
+  async scheduled(_controller, env): Promise<void> {
+    const now = new Date();
+    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
+    const [sessions, attempts] = await env.DB.batch([
+      env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
+      env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(dayAgo),
+    ]);
+    console.log(JSON.stringify({ event: 'cleanup', sessions: sessions.meta.changes, attempts: attempts.meta.changes }));
+  },
 } satisfies ExportedHandler<Env>;

@@ -4,7 +4,7 @@
  * creates the account (temporary password, must change on first login), the captain
  * profile, and links it to a team that has no captain yet.
  */
-import { generateTempPassword, hashPassword, passwordProblem } from '../auth/password';
+import { generateTempPassword, hashPassword, iterationsFrom, passwordProblem } from '../auth/password';
 import { notify, requireAdmin, type Ctx } from '../context';
 import { badRequest, conflict, id, json, notFound, nowIso, readJson, str } from '../http';
 import { EMAIL_RE } from './auth';
@@ -41,7 +41,7 @@ export async function provisionCaptain(c: Ctx): Promise<Response> {
   const res = await db.batch([
     db
       .prepare('INSERT INTO auth_users (id, email, password_hash, must_change_password, created_at, updated_at) VALUES (?, ?, ?, 1, ?, ?)')
-      .bind(userId, email, await hashPassword(password), now, now),
+      .bind(userId, email, await hashPassword(password, iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS)), now, now),
     db
       .prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'captain', ?, ?)`)
       .bind(userId, displayName, email, now, now),

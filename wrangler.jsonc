@@ -48,8 +48,14 @@
     // to the R2 bucket instead (see DEPLOY.md).
     "MEDIA_PUBLIC_BASE": "/media",
     // Session lifetime in days.
-    "SESSION_TTL_DAYS": "14"
+    "SESSION_TTL_DAYS": "14",
+    // PBKDF2 iterations for passwords set from now on (existing hashes keep their own
+    // count). 100000 is the Workers maximum; see DEPLOY.md "CPU limits" before lowering.
+    "PASSWORD_HASH_ITERATIONS": "100000"
   },
+
+  // Daily cleanup of expired sessions and old sign-in attempts.
+  "triggers": { "crons": ["17 3 * * *"] },
 
   "observability": { "enabled": true, "head_sampling_rate": 1 }
 }

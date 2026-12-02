@@ -16,6 +16,12 @@ const SALT_BYTES = 16;
 const HASH_BITS = 256;
 const PREFIX = 'pbkdf2_sha256';
 
+/** Iterations for new hashes from the PASSWORD_HASH_ITERATIONS var (10k..100k, default 100k). */
+export function iterationsFrom(value: string | undefined): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 10_000 && n <= PBKDF2_ITERATIONS ? n : PBKDF2_ITERATIONS;
+}
+
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 256;
 

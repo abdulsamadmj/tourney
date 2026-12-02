@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { decideWinner, generateFixtures, scoreDelta } from '../matches/rules';
 import { encodeWrite, decodeRow } from '../schema';
-import { hashPassword, verifyPassword, generateTempPassword, passwordProblem } from '../auth/password';
-import { validateUpload, MAX_UPLOAD_BYTES } from '../routes/media';
+import { hashPassword, verifyPassword, generateTempPassword, passwordProblem, iterationsFrom } from '../auth/password';
+import { validateUpload, MAX_UPLOAD_BYTES, mediaKey } from '../routes/media';
 import { resolveBackend } from '../../src/lib/backend';
 
 describe('finalize_match winner', () => {
@@ -96,6 +96,13 @@ describe('passwords', () => {
     expect(await verifyPassword('a', 'pbkdf2_sha256$1000$***$***')).toBe(false);
   });
 
+  it('reads the iteration count from config within the Workers limits', () => {
+    expect(iterationsFrom(undefined)).toBe(100_000);
+    expect(iterationsFrom('20000')).toBe(20_000);
+    expect(iterationsFrom('500')).toBe(100_000);
+    expect(iterationsFrom('250000')).toBe(100_000);
+  });
+
   it('generates strong temporary passwords and validates length', () => {
     const p = generateTempPassword();
     expect(p).toHaveLength(20);
@@ -118,6 +125,18 @@ describe('media upload validation', () => {
     const big = new Uint8Array(MAX_UPLOAD_BYTES + 1);
     big.set(jpeg);
     expect(validateUpload('image/jpeg', big)).toMatchObject({ status: 413 });
+  });
+});
+
+describe('media keys', () => {
+  it('accepts uploaded and migrated keys, refuses traversal and control characters', () => {
+    expect(mediaKey('/media/player-photos/t1/123-ab.webp')).toBe('player-photos/t1/123-ab.webp');
+    expect(mediaKey('/media/player-photos/t1/marcus%20vance.png')).toBe('player-photos/t1/marcus vance.png');
+    expect(mediaKey('/media/player-photos/../secret')).toBeNull();
+    expect(mediaKey('/media/a//b')).toBeNull();
+    expect(mediaKey('/media/a%00b')).toBeNull();
+    expect(mediaKey('/media/%E0%A4%A')).toBeNull();
+    expect(mediaKey('/media/')).toBeNull();
   });
 });
 

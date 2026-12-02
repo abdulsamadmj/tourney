@@ -67,14 +67,29 @@ export async function upload(c: Ctx, p: Record<string, string>): Promise<Respons
   return json({ key, url: mediaUrl(c.env, key) }, 201);
 }
 
-const KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._\-/]{0,400}$/;
+/**
+ * R2 key from a /media/<key> path. New uploads only use [A-Za-z0-9._/-], but objects
+ * copied from Supabase Storage can contain spaces or unicode, so only control
+ * characters, backslashes and empty or dot segments are refused.
+ */
+export function mediaKey(pathname: string): string | null {
+  let key: string;
+  try {
+    key = decodeURIComponent(pathname.slice('/media/'.length));
+  } catch {
+    return null;
+  }
+  if (!key || key.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(key)) return null;
+  if (key.split('/').some(seg => seg === '' || seg === '.' || seg === '..')) return null;
+  return key;
+}
 
 /** GET|HEAD /media/<key> */
 export async function serve(request: Request, env: Env, exec: ExecutionContext): Promise<Response> {
   if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   const url = new URL(request.url);
-  const key = decodeURIComponent(url.pathname.slice('/media/'.length));
-  if (!KEY_RE.test(key) || key.includes('..') || key.includes('//')) return new Response('Not found', { status: 404 });
+  const key = mediaKey(url.pathname);
+  if (!key) return new Response('Not found', { status: 404 });
 
   const cache = caches.default;
   const cacheKey = new Request(url.toString(), { method: 'GET' });
