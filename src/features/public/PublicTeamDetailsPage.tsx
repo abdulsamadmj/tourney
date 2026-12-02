@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { ArrowLeft } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Team, Match, TournamentSettings } from '@/types/database.types';
@@ -19,6 +20,7 @@ const ASSIGNMENT_LABEL: Record<string, string> = {
 };
 
 export const PublicTeamDetailsPage: React.FC = () => {
+  const path = useTournamentPath();
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<Team | null>(null);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
@@ -56,7 +58,7 @@ export const PublicTeamDetailsPage: React.FC = () => {
     return (
       <div className="py-24 flex flex-col items-center gap-4 text-center">
         <p className="tf-display text-[32px]">Club not found</p>
-        <Link to="/teams" className="tf-btn tf-btn-sm">
+        <Link to={path('/teams')} className="tf-btn tf-btn-sm">
           <ArrowLeft /> Clubs
         </Link>
       </div>
@@ -71,7 +73,7 @@ export const PublicTeamDetailsPage: React.FC = () => {
   return (
     <Stagger className="flex flex-col gap-8">
       <Reveal>
-        <Link to="/teams" className="tf-btn tf-btn-quiet tf-btn-sm -ml-3">
+        <Link to={path('/teams')} className="tf-btn tf-btn-quiet tf-btn-sm -ml-3">
           <ArrowLeft /> Clubs
         </Link>
       </Reveal>

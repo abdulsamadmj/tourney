@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import type { StandingsRow, Match, TournamentSettings, Team } from '@/types/database.types';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -47,7 +48,8 @@ const Tie: React.FC<{ match: Match; homeFallback: string; awayFallback: string; 
 
 export const StandingsPage: React.FC = () => {
   const location = useLocation();
-  const inAdmin = location.pathname.startsWith('/admin');
+  const path = useTournamentPath();
+  const inAdmin = location.pathname.startsWith(path('/admin'));
   const [standings, setStandings] = useState<StandingsRow[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);

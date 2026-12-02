@@ -7,8 +7,10 @@ import { Modal } from '@/components/ui/Modal';
 import { Scoreboard } from '@/components/ui/Scoreboard';
 import { Plus, Wand2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 
 export const AdminFixturesPage: React.FC = () => {
+  const path = useTournamentPath();
   const { success, error } = useToast();
   const [matches, setMatches] = useState<Match[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -174,7 +176,7 @@ export const AdminFixturesPage: React.FC = () => {
           </div>
         </div>
         <div className="px-5 py-3 flex items-center">
-          <Link to="/admin/matches" className="text-ink font-bold text-xs flex items-center gap-1 underline decoration-accent decoration-2 underline-offset-4">
+          <Link to={path('/admin/matches')} className="text-ink font-bold text-xs flex items-center gap-1 underline decoration-accent decoration-2 underline-offset-4">
             Open Live Match Scorer Console →
           </Link>
         </div>

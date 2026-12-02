@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament } from '@/types/database.types';
 
 /** One-line public footer: wordmark, tournament, venue, date. */
 export const Footer: React.FC = () => {
+  const path = useTournamentPath();
   const [tournament, setTournament] = useState<Tournament | null>(null);
 
   useEffect(() => {
@@ -21,7 +23,7 @@ export const Footer: React.FC = () => {
   return (
     <footer className="mt-auto border-t border-line">
       <div className="tf-container py-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <Link to="/" className="tf-wordmark !text-[15px]">
+        <Link to={path()} className="tf-wordmark !text-[15px]">
           <span>Tourney</span>
         </Link>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 tf-label !text-[10.5px]">

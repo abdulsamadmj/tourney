@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import type { StandingsRow, Team } from '@/types/database.types';
 import { Crest } from './Crest';
 import { Table } from './Table';
@@ -33,6 +34,7 @@ export const StandingsTable: React.FC<StandingsTableProps> = ({
   linkTeams = true,
   className = '',
 }) => {
+  const path = useTournamentPath();
   const byId = new Map(teams.map(t => [t.id, t]));
   const shown = limit ? rows.slice(0, limit) : rows;
   return (
@@ -79,7 +81,7 @@ export const StandingsTable: React.FC<StandingsTableProps> = ({
               <td className={`text-center font-mono tabular-nums ${idx < advancing ? 'font-bold' : 'text-muted'} ${cell}`}>{idx + 1}</td>
               <td className={`max-w-[112px] sm:max-w-[220px] ${cell}`}>
                 {linkTeams ? (
-                  <Link to={`/teams/${row.team_id}`} className="block hover:underline underline-offset-4">
+                  <Link to={path(`/teams/${row.team_id}`)} className="block hover:underline underline-offset-4">
                     {name}
                   </Link>
                 ) : (

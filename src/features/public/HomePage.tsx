@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { ArrowRight } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament, TournamentSettings, Match, Team, StandingsRow } from '@/types/database.types';
@@ -55,6 +56,7 @@ const AuctionClock: React.FC<{ endsAt: number | null; total: number }> = ({ ends
 };
 
 const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ live }) => {
+  const path = useTournamentPath();
   const { auction, currentPlayer: player, currentBidderTeam: leader, currentAuctionPlayer } = live;
   const { fill } = useCrestColors(leader?.primary_color, leader?.secondary_color);
   const paused = auction?.status === 'paused';
@@ -77,7 +79,7 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
           )}
           <span className="tf-label hidden sm:inline tabular-nums">{live.sold.length} sold</span>
         </div>
-        <Link to="/auction" className={buttonClass('primary', 'sm')}>
+        <Link to={path('/auction')} className={buttonClass('primary', 'sm')}>
           Watch live <ArrowRight />
         </Link>
       </div>
@@ -151,12 +153,13 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
 /* ----------------------------------------------------------------- match hero */
 
 const MatchHero: React.FC<{ match: Match }> = ({ match }) => {
+  const path = useTournamentPath();
   const label = match.status === 'live' ? 'On the pitch' : match.status === 'scheduled' ? 'Next match' : 'Latest result';
   return (
     <section className="tf-panel overflow-hidden" aria-label={label}>
       <div className="flex items-center justify-between gap-3 px-4 sm:px-5 h-12 border-b border-line">
         <span className="tf-label text-ink">{label}</span>
-        <Link to={`/matches/${match.id}`} className={buttonClass('primary', 'sm')}>
+        <Link to={path(`/matches/${match.id}`)} className={buttonClass('primary', 'sm')}>
           Match centre <ArrowRight />
         </Link>
       </div>
@@ -195,6 +198,7 @@ const FixtureGroup: React.FC<{ title: string; matches: Match[] }> = ({ title, ma
 /* -------------------------------------------------------------------- page */
 
 export const HomePage: React.FC = () => {
+  const path = useTournamentPath();
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
@@ -266,7 +270,7 @@ export const HomePage: React.FC = () => {
           padded={false}
           title="Fixtures"
           actions={
-            <Link to="/fixtures" className="inline-flex items-center gap-1.5">
+            <Link to={path('/fixtures')} className="inline-flex items-center gap-1.5">
               All fixtures <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           }
@@ -284,7 +288,7 @@ export const HomePage: React.FC = () => {
           padded={false}
           title="Table"
           actions={
-            <Link to="/standings" className="inline-flex items-center gap-1.5">
+            <Link to={path('/standings')} className="inline-flex items-center gap-1.5">
               Full table <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           }
@@ -304,7 +308,7 @@ export const HomePage: React.FC = () => {
           padded={false}
           title={`Clubs · ${teams.length}`}
           actions={
-            <Link to="/teams" className="inline-flex items-center gap-1.5">
+            <Link to={path('/teams')} className="inline-flex items-center gap-1.5">
               All squads <ArrowRight className="w-3.5 h-3.5" />
             </Link>
           }
@@ -313,7 +317,7 @@ export const HomePage: React.FC = () => {
             {teams.map(t => (
               <Link
                 key={t.id}
-                to={`/teams/${t.id}`}
+                to={path(`/teams/${t.id}`)}
                 className="flex items-center gap-3 px-4 py-3.5 min-w-0 border-line border-b sm:border-b-0 sm:border-r last:border-r-0 hover:bg-surface-2 transition-colors"
               >
                 <Crest team={t} size={34} />

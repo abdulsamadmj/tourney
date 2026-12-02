@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
@@ -61,6 +62,7 @@ function useChromeActive(ms = 2800): boolean {
  * the demo dock (demo mode only) and a tiny link home. Never scrolls.
  */
 export const LiveAuctionScreen: React.FC = () => {
+  const path = useTournamentPath();
   const live = useLiveAuction();
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
@@ -89,7 +91,7 @@ export const LiveAuctionScreen: React.FC = () => {
 
       {!kiosk && (
         <Link
-          to="/"
+          to={path()}
           className="absolute top-0 left-0 z-[70] px-2 py-1 text-[10px] font-mono text-muted opacity-0 hover:opacity-100 focus-visible:opacity-100 hover:text-ink bg-bg"
           aria-label="Back to home"
         >

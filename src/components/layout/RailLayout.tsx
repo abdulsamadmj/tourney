@@ -6,6 +6,8 @@ import { useAuth } from '@/features/authentication/AuthContext';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { Crest } from '@/components/ui/Crest';
 import { Tag, LiveIndicator } from '@/components/ui/Badge';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { TournamentSwitcher } from './TournamentSwitcher';
 import { useTournamentState } from './useTournamentState';
 import type { Team, TournamentStatus } from '@/types/database.types';
 
@@ -14,6 +16,7 @@ export interface RailItem {
   label: string;
   /** Top-bar page title (defaults to label). */
   title?: string;
+  /** Sub-path inside the tournament ('/admin/teams'); resolved with the tournament path builder. */
   path: string;
   icon: LucideIcon;
   /** Exact match only (index routes). */
@@ -58,6 +61,7 @@ function readCollapsed(): boolean {
 export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity }) => {
   const { signOut } = useAuth();
   const location = useLocation();
+  const path = useTournamentPath();
   const reduce = useReducedMotion();
   const { tournament, auctionStatus } = useTournamentState();
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
@@ -77,8 +81,10 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
 
   useEffect(() => setDrawer(false), [location.pathname]);
 
-  const isActive = (item: RailItem) =>
-    item.end ? location.pathname === item.path || location.pathname === `${item.path}/` : location.pathname.startsWith(item.path);
+  const isActive = (item: RailItem) => {
+    const to = path(item.path);
+    return item.end ? location.pathname === to || location.pathname === `${to}/` : location.pathname.startsWith(to);
+  };
   const current = items.find(isActive) ?? items[0];
   const fill = !!current?.fill;
   const auctionLive = auctionStatus === 'active';
@@ -93,11 +99,11 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
       {/* Head: aligned with the top bar */}
       <div className="h-[var(--tf-topbar-h)] shrink-0 flex items-center border-b border-line px-[22px] gap-2">
         {isCollapsed ? (
-          <Link to="/" className="tf-wordmark !text-[16px] -ml-1" aria-label="Tourney public site" title="Tourney">
+          <Link to={path()} className="tf-wordmark !text-[16px] -ml-1" aria-label="Tourney public site" title="Tourney">
             <span>T</span>
           </Link>
         ) : (
-          <Link to="/" className="flex flex-col gap-1 min-w-0" title="View public site">
+          <Link to={path()} className="flex flex-col gap-1 min-w-0" title="View public site">
             <span className="tf-wordmark !text-[16px] [[data-theme=matchday-press]_&]:!text-[13px] [[data-theme=tinker]_&]:!text-[12px]">
               <span>Tourney</span>
             </span>
@@ -111,6 +117,10 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
         )}
       </div>
 
+      <div className={`shrink-0 pt-3 ${isCollapsed ? 'px-[10px]' : 'px-[14px]'}`}>
+        <TournamentSwitcher collapsed={isCollapsed} />
+      </div>
+
       <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-3 flex flex-col gap-0.5">
         {items.map(item => {
           const Icon = item.icon;
@@ -119,7 +129,7 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
           return (
             <Link
               key={item.path}
-              to={item.path}
+              to={path(item.path)}
               className="tf-rail-link"
               aria-current={active ? 'page' : undefined}
               title={isCollapsed ? `${item.label}${live ? ' (live)' : ''}` : undefined}
@@ -142,7 +152,7 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
         <div className={`${isCollapsed ? 'px-[13px]' : 'px-[18px]'} pb-1`}>
           <ThemeSwitcher placement="up" className="tf-theme-slot" />
         </div>
-        <Link to="/" className="tf-rail-link !h-9" title={isCollapsed ? 'Public site' : undefined} aria-label={isCollapsed ? 'Public site' : undefined}>
+        <Link to={path()} className="tf-rail-link !h-9" title={isCollapsed ? 'Public site' : undefined} aria-label={isCollapsed ? 'Public site' : undefined}>
           <Globe aria-hidden />
           {!isCollapsed && <span>Public site</span>}
         </Link>
@@ -232,7 +242,7 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
               </span>
             )}
             {auctionStatus === 'active' && (
-              <Link to={items.find(i => i.auction)?.path ?? '/auction'} aria-label="Auction live">
+              <Link to={path(items.find(i => i.auction)?.path ?? '/auction')} aria-label="Auction live">
                 <LiveIndicator
                   label={
                     <>
