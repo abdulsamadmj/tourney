@@ -28,6 +28,7 @@
  *   --db <name>          D1 database name (default tinkerfootball)
  *   --bucket <name>      R2 bucket name (default tinkerfootball-media)
  *   --media-base <url>   prefix for rewritten URLs (default /media; must match MEDIA_PUBLIC_BASE)
+ *   --persist-to <dir>   local state directory for --apply --local (rehearsals; default .wrangler/state)
  *   --wipe               delete existing rows of the imported tables first
  *   --no-users           skip auth users and profiles
  */
@@ -63,6 +64,8 @@ const bucketName = opt('bucket', 'tinkerfootball-media')!;
 const mediaBase = opt('media-base', '/media')!;
 const outDir = resolve(opt('out', `.migration/${source}`)!);
 const wipe = flag('wipe');
+const persistTo = opt('persist-to');
+const localState = target === '--local' && persistTo ? ['--persist-to', persistTo] : [];
 const withUsers = !flag('no-users');
 
 if (!['supabase', 'psql', 'demo'].includes(source)) fail(`Unknown --source ${source}`);
@@ -323,9 +326,9 @@ function wrangler(args: string[]): void {
 
 if (apply) {
   log(`\nApplying to ${target.slice(2)} D1 "${dbName}" and R2 "${bucketName}"...`);
-  wrangler(['d1', 'execute', dbName, target, '--yes', '--file', join(outDir, 'data.sql')]);
+  wrangler(['d1', 'execute', dbName, target, ...localState, '--yes', '--file', join(outDir, 'data.sql')]);
   for (const d of downloaded) {
-    wrangler(['r2', 'object', 'put', `${bucketName}/${d.key}`, '--file', d.file, '--content-type', d.contentType, '--cache-control', 'public, max-age=31536000, immutable', target]);
+    wrangler(['r2', 'object', 'put', `${bucketName}/${d.key}`, '--file', d.file, '--content-type', d.contentType, '--cache-control', 'public, max-age=31536000, immutable', target, ...localState]);
   }
   log('Done.');
 } else if (dryRun) {
