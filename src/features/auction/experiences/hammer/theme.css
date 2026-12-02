@@ -180,6 +180,7 @@ html[data-theme="hammer"] body {
   max-width: 46vh;
   transform: translateX(-28%);
 }
+.hm-back-prop { position: absolute; left: 61.5vw; top: 57vh; width: 9vw; max-width: 18vh; }
 .hm-photo {
   position: absolute;
   z-index: 1;
@@ -425,8 +426,8 @@ html[data-theme="hammer"] body {
   position: absolute;
   left: 2.2vw;
   right: 2.2vw;
-  bottom: 1.2vh;
-  height: 9.6vh;
+  bottom: 1.4vh;
+  height: 8.6vh;
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.8vw;

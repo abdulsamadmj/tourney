@@ -28,15 +28,15 @@ import {
 } from '../choreo';
 import { FOV, RIG, SHOTS, BLOCK, BALL_R, CARD, GAVEL, cardRect, cardX, viewWidth, type Shot } from '../rig';
 import { HM_BG } from '../shared';
+import { PositionProps, propKindOf } from './props';
 import { PERF_GUARD, hammerBus } from '../bus';
 import {
-  badgeGeometry,
   blockGeometry,
   brassRoughnessTexture,
   curtainGeometry,
   dotTexture,
-  drawBadge,
-  footballMaterial,
+  drawPaddleFace,
+  paddleHandleGeometry,
   gavelHandleGeometry,
   gavelHeadGeometry,
 } from './geo';
@@ -60,8 +60,11 @@ export interface SceneProps {
   reduced: boolean;
   leader: Team | null;
   player: { id: string; photo: string | null } | null;
+  /** Player position (GK / DEF / MID / FWD / ALL_ROUNDER): picks the prop on the rostrum. */
+  position?: string | null;
   timerEndsAt: number | null;
   onReady: () => void;
+  /** WebGL context lost (or the scene failed to build): the Stage remounts the canvas. */
   onFail: () => void;
 }
 
@@ -81,7 +84,32 @@ const BRASS = '#D4A94E';
 const BLOCK_TOP = BLOCK.h;
 /** Pivot height: the head's face rests flat on the block when the angle is 0. */
 const PIVOT_Y = BLOCK_TOP + GAVEL.headLen / 2;
-const BADGE_LEAN = -12 * D2R;
+/* Bid paddle poses: [lift (m), tilt back/forward about x (rad), sway about z (rad)]. */
+const PADDLE_R = 0.095;
+const PADDLE_HEAD_Y = 0.215 + PADDLE_R;
+const PP = {
+  down: [0.017, 90 * D2R, 0],
+  lean: [0, -14 * D2R, 4 * D2R],
+  raised: [0.13, -6 * D2R, 0],
+  over: [0.16, -3 * D2R, -8 * D2R],
+  dip: [0, 24 * D2R, 0],
+} as const;
+type PaddleMove = 'same' | 'burst' | 'change' | 'first' | 'blank';
+/** Paddle timelines (ms). `swap` = when the face shows the new club (at the low point). */
+function paddleKeys(kind: PaddleMove, from: readonly number[]): { keys: KeyN[]; swap: number } {
+  switch (kind) {
+    case 'same':
+      return { swap: 0, keys: [[0, from], [70, PP.over, ease.out], [110, PP.raised, ease.inOut], [420, PP.raised], [720, PP.lean, ease.inOut]] };
+    case 'burst':
+      return { swap: 0, keys: [[0, from], [45, PP.over, ease.out], [70, PP.raised, ease.inOut], [260, PP.raised], [520, PP.lean, ease.inOut]] };
+    case 'change':
+      return { swap: 70, keys: [[0, from], [70, PP.dip, ease.in], [130, PP.over, ease.out], [165, PP.raised, ease.inOut], [450, PP.raised], [750, PP.lean, ease.inOut]] };
+    case 'first':
+      return { swap: 0, keys: [[0, from], [110, PP.over, ease.out], [160, PP.raised, ease.inOut], [450, PP.raised], [750, PP.lean, ease.inOut]] };
+    case 'blank':
+      return { swap: 320, keys: [[0, from], [320, PP.down, ease.inOut]] };
+  }
+}
 
 /* ------------------------------------------------------------------------------------------
    Materials
@@ -336,9 +364,9 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       handle: gavelHandleGeometry(),
       band: new THREE.CylinderGeometry(GAVEL.headR + 0.0015, GAVEL.headR + 0.0015, 0.014, 48, 1, true),
       block: blockGeometry(),
-      badge: badgeGeometry(1),
-      badgeRim: badgeGeometry(1.06, 0.022),
-      ball: new THREE.SphereGeometry(BALL_R, 64, 32),
+      paddleHandle: paddleHandleGeometry(),
+      paddleFace: new THREE.CircleGeometry(PADDLE_R - 0.001, 48),
+      paddleRim: new THREE.CylinderGeometry(PADDLE_R, PADDLE_R, 0.012, 48, 1, true).rotateX(Math.PI / 2),
       curtain: curtainGeometry(),
       ring: new THREE.RingGeometry(0.17, 0.19, 64),
     }),
@@ -365,39 +393,35 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       sheenColor: new THREE.Color('#5A1428'),
       envMapIntensity: 0.06,
     });
-    const badgeCanvas = document.createElement('canvas');
-    badgeCanvas.width = badgeCanvas.height = 256;
-    const badgeTex = new THREE.CanvasTexture(badgeCanvas);
-    badgeTex.colorSpace = THREE.SRGBColorSpace;
-    // Extrude caps use shape coordinates as UVs: map x [-0.1, 0.1], y [-0.13, 0.13] to 0..1.
-    badgeTex.repeat.set(1 / 0.2, 1 / 0.26);
-    badgeTex.offset.set(0.5, 0.5);
-    // Enamel face: emissive keeps the team colour true under the warm key; clearcoat gives the gloss.
-    const badgeFace = new THREE.MeshPhysicalMaterial({
-      map: badgeTex,
+    // Bid paddle face: the leading club's crest, printed (emissive keeps the team colour true).
+    const paddleCanvas = document.createElement('canvas');
+    paddleCanvas.width = paddleCanvas.height = 256;
+    const paddleTex = new THREE.CanvasTexture(paddleCanvas);
+    paddleTex.colorSpace = THREE.SRGBColorSpace;
+    paddleTex.anisotropy = 4;
+    const paddleFace = new THREE.MeshPhysicalMaterial({
+      map: paddleTex,
       color: '#8a8a8a',
       emissive: '#ffffff',
-      emissiveMap: badgeTex,
+      emissiveMap: paddleTex,
       emissiveIntensity: 0.55,
-      roughness: 0.45,
+      roughness: 0.4,
       clearcoat: 0.6,
       clearcoatRoughness: 0.12,
       envMapIntensity: 0.5,
     });
     const card = new THREE.MeshStandardMaterial({ color: '#262626', roughness: 0.6, emissive: '#ffffff', emissiveIntensity: 0.85, toneMapped: false });
     const ring = new THREE.MeshBasicMaterial({ color: '#E8D9BC', transparent: true, opacity: 0, depthWrite: false });
-    return { baize, curtain, badgeCanvas, badgeTex, badgeFace, card, ring, ball: footballMaterial() };
+    return { baize, curtain, paddleCanvas, paddleTex, paddleFace, card, ring };
   }, [vDiff, vNor]);
   const dust = useMemo(makeDust, []);
 
   /* ---------- object refs ---------- */
   const pivot = useRef<THREE.Group>(null);
   const block = useRef<THREE.Mesh>(null);
-  const badge = useRef<THREE.Group>(null);
+  const paddle = useRef<THREE.Group>(null);
   const card = useRef<THREE.Group>(null);
   const cardMesh = useRef<THREE.Mesh>(null);
-  const ball = useRef<THREE.Group>(null);
-  const ballMesh = useRef<THREE.Mesh>(null);
   const ring = useRef<THREE.Mesh>(null);
   const dustPts = useRef<THREE.Points>(null);
   const key = useRef<THREE.SpotLight>(null);
@@ -416,19 +440,22 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     lightClip: null as Clip<{ env: Key[]; angle: Key[] }> | null,
     tk: 0,
     driftK: 1,
-    badgeTeam: null as Team | null,
-    badgeShown: false,
-    flip: null as { at: number; team: Team | null; tip: boolean; swapped: boolean } | null,
+    paddle: {
+      /** Club the paddle is (or is about to be) raised for. */
+      target: undefined as Team | null | undefined,
+      clip: null as { keys: KeyN[]; t0: number; swap: number; team: Team | null; swapped: boolean } | null,
+      pose: [...PP.down] as number[],
+      lastRaise: 0,
+    },
     cardId: null as string | null,
     cardTex: null as THREE.Texture | null,
     pendingTex: null as { id: string; tex: THREE.Texture | null } | null,
     cardIn: -1e12,
     cardOut: null as number | null,
     cardDim: null as number | null,
-    ballRoll: { t0: -1e12, from: 0, to: 0 },
-    ballX: 0,
     last: 0,
     perf: { t: 0, n: 0, prev: 0 },
+    readyAt: 0,
     ready: false,
     props,
   });
@@ -465,7 +492,12 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     switch (cue.kind) {
       case 'bid':
       case 'burst':
-        // The gavel never moves for a bid: the club's paddle does (DOM purse strip).
+        // The gavel never moves for a bid: the paddle does. A lead change already started its
+        // dip-and-raise from the leader effect; a re-bid by the leading club raises it again.
+        if (Date.now() - st.paddle.lastRaise > 200 && st.paddle.target) {
+          startPaddle(cue.kind === 'burst' ? 'burst' : 'same', cue.t0, st.paddle.target);
+          st.paddle.lastRaise = Date.now();
+        }
         break;
       case 'sold': {
         st.gavel.start('sold', now, cue.t0, cue.frozen);
@@ -503,29 +535,42 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     invalidate();
   }, [cue?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Leader → badge flip, timed off the bid that caused it.
-  useEffect(() => {
-    const cur = st.badgeTeam;
-    if ((cur?.id ?? null) === (leader?.id ?? null)) return;
-    const c = st.cue;
-    const now = Date.now();
+  // Bid paddle: on a lead change it dips, the crest swaps at the low point, and it rises again
+  // for the new club; the first bid flips it up from face-down; no leader puts it face-down.
+  const startPaddle = (kind: PaddleMove, t0: number, team: Team | null) => {
+    const pd = st.paddle;
     if (reduced) {
-      st.flip = { at: now - 1000, team: leader, tip: false, swapped: false };
-    } else if (c && (c.kind === 'bid' || c.kind === 'burst') && now - c.t0 < 900) {
-      const burst = c.kind === 'burst' && st.badgeShown && !!leader;
-      st.flip = { at: c.t0 + (burst ? T.burstTap : T.bidBadge), team: leader, tip: !burst, swapped: false };
-    } else {
-      st.flip = { at: now, team: leader, tip: true, swapped: false };
+      drawPaddleFace(mats.paddleCanvas, team);
+      mats.paddleTex.needsUpdate = true;
+      pd.clip = null;
+      pd.pose = [...(team ? PP.lean : PP.down)];
+      return;
     }
-    st.badgeTeam = leader;
+    const { keys, swap } = paddleKeys(kind, pd.pose);
+    pd.clip = { keys, t0, swap, team, swapped: false };
+  };
+  useEffect(() => {
+    const pd = st.paddle;
+    const now = Date.now();
+    if (pd.target === undefined) {
+      // First mount: show the current leader resting (no animation).
+      pd.target = leader;
+      drawPaddleFace(mats.paddleCanvas, leader);
+      mats.paddleTex.needsUpdate = true;
+      pd.pose = [...(leader ? PP.lean : PP.down)];
+      invalidate();
+      return;
+    }
+    if ((pd.target?.id ?? null) === (leader?.id ?? null)) return;
+    startPaddle(!leader ? 'blank' : !pd.target ? 'first' : 'change', now, leader);
+    pd.target = leader;
+    pd.lastRaise = now;
     invalidate();
   }, [leader?.id, leader?.primary_color, reduced]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Ring empty → the ball rolls into the card's place (once on entering idle) and back.
+  // Ring empty → the card leaves.
   useEffect(() => {
     const now = Date.now();
-    const target = idle ? 0.25 : 0;
-    st.ballRoll = { t0: reduced ? now - 5000 : now, from: st.ballX, to: target };
     if (idle && st.cardId && st.cardOut == null) st.cardOut = now;
     invalidate();
   }, [idle]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -569,7 +614,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     () => () => {
       st.cardTex?.dispose();
       Object.values(geo).forEach(g => g.dispose());
-      mats.badgeTex.dispose();
+      mats.paddleTex.dispose();
       dust.geo.dispose();
     },
     [] // eslint-disable-line react-hooks/exhaustive-deps
@@ -673,53 +718,25 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     if (fill.current) fill.current.intensity = 12 * (p.paused ? 0.5 : 1);
     if (wash.current) wash.current.intensity = level >= 2 ? 0 : 5 * (p.paused ? 0.5 : 1);
 
-    /* ---- badge ---- */
-    if (badge.current) {
-      let rx = BADGE_LEAN;
-      const f = st.flip;
-      if (f) {
-        const t = now - f.at;
-        if (t < 0) {
-          rx = st.badgeShown ? BADGE_LEAN : -Math.PI / 2;
-          moving = true;
-        } else {
-          const swapAt = f.tip ? 140 : 0;
-          if (t >= swapAt && !f.swapped) {
-            drawBadge(mats.badgeCanvas, f.team);
-            mats.badgeTex.needsUpdate = true;
-            f.swapped = true;
-          }
-          const fromFlat = !st.badgeShown;
-          if (!f.team) {
-            rx = sample([[0, fromFlat ? -Math.PI / 2 : BADGE_LEAN], [140, -Math.PI / 2, ease.in]], t);
-            if (t > 140) {
-              st.badgeShown = false;
-              st.flip = null;
-            }
-          } else if (!f.tip) {
-            st.badgeShown = true;
-            st.flip = null;
-          } else {
-            rx = sample(
-              [
-                [0, fromFlat ? -Math.PI / 2 : BADGE_LEAN],
-                [140, -Math.PI / 2, ease.in],
-                [300, BADGE_LEAN + 6 * D2R, ease.out],
-                [360, BADGE_LEAN, ease.inOut],
-              ],
-              t
-            );
-            if (t > 360) {
-              st.badgeShown = true;
-              st.flip = null;
-            }
-          }
-          if (st.flip) moving = true;
+    /* ---- bid paddle ---- */
+    if (paddle.current) {
+      const pd = st.paddle;
+      if (pd.clip) {
+        // `window.__hmPaddleT` (capture scripts only) freezes the paddle move at that time.
+        const fz = (window as unknown as { __hmPaddleT?: unknown }).__hmPaddleT;
+        const frozenP = typeof fz === 'number' ? fz : null;
+        const t = frozenP ?? now - pd.clip.t0;
+        if (!pd.clip.swapped && t >= pd.clip.swap) {
+          drawPaddleFace(mats.paddleCanvas, pd.clip.team);
+          mats.paddleTex.needsUpdate = true;
+          pd.clip.swapped = true;
         }
-      } else if (!st.badgeShown) rx = -Math.PI / 2;
-      badge.current.rotation.x = rx;
-      badge.current.visible = st.badgeShown || !!st.flip;
-      badge.current.position.x = RIG.badge * W;
+        pd.pose = sampleN(pd.clip.keys, Math.max(0, t), pd.pose).slice();
+        if (frozenP == null && t > lastKey(pd.clip.keys)) pd.clip = null;
+        if (frozenP == null) moving = true;
+      }
+      paddle.current.position.set(RIG.badge * W, pd.pose[0], 0.12);
+      paddle.current.rotation.set(pd.pose[1], 0, pd.pose[2]);
     }
 
     /* ---- card ---- */
@@ -775,17 +792,6 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       if (dimK > 0 && dimK < 1) moving = true;
     }
 
-    /* ---- ball ---- */
-    if (ball.current && ballMesh.current) {
-      const r = st.ballRoll;
-      const t = now - r.t0;
-      const k = ease.out(Math.min(1, Math.max(0, t / 900)));
-      st.ballX = r.from + (r.to - r.from) * k;
-      if (t < 920) moving = true;
-      ball.current.position.x = Math.max(0.58, RIG.ball * W) + st.ballX;
-      ballMesh.current.rotation.z = -st.ballX / BALL_R;
-    }
-
     /* ---- impact ring + dust ---- */
     if (ring.current && dustPts.current) {
       let ringOn = false;
@@ -808,17 +814,26 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     /* ---- rostrum width follows the visible width ---- */
     if (rostrum.current) rostrum.current.scale.x = Math.max(1, (W + 1.2) / 3.6);
 
-    /* ---- frame-rate guard (only measured while animating continuously) ---- */
-    if (moving && PERF_GUARD && st.ready && !(c && c.frozen != null)) {
+    /* ---- frame-rate guard ----
+       Only lowers quality (DPR 1, then no shadows); it never leaves 3D. Measured only while
+       animating continuously in a visible tab, never in the first 5s after the scene is ready;
+       gaps of 100ms or more (rAF paused, tab hidden, a busy machine stalling) are not counted. */
+    if (!st.readyAt && st.ready) st.readyAt = pnow;
+    const warm = st.readyAt > 0 && pnow - st.readyAt > 5000;
+    if (moving && PERF_GUARD && warm && level < 2 && !document.hidden && !(c && c.frozen != null)) {
       const pf = st.perf;
-      if (pf.prev && pnow - pf.prev < 120) {
-        pf.t += pnow - pf.prev;
+      const dtp = pf.prev ? pnow - pf.prev : Infinity;
+      if (dtp < 100) {
+        pf.t += dtp;
         pf.n += 1;
         if (pf.t > 2000) {
           const fps = (pf.n * 1000) / pf.t;
           pf.t = 0;
           pf.n = 0;
-          if (fps < 50) degrade(level + 1);
+          if (fps < 45) {
+            console.info(`[hammer] ${fps.toFixed(0)}fps while animating: ${level === 0 ? 'DPR → 1' : 'shadows off'} (3D stays on)`);
+            degrade(level + 1);
+          }
         }
       }
       pf.prev = pnow;
@@ -894,18 +909,18 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
         </group>
       </group>
 
-      {/* Leader badge: pivots on its base edge */}
-      <group ref={badge} position={[RIG.badge * W, 0, 0.12]} visible={false}>
-        <group position={[0, 0.13 + 0.008, 0]}>
-          <mesh geometry={geo.badge} material={[mats.badgeFace, brass]} castShadow />
-          <mesh geometry={geo.badgeRim} material={brass} position={[0, -0.002, -0.014]} />
+      {/* Bid paddle: pivots at the grip; the leading club's crest is printed on the head */}
+      <group ref={paddle} position={[RIG.badge * W, PP.down[0], 0.12]} rotation={[PP.down[1], 0, 0]}>
+        <mesh geometry={geo.paddleHandle} material={wood.lacquer} castShadow />
+        <group position={[0, PADDLE_HEAD_Y, 0]}>
+          <mesh geometry={geo.paddleRim} material={wood.lacquer} castShadow />
+          <mesh geometry={geo.paddleFace} material={mats.paddleFace} position={[0, 0, 0.0062]} />
+          <mesh geometry={geo.paddleFace} material={wood.lacquer} position={[0, 0, -0.0062]} rotation={[0, Math.PI, 0]} />
         </group>
       </group>
 
-      {/* Football */}
-      <group ref={ball} position={[Math.max(0.58, RIG.ball * W), BALL_R, 0.36]}>
-        <mesh ref={ballMesh} geometry={geo.ball} material={mats.ball} castShadow />
-      </group>
+      {/* Position prop (gloves / shin pads / ball / boot / boot + ball) where the ball used to sit */}
+      <PositionProps kind={idle ? 'mid' : propKindOf(props.position)} x={Math.max(0.58, RIG.ball * W)} reduced={reduced} paused={paused} />
 
       {/* Player card: photo (unlit-ish, honest colour), brass edge and foot */}
       <group ref={card} position={[cx, 0, CARD.z]} rotation={[0, -5 * D2R, 0]} visible={false}>
@@ -1053,9 +1068,9 @@ export default function Scene(props: SceneProps) {
   const [level, setLevel] = React.useState(0);
   const failRef = useRef(props.onFail);
   failRef.current = props.onFail;
+  // Quality steps only (max level 2); the scene never switches itself to 2D.
   const degrade = React.useCallback((n: number) => {
-    setLevel(l => Math.max(l, n));
-    if (n >= 3) failRef.current();
+    setLevel(l => Math.min(2, Math.max(l, n)));
   }, []);
 
   return (
@@ -1069,10 +1084,13 @@ export default function Scene(props: SceneProps) {
       onCreated={({ gl, camera }) => {
         gl.toneMapping = THREE.ACESFilmicToneMapping;
         camera.lookAt(0, 0.2, 0);
+        // Chrome drops contexts when many WebGL tabs are open: keep the page, let the Stage
+        // rebuild the canvas (on restore, or after a short delay).
         gl.domElement.addEventListener(
           'webglcontextlost',
           e => {
             e.preventDefault();
+            console.info('[hammer] WebGL context lost: rebuilding the 3D scene');
             failRef.current();
           },
           { once: true }

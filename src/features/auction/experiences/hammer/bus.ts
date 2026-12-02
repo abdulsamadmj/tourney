@@ -130,10 +130,3 @@ export function hasWebGL(): boolean {
   return webgl;
 }
 
-/** Session-wide: the scene degraded to the fallback (low frame rate or lost context). */
-let sessionFallback = false;
-export const fallbackForSession = () => sessionFallback;
-export function setFallbackForSession() {
-  sessionFallback = true;
-  hammerBus.set({ scene: 'failed' });
-}

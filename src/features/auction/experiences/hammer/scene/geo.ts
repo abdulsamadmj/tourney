@@ -185,6 +185,64 @@ export function drawBadge(c: HTMLCanvasElement, team: TeamLike | null) {
   g.fillText(mono, S / 2, S * 0.4);
 }
 
+/** Bid paddle handle: turned wood along +y from the grip (y = 0) to the head (y = 0.21). */
+export function paddleHandleGeometry(): THREE.LatheGeometry {
+  const prof: [number, number][] = [
+    [0.0, 0.0],
+    [0.014, 0.0],
+    [0.018, 0.008],
+    [0.017, 0.02],
+    [0.012, 0.035],
+    [0.0115, 0.09],
+    [0.0145, 0.1],
+    [0.0115, 0.11],
+    [0.012, 0.18],
+    [0.016, 0.195],
+    [0.016, 0.215],
+    [0.0, 0.215],
+  ];
+  return new THREE.LatheGeometry(
+    prof.map(([r, y]) => V2(r, y)),
+    20,
+    Math.PI,
+    Math.PI * 2
+  );
+}
+
+/**
+ * Bid paddle face (256px): the club crest printed on the round head: team primary disc with a
+ * secondary ring and the monogram in readable ink. Blank (ivory) when no club.
+ */
+export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null) {
+  const g = c.getContext('2d')!;
+  const S = c.width;
+  g.clearRect(0, 0, S, S);
+  if (!team) {
+    g.fillStyle = '#E9E1CF';
+    g.fillRect(0, 0, S, S);
+    return;
+  }
+  const primary = fillOf(team);
+  const secondary = team.secondary_color || primary;
+  g.fillStyle = secondary;
+  g.fillRect(0, 0, S, S);
+  g.fillStyle = primary;
+  g.beginPath();
+  g.arc(S / 2, S / 2, S * 0.43, 0, Math.PI * 2);
+  g.fill();
+  g.strokeStyle = 'rgba(245,239,226,0.9)';
+  g.lineWidth = S * 0.018;
+  g.beginPath();
+  g.arc(S / 2, S / 2, S * 0.43, 0, Math.PI * 2);
+  g.stroke();
+  const mono = monogram(team.name);
+  g.fillStyle = inkOn(primary);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.font = `800 ${mono.length > 1 ? 112 : 132}px "Barlow Condensed", "Arial Narrow", sans-serif`;
+  g.fillText(mono, S / 2, S * 0.53);
+}
+
 /* ------------------------------------------------------------------------------------------
    Football: one sphere; the 32 panels are classified per fragment from the object-space
    normal (12 pentagon centres = icosahedron vertices, 20 hexagon centres = face centres),

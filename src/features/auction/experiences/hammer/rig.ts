@@ -85,5 +85,6 @@ export function cardRect(shot: Shot, aspect: number, x = cardX(aspect)): { x: nu
 }
 
 /** Layout x positions (fractions of the visible width W) for the props. */
-export const RIG = { badge: -0.115, ball: 0.19 } as const;
+/** `badge` is the bid paddle's grip (it replaced the enamel badge). */
+export const RIG = { badge: -0.14, ball: 0.19 } as const;
 export const BALL_R = 0.085;

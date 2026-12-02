@@ -3,11 +3,11 @@ import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { Player, Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
 import { memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
-import { FORCE_2D, fallbackForSession, hammerBus, hasWebGL, setFallbackForSession, startOf, useHammerBus, type StageLayout } from './bus';
+import { FORCE_2D, hammerBus, hasWebGL, startOf, useHammerBus, type StageLayout } from './bus';
 import { T } from './choreo';
 import { SHOTS, cardRect } from './rig';
 import { Gavel2D, type GavelCue } from './Gavel2D';
-import { Paddle } from './Paddle';
+import { PropIcon } from './PropIcon';
 import {
   Chip,
   Crest,
@@ -314,33 +314,34 @@ const Rows: React.FC<{ rows: Row[]; count: number; reduced: boolean; rowH: strin
   </div>
 );
 
-/**
- * Purse strip. Each club's crest is its resting bidding paddle: the bidding club's paddle raises
- * on its bid and stays up while it leads; the outbid club's paddle settles back down.
- */
-const Purses: React.FC<{
-  live: LiveAuctionState;
-  leaderId: string | null;
-  raisedId: string | null;
-  popKey: string | null;
-  popTeamId: string | null;
-  reduced: boolean;
-  lift: number;
-  className: string;
-}> = ({ live, leaderId, raisedId, popKey, popTeamId, reduced, lift, className }) => {
+/** Purse strip: crest, tokens left, squad; the leader's cell on an ivory plate. */
+const Purses: React.FC<{ live: LiveAuctionState; leaderId: string | null; outbidId: string | null; className: string }> = ({ live, leaderId, outbidId, className }) => {
   const max = live.settings?.max_squad_size ?? 10;
   const budget = live.settings?.token_budget_per_team ?? 1000;
   return (
     <div className={className}>
       {live.teams.map(t => (
         <div key={t.id} className="hm-purse" data-lead={t.id === leaderId ? '' : undefined} aria-label={t.name}>
-          <Paddle team={t} raised={t.id === raisedId} popKey={t.id === popTeamId ? popKey : null} reduced={reduced} lift={lift} />
+          <Crest team={t} className="hm-purse-crest" />
           <span className="hm-purse-nums">
             <span className="hm-purse-tok hm-num">{fmt(walletLeft(t, budget))}</span>
             <span className="hm-purse-sq hm-num">
               {memberCount(t)}/{max}
             </span>
           </span>
+          <AnimatePresence>
+            {outbidId === t.id && (
+              <motion.span
+                key="ob"
+                className="hm-outbid hm-label"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: { duration: 0.1 } }}
+                exit={{ opacity: 0, transition: { duration: 0.12 } }}
+              >
+                Outbid
+              </motion.span>
+            )}
+          </AnimatePresence>
         </div>
       ))}
     </div>
@@ -403,7 +404,13 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const v = useView(live, activeEvent);
   const { mode, player, paused } = v;
 
-  const [failed, setFailed] = useState(() => FORCE_2D || fallbackForSession() || !hasWebGL());
+  // 2D only when there is no WebGL at all or `?hammer3d=0` (and on short viewports, below).
+  const [failed] = useState(() => FORCE_2D || !hasWebGL());
+  // A lost context or a failed build remounts the canvas (2D backdrop shows meanwhile).
+  const [glKey, setGlKey] = useState(0);
+  const retries = useRef(0);
+  const retryTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(retryTimer.current), []);
   const want3d = !failed && layout !== 'short';
   const ready = want3d && bus.scene === 'ready';
 
@@ -451,12 +458,8 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const latest = v.latest && player && v.latest.player?.id === player.id ? v.latest : null;
   const xnOn = useUntil(latest ? latest.at + 2000 : null);
   const xn = latest && xnOn && v.burst >= 3 && !v.gated ? v.burst : null;
-  // Paddles follow the live leader at once (the raise IS the bid; the plaque swaps at its peak).
-  const raisedId = mode === 'live' && !paused ? live.currentBidderTeam?.id ?? null : null;
-  const popKey = latest?.id ?? null;
-  const popTeamId = latest?.team?.id ?? null;
-  const lift = layout === 'desk' ? 0.3 : layout === 'short' ? 0.16 : 0.2;
-  const pp = { raisedId, popKey, popTeamId, reduced, lift };
+  const outbidOn = useUntil(latest?.previousTeam ? startOf(latest) + T.bidTap + 600 : null);
+  const outbidId = outbidOn && !v.gated && latest?.previousTeam && latest.previousTeam.id !== latest.team?.id ? latest.previousTeam.id : null;
 
   // Sold: stage DOM fades out (the name stays until the reveal), back at 4100 with the new state.
   const chromeOut = mode === 'sold';
@@ -492,15 +495,19 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     reduced,
     leader: mode === 'live' ? live.currentBidderTeam : mode === 'sold' ? v.leader : null,
     player: player ? { id: player.id, photo: player.photo_url ?? null } : null,
+    position: player?.position ?? null,
     timerEndsAt: mode === 'live' && !paused ? live.timerEndsAt : null,
     onReady: () => hammerBus.set({ scene: 'ready' }),
     onFail: () => {
-      setFallbackForSession();
-      setFailed(true);
+      hammerBus.set({ scene: 'loading' });
+      window.clearTimeout(retryTimer.current);
+      const wait = Math.min(8000, 800 * Math.pow(2, retries.current++));
+      retryTimer.current = window.setTimeout(() => setGlKey(k => k + 1), wait);
     },
   };
+  if (bus.scene === 'ready' && retries.current) retries.current = 0;
   const sceneEl = want3d ? (
-    <SceneBoundary onError={sceneProps.onFail}>
+    <SceneBoundary key={glKey} onError={sceneProps.onFail}>
       <Suspense fallback={null}>
         <Scene {...sceneProps} />
       </Suspense>
@@ -573,7 +580,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <Rows rows={rows} count={rowsCount} reduced={reduced} rowH="5.2vh" />
           {mode === 'live' && rows.length === 0 && <div className="hm-empty" style={{ position: 'absolute', top: '0.6vh', left: '1vw' }} />}
         </div>
-        <Purses live={live} leaderId={leaderId} {...pp} className="hm-p-purses" />
+        <Purses live={live} leaderId={leaderId} outbidId={outbidId} className="hm-p-purses" />
         <PausedOrLot v={v} paused={paused} reduced={reduced} layout={layout} />
       </div>
     );
@@ -628,7 +635,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           </div>
           <Rows rows={rows} count={3} reduced={reduced} rowH="8.4vh" />
         </div>
-        <Purses live={live} leaderId={leaderId} {...pp} className="hm-s-purses" />
+        <Purses live={live} leaderId={leaderId} outbidId={outbidId} className="hm-s-purses" />
         <PausedOrLot v={v} paused={paused} reduced={reduced} layout={layout} />
       </div>
     );
@@ -646,6 +653,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <div className="hm-back-lip" />
           <div className="hm-back-fascia" />
           {mode !== 'idle' && <Gavel2D cue={gavelCue} tension={tension} reduced={reduced} className="hm-back-gavel" />}
+          <PropIcon position={mode === 'idle' ? null : player?.position} className="hm-back-prop" />
         </div>
       )}
       {sceneEl && (
@@ -719,7 +727,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
         )}
 
         <div className="hm-fade" data-out={chromeOut ? '' : undefined}>
-          <Purses live={live} leaderId={leaderId} {...pp} className="hm-purses" />
+          <Purses live={live} leaderId={leaderId} outbidId={outbidId} className="hm-purses" />
         </div>
         <PausedOrLot v={v} paused={paused} reduced={reduced} layout={layout} />
       </div>

@@ -64,19 +64,6 @@
   --tf-panel-shadow: none;
   --tf-slab: var(--ink);
 }
-:where([data-theme='knockout']) {
-  --tf-rule: 3px;
-  --tf-row-line: color-mix(in srgb, var(--ink) 20%, transparent);
-  --tf-nav-font: var(--font-mono);
-  --tf-btn-font: var(--font-body);
-  --tf-btn-shadow: 6px 6px 0 var(--ink);
-  --tf-press-x: 6px;
-  --tf-press-y: 6px;
-  --tf-plate: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
-  --tf-panel-shadow: 6px 6px 0 var(--ink);
-  --tf-slab: var(--accent);
-}
-
 @layer base {
   ::selection {
     background: var(--accent);
@@ -125,13 +112,6 @@
     mix-blend-mode: multiply;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
-  :where([data-theme='knockout']) .tf-shell::before {
-    background-image: radial-gradient(color-mix(in srgb, var(--ink) 7%, transparent) 1.6px, transparent 1.8px);
-    background-size: 6px 6px;
-    -webkit-mask-image: radial-gradient(circle at 100% 100%, #000 0, transparent 60%);
-    mask-image: radial-gradient(circle at 100% 100%, #000 0, transparent 60%);
-  }
-
   .tf-container {
     width: 100%;
     max-width: var(--tf-content-max);
@@ -180,13 +160,7 @@
     background: var(--accent);
     box-shadow: 2px 2px 0 var(--accent-2);
   }
-  :where([data-theme='knockout']) .tf-wordmark {
-    font-weight: 400;
-    font-size: 18px;
-  }
-  :where([data-theme='knockout']) .tf-wordmark::before {
-    background: var(--accent);
-  }
+
   :where([data-theme='solari']) .tf-wordmark {
     font-weight: 700;
     letter-spacing: 0.06em;
@@ -217,10 +191,6 @@
   :where([data-theme='matchday-press']) .tf-nav {
     border-bottom-color: var(--ink);
   }
-  :where([data-theme='knockout']) .tf-nav {
-    border-bottom: 3px solid var(--ink);
-  }
-
   .tf-nav-link {
     position: relative;
     display: inline-flex;
@@ -246,8 +216,7 @@
     background: var(--accent);
     clip-path: var(--tf-plate);
   }
-  :where([data-theme='deadline-day']) .tf-nav-link[aria-current='page'],
-  :where([data-theme='knockout']) .tf-nav-link[aria-current='page'] {
+  :where([data-theme='deadline-day']) .tf-nav-link[aria-current='page'] {
     padding-inline: 16px;
   }
   :where([data-theme='solari']) .tf-nav-link {
@@ -288,9 +257,7 @@
     border-right: 0;
     box-shadow: inset -1px 0 0 var(--line);
   }
-  :where([data-theme='knockout']) .tf-rail {
-    border-right: 3px solid var(--ink);
-  }
+
   .tf-rail-link {
     position: relative;
     display: flex;
@@ -322,8 +289,7 @@
     background: var(--surface-2);
     box-shadow: inset 3px 0 0 var(--accent);
   }
-  :where([data-theme='deadline-day']) .tf-rail-link[aria-current='page'],
-  :where([data-theme='knockout']) .tf-rail-link[aria-current='page'] {
+  :where([data-theme='deadline-day']) .tf-rail-link[aria-current='page'] {
     background: var(--accent);
     color: var(--accent-ink);
     box-shadow: none;
@@ -365,10 +331,6 @@
       padding: 0 24px;
     }
   }
-  :where([data-theme='knockout']) .tf-topbar {
-    border-bottom-width: 3px;
-  }
-
   .tf-page-title {
     font-family: var(--font-display);
     font-weight: 800;
@@ -387,9 +349,7 @@
     font-weight: 900;
     font-size: 26px;
   }
-  :where([data-theme='knockout']) .tf-page-title {
-    font-weight: 400;
-  }
+
   :where([data-theme='solari']) .tf-page-title {
     font-weight: 700;
     letter-spacing: 0.04em;
@@ -414,10 +374,7 @@
     font-style: italic;
     font-weight: 900;
   }
-  :where([data-theme='knockout']) .tf-display {
-    font-weight: 400;
-    line-height: 0.95;
-  }
+
   :where([data-theme='solari']) .tf-display {
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -496,20 +453,6 @@
     background: var(--ink);
     color: var(--bg);
   }
-  :where([data-theme='knockout']) .tf-panel {
-    border-left-color: var(--line);
-  }
-  :where([data-theme='knockout']) .tf-panel-head {
-    border-bottom: 3px solid var(--line);
-    font-weight: 700;
-  }
-  :where([data-theme='knockout']) .tf-panel-head > :first-child {
-    display: inline-block;
-    padding: 2px 8px;
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-
   /* --------------------------------------------------------------- buttons */
   .tf-btn {
     display: inline-flex;
@@ -622,8 +565,7 @@
     background: var(--accent);
     color: var(--ink);
   }
-  :where([data-theme='matchday-press']) .tf-btn-quiet,
-  :where([data-theme='knockout']) .tf-btn-quiet {
+  :where([data-theme='matchday-press']) .tf-btn-quiet {
     border-color: transparent;
     background: transparent;
     box-shadow: none;
@@ -632,19 +574,7 @@
     color: var(--accent);
     border-color: var(--ink);
   }
-  :where([data-theme='knockout']) .tf-btn {
-    border-color: var(--ink);
-    background: var(--surface);
-    font-weight: 800;
-    transition: none;
-  }
-  :where([data-theme='knockout']) .tf-btn-primary {
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-  :where([data-theme='knockout']) .tf-btn-danger {
-    color: var(--bad);
-  }
+
   :where([data-theme='solari']) .tf-btn {
     font-weight: 600;
     font-size: 14px;
@@ -763,10 +693,6 @@
   :where([data-theme='matchday-press']) .tf-tag[data-stamp]::before {
     display: none;
   }
-  :where([data-theme='knockout']) .tf-tag {
-    font-weight: 700;
-  }
-
   /* ------------------------------------------------------------------ live */
   .tf-live {
     display: inline-flex;
@@ -791,8 +717,7 @@
     animation: tf-live-blink 1.2s steps(2, jump-none) infinite;
   }
   :where([data-theme='deadline-day']) .tf-live::before,
-  :where([data-theme='solari']) .tf-live::before,
-  :where([data-theme='knockout']) .tf-live::before {
+  :where([data-theme='solari']) .tf-live::before {
     border-radius: 0;
   }
   :where([data-theme='solari']) .tf-live {
@@ -892,14 +817,6 @@
     border-bottom-color: var(--accent);
     box-shadow: none;
   }
-  :where([data-theme='knockout']) .tf-input {
-    border: 2px solid color-mix(in srgb, var(--ink) 45%, transparent);
-  }
-  :where([data-theme='knockout']) .tf-input:focus {
-    border-color: var(--ink);
-    box-shadow: none;
-  }
-
   /* ----------------------------------------------------------------- table */
   .tf-table-wrap {
     width: 100%;
@@ -995,16 +912,6 @@
   :where([data-theme='matchday-press']) .tf-table tbody tr[data-highlight] td:first-child {
     box-shadow: inset 4px 0 0 var(--accent-2);
   }
-  :where([data-theme='knockout']) .tf-table th {
-    border-bottom: 3px solid var(--ink);
-  }
-  :where([data-theme='knockout']) .tf-table tbody tr[data-highlight] td {
-    background: none;
-  }
-  :where([data-theme='knockout']) .tf-table tbody tr[data-highlight] td:first-child {
-    box-shadow: inset 5px 0 0 var(--accent-2);
-  }
-
   /* ------------------------------------------------------------------ stat */
   .tf-stat {
     display: flex;
@@ -1045,9 +952,7 @@
   .tf-stat[data-tone='bad'] .tf-stat-value {
     color: var(--bad);
   }
-  :where([data-theme='knockout']) .tf-stat-value {
-    font-weight: 400;
-  }
+
   :where([data-theme='matchday-press']) .tf-stat[data-tone='accent'] .tf-stat-value {
     color: var(--accent-2);
   }
@@ -1094,11 +999,6 @@
     border: 1.5px solid var(--ink);
     box-shadow: 2px 2px 0 var(--ink);
   }
-  :where([data-theme='knockout']) .tf-crest {
-    font-weight: 400;
-    clip-path: polygon(0 0, 100% 0, 100% 78%, 78% 100%, 0 100%);
-  }
-
   /* ------------------------------------------------------------ player card */
   .tf-player-card {
     position: relative;
@@ -1148,9 +1048,6 @@
   }
   :where([data-theme='deadline-day']) .tf-player-card {
     border: 0;
-  }
-  :where([data-theme='knockout']) .tf-player-card {
-    border: 3px solid var(--ink);
   }
 }
 
