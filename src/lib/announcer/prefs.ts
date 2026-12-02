@@ -1,0 +1,75 @@
+/** Narrator preference (localStorage `tinker_announcer`). Pure helpers so they can be unit-tested. */
+
+export const ANNOUNCER_STORAGE_KEY = 'tinker_announcer';
+export const ANNOUNCER_URL_PARAM = 'narrate';
+
+/** Where the narrator runs: the /auction projector screen or a console (captain). */
+export type AnnouncerContext = 'screen' | 'console';
+
+export interface AnnouncerPref {
+  /** On/off on the /auction screen (null = default: ON). */
+  screen: boolean | null;
+  /** On/off in the captain console (null = default: OFF). */
+  console: boolean | null;
+  /** Chosen voice name (null = auto: best male English voice). */
+  voice: string | null;
+  /** 0.5..1.5, default 1.0. */
+  rate: number;
+  /** 0.5..1.5, default 0.85 (bold, low). */
+  pitch: number;
+  /** 0..1, default 1. */
+  volume: number;
+}
+
+export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1 };
+
+/** Default on/off per context: ON for the projector screen, OFF in consoles. */
+export const defaultNarratorOn = (ctx: AnnouncerContext) => ctx === 'screen';
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const num = (v: unknown, d: number, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
+const bool = (v: unknown) => (typeof v === 'boolean' ? v : null);
+
+export function parseAnnouncerPref(raw: string | null | undefined): AnnouncerPref {
+  if (!raw) return { ...DEFAULT_ANNOUNCER_PREF };
+  try {
+    const v = JSON.parse(raw) as Partial<AnnouncerPref> | null;
+    if (!v || typeof v !== 'object') return { ...DEFAULT_ANNOUNCER_PREF };
+    return {
+      screen: bool(v.screen),
+      console: bool(v.console),
+      voice: typeof v.voice === 'string' && v.voice ? v.voice : null,
+      rate: num(v.rate, DEFAULT_ANNOUNCER_PREF.rate, 0.5, 1.5),
+      pitch: num(v.pitch, DEFAULT_ANNOUNCER_PREF.pitch, 0.5, 1.5),
+      volume: num(v.volume, DEFAULT_ANNOUNCER_PREF.volume, 0, 1),
+    };
+  } catch {
+    return { ...DEFAULT_ANNOUNCER_PREF };
+  }
+}
+
+export function serializeAnnouncerPref(p: AnnouncerPref): string {
+  return JSON.stringify(p);
+}
+
+/** Effective on/off for a context (pref, else the context default). */
+export function narratorOn(p: AnnouncerPref, ctx: AnnouncerContext): boolean {
+  const v = ctx === 'screen' ? p.screen : p.console;
+  return v ?? defaultNarratorOn(ctx);
+}
+
+/** `?narrate=0|1` forces the narrator off/on for this page load (not persisted). null when absent. */
+export function narrateUrlOverride(search: string | null | undefined): boolean | null {
+  if (!search) return null;
+  let v: string | null = null;
+  try {
+    v = new URLSearchParams(search).get(ANNOUNCER_URL_PARAM);
+  } catch {
+    return null;
+  }
+  if (v == null) return null;
+  const s = v.trim().toLowerCase();
+  if (s === '0' || s === 'off' || s === 'false' || s === 'no') return false;
+  if (s === '1' || s === 'on' || s === 'true' || s === 'yes') return true;
+  return null;
+}

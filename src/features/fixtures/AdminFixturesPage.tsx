@@ -5,8 +5,7 @@ import type { Match, Team, TournamentSettings } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { MatchStatusBadge } from '@/components/ui/Badge';
-import { Calendar, Plus, Wand2, Clock, MapPin, Play, CheckCircle } from 'lucide-react';
+import { Plus, Wand2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 export const AdminFixturesPage: React.FC = () => {
@@ -108,35 +107,34 @@ export const AdminFixturesPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-500/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Scheduler...</p>
+      <div className="py-20 flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-full border-2 border-line border-t-accent animate-spin" />
+        <p className="text-muted font-mono text-xs uppercase tracking-widest">Loading Scheduler...</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Header row: title and the one primary action */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black font-display text-slate-900 tracking-tight flex items-center gap-2.5">
-            <Calendar className="w-6 h-6 text-emerald-600" />
+          <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">
             Fixtures & Sequential Scheduler
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+          <p className="text-xs sm:text-sm text-muted mt-1">
             Single-turf sequential match ordering with automatic knockout slot progression.
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
           <Button
             variant="secondary"
             onClick={handleGenerateFixtures}
             isLoading={isGenerating}
             className="text-xs font-display"
           >
-            <Wand2 className="w-4 h-4 text-emerald-600" />
+            <Wand2 className="w-4 h-4" />
             Auto-Generate Sequential Schedule
           </Button>
 
@@ -147,30 +145,43 @@ export const AdminFixturesPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Scheduler Info Box */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-4 text-xs text-slate-700">
-        <div className="flex items-center gap-3">
-          <Clock className="w-4 h-4 text-emerald-600" />
-          <span>
-            Match Duration: <strong>{settings?.match_duration_minutes || 20} min</strong>
-          </span>
-          <span>•</span>
-          <span>
-            Interval Gap: <strong>{settings?.default_time_between_matches_minutes || 10} min</strong>
-          </span>
-          <span>•</span>
-          <span>
-            Format: <strong className="uppercase">{settings?.format.replace('_', ' ')}</strong>
-          </span>
+      {/* Scheduler settings strip */}
+      <div className="tf-panel grid grid-cols-2 sm:grid-cols-4 divide-x divide-line">
+        <div className="tf-stat px-5 py-3">
+          <div className="font-display text-2xl font-bold text-ink tabular-nums leading-none">
+            {settings?.match_duration_minutes || 20}
+            <span className="text-xs font-mono text-muted ml-1">min</span>
+          </div>
+          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
+            Match Duration
+          </div>
         </div>
-
-        <Link to="/admin/matches" className="text-emerald-600 hover:underline font-bold flex items-center gap-1">
-          Open Live Match Scorer Console →
-        </Link>
+        <div className="tf-stat px-5 py-3">
+          <div className="font-display text-2xl font-bold text-ink tabular-nums leading-none">
+            {settings?.default_time_between_matches_minutes || 10}
+            <span className="text-xs font-mono text-muted ml-1">min</span>
+          </div>
+          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
+            Interval Gap
+          </div>
+        </div>
+        <div className="tf-stat px-5 py-3">
+          <div className="font-display text-2xl font-bold text-ink uppercase leading-none">
+            {settings?.format.replace('_', ' ')}
+          </div>
+          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
+            Format
+          </div>
+        </div>
+        <div className="px-5 py-3 flex items-center">
+          <Link to="/admin/matches" className="text-ink font-bold text-xs flex items-center gap-1 underline decoration-accent decoration-2 underline-offset-4">
+            Open Live Match Scorer Console →
+          </Link>
+        </div>
       </div>
 
       {/* Fixtures List */}
-      <div className="space-y-4">
+      <div className="space-y-3">
         {matches.map((match) => (
           <div key={match.id} className="relative group">
             <Scoreboard match={match} />
@@ -178,7 +189,7 @@ export const AdminFixturesPage: React.FC = () => {
         ))}
 
         {matches.length === 0 && (
-          <div className="py-20 text-center text-slate-500 text-sm bg-white border border-slate-200 rounded-2xl shadow-sm">
+          <div className="tf-panel py-16 text-center text-muted text-sm">
             No fixtures scheduled yet. Click "Auto-Generate Sequential Schedule" above to generate matches!
           </div>
         )}
@@ -189,14 +200,14 @@ export const AdminFixturesPage: React.FC = () => {
         <form onSubmit={handleCreateManualFixture} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                 Home Team
               </label>
               <select
                 required
                 value={homeTeamId}
                 onChange={(e) => setHomeTeamId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               >
                 <option value="">Select Home Team</option>
                 {teams.map((t) => (
@@ -208,14 +219,14 @@ export const AdminFixturesPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                 Away Team
               </label>
               <select
                 required
                 value={awayTeamId}
                 onChange={(e) => setAwayTeamId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               >
                 <option value="">Select Away Team</option>
                 {teams.map((t) => (
@@ -229,13 +240,13 @@ export const AdminFixturesPage: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                 Tournament Stage
               </label>
               <select
                 value={stage}
                 onChange={(e) => setStage(e.target.value as any)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               >
                 <option value="group">Group Stage</option>
                 <option value="semi_final">Semi-Final</option>
@@ -244,14 +255,14 @@ export const AdminFixturesPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+              <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                 Venue
               </label>
               <input
                 type="text"
                 value={venue}
                 onChange={(e) => setVenue(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               />
             </div>
           </div>
@@ -262,9 +273,9 @@ export const AdminFixturesPage: React.FC = () => {
               id="isKnockout"
               checked={isKnockout}
               onChange={(e) => setIsKnockout(e.target.checked)}
-              className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
+              className="w-4 h-4 accent-[var(--accent)]"
             />
-            <label htmlFor="isKnockout" className="text-xs text-slate-700 font-semibold cursor-pointer">
+            <label htmlFor="isKnockout" className="text-xs text-ink font-semibold cursor-pointer">
               Is Knockout Match (Winner advances automatically)
             </label>
           </div>

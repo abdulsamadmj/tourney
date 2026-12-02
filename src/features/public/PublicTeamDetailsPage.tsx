@@ -1,14 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Team, Match } from '@/types/database.types';
+import type { Team, Match, TournamentSettings } from '@/types/database.types';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { ArrowLeft, Users, Calendar } from 'lucide-react';
+import { Crest, useCrestColors } from '@/components/ui/Crest';
+import { Stat } from '@/components/ui/Stat';
+import { PageLoader } from '@/components/ui/Loader';
+import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { walletLeft } from '@/features/auction/live/teamIdentity';
+
+const ASSIGNMENT_LABEL: Record<string, string> = {
+  pre_registered: 'Registered',
+  auction_acquired: 'Auction',
+  captain: 'Captain',
+  replacement: 'Replacement',
+};
 
 export const PublicTeamDetailsPage: React.FC = () => {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<Team | null>(null);
+  const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [teamMatches, setTeamMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -17,17 +30,15 @@ export const PublicTeamDetailsPage: React.FC = () => {
       try {
         setLoading(true);
         if (!teamId) return;
-        const [teamData, { tournament }] = await Promise.all([
+        const [teamData, { tournament, settings: s }] = await Promise.all([
           dataService.getTeam(teamId),
           dataService.getTournament(),
         ]);
         setTeam(teamData);
+        setSettings(s);
 
         const allMatches = await dataService.getMatches(tournament.id);
-        const filtered = allMatches.filter(
-          (m) => m.home_team_id === teamId || m.away_team_id === teamId
-        );
-        setTeamMatches(filtered);
+        setTeamMatches(allMatches.filter(m => m.home_team_id === teamId || m.away_team_id === teamId));
       } catch (err) {
         console.error('Failed to load team details', err);
       } finally {
@@ -37,113 +48,98 @@ export const PublicTeamDetailsPage: React.FC = () => {
     loadTeam();
   }, [teamId]);
 
-  if (loading) {
-    return (
-      <div className="py-24 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Club Roster...</p>
-      </div>
-    );
-  }
+  const { fill, ink } = useCrestColors(team?.primary_color, team?.secondary_color);
+
+  if (loading) return <PageLoader label="Loading squad" />;
 
   if (!team) {
     return (
-      <div className="py-24 text-center">
-        <p className="text-slate-500 text-sm mb-4">Team not found.</p>
-        <Link to="/teams" className="text-emerald-700 font-bold text-xs uppercase font-display">
-          ← Back to Teams
+      <div className="py-24 flex flex-col items-center gap-4 text-center">
+        <p className="tf-display text-[32px]">Club not found</p>
+        <Link to="/teams" className="tf-btn tf-btn-sm">
+          <ArrowLeft /> Clubs
         </Link>
       </div>
     );
   }
 
   const members = team.members || [];
+  const spent = team.wallet?.spent_tokens ?? members.reduce((n, m) => n + (m.acquisition_price || 0), 0);
+  const results = teamMatches.filter(m => m.status === 'completed');
+  const wins = results.filter(m => m.winner_team_id === team.id).length;
 
   return (
-    <div className="space-y-10">
-      <Link
-        to="/teams"
-        className="inline-flex items-center gap-2 text-xs font-bold font-display uppercase tracking-wider text-slate-500 hover:text-slate-900 transition-colors"
-      >
-        <ArrowLeft className="w-4 h-4" />
-        Back to Teams
-      </Link>
+    <Stagger className="flex flex-col gap-8">
+      <Reveal>
+        <Link to="/teams" className="tf-btn tf-btn-quiet tf-btn-sm -ml-3">
+          <ArrowLeft /> Clubs
+        </Link>
+      </Reveal>
 
-      {/* Team Header Banner */}
-      <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs relative overflow-hidden">
-        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
+      {/* Club band: flat team colour, readable ink */}
+      <Reveal>
+        <section
+          className="tf-panel overflow-hidden"
+          style={{ '--tf-slab': team.primary_color, '--tf-panel-slab': '4px' } as React.CSSProperties}
+        >
           <div
-            className="w-24 h-24 rounded-2xl bg-slate-100 border-2 overflow-hidden flex items-center justify-center text-4xl font-black font-display text-slate-900 shadow-md flex-shrink-0"
-            style={{ borderColor: team.primary_color }}
+            className="flex flex-col sm:flex-row sm:items-end gap-5 p-5 sm:p-8"
+            style={{ background: fill, color: ink, boxShadow: team.secondary_color ? `inset 0 -6px 0 ${team.secondary_color}` : undefined }}
           >
-            {team.logo_url ? (
-              <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
-            ) : (
-              team.name.charAt(0)
-            )}
-          </div>
-
-          <div className="flex-1 text-center sm:text-left">
-            <h1 className="text-3xl sm:text-4xl font-black font-display text-slate-900 tracking-tight">
-              {team.name}
-            </h1>
-            <p className="text-xs text-slate-500 mt-1">Official Sevens Tournament Roster</p>
-
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4 mt-4 text-xs font-mono">
-              <span className="px-3 py-1 rounded-full bg-slate-50 border border-slate-200 text-slate-700">
-                Squad: <strong>{members.length} / 10 players</strong>
-              </span>
-              <span className="px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800">
-                Tokens: <strong>{team.wallet ? team.wallet.allocated_tokens - team.wallet.spent_tokens : 1000} TKN</strong>
-              </span>
+            <Crest name={team.name} primary={ink} size={88} />
+            <div className="min-w-0">
+              <p className="font-mono text-[11px] tracking-[0.12em] uppercase opacity-80">Squad and fixtures</p>
+              <h1 className="tf-display text-inherit text-[44px] sm:text-[72px] mt-2 [overflow-wrap:anywhere]">{team.name}</h1>
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* SQUAD ROSTER SECTION */}
-      <div className="space-y-6">
-        <div>
-          <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2 mb-4">
-            <Users className="w-5 h-5 text-emerald-700" />
-            Complete Squad ({members.length})
-          </h2>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-            {members.map((member) => (
-              <div key={member.id}>
-                {member.player && (
-                  <PlayerCard
-                    player={member.player}
-                    badgeLabel={member.assignment_type.replace('_', ' ')}
-                    price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
-                  />
-                )}
-              </div>
-            ))}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-5 p-5 sm:px-8">
+            <Stat value={members.length} unit={`/ ${settings?.max_squad_size ?? 10}`} label="Squad" />
+            <Stat value={walletLeft(team, settings?.token_budget_per_team ?? 1000)} unit="TKN" label="Tokens left" />
+            <Stat value={spent} unit="TKN" label="Spent at auction" />
+            <Stat value={`${wins}/${results.length}`} label="Wins / played" />
           </div>
+        </section>
+      </Reveal>
 
-          {members.length === 0 && (
-            <p className="text-xs text-slate-500 py-10 text-center">No squad members assigned yet.</p>
-          )}
-        </div>
-      </div>
+      <Reveal as="section" className="flex flex-col gap-4">
+        <h2 className="tf-label text-ink flex items-center gap-3">
+          Squad
+          <span className="h-px flex-1 bg-line" aria-hidden />
+          <span className="tabular-nums">{members.length}</span>
+        </h2>
+        {members.length ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+            {members.map(member =>
+              member.player ? (
+                <PlayerCard
+                  key={member.id}
+                  player={member.player}
+                  team={team}
+                  badgeLabel={ASSIGNMENT_LABEL[member.assignment_type] ?? member.assignment_type.replace('_', ' ')}
+                  price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
+                />
+              ) : null
+            )}
+          </div>
+        ) : (
+          <p className="tf-panel py-12 text-sm text-muted text-center">No players signed yet. Watch the auction.</p>
+        )}
+      </Reveal>
 
-      {/* TEAM MATCHES FIXTURES */}
       {teamMatches.length > 0 && (
-        <div className="space-y-4 pt-4">
-          <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-            <Calendar className="w-5 h-5 text-purple-700" />
-            Club Fixtures & Results ({teamMatches.length})
+        <Reveal as="section" className="flex flex-col gap-4">
+          <h2 className="tf-label text-ink flex items-center gap-3">
+            Fixtures and results
+            <span className="h-px flex-1 bg-line" aria-hidden />
+            <span className="tabular-nums">{teamMatches.length}</span>
           </h2>
-
-          <div className="space-y-4">
-            {teamMatches.map((m) => (
+          <div className="flex flex-col gap-3">
+            {teamMatches.map(m => (
               <Scoreboard key={m.id} match={m} />
             ))}
           </div>
-        </div>
+        </Reveal>
       )}
-    </div>
+    </Stagger>
   );
 };

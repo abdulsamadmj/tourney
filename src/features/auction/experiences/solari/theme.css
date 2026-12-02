@@ -1,0 +1,582 @@
+/* ==========================================================================
+   SOLARI: the transfer board at the end of the concourse.
+   Tokens, shell restyles and the split-flap tile system. Fonts load via meta.fonts.
+   No gradients (the 3px line texture is a pattern), no glow, no radius above 2px.
+   ========================================================================== */
+
+[data-theme="solari"] {
+  --bg: #0C0B09;
+  --surface: #151310;
+  --surface-2: #1C1A16;
+  --ink: #F2EBDD;
+  --muted: #8C8472;
+  --line: #2B2822;
+  --accent: #FFC20A;
+  --accent-ink: #0C0B09;
+  --accent-2: #F2EBDD;
+  --good: #9BD15B;
+  --bad: #E5553B;
+  --warn: #FFC20A;
+
+  --font-display: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  --font-body: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius: 2px;
+  --radius-sm: 1px;
+  --shadow: 0 1px 0 #000, inset 0 1px 0 rgba(242, 235, 221, 0.04);
+  --ease-snap: cubic-bezier(0.3, 0, 0.1, 1);
+
+  /* direction extras */
+  --flap: #1C1A16;
+  --flap-seam: #050504;
+  --flap-ms: 45ms;
+  --sf-ink-dim: rgba(242, 235, 221, 0.7);
+  --sf-texture: none;
+}
+
+/* Restyles live in the components layer so Tailwind utilities (absolute, hidden,
+   sm:inline-flex...) still win. Keep the layer order even if parsed before index.css. */
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* ---------------------------------------------------------------- shell */
+
+  [data-theme="solari"] body,
+  [data-theme="solari"] .tf-shell {
+    background-color: var(--bg);
+    background-image: var(--sf-texture);
+  }
+
+  [data-theme="solari"] .tf-nav {
+    background-color: var(--bg);
+    border-bottom: 4px double var(--line);
+    font-family: var(--font-display);
+  }
+  [data-theme="solari"] .tf-nav a {
+    font-family: var(--font-display);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  [data-theme="solari"] .tf-nav a[aria-current="page"],
+  [data-theme="solari"] .tf-nav a.active {
+    color: var(--accent);
+  }
+  [data-theme="solari"] .tf-nav a[aria-current="page"]::before,
+  [data-theme="solari"] .tf-nav a.active::before {
+    content: '>';
+    margin-right: 0.3em;
+    font-family: var(--font-mono);
+  }
+
+  [data-theme="solari"] .tf-rail {
+    background-color: var(--surface);
+    border-right: 4px double var(--line);
+  }
+  [data-theme="solari"] .tf-rail-link {
+    font-family: var(--font-display);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border-radius: var(--radius-sm);
+  }
+  [data-theme="solari"] .tf-rail-link[aria-current="page"] {
+    color: var(--accent);
+    background-color: var(--surface-2);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  [data-theme="solari"] .tf-wordmark {
+    font-family: var(--font-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+  }
+
+  [data-theme="solari"] .tf-topbar {
+    background-color: var(--bg);
+    border-bottom: 4px double var(--line);
+  }
+
+  [data-theme="solari"] .tf-page-title {
+    font-family: var(--font-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    line-height: 0.95;
+  }
+
+  [data-theme="solari"] .tf-panel {
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: none;
+  }
+  [data-theme="solari"] .tf-panel-head {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+
+  [data-theme="solari"] .tf-btn {
+    border-radius: var(--radius);
+    font-family: var(--font-display);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    box-shadow: none;
+    transition: transform 60ms var(--ease-snap), background-color 120ms linear, color 120ms linear;
+  }
+  [data-theme="solari"] .tf-btn:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  [data-theme="solari"] .tf-btn-primary {
+    background-color: var(--accent);
+    color: var(--accent-ink);
+    border: 1px solid var(--accent);
+  }
+  [data-theme="solari"] .tf-btn-quiet {
+    background-color: var(--flap);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  [data-theme="solari"] .tf-btn-danger {
+    background-color: transparent;
+    color: var(--bad);
+    border: 1px solid var(--bad);
+  }
+
+  [data-theme="solari"] .tf-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5em;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding-left: 0;
+    padding-right: 0;
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+  }
+  [data-theme="solari"] .tf-tag::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    flex: none;
+    background-color: currentColor;
+  }
+
+  [data-theme="solari"] .tf-input {
+    background-color: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: none;
+  }
+  [data-theme="solari"] .tf-input:focus,
+  [data-theme="solari"] .tf-input:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  /* Tables are the hero of this theme: departure boards with row hairlines. */
+  [data-theme="solari"] .tf-table {
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+  [data-theme="solari"] .tf-table th {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    background: transparent;
+    border-bottom: 4px double var(--line);
+  }
+  [data-theme="solari"] .tf-table td {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.08em;
+    letter-spacing: 0.02em;
+    border-bottom: 1px solid var(--line);
+  }
+  [data-theme="solari"] .tf-table tbody tr:hover td {
+    background-color: var(--surface-2);
+  }
+
+  [data-theme="solari"] .tf-stat {
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-theme="solari"] .tf-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45em;
+    font-family: var(--font-mono);
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--accent);
+  }
+  [data-theme="solari"] .tf-live::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    background-color: var(--accent);
+  }
+
+  /* Crests are flap tiles: square, a seam across the middle. */
+  [data-theme="solari"] .tf-crest {
+    position: relative;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-display);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  [data-theme="solari"] .tf-crest::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(50% - 0.5px);
+    height: 1px;
+    background-color: rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+  }
+
+  /* Small monograms (under 40px): the seam would run through the letters. */
+  [data-theme="solari"] .tf-crest[data-small]::after,
+  [data-theme="solari"] .tf-crest[data-empty]::after {
+    display: none;
+  }
+}
+
+/* ================================================================= flap */
+/* One character per tile. --tw/--tg are tile width and gap in em of the
+   tile font-size, so rows line up on a strict grid. */
+
+.sf-root {
+  --tw: 0.64em;
+  --tg: 0.07em;
+  --th: 1em;
+}
+
+.sf-row {
+  display: flex;
+  width: max-content;
+  gap: var(--tg);
+  flex: none;
+  line-height: 1;
+}
+
+.sf-tile {
+  --sf-ink: var(--ink);
+  --sf-bg: var(--flap);
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: var(--tw);
+  height: var(--th);
+  perspective: 4.5em;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  color: var(--sf-ink);
+  contain: layout style;
+}
+.sf-tile[data-w='7'] { font-weight: 700; }
+.sf-tile[data-w='5'] { font-weight: 500; }
+
+.sf-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+  background-color: var(--sf-bg);
+}
+.sf-t {
+  top: 0;
+  border-radius: 2px 2px 0 0;
+  transform-origin: 50% 100%;
+  /* the upper flap sits in the shadow of the housing: 7% darker, flat */
+  background-color: color-mix(in srgb, var(--sf-bg) 93%, #000);
+}
+.sf-b {
+  bottom: 0;
+  border-radius: 0 0 2px 2px;
+  transform-origin: 50% 0%;
+  /* lower flap catches light on its top edge */
+  box-shadow: inset 0 1px 0 rgba(242, 235, 221, 0.07);
+}
+.sf-g {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 200%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* optical centre for caps: nudge down a touch */
+  padding-top: 0.04em;
+  white-space: pre;
+}
+.sf-t .sf-g { top: 0; }
+.sf-b .sf-g { top: -100%; }
+
+/* the seam (2px, true black) and the hinge notches cut into both edges */
+.sf-tile::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 1px);
+  height: 2px;
+  background-color: #000;
+  z-index: 4;
+  pointer-events: none;
+}
+.sf-tile::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - 3px);
+  height: 6px;
+  box-sizing: border-box;
+  border-left: 3px solid var(--bg);
+  border-right: 3px solid var(--bg);
+  z-index: 5;
+  pointer-events: none;
+}
+
+/* moving flaps */
+.sf-ft,
+.sf-fb {
+  z-index: 3;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  animation-fill-mode: both;
+  animation-iteration-count: 1;
+}
+.sf-ft { animation-name: sf-top; }
+.sf-fb { animation-name: sf-bot; }
+.sf-fb[data-land] { animation-name: sf-bot-land; }
+
+/* shading on the falling and rising halves (opacity only) */
+.sf-ft::after,
+.sf-fb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: #000;
+  animation-duration: inherit;
+  animation-fill-mode: both;
+  animation-timing-function: linear;
+}
+.sf-ft::after { animation-name: sf-shade-top; }
+.sf-fb::after { animation-name: sf-shade-bot; }
+
+@keyframes sf-top {
+  0% { transform: rotateX(0deg); animation-timing-function: cubic-bezier(0.55, 0, 1, 0.6); }
+  50%, 100% { transform: rotateX(-90deg); }
+}
+@keyframes sf-bot {
+  0%, 50% { transform: rotateX(90deg); animation-timing-function: cubic-bezier(0, 0.45, 0.4, 1); }
+  100% { transform: rotateX(0deg); }
+}
+/* the final flap lands and rebounds once: snappy, mechanical */
+@keyframes sf-bot-land {
+  0%, 42% { transform: rotateX(90deg); animation-timing-function: cubic-bezier(0.3, 0.2, 0.6, 1); }
+  72% { transform: rotateX(0deg); animation-timing-function: cubic-bezier(0.2, 0.6, 0.4, 1); }
+  84% { transform: rotateX(14deg); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5); }
+  100% { transform: rotateX(0deg); }
+}
+@keyframes sf-shade-top {
+  0% { opacity: 0; }
+  50%, 100% { opacity: 0.28; }
+}
+@keyframes sf-shade-bot {
+  0%, 50% { opacity: 0.3; }
+  100% { opacity: 0; }
+}
+
+/* reduced motion: 120ms cross-fade, no rotation */
+.sf-fade { animation: sf-fade 120ms linear both; }
+@keyframes sf-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ================================================================ stage */
+
+.sf-stage {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  display: grid;
+  background-color: var(--bg);
+  background-image: var(--sf-texture);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+}
+.sf-stage > * { min-height: 0; min-width: 0; }
+
+/* double hairline: the house motif */
+.sf-dbl {
+  height: 4px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.sf-dbl-v {
+  width: 4px;
+  border-left: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+
+.sf-label {
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  font-size: clamp(12px, 1.85vh, 22px);
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sf-plain {
+  font-family: var(--font-display);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* photo: amber-toned dot-matrix panel */
+.sf-photo {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--bg);
+  outline: 1px solid var(--line);
+  outline-offset: 0;
+}
+.sf-photo-tone-c { transition: opacity 420ms linear; }
+
+.sf-photo-mono {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--accent);
+  background-color: var(--flap);
+}
+
+/* timer segments */
+.sf-segs {
+  display: grid;
+  gap: clamp(3px, 0.55vw, 12px);
+  height: 100%;
+}
+.sf-seg {
+  background-color: var(--line);
+  border-radius: 1px;
+}
+.sf-seg[data-on] { background-color: var(--ink); }
+.sf-segs[data-late] .sf-seg[data-on] { background-color: var(--accent); }
+.sf-segs[data-blink] .sf-seg[data-on] { opacity: 0; }
+.sf-segs[data-held] .sf-seg { background-color: var(--line); }
+.sf-segs[data-held] .sf-seg:nth-child(odd) { background-color: var(--accent); }
+.sf-seg[data-refill] { animation: sf-seg-on 1ms steps(1, end) both; }
+@keyframes sf-seg-on {
+  from { opacity: 0.12; }
+  to { opacity: 1; }
+}
+
+/* the value highlight: one 1px amber line sweeping under the bid */
+.sf-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background-color: var(--accent);
+  transform-origin: 0 50%;
+  animation: sf-sweep 1100ms linear both;
+}
+@keyframes sf-sweep {
+  0%, 42.7% { transform: scaleX(0); opacity: 1; animation-timing-function: cubic-bezier(0.3, 0, 0.1, 1); }
+  61% { transform: scaleX(1); opacity: 1; }
+  85% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* stream rows slide down one row in 180ms */
+.sf-srow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  transition: transform 180ms var(--ease-snap);
+}
+
+/* budget bar */
+.sf-bar {
+  height: 2px;
+  background-color: var(--line);
+  overflow: hidden;
+}
+.sf-bar > i {
+  display: block;
+  height: 100%;
+  background-color: var(--muted);
+  transform-origin: 0 50%;
+  transition: transform 400ms var(--ease-snap);
+}
+
+/* the budgets strip scrolls sideways on phones, without a visible bar */
+.sf-swipe {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+}
+.sf-swipe::-webkit-scrollbar { display: none; }
+.sf-swipe > * { scroll-snap-align: start; }
+
+/* overlays */
+.sf-ov {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.sf-board {
+  background-color: var(--bg);
+  background-image: var(--sf-texture);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sf-srow, .sf-bar > i, .sf-photo-tone-c { transition: none; }
+}

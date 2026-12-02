@@ -1,95 +1,116 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Match } from '@/types/database.types';
-import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Calendar } from 'lucide-react';
+import type { Match, MatchStage } from '@/types/database.types';
+import { Scoreboard, stageLabel } from '@/components/ui/Scoreboard';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { PageLoader } from '@/components/ui/Loader';
+import { Stagger, Reveal } from '@/components/ui/Reveal';
+
+type Filter = 'all' | 'live' | 'upcoming' | 'completed';
+
+const FILTERS: { id: Filter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'live', label: 'Live' },
+  { id: 'upcoming', label: 'Upcoming' },
+  { id: 'completed', label: 'Results' },
+];
+
+const STAGE_ORDER: MatchStage[] = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'];
 
 export const PublicFixturesPage: React.FC = () => {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'all' | 'live' | 'upcoming' | 'completed'>('all');
+  const [filter, setFilter] = useState<Filter>('all');
 
   useEffect(() => {
+    let alive = true;
+    let unsubscribe: (() => void) | undefined;
     const fetchMatches = async () => {
-      try {
-        setLoading(true);
-        const { tournament } = await dataService.getTournament();
-        const matchesData = await dataService.getMatches(tournament.id);
-        setMatches(matchesData);
-      } catch (err) {
-        console.error('Failed to load fixtures', err);
-      } finally {
-        setLoading(false);
-      }
+      const { tournament } = await dataService.getTournament();
+      const matchesData = await dataService.getMatches(tournament.id);
+      if (alive) setMatches(matchesData);
+      return tournament.id;
     };
-    fetchMatches();
+    fetchMatches()
+      .then(id => {
+        if (alive) unsubscribe = dataService.subscribeLiveMatches(id, () => void fetchMatches().catch(() => undefined));
+      })
+      .catch(err => console.error('Failed to load fixtures', err))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+      unsubscribe?.();
+    };
   }, []);
 
-  const filteredMatches = matches.filter((m) => {
-    if (filter === 'live') return m.status === 'live';
-    if (filter === 'upcoming') return m.status === 'scheduled';
-    if (filter === 'completed') return m.status === 'completed';
-    return true;
-  });
+  const counts = useMemo(
+    () => ({
+      all: matches.length,
+      live: matches.filter(m => m.status === 'live').length,
+      upcoming: matches.filter(m => m.status === 'scheduled').length,
+      completed: matches.filter(m => m.status === 'completed').length,
+    }),
+    [matches]
+  );
 
-  if (loading) {
-    return (
-      <div className="py-24 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Tournament Schedule...</p>
-      </div>
-    );
-  }
+  const groups = useMemo(() => {
+    const filtered = matches
+      .filter(m => {
+        if (filter === 'live') return m.status === 'live';
+        if (filter === 'upcoming') return m.status === 'scheduled';
+        if (filter === 'completed') return m.status === 'completed';
+        return true;
+      })
+      .sort((a, b) => a.match_number - b.match_number);
+    return STAGE_ORDER.map(stage => ({ stage, matches: filtered.filter(m => m.stage === stage) })).filter(g => g.matches.length);
+  }, [matches, filter]);
+
+  if (loading) return <PageLoader label="Loading schedule" />;
 
   return (
-    <div className="space-y-8">
-      {/* Header Banner */}
-      <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-mono mb-2">
-              <Calendar className="w-3.5 h-3.5" />
-              Sequential Single-Turf Schedule
-            </div>
-            <h1 className="text-2xl sm:text-4xl font-black font-display text-slate-900 tracking-tight">
-              Fixtures & Results
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1 max-w-xl">
-              Follow all matches, live scores, goal scorers, and knockout stages on Turf 1.
-            </p>
-          </div>
-
-          {/* Filter Pills */}
-          <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 self-start sm:self-center">
-            {(['all', 'live', 'upcoming', 'completed'] as const).map((f) => (
+    <div className="flex flex-col gap-8">
+      <PageHeader
+        eyebrow={`${counts.all} matches · single turf`}
+        title="Fixtures"
+        actions={
+          <div className="tf-seg" role="group" aria-label="Filter matches">
+            {FILTERS.map(f => (
               <button
-                key={f}
-                onClick={() => setFilter(f)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold font-display uppercase tracking-wider transition-all cursor-pointer ${
-                  filter === f
-                    ? 'bg-emerald-600 text-white font-bold shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                aria-pressed={filter === f.id}
+                className="tf-seg-btn"
               >
-                {f}
+                {f.label}
+                <span className="tf-seg-count">{counts[f.id]}</span>
               </button>
             ))}
           </div>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Match Cards List */}
-      <div className="space-y-4">
-        {filteredMatches.map((match) => (
-          <Scoreboard key={match.id} match={match} />
+      <Stagger key={filter} className="flex flex-col gap-8">
+        {groups.map(group => (
+          <Reveal as="section" key={group.stage} className="flex flex-col gap-3">
+            <h2 className="tf-label text-ink flex items-center gap-3">
+              {stageLabel(group.stage)}
+              <span className="h-px flex-1 bg-line" aria-hidden />
+              <span className="tabular-nums">{group.matches.length}</span>
+            </h2>
+            <div className="flex flex-col gap-3">
+              {group.matches.map(match => (
+                <Scoreboard key={match.id} match={match} />
+              ))}
+            </div>
+          </Reveal>
         ))}
-
-        {filteredMatches.length === 0 && (
-          <div className="py-20 text-center text-slate-500 text-sm bg-white border border-slate-200 rounded-3xl">
-            No matches found in the "{filter}" category.
-          </div>
+        {groups.length === 0 && (
+          <Reveal className="tf-panel py-16 text-center text-sm text-muted">
+            No {filter === 'all' ? '' : FILTERS.find(f => f.id === filter)?.label.toLowerCase()} matches right now.
+          </Reveal>
         )}
-      </div>
+      </Stagger>
     </div>
   );
 };

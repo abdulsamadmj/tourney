@@ -1,0 +1,346 @@
+/**
+ * Demo auction simulator: fakes captains bidding and an auctioneer selling, using only
+ * public dataService methods. Demo/offline mode only (no-op when Supabase is configured).
+ */
+import { dataService } from '@/lib/supabase/dataService';
+import { isSupabaseConfigured } from '@/lib/supabase/client';
+import type { Team } from '@/types/database.types';
+
+export const isDemoMode = () => !isSupabaseConfigured();
+
+const rand = (min: number, max: number) => min + Math.random() * (max - min);
+const randInt = (min: number, max: number) => Math.floor(rand(min, max + 1));
+const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+const left = (t: Team) => (t.wallet ? t.wallet.allocated_tokens - t.wallet.spent_tokens : 0);
+
+async function context() {
+  const { tournament, settings } = await dataService.getTournament();
+  const auction = await dataService.getAuctionSession(tournament.id);
+  return { tournament, settings, auction };
+}
+
+export interface SimResult {
+  ok: boolean;
+  message: string;
+}
+
+/** One bid from a random eligible team (not the leader, can afford, squad not full). */
+export async function simulateBid(): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  const { tournament, settings, auction } = await context();
+  if (!auction?.current_player_id) return { ok: false, message: 'No player in the ring' };
+  const teams = await dataService.getTeams(tournament.id);
+  const inc = settings.bid_increment || 10;
+  const opening = !auction.current_bidder_team_id;
+  const maxSquad = settings.max_squad_size;
+
+  const candidates = (amount: number) =>
+    teams.filter(
+      t => t.id !== auction.current_bidder_team_id && left(t) >= amount && (t.members?.length ?? 0) < maxSquad
+    );
+
+  let amount = opening ? auction.current_bid : auction.current_bid + inc * randInt(1, 3);
+  let eligible = candidates(amount);
+  if (!eligible.length && !opening) {
+    amount = auction.current_bid + inc;
+    eligible = candidates(amount);
+  }
+  if (!eligible.length) return { ok: false, message: `No team can bid ${amount}` };
+
+  const team = pick(eligible);
+  try {
+    await dataService.placeBid(tournament.id, auction.current_player_id, team.id, amount);
+    return { ok: true, message: `${team.name} bids ${amount}` };
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  }
+}
+
+/** Sell the in-ring player to the current leader. */
+export async function simulateSell(): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  const { tournament, auction } = await context();
+  if (!auction?.current_player_id) return { ok: false, message: 'No player in the ring' };
+  if (!auction.current_bidder_team_id) return { ok: false, message: 'No bids yet: bid first or mark unsold' };
+  try {
+    const r = await dataService.sellPlayer(tournament.id, auction.current_player_id);
+    return { ok: true, message: `Sold to ${r.winning_team_name ?? 'team'}` };
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  }
+}
+
+/** Mark the in-ring player unsold. */
+export async function simulateUnsold(): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  const { tournament, auction } = await context();
+  if (!auction?.current_player_id) return { ok: false, message: 'No player in the ring' };
+  await dataService.markPlayerUnsold(tournament.id, auction.current_player_id);
+  return { ok: true, message: 'Marked unsold' };
+}
+
+/**
+ * Bring the next upcoming player into the ring. If someone is still in the ring they are
+ * resolved first (sold to the leader if there are bids, otherwise unsold).
+ */
+export async function nominateNext(): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  const { tournament, auction } = await context();
+  if (auction?.current_player_id) {
+    if (auction.current_bidder_team_id) await simulateSell();
+    else await simulateUnsold();
+  }
+  const pool = await dataService.getAuctionPlayers(tournament.id);
+  const next = pool.filter(ap => ap.status === 'upcoming').sort((a, b) => a.order_index - b.order_index)[0];
+  if (!next) return { ok: false, message: 'No upcoming players left' };
+  await dataService.nominatePlayer(tournament.id, next.player_id, next.starting_bid);
+  return { ok: true, message: `Nominated ${next.player?.full_name ?? next.player_id}` };
+}
+
+/** Toggle the auction between active and paused. */
+export async function togglePause(): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  const { tournament, auction } = await context();
+  if (!auction) return { ok: false, message: 'No auction session' };
+  const next = auction.status === 'paused' ? 'active' : 'paused';
+  await dataService.updateAuctionStatus(tournament.id, next);
+  return { ok: true, message: next === 'paused' ? 'Auction paused' : 'Auction resumed' };
+}
+
+/** Rapid-fire bids (default 3, ~300ms apart). */
+export async function simulateBurst(count = 3, gapMs = 300): Promise<SimResult> {
+  let placed = 0;
+  for (let i = 0; i < count; i++) {
+    if (i) await sleep(gapMs);
+    if ((await simulateBid()).ok) placed++;
+  }
+  return { ok: placed > 0, message: `Burst: ${placed}/${count} bids` };
+}
+
+export function resetDemo(): SimResult {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  dataService.resetDemoData(); // autopilot (if running) just carries on with the fresh seed
+  return { ok: true, message: 'Demo data reset' };
+}
+
+// ---------------------------------------------------------------------------
+// Autopilot
+// ---------------------------------------------------------------------------
+let runToken = 0;
+let running = false;
+const listeners = new Set<(running: boolean) => void>();
+const wakers = new Set<() => void>();
+
+function setRunning(v: boolean) {
+  if (running === v) return;
+  running = v;
+  listeners.forEach(l => l(v));
+}
+
+/** Sleep that resolves early when autopilot stops. */
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const t = setTimeout(done, ms);
+    function done() {
+      clearTimeout(t);
+      wakers.delete(done);
+      resolve();
+    }
+    wakers.add(done);
+  });
+}
+
+export const AUTOPILOT_TIMING = {
+  introMs: 2500,
+  ceremonyMs: 5500,
+  bidGapMs: [700, 1800] as [number, number],
+  burstGapMs: 300,
+  bidsPerPlayer: [3, 8] as [number, number],
+  unsoldChance: 1 / 7,
+};
+
+export function isAutopilotRunning() {
+  return running;
+}
+
+export function onAutopilotChange(cb: (running: boolean) => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
+// Single driver across tabs: only the tab holding this lock runs the loop; the others wait.
+const LOCK_KEY = 'tinker_autopilot_lock';
+const LOCK_TTL_MS = 6000;
+const tabId = Math.random().toString(36).slice(2);
+let heartbeat: ReturnType<typeof setInterval> | null = null;
+
+type Lock = { id: string; ts: number; vis?: boolean };
+
+function readLock(): Lock | null {
+  try {
+    const raw = localStorage.getItem(LOCK_KEY);
+    return raw ? (JSON.parse(raw) as Lock) : null;
+  } catch {
+    return null;
+  }
+}
+
+const tabVisible = () => typeof document === 'undefined' || document.visibilityState === 'visible';
+
+/**
+ * Claim the driver lock if it is free, stale or already ours, or if this tab is visible and the
+ * current driver is hidden (background tabs get their timers throttled, so they make poor drivers).
+ */
+function holdLock(): boolean {
+  const lock = readLock();
+  const vis = tabVisible();
+  const free = !lock || lock.id === tabId || Date.now() - lock.ts >= LOCK_TTL_MS;
+  if (!free && !(vis && lock && lock.vis === false)) return false;
+  try {
+    localStorage.setItem(LOCK_KEY, JSON.stringify({ id: tabId, ts: Date.now(), vis }));
+  } catch {
+    return true; // storage unavailable: behave as a single tab
+  }
+  return true;
+}
+
+function releaseLock() {
+  if (readLock()?.id === tabId) {
+    try {
+      localStorage.removeItem(LOCK_KEY);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+if (typeof window !== 'undefined') window.addEventListener('pagehide', releaseLock);
+
+// Autopilot is one shared switch for every open auction tab (localStorage flag). Each tab that
+// joins runs the loop, but only the lock holder acts, preferring the tab you are looking at.
+const AUTO_KEY = 'tinker_autopilot_on';
+
+export function isAutopilotEnabled(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) === '1';
+  } catch {
+    return running;
+  }
+}
+
+export function setAutopilotEnabled(on: boolean) {
+  try {
+    if (on) localStorage.setItem(AUTO_KEY, '1');
+    else localStorage.removeItem(AUTO_KEY);
+  } catch {
+    // ignore
+  }
+  if (on) startAutopilot();
+  else stopAutopilot();
+}
+
+/** Join the shared autopilot from this tab (call on mount; returns a cleanup). */
+export function joinAutopilot(): () => void {
+  if (!isDemoMode() || typeof window === 'undefined') return () => {};
+  if (isAutopilotEnabled()) startAutopilot();
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== AUTO_KEY) return;
+    if (e.newValue === '1') startAutopilot();
+    else stopAutopilot();
+  };
+  const onVisibility = () => {
+    if (running && tabVisible()) holdLock();
+  };
+  window.addEventListener('storage', onStorage);
+  document.addEventListener('visibilitychange', onVisibility);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    document.removeEventListener('visibilitychange', onVisibility);
+    stopAutopilot();
+  };
+}
+
+export function startAutopilot() {
+  if (!isDemoMode() || running) return;
+  const token = ++runToken;
+  setRunning(true);
+  if (heartbeat) clearInterval(heartbeat);
+  heartbeat = setInterval(() => {
+    if (readLock()?.id === tabId) holdLock();
+  }, 2000);
+  void loop(token).catch(err => {
+    console.error('Autopilot stopped', err);
+    if (token === runToken) setRunning(false);
+  });
+}
+
+export function stopAutopilot() {
+  runToken++;
+  setRunning(false);
+  if (heartbeat) clearInterval(heartbeat);
+  heartbeat = null;
+  releaseLock();
+  [...wakers].forEach(w => w());
+}
+
+async function loop(token: number) {
+  const alive = () => token === runToken;
+  const T = AUTOPILOT_TIMING;
+  main: while (alive()) {
+    if (!holdLock()) {
+      // Another tab is driving the demo; this tab just follows. Check again shortly.
+      await sleep(2000);
+      continue;
+    }
+    const { tournament, auction } = await context();
+    if (!alive()) return;
+    if (auction && auction.status !== 'active' && auction.current_player_id) {
+      await dataService.updateAuctionStatus(tournament.id, 'active');
+    }
+
+    if (!auction?.current_player_id) {
+      const pool = await dataService.getAuctionPlayers(tournament.id);
+      if (!pool.some(ap => ap.status === 'upcoming')) {
+        dataService.resetDemoData(); // reseed: player 1 is back in the ring
+      } else {
+        await nominateNext();
+      }
+      await sleep(T.introMs);
+      continue;
+    }
+
+    // Player in the ring: either goes unsold with no bids, or 3–8 bids then sold.
+    const alreadyBid = Boolean(auction.current_bidder_team_id);
+    if (!alreadyBid && Math.random() < T.unsoldChance) {
+      await sleep(rand(1500, 2500));
+      if (!alive()) return;
+      if (!holdLock()) continue main;
+      await simulateUnsold();
+      await sleep(T.ceremonyMs);
+      continue;
+    }
+
+    const target = randInt(T.bidsPerPlayer[0], T.bidsPerPlayer[1]);
+    let placed = 0;
+    while (placed < target && alive()) {
+      await sleep(rand(T.bidGapMs[0], T.bidGapMs[1]));
+      if (!alive()) return;
+      if (!holdLock()) continue main; // another tab took over driving
+      const r = await simulateBid();
+      if (!r.ok) break; // nobody can afford more
+      placed++;
+      if (placed < target && Math.random() < 0.25) {
+        await sleep(T.burstGapMs);
+        if (!alive()) return;
+        if ((await simulateBid()).ok) placed++;
+      }
+    }
+    if (!alive()) return;
+    await sleep(rand(900, 1600)); // "going once, going twice"
+    if (!alive()) return;
+    if (!holdLock()) continue main;
+    const sold = await simulateSell();
+    if (!sold.ok) await simulateUnsold();
+    await sleep(T.ceremonyMs);
+  }
+}

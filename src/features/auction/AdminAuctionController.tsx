@@ -1,86 +1,66 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Auction, AuctionPlayer, Team, Bid, TournamentSettings } from '@/types/database.types';
-import { Button } from '@/components/ui/Button';
-import { PositionBadge } from '@/components/ui/Badge';
-import confetti from 'canvas-confetti';
-import {
-  Gavel,
-  Play,
-  Pause,
-  CheckCircle,
-  XCircle,
-  TrendingUp,
-  Users,
-  Coins,
-  RefreshCw,
-} from 'lucide-react';
+import type { Auction, AuctionPlayer } from '@/types/database.types';
+import { memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
+import { BidClock } from './console/BidClock';
+import { EventLog } from './console/EventLog';
+import { ConsoleButton, HoldButton, useHold } from './console/HoldButton';
+import { PlayerPhoto } from './console/PlayerPhoto';
+import { TeamCrest } from './console/TeamCrest';
+import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 
+type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
+
+/**
+ * Admin auction controller (/admin/auction), spec 0.7. Operator console, no page scroll:
+ * QUEUE · IN RING · TEAMS, then the event log and session state. Overlays are off here.
+ * Keyboard: N nominate next · S hold to sell · U hold for unsold · P pause/resume.
+ */
 export const AdminAuctionController: React.FC = () => {
   const { success, error, info } = useToast();
-  const [auction, setAuction] = useState<Auction | null>(null);
-  const [auctionPlayers, setAuctionPlayers] = useState<AuctionPlayer[]>([]);
-  const [teams, setTeams] = useState<Team[]>([]);
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [settings, setSettings] = useState<TournamentSettings | null>(null);
-  const [loading, setLoading] = useState(true);
+  const live = useLiveAuction();
+  const { auction, settings } = live;
+  const rules = bidRules(settings);
   const [actionLoading, setActionLoading] = useState(false);
 
-  const [customStartingBid, setCustomStartingBid] = useState<number>(50);
-
-  const loadAuctionState = useCallback(async () => {
-    try {
-      const { tournament, settings: s } = await dataService.getTournament();
-      setSettings(s);
-
-      const [aucData, apData, teamsData] = await Promise.all([
-        dataService.getAuctionSession(tournament.id),
-        dataService.getAuctionPlayers(tournament.id),
-        dataService.getTeams(tournament.id),
-      ]);
-
-      setAuction(aucData);
-      setAuctionPlayers(apData);
-      setTeams(teamsData);
-
-      if (aucData) {
-        const bidsData = await dataService.getBids(aucData.id, 15);
-        setBids(bidsData);
-      }
-    } catch (err: any) {
-      console.error('Failed to load auction state', err);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
+  // Custom starting bid for nominations (defaults to the tournament minimum once settings load).
+  const [startBidText, setStartBidText] = useState('50');
+  const startTouched = useRef(false);
   useEffect(() => {
-    loadAuctionState();
+    if (!startTouched.current && settings?.min_starting_bid) setStartBidText(String(settings.min_starting_bid));
+  }, [settings?.min_starting_bid]);
 
-    // Subscribe to realtime updates
-    let unsubscribe: (() => void) | undefined;
-    dataService.getTournament().then(({ tournament }) => {
-      unsubscribe = dataService.subscribeAuction(tournament.id, () => {
-        loadAuctionState();
-      });
-    });
+  const player = live.currentPlayer;
+  const leader = live.currentBidderTeam;
+  const nextUp = live.upcoming[0] ?? null;
+  const timerExpired = live.timeLeft != null && live.timeLeft <= 0;
 
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
-  }, [loadAuctionState]);
+  /* ---------------- actions (same dataService calls and toasts as before) ---------------- */
+
+  const parseStartBid = (): number | null => {
+    const raw = startBidText.trim();
+    if (raw === '') return rules.minStart;
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n) || n <= 0) {
+      error('Invalid starting bid', 'Enter a whole number of tokens greater than zero.');
+      return null;
+    }
+    return n;
+  };
 
   // ACTION: Nominate Player into Ring
   const handleNominate = async (playerId: string) => {
-    if (!auction) return;
+    if (!auction || actionLoading) return;
+    const startingBid = parseStartBid();
+    if (startingBid == null) return;
     try {
       setActionLoading(true);
-      await dataService.nominatePlayer(auction.tournament_id, playerId, customStartingBid);
+      await dataService.nominatePlayer(auction.tournament_id, playerId, startingBid);
       success('Player in Ring', 'Player is now active on the auction floor.');
-      loadAuctionState();
-    } catch (err: any) {
-      error('Failed to nominate player', err.message);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to nominate player', errMsg(err));
     } finally {
       setActionLoading(false);
     }
@@ -88,23 +68,18 @@ export const AdminAuctionController: React.FC = () => {
 
   // ACTION: Sell Player (Atomic RPC)
   const handleSellPlayer = async () => {
-    if (!auction || !auction.current_player_id) return;
+    if (!auction || !auction.current_player_id || actionLoading) return;
+    if (!auction.current_bidder_team_id) {
+      error('Failed to finalize sale', 'No bids have been placed for this player.');
+      return;
+    }
     try {
       setActionLoading(true);
       const res = await dataService.sellPlayer(auction.tournament_id, auction.current_player_id);
-
-      // Trigger celebration confetti
-      confetti({
-        particleCount: 120,
-        spread: 80,
-        origin: { y: 0.6 },
-        colors: ['#059669', '#0891b2', '#d97706', '#ffffff'],
-      });
-
-      success('SOLD!', `${auction.current_player?.full_name} sold to ${res.winning_team_name} for ${auction.current_bid} TKN!`);
-      loadAuctionState();
-    } catch (err: any) {
-      error('Failed to finalize sale', err.message);
+      success('SOLD!', `${player?.full_name ?? 'Player'} sold to ${res.winning_team_name} for ${auction.current_bid} TKN!`);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to finalize sale', errMsg(err));
     } finally {
       setActionLoading(false);
     }
@@ -112,14 +87,14 @@ export const AdminAuctionController: React.FC = () => {
 
   // ACTION: Mark Player Unsold
   const handleMarkUnsold = async () => {
-    if (!auction || !auction.current_player_id) return;
+    if (!auction || !auction.current_player_id || actionLoading) return;
     try {
       setActionLoading(true);
       await dataService.markPlayerUnsold(auction.tournament_id, auction.current_player_id);
-      info('Marked Unsold', `${auction.current_player?.full_name} marked as unsold.`);
-      loadAuctionState();
-    } catch (err: any) {
-      error('Failed to mark unsold', err.message);
+      info('Marked Unsold', `${player?.full_name ?? 'Player'} marked as unsold.`);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to mark unsold', errMsg(err));
     } finally {
       setActionLoading(false);
     }
@@ -127,378 +102,718 @@ export const AdminAuctionController: React.FC = () => {
 
   // ACTION: Pause / Resume Auction
   const handleTogglePause = async () => {
-    if (!auction) return;
+    if (!auction || actionLoading) return;
     try {
       setActionLoading(true);
       const nextStatus = auction.status === 'active' ? 'paused' : 'active';
       await dataService.updateAuctionStatus(auction.tournament_id, nextStatus);
       info(`Auction ${nextStatus.toUpperCase()}`, `Session status changed to ${nextStatus}.`);
-      loadAuctionState();
-    } catch (err: any) {
-      error('Failed to change status', err.message);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to change status', errMsg(err));
     } finally {
       setActionLoading(false);
     }
   };
 
-  if (loading || !auction) {
+  // ACTION: Finish the auction session
+  const handleFinish = async () => {
+    if (!auction || actionLoading) return;
+    if (auction.current_player_id) {
+      error('Player still in the ring', 'Sell or mark the current player unsold before finishing.');
+      return;
+    }
+    try {
+      setActionLoading(true);
+      await dataService.updateAuctionStatus(auction.tournament_id, 'completed');
+      info('Auction COMPLETED', 'Session status changed to completed.');
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to change status', errMsg(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // ACTION: Manual bid on behalf of a team (same place_bid path the captains use)
+  const handleManualBid = async (teamId: string, amount: number) => {
+    if (!auction || !auction.current_player_id || actionLoading) return;
+    const team = live.teamsById[teamId];
+    if (!team) {
+      error('Bid Failed', 'Pick a team first.');
+      return;
+    }
+    const min = minNextBid(auction.current_bid, Boolean(auction.current_bidder_team_id), rules);
+    if (!Number.isFinite(amount) || amount < min) {
+      error('Bid Failed', `The next bid must be at least ${min} TKN.`);
+      return;
+    }
+    const left = walletLeft(team, 1000);
+    if (amount > left) {
+      error('Insufficient Tokens', `${team.name} only has ${left} tokens remaining.`);
+      return;
+    }
+    try {
+      setActionLoading(true);
+      await dataService.placeBid(auction.tournament_id, auction.current_player_id, teamId, amount);
+      success('Bid Placed', `${team.name} leads with ${amount} TKN.`);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Bid Failed', errMsg(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  /* ---------------- what is valid next (the only accent on screen) ---------------- */
+
+  const status = auction?.status ?? 'pending';
+  const next: NextAction =
+    !auction || status === 'completed'
+      ? null
+      : status === 'paused'
+        ? 'resume'
+        : !player
+          ? nextUp
+            ? 'nominate'
+            : null
+          : leader
+            ? 'sold'
+            : timerExpired
+              ? 'unsold'
+              : null;
+
+  const canSell = Boolean(auction?.current_player_id && auction?.current_bidder_team_id) && !actionLoading;
+  const canUnsold = Boolean(auction?.current_player_id) && !actionLoading;
+  const canNominate = Boolean(auction && nextUp && !player && status !== 'completed') && !actionLoading;
+  const canPause = Boolean(auction) && !actionLoading;
+
+  const soldHold = useHold(() => void handleSellPlayer(), !canSell);
+  const unsoldHold = useHold(() => void handleMarkUnsold(), !canUnsold);
+  const finishHold = useHold(() => void handleFinish(), !auction || status === 'completed' || actionLoading);
+
+  /* ---------------- keyboard ---------------- */
+  const keyRef = useRef({ soldHold, unsoldHold, canNominate, canPause, nextUp, handleNominate, handleTogglePause });
+  keyRef.current = { soldHold, unsoldHold, canNominate, canPause, nextUp, handleNominate, handleTogglePause };
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      const k = keyRef.current;
+      switch (e.key.toLowerCase()) {
+        case 'n':
+          if (!e.repeat && k.canNominate && k.nextUp) void k.handleNominate(k.nextUp.player_id);
+          break;
+        case 'p':
+          if (!e.repeat && k.canPause) void k.handleTogglePause();
+          break;
+        case 's':
+          if (!e.repeat) k.soldHold.start();
+          break;
+        case 'u':
+          if (!e.repeat) k.unsoldHold.start();
+          break;
+        default:
+          return;
+      }
+      e.preventDefault();
+    };
+    const up = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (key === 's') keyRef.current.soldHold.cancel();
+      if (key === 'u') keyRef.current.unsoldHold.cancel();
+    };
+    const blur = () => {
+      keyRef.current.soldHold.cancel();
+      keyRef.current.unsoldHold.cancel();
+    };
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+    };
+  }, []);
+
+  if (live.loading || !auction) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Connecting Auction Floor...</p>
+      <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3">
+        {live.loading && <div className="h-9 w-9 animate-spin rounded-full border-4 border-line border-t-accent" />}
+        <p className="font-mono text-xs uppercase tracking-widest text-muted">
+          {live.loading ? 'Connecting auction floor' : 'No auction session for this tournament'}
+        </p>
       </div>
     );
   }
 
-  const currentPlayer = auction.current_player;
-  const currentBidderTeam = auction.current_bidder_team;
-  const upcomingPlayers = auctionPlayers.filter((ap) => ap.status === 'upcoming');
+  return (
+    <div
+      className="grid h-full max-h-[calc(100dvh-var(--tf-topbar-h,56px))] min-h-0 w-full min-w-0 gap-3 overflow-hidden p-3 text-ink lg:p-4
+        grid-cols-[minmax(0,24fr)_minmax(0,46fr)_minmax(0,30fr)] grid-rows-[minmax(0,1fr)_auto]"
+      data-screen="admin-console"
+    >
+      <QueueColumn
+        live={live}
+        nextUp={nextUp}
+        startBidText={startBidText}
+        onStartBid={v => {
+          startTouched.current = true;
+          setStartBidText(v);
+        }}
+        canNominate={canNominate}
+        accentNominate={next === 'nominate'}
+        ringBusy={Boolean(player)}
+        busy={actionLoading}
+        onNominate={id => void handleNominate(id)}
+      />
+
+      <RingColumn
+        live={live}
+        auction={auction}
+        rules={rules}
+        next={next}
+        busy={actionLoading}
+        soldHold={soldHold}
+        unsoldHold={unsoldHold}
+        canSell={canSell}
+        canUnsold={canUnsold}
+        canNominate={canNominate}
+        canPause={canPause}
+        nextUpName={nextUp?.player?.full_name ?? null}
+        startBidText={startBidText}
+        onNominateNext={() => nextUp && void handleNominate(nextUp.player_id)}
+        onTogglePause={() => void handleTogglePause()}
+        onManualBid={(t, a) => void handleManualBid(t, a)}
+      />
+
+      <TeamsColumn live={live} auction={auction} rules={rules} />
+
+      <section className="tf-panel col-span-2 flex min-h-0 min-w-0 flex-col overflow-hidden">
+        <header className="tf-panel-head !min-h-0 !py-2">
+          <span>Event log</span>
+          <span className="font-mono normal-case tracking-normal">newest first</span>
+        </header>
+        <div className="h-[7.25rem] px-4 py-2">
+          <EventLog events={live.events} history={live.bids} rows={6} />
+        </div>
+      </section>
+
+      <SessionPanel
+        live={live}
+        auction={auction}
+        canPause={canPause}
+        accentResume={next === 'resume'}
+        finishHold={finishHold}
+        finishDisabled={status === 'completed' || actionLoading}
+        onTogglePause={() => void handleTogglePause()}
+        onRefresh={() => void live.refresh()}
+      />
+    </div>
+  );
+};
+
+export default AdminAuctionController;
+
+const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/* ======================================================================================== */
+/* QUEUE                                                                                    */
+/* ======================================================================================== */
+
+const QueueColumn: React.FC<{
+  live: LiveAuctionState;
+  nextUp: AuctionPlayer | null;
+  startBidText: string;
+  onStartBid: (v: string) => void;
+  canNominate: boolean;
+  accentNominate: boolean;
+  ringBusy: boolean;
+  busy: boolean;
+  onNominate: (playerId: string) => void;
+}> = ({ live, nextUp, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate }) => {
+  const [q, setQ] = useState('');
+  const rest = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    const list = live.upcoming.filter(ap => ap.id !== nextUp?.id);
+    if (!needle) return list;
+    return list.filter(ap => {
+      const p = ap.player;
+      return (
+        p?.full_name.toLowerCase().includes(needle) ||
+        p?.nickname?.toLowerCase().includes(needle) ||
+        p?.position.toLowerCase() === needle
+      );
+    });
+  }, [live.upcoming, nextUp?.id, q]);
+
+  const nominateDisabled = busy || ringBusy || live.auction?.status === 'completed';
+  const why = ringBusy ? 'Sell or mark the player in the ring unsold first' : undefined;
 
   return (
-    <div className="space-y-6">
-      {/* Top Controller Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
-            <Gavel className="w-5 h-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold font-display text-slate-900 tracking-tight">
-                Live Auction Controller
-              </h1>
-              <span
-                className={`px-2 py-0.5 rounded text-[10px] font-display font-bold uppercase tracking-wider ${
-                  auction.status === 'active'
-                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-800 animate-pulse'
-                    : 'bg-amber-50 border border-amber-200 text-amber-800'
-                }`}
-              >
-                {auction.status}
-              </span>
-            </div>
-            <p className="text-xs text-slate-500">Admin Live Console • Atomic Bidding & Realtime Synchronization</p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant={auction.status === 'active' ? 'secondary' : 'primary'}
-            size="sm"
-            onClick={handleTogglePause}
-            isLoading={actionLoading}
-          >
-            {auction.status === 'active' ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-            {auction.status === 'active' ? 'Pause Auction' : 'Resume Auction'}
-          </Button>
-
-          <Button variant="outline" size="sm" onClick={loadAuctionState}>
-            <RefreshCw className="w-3.5 h-3.5" />
-          </Button>
-        </div>
+    <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Queue">
+      <header className="tf-panel-head">
+        <span>Queue</span>
+        <span className="font-mono tabular-nums">{live.upcoming.length} left</span>
+      </header>
+      <div className="flex gap-2 border-b border-line px-3 py-2">
+        <input
+          type="search"
+          value={q}
+          onChange={e => setQ(e.target.value)}
+          placeholder="Search"
+          className="tf-input !min-h-0 min-w-0 flex-1 !py-1.5 text-[13px]"
+          aria-label="Search queue"
+        />
+        <label className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-muted" title="Starting bid used for every nomination">
+          Start
+          <input
+            type="number"
+            min="10"
+            step="10"
+            inputMode="numeric"
+            value={startBidText}
+            onChange={e => onStartBid(e.target.value)}
+            className="tf-input !min-h-0 w-[4.5rem] !px-2 !py-1.5 text-center font-mono text-[13px] tabular-nums"
+            aria-label="Custom starting bid"
+          />
+        </label>
       </div>
 
-      {/* Main Floor Grid: Current Player In Ring + Bid Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* LEFT: CURRENT PLAYER IN RING (7 cols) */}
-        <div className="lg:col-span-7 space-y-6">
-          <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs relative overflow-hidden">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-6">
-              <span className="text-xs font-bold font-display uppercase tracking-widest text-emerald-700 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
-                Current Spotlight
-              </span>
-
-              <span className="text-xs font-mono text-slate-500">
-                Bid Count: <strong className="text-slate-900">{auction.bid_count}</strong>
-              </span>
+      {nextUp ? (
+        <div className="flex flex-col gap-2 border-b border-line bg-surface-2 px-3 py-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <PlayerPhoto player={nextUp.player} className="h-12 w-10 shrink-0 rounded-card-sm text-[10px]" />
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Next up</p>
+              <p className="truncate font-display text-[15px] font-bold">{nextUp.player?.full_name}</p>
+              <p className="truncate font-mono text-[11px] text-muted">
+                {nextUp.player?.position} · start {startBidText || '—'}
+              </p>
             </div>
+          </div>
+          <ConsoleButton
+            tone={accentNominate ? 'accent' : 'quiet'}
+            label="Nominate next"
+            keyHint="N"
+            className="h-9 w-full text-[12px]"
+            disabled={!canNominate}
+            title={why}
+            onClick={() => onNominate(nextUp.player_id)}
+          />
+        </div>
+      ) : (
+        <p className="border-b border-line px-3 py-3 font-mono text-xs text-muted">All players in the pool have been nominated.</p>
+      )}
 
-            {currentPlayer ? (
-              <div>
-                <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start">
-                  {/* Photo & Rating */}
-                  <div className="relative w-40 h-48 sm:w-44 sm:h-52 rounded-2xl overflow-hidden bg-slate-100 border-2 border-slate-200 flex-shrink-0 shadow-sm">
-                    {currentPlayer.photo_url ? (
-                      <img
-                        src={currentPlayer.photo_url}
-                        alt={currentPlayer.full_name}
-                        className="w-full h-full object-cover object-top"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-4xl font-black font-display text-slate-400">
-                        {currentPlayer.full_name.charAt(0)}
-                      </div>
-                    )}
-                    <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-white/95 border border-slate-200 font-display font-black text-emerald-700 text-sm shadow-xs">
-                      {currentPlayer.rating} OVR
-                    </div>
-                  </div>
+      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label="Upcoming players">
+        {rest.map(ap => (
+          <li key={ap.id} className="group flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2 focus-within:bg-surface-2">
+            <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px]" />
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
+              <p className="font-mono text-[10.5px] text-muted">
+                {ap.player?.position}
+              </p>
+            </div>
+            <button
+              type="button"
+              className={`tf-btn tf-btn-quiet tf-btn-sm !h-7 shrink-0 !px-2 text-[10.5px] ${
+                nominateDisabled ? 'hidden' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100'
+              }`}
+              disabled={nominateDisabled}
+              title={why ?? `Nominate ${ap.player?.full_name ?? ''}`}
+              onClick={() => onNominate(ap.player_id)}
+            >
+              Nominate
+            </button>
+          </li>
+        ))}
+        {rest.length === 0 && q && <li className="px-3 py-4 font-mono text-xs text-muted">No match for "{q}"</li>}
+      </ul>
+    </section>
+  );
+};
 
-                  {/* Player Bio & Stats */}
-                  <div className="flex-1 min-w-0 text-center sm:text-left">
-                    <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1">
-                      <PositionBadge position={currentPlayer.position} />
-                      {currentPlayer.player_number && (
-                        <span className="text-xs font-mono text-slate-500 font-bold">
-                          #{currentPlayer.player_number}
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="text-2xl sm:text-3xl font-extrabold font-display text-slate-900 tracking-tight">
-                      {currentPlayer.full_name}
-                    </h2>
-                    {currentPlayer.nickname && (
-                      <p className="text-sm text-emerald-700 font-medium italic mb-3">
-                        "{currentPlayer.nickname}"
-                      </p>
-                    )}
-                    {currentPlayer.notes && (
-                      <p className="text-xs text-slate-500 leading-relaxed mb-4 line-clamp-2">
-                        {currentPlayer.notes}
-                      </p>
-                    )}
-                  </div>
-                </div>
+/* ======================================================================================== */
+/* IN RING                                                                                  */
+/* ======================================================================================== */
 
-                {/* CURRENT BID DISPLAY */}
-                <div className="mt-8 p-6 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <div>
-                    <span className="text-xs text-slate-500 uppercase tracking-widest font-display block mb-1">
-                      Highest Active Bid
-                    </span>
-                    <div className="text-4xl font-black font-mono text-emerald-700 flex items-baseline gap-2">
-                      {auction.current_bid}
-                      <span className="text-base text-slate-500 font-sans font-normal uppercase">Tokens</span>
-                    </div>
-                  </div>
+const RingColumn: React.FC<{
+  live: LiveAuctionState;
+  auction: Auction;
+  rules: BidRules;
+  next: NextAction;
+  busy: boolean;
+  soldHold: ReturnType<typeof useHold>;
+  unsoldHold: ReturnType<typeof useHold>;
+  canSell: boolean;
+  canUnsold: boolean;
+  canNominate: boolean;
+  canPause: boolean;
+  nextUpName: string | null;
+  startBidText: string;
+  onNominateNext: () => void;
+  onTogglePause: () => void;
+  onManualBid: (teamId: string, amount: number) => void;
+}> = ({
+  live,
+  auction,
+  rules,
+  next,
+  busy,
+  soldHold,
+  unsoldHold,
+  canSell,
+  canUnsold,
+  canNominate,
+  canPause,
+  nextUpName,
+  startBidText,
+  onNominateNext,
+  onTogglePause,
+  onManualBid,
+}) => {
+  const player = live.currentPlayer;
+  const leader = live.currentBidderTeam;
+  const paused = auction.status === 'paused';
+  const hasLeader = Boolean(auction.current_bidder_team_id);
+  const minNext = minNextBid(auction.current_bid, hasLeader, rules);
 
-                  <div className="text-center sm:text-right">
-                    <span className="text-xs text-slate-500 uppercase tracking-widest font-display block mb-1">
-                      Current Holding Team
-                    </span>
-                    {currentBidderTeam ? (
-                      <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-xs">
-                        <span
-                          className="w-3 h-3 rounded-full"
-                          style={{ backgroundColor: currentBidderTeam.primary_color }}
-                        />
-                        <span className="text-sm font-bold text-slate-900">{currentBidderTeam.name}</span>
-                      </div>
-                    ) : (
-                      <span className="text-xs text-amber-700 font-medium">Awaiting First Bid...</span>
-                    )}
-                  </div>
-                </div>
+  return (
+    <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="In ring">
+      <header className="tf-panel-head">
+        <span>In ring</span>
+        <span className="flex items-center gap-3">
+          {auction.status === 'active' ? (
+            <span className="tf-live">Live</span>
+          ) : (
+            <span className="tf-tag" data-tone={paused ? 'warn' : undefined}>
+              {auction.status}
+            </span>
+          )}
+          <span className="font-mono tabular-nums">{auction.bid_count} bids</span>
+        </span>
+      </header>
 
-                {/* ADMIN ACTION BUTTONS */}
-                <div className="mt-6 grid grid-cols-2 gap-4">
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    onClick={handleSellPlayer}
-                    disabled={!currentBidderTeam || actionLoading}
-                    isLoading={actionLoading}
-                    className="w-full text-sm font-display tracking-wider"
-                  >
-                    <CheckCircle className="w-5 h-5" />
-                    CONFIRM SALE ({auction.current_bid} TKN)
-                  </Button>
-
-                  <Button
-                    variant="danger"
-                    size="lg"
-                    onClick={handleMarkUnsold}
-                    disabled={actionLoading}
-                    className="w-full text-sm font-display tracking-wider"
-                  >
-                    <XCircle className="w-5 h-5" />
-                    MARK UNSOLD
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="py-16 text-center">
-                <div className="w-16 h-16 rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mx-auto mb-4">
-                  <Gavel className="w-8 h-8" />
-                </div>
-                <h3 className="text-lg font-bold font-display text-slate-900">Ring Currently Empty</h3>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1 mb-6">
-                  Select an upcoming player from the auction pool below to nominate them into the active ring.
-                </p>
-
-                {upcomingPlayers[0] && (
-                  <Button
-                    variant="primary"
-                    onClick={() => handleNominate(upcomingPlayers[0].player_id)}
-                    isLoading={actionLoading}
-                  >
-                    Nominate Next: {upcomingPlayers[0].player?.full_name} ({upcomingPlayers[0].starting_bid} TKN)
-                  </Button>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
+        {/* Player */}
+        {player ? (
+          <div className="flex min-w-0 items-center gap-4">
+            <PlayerPhoto player={player} className="h-28 w-28 shrink-0 rounded-card-sm text-lg" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 font-mono text-[11px] text-muted">
+                <span className="tf-tag" data-tone="ink">
+                  {player.position}
+                </span>
+                {live.currentAuctionPlayer && (
+                  <span className="tabular-nums">
+                    Lot {live.currentAuctionPlayer.order_index}/{live.auctionPlayers.length} · start {tkn(live.currentAuctionPlayer.starting_bid)}
+                  </span>
                 )}
               </div>
-            )}
-          </div>
-
-          {/* REALTIME BIDS AUDIT LOG */}
-          <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-                Recent Bids Log (Immutable)
-              </h3>
-              <span className="text-[11px] text-slate-400 font-mono">Live Sync</span>
+              <h2
+                className="mt-1 line-clamp-2 font-display font-bold uppercase leading-[0.95] tracking-tight"
+                style={{ fontSize: `calc(clamp(24px, 5vh, 48px) * ${nameScale(player.full_name)})` }}
+              >
+                {player.full_name}
+              </h2>
             </div>
-
-            {bids.length > 0 ? (
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {bids.map((bid) => (
-                  <div
-                    key={bid.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: bid.team?.primary_color || '#059669' }}
-                      />
-                      <span className="font-semibold text-slate-900">{bid.team?.name || 'Team'}</span>
-                      <span className="text-slate-300">•</span>
-                      <span className="text-slate-500 text-[11px]">
-                        {new Date(bid.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-                      </span>
-                    </div>
-
-                    <span className="font-mono font-bold text-emerald-700">{bid.amount} TKN</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-slate-400 py-4 text-center">No bids recorded in this auction session yet.</p>
-            )}
           </div>
+        ) : (
+          <div className="flex min-h-24 flex-col justify-center gap-1">
+            <p className="font-mono text-[11px] uppercase tracking-widest text-muted">
+              {auction.status === 'completed' ? 'Auction completed' : 'Ring empty'}
+            </p>
+            <p className="font-display text-[clamp(20px,3.4vh,30px)] font-bold leading-tight">
+              {nextUpName ? (
+                <>
+                  Next: {nextUpName} <span className="font-mono text-sm font-normal text-muted">at {startBidText || rules.minStart}</span>
+                </>
+              ) : auction.status === 'completed' ? (
+                'Window shut.'
+              ) : (
+                'Pool exhausted'
+              )}
+            </p>
+          </div>
+        )}
+
+        {/* Bid line */}
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-x-5 gap-y-2 border-y border-line py-3">
+          <div className="leading-none">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-muted">{hasLeader ? 'Current bid' : 'Opening'}</p>
+            <p className="mt-1 font-display text-[clamp(36px,7vh,68px)] font-bold leading-[0.85] tabular-nums">
+              {player ? tkn(auction.current_bid) : '--'}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-col items-end gap-1 pb-0.5 text-right">
+            {leader ? (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate font-display text-base font-bold">{leader.name}</span>
+                <TeamCrest team={leader} size={30} />
+              </span>
+            ) : (
+              <span className="font-mono text-xs text-muted">{player ? 'Awaiting first bid' : 'No player'}</span>
+            )}
+            {player && <span className="font-mono text-[11px] text-muted tabular-nums">next min {tkn(minNext)}</span>}
+          </div>
+          <BidClock
+            className="col-span-2"
+            endsAt={player ? live.timerEndsAt : null}
+            totalSeconds={auction.timer_seconds}
+            paused={paused}
+            textClass="text-lg"
+            barClass="h-1"
+          />
         </div>
 
-        {/* RIGHT: TEAM BUDGETS & UPCOMING POOL (5 cols) */}
-        <div className="lg:col-span-5 space-y-6">
-          {/* Team Budgets Standings */}
-          <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-            <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-800 mb-3 border-b border-slate-100 pb-2 flex items-center justify-between">
-              <span className="flex items-center gap-2">
-                <Coins className="w-4 h-4 text-amber-600" />
-                Team Token Balances & Squads
-              </span>
-              <span className="text-[10px] text-slate-400 font-mono">Max: 10</span>
-            </h3>
+        {/* Controls */}
+        <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-[minmax(44px,1fr)_minmax(40px,1fr)] gap-2">
+          <HoldButton
+            hold={soldHold}
+            tone={next === 'sold' ? 'accent' : 'quiet'}
+            label="Sold"
+            sub={hasLeader && leader ? `${tkn(auction.current_bid)} to ${leader.name}` : 'needs a bid'}
+            keyHint="S"
+            disabled={!canSell}
+            className="h-full"
+            labelClass="text-[clamp(15px,2.6vh,24px)] leading-none"
+          />
+          <HoldButton
+            hold={unsoldHold}
+            tone={next === 'unsold' ? 'accent' : 'quiet'}
+            label="Unsold"
+            sub="hold"
+            keyHint="U"
+            disabled={!canUnsold}
+            className="h-full"
+            labelClass={`text-[clamp(15px,2.6vh,24px)] leading-none ${next === 'unsold' ? '' : 'text-bad'}`}
+          />
+          <ConsoleButton
+            tone={next === 'resume' ? 'accent' : 'quiet'}
+            label={paused ? 'Resume' : auction.status === 'active' ? 'Pause' : 'Start'}
+            sub={paused ? 'clock held' : auction.status === 'active' ? 'hold the floor' : 'set active'}
+            keyHint="P"
+            disabled={!canPause}
+            onClick={onTogglePause}
+            className="h-full"
+            labelClass="text-[clamp(15px,2.6vh,24px)] leading-none"
+          />
+          <ConsoleButton
+            tone={next === 'nominate' ? 'accent' : 'quiet'}
+            label="Nominate"
+            sub={nextUpName ? `${nextUpName}` : 'queue empty'}
+            keyHint="N"
+            disabled={!canNominate}
+            onClick={onNominateNext}
+            className="h-full"
+            labelClass="text-[clamp(15px,2.6vh,24px)] leading-none"
+          />
+        </div>
 
-            <div className="space-y-2.5">
-              {teams.map((team) => {
-                const wallet = team.wallet;
-                const remaining = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
-                const squadCount = team.members?.length || 0;
-                const isHoldingCurrent = currentBidderTeam?.id === team.id;
+        <ManualBid live={live} auction={auction} minNext={minNext} disabled={!player || busy || auction.status !== 'active'} onBid={onManualBid} />
+      </div>
+    </section>
+  );
+};
 
-                return (
-                  <div
-                    key={team.id}
-                    className={`p-3 rounded-xl border flex items-center justify-between transition-all ${
-                      isHoldingCurrent
-                        ? 'bg-emerald-50 border-emerald-300 shadow-xs'
-                        : 'bg-slate-50 border-slate-200'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-3 h-3 rounded-full flex-shrink-0"
-                        style={{ backgroundColor: team.primary_color }}
-                      />
-                      <div className="min-w-0">
-                        <span className="text-xs font-bold text-slate-900 block truncate">{team.name}</span>
-                        <span className="text-[10px] text-slate-500">Squad: {squadCount} / 10 players</span>
-                      </div>
-                    </div>
+const ManualBid: React.FC<{
+  live: LiveAuctionState;
+  auction: Auction;
+  minNext: number;
+  disabled: boolean;
+  onBid: (teamId: string, amount: number) => void;
+}> = ({ live, auction, minNext, disabled, onBid }) => {
+  const [teamId, setTeamId] = useState('');
+  const [amountText, setAmountText] = useState('');
+  const amount = amountText.trim() === '' ? minNext : parseInt(amountText, 10);
+  // Reset the typed amount whenever the price moves.
+  useEffect(() => setAmountText(''), [auction.current_bid, auction.current_player_id]);
 
-                    <div className="text-right flex-shrink-0">
-                      <span className="text-xs font-mono font-bold text-emerald-700 block">{remaining} TKN</span>
-                      {isHoldingCurrent && (
-                        <span className="text-[9px] font-bold uppercase text-emerald-800 font-display">
-                          Highest Bidder
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+  return (
+    <form
+      className="flex shrink-0 items-center gap-2"
+      onSubmit={e => {
+        e.preventDefault();
+        onBid(teamId, amount);
+      }}
+      aria-label="Manual bid"
+    >
+      <span className="shrink-0 font-mono text-[10px] uppercase tracking-widest text-muted">Manual bid</span>
+      <select
+        value={teamId}
+        onChange={e => setTeamId(e.target.value)}
+        className="tf-input !min-h-0 min-w-0 flex-1 !py-1.5 text-[13px]"
+        disabled={disabled}
+        aria-label="Team"
+      >
+        <option value="">Team…</option>
+        {live.teams
+          .filter(t => t.id !== auction.current_bidder_team_id)
+          .map(t => (
+            <option key={t.id} value={t.id}>
+              {t.name} · {walletLeft(t, 1000)}
+            </option>
+          ))}
+      </select>
+      <input
+        type="number"
+        inputMode="numeric"
+        step={10}
+        min={minNext}
+        placeholder={String(minNext)}
+        value={amountText}
+        onChange={e => setAmountText(e.target.value)}
+        className="tf-input !min-h-0 w-24 !px-2 !py-1.5 text-center font-mono text-[13px] tabular-nums"
+        disabled={disabled}
+        aria-label="Amount"
+      />
+      <button type="submit" className="tf-btn tf-btn-sm shrink-0" disabled={disabled || !teamId}>
+        Place
+      </button>
+    </form>
+  );
+};
+
+/* ======================================================================================== */
+/* TEAMS                                                                                    */
+/* ======================================================================================== */
+
+const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: BidRules }> = ({ live, auction, rules }) => {
+  const hasLeader = Boolean(auction.current_bidder_team_id);
+  const minNext = minNextBid(auction.current_bid, hasLeader, rules);
+  const inRing = Boolean(auction.current_player_id);
+  return (
+    <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Teams">
+      <header className="tf-panel-head">
+        <span>Teams</span>
+        <span className="font-mono normal-case tracking-normal" title="Max = tokens left minus the minimum price of the slots still needed to reach the minimum squad">
+          squad {rules.minSquad}–{rules.maxSquad}
+        </span>
+      </header>
+      <table className="tf-table table-fixed text-[13px] [&_td]:!py-1.5 [&_td]:!px-2 [&_th]:!py-1.5 [&_th]:!px-2">
+        <colgroup>
+          <col />
+          <col className="w-[3.7rem]" />
+          <col className="w-[3.1rem]" />
+          <col className="w-[3.7rem]" />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Team</th>
+            <th className="!text-right">Left</th>
+            <th className="!text-right">Slots</th>
+            <th className="!text-right" title="Max bid they can afford">Max</th>
+          </tr>
+        </thead>
+        <tbody>
+          {live.teams.map(team => {
+            const left = walletLeft(team, 1000);
+            const members = memberCount(team);
+            const max = maxAffordableBid(left, members, rules);
+            const full = members >= rules.maxSquad;
+            const leads = auction.current_bidder_team_id === team.id;
+            const out = inRing && !leads && (full || max < minNext);
+            return (
+              <tr key={team.id} className={leads ? 'bg-surface-2' : ''} aria-current={leads ? 'true' : undefined} data-leader={leads ? 'true' : undefined}>
+                <td>
+                  <span className="flex min-w-0 items-center gap-2" title={leads ? `${team.name} (leading)` : team.name}>
+                    <TeamCrest team={team} size={22} />
+                    <span className={`truncate text-[12.5px] leading-tight ${leads ? 'font-bold' : 'font-semibold'}`}>{team.name}</span>
+                  </span>
+                </td>
+                <td className="text-right font-mono tabular-nums">{tkn(left)}</td>
+                <td className="text-right font-mono tabular-nums text-muted">
+                  {members}/{rules.maxSquad}
+                </td>
+                <td className={`text-right font-mono font-bold tabular-nums ${out ? 'text-muted line-through decoration-1' : ''}`}>
+                  {full ? 'FULL' : tkn(max)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+
+      <div className="mt-auto min-h-0 overflow-hidden border-t border-line">
+        <p className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-widest text-muted">Recent results</p>
+        <ul className="px-3 pb-2">
+          {[...live.sold.slice(0, 4), ...live.unsold.slice(0, 1)]
+            .sort((a, b) => new Date(b.auctioned_at ?? 0).getTime() - new Date(a.auctioned_at ?? 0).getTime())
+            .slice(0, 4)
+            .map(ap => (
+              <li key={ap.id} className="flex items-center gap-2 py-0.5 text-[12px]">
+                <span className="min-w-0 flex-1 truncate">{ap.player?.full_name}</span>
+                {ap.status === 'sold' ? (
+                  <>
+                    <span className="truncate text-muted">{ap.winning_team?.name}</span>
+                    <span className="font-mono font-bold tabular-nums">{tkn(ap.final_price)}</span>
+                  </>
+                ) : (
+                  <span className="font-mono text-bad">unsold</span>
+                )}
+              </li>
+            ))}
+          {live.sold.length + live.unsold.length === 0 && <li className="py-0.5 font-mono text-xs text-muted">Nothing sold yet</li>}
+        </ul>
+      </div>
+    </section>
+  );
+};
+
+/* ======================================================================================== */
+/* SESSION                                                                                  */
+/* ======================================================================================== */
+
+const SessionPanel: React.FC<{
+  live: LiveAuctionState;
+  auction: Auction;
+  canPause: boolean;
+  accentResume: boolean;
+  finishHold: ReturnType<typeof useHold>;
+  finishDisabled: boolean;
+  onTogglePause: () => void;
+  onRefresh: () => void;
+}> = ({ live, auction, canPause, accentResume, finishHold, finishDisabled, onTogglePause, onRefresh }) => {
+  const spent = live.sold.reduce((s, ap) => s + (ap.final_price ?? 0), 0);
+  return (
+    <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Session state">
+      <header className="tf-panel-head !min-h-0 !py-2">
+        <span>Session</span>
+        {auction.status === 'active' ? <span className="tf-live">Active</span> : <span className="tf-tag" data-tone={auction.status === 'paused' ? 'warn' : undefined}>{auction.status}</span>}
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col justify-between gap-2 px-3 py-2">
+        <dl className="grid grid-cols-4 gap-2 leading-none">
+          {(
+            [
+              ['Sold', live.sold.length],
+              ['Unsold', live.unsold.length],
+              ['Left', live.upcoming.length],
+              ['Spent', tkn(spent)],
+            ] as const
+          ).map(([label, v]) => (
+            <div key={label} className="tf-stat !gap-1">
+              <dd className="font-mono text-base font-bold tabular-nums">{v}</dd>
+              <dt className="tf-stat-label">{label}</dt>
             </div>
-          </div>
-
-          {/* Upcoming Auction Players Queue */}
-          <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-            <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-800 flex items-center gap-2">
-                <Users className="w-4 h-4 text-cyan-600" />
-                Upcoming Queue ({upcomingPlayers.length})
-              </h3>
-
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500 text-[11px]">Start:</span>
-                <input
-                  type="number"
-                  min="10"
-                  step="10"
-                  value={customStartingBid}
-                  onChange={(e) => setCustomStartingBid(parseInt(e.target.value) || 50)}
-                  className="w-16 px-1.5 py-0.5 rounded bg-slate-50 border border-slate-300 text-slate-900 font-mono text-xs text-center"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
-              {upcomingPlayers.map((ap) => (
-                <div
-                  key={ap.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-slate-300 flex items-center justify-between gap-3 transition-all"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-lg bg-slate-200 overflow-hidden flex-shrink-0 border border-slate-300">
-                      {ap.player?.photo_url ? (
-                        <img src={ap.player.photo_url} alt={ap.player.full_name} className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-xs font-bold text-slate-500">
-                          {ap.player?.full_name.charAt(0)}
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-900 truncate">{ap.player?.full_name}</span>
-                        {ap.player?.position && <PositionBadge position={ap.player.position} />}
-                      </div>
-                      <span className="text-[10px] text-slate-500 font-mono">Rating: {ap.player?.rating} OVR</span>
-                    </div>
-                  </div>
-
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleNominate(ap.player_id)}
-                    disabled={actionLoading}
-                    className="text-[11px] px-2.5 py-1"
-                  >
-                    Nominate
-                  </Button>
-                </div>
-              ))}
-
-              {upcomingPlayers.length === 0 && (
-                <p className="text-xs text-slate-400 py-6 text-center">
-                  All players in the auction pool have been nominated!
-                </p>
-              )}
-            </div>
-          </div>
+          ))}
+        </dl>
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
+          <ConsoleButton
+            tone={accentResume ? 'accent' : 'quiet'}
+            label={auction.status === 'active' ? 'Pause' : 'Resume'}
+            keyHint="P"
+            disabled={!canPause}
+            onClick={onTogglePause}
+            className="h-9 text-[11px]"
+          />
+          <HoldButton hold={finishHold} tone="quiet" label="Finish" labelClass="text-bad" sub="hold" disabled={finishDisabled} className="h-9 text-[11px] [&>span:nth-child(2)>span:last-child]:hidden" />
+          <button type="button" className="tf-btn tf-btn-quiet h-9 !px-2.5 text-[11px]" onClick={onRefresh} title="Reload auction state">
+            Sync
+          </button>
         </div>
       </div>
-    </div>
+    </section>
   );
 };

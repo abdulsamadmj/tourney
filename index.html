@@ -9,8 +9,15 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <script>
+      // Apply the persisted / requested theme before first paint (ThemeProvider validates it afterwards).
+      try {
+        var t = new URLSearchParams(location.search).get('theme') || localStorage.getItem('tinker_theme');
+        if (t) document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
   </head>
-  <body class="bg-slate-50 text-slate-900 min-h-screen antialiased selection:bg-emerald-600 selection:text-white font-sans">
+  <body class="bg-bg text-ink min-h-screen antialiased selection:bg-accent selection:text-accent-ink font-body">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

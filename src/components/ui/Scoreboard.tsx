@@ -1,113 +1,230 @@
 import React from 'react';
-import type { Match } from '@/types/database.types';
+import type { Match, MatchEvent, MatchStage, Team } from '@/types/database.types';
 import { MatchStatusBadge } from './Badge';
-import { MapPin } from 'lucide-react';
+import { Crest, useCrestColors } from './Crest';
 import { Link } from 'react-router-dom';
 
 interface ScoreboardProps {
   match: Match;
+  /** Same as `size="compact"`. */
   isCompact?: boolean;
   showLink?: boolean;
+  /** compact: one dense row · default: broadcast scorebug · hero: display-scale scorebug. */
+  size?: 'compact' | 'default' | 'hero';
+  className?: string;
 }
 
-export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false, showLink = true }) => {
-  const homeTeam = match.home_team;
-  const awayTeam = match.away_team;
+const STAGE_LABEL: Record<MatchStage, string> = {
+  group: 'Group stage',
+  quarter_final: 'Quarter-final',
+  semi_final: 'Semi-final',
+  third_place: 'Third place',
+  final: 'Final',
+};
 
-  const formattedTime = match.scheduled_at
-    ? new Date(match.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+export const stageLabel = (stage: MatchStage) => STAGE_LABEL[stage] ?? String(stage).replace(/_/g, ' ');
+
+export function kickoffLabel(match: Pick<Match, 'scheduled_at'>) {
+  return match.scheduled_at
+    ? new Date(match.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
     : 'TBD';
+}
 
-  const content = (
-    <div className="relative rounded-2xl bg-white border border-slate-200 hover:border-slate-300 transition-all p-4 sm:p-5 shadow-sm hover:shadow-md">
-      {/* Top Bar: Stage & Status */}
-      <div className="flex items-center justify-between gap-2 mb-3">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold font-display uppercase tracking-wider text-emerald-700">
-            {match.stage === 'group' ? 'Group Stage' : match.stage.replace('_', ' ')}
-          </span>
-          <span className="text-slate-300">•</span>
-          <span className="text-xs text-slate-500 flex items-center gap-1">
-            <MapPin className="w-3 h-3 text-slate-400" />
-            {match.venue}
-          </span>
-        </div>
-        <MatchStatusBadge status={match.status} minute={match.current_minute} />
-      </div>
+const GOAL_TYPES = new Set(['goal', 'penalty_goal', 'own_goal']);
 
-      {/* Main Score Area */}
-      <div className="grid grid-cols-7 items-center gap-2 py-2">
-        {/* Home Team */}
-        <div className="col-span-3 flex items-center gap-3">
-          <div
-            className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-slate-100 flex items-center justify-center font-display font-black text-slate-900 text-lg flex-shrink-0 border"
-            style={{ borderColor: homeTeam?.primary_color || '#cbd5e1' }}
-          >
-            {homeTeam?.logo_url ? (
-              <img src={homeTeam.logo_url} alt={homeTeam.name} className="w-full h-full object-cover" />
-            ) : (
-              homeTeam?.name.charAt(0) || 'H'
-            )}
-          </div>
-          <div className="min-w-0">
-            <h4 className="text-sm sm:text-base font-bold text-slate-900 truncate">{homeTeam?.name || 'TBD'}</h4>
-            <span className="text-[11px] text-slate-500 uppercase tracking-wider">Home</span>
-          </div>
-        </div>
+/** Goal events split by side (own goals count for the other side). */
+export function goalsBySide(match: Match): { home: MatchEvent[]; away: MatchEvent[] } {
+  const goals = (match.events ?? []).filter(e => GOAL_TYPES.has(e.event_type)).sort((a, b) => a.minute - b.minute);
+  const home: MatchEvent[] = [];
+  const away: MatchEvent[] = [];
+  for (const g of goals) {
+    const forHome = g.event_type === 'own_goal' ? g.team_id !== match.home_team_id : g.team_id === match.home_team_id;
+    (forHome ? home : away).push(g);
+  }
+  return { home, away };
+}
 
-        {/* Score Ticker */}
-        <div className="col-span-1 text-center">
-          {match.status === 'scheduled' ? (
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-mono font-bold text-emerald-700">{formattedTime}</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-widest font-display">VS</span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-center gap-2 font-display text-2xl sm:text-3xl font-black text-slate-900">
-              <span>{match.home_score}</span>
-              <span className="text-slate-400 text-xl font-normal">:</span>
-              <span>{match.away_score}</span>
-            </div>
-          )}
-        </div>
+const goalText = (e: MatchEvent) =>
+  `${e.player?.full_name ?? 'Goal'} ${e.minute}'${e.event_type === 'penalty_goal' ? ' (P)' : e.event_type === 'own_goal' ? ' (OG)' : ''}`;
 
-        {/* Away Team */}
-        <div className="col-span-3 flex items-center justify-end gap-3 text-right">
-          <div className="min-w-0">
-            <h4 className="text-sm sm:text-base font-bold text-slate-900 truncate">{awayTeam?.name || 'TBD'}</h4>
-            <span className="text-[11px] text-slate-500 uppercase tracking-wider">Away</span>
-          </div>
-          <div
-            className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl overflow-hidden bg-slate-100 flex items-center justify-center font-display font-black text-slate-900 text-lg flex-shrink-0 border"
-            style={{ borderColor: awayTeam?.primary_color || '#cbd5e1' }}
-          >
-            {awayTeam?.logo_url ? (
-              <img src={awayTeam.logo_url} alt={awayTeam.name} className="w-full h-full object-cover" />
-            ) : (
-              awayTeam?.name.charAt(0) || 'A'
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Goal Events Scorer Ticker if completed or live */}
-      {match.events && match.events.length > 0 && (
-        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap gap-2 text-xs text-slate-600">
-          {match.events
-            .filter((e) => e.event_type === 'goal' || e.event_type === 'penalty_goal')
-            .map((e) => (
-              <span key={e.id} className="inline-flex items-center gap-1 bg-slate-50 px-2 py-0.5 rounded-md border border-slate-200">
-                ⚽ {e.player?.full_name || 'Goal'} {e.minute}'
-              </span>
-            ))}
-        </div>
+/** Score box: ink plate normally, accent when live. Shows kick-off time before the match. */
+const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string; timeClass?: string }> = ({
+  match,
+  className = '',
+  digitClass = '',
+  timeClass = '',
+}) => {
+  const live = match.status === 'live';
+  const pre = match.status === 'scheduled' || match.status === 'postponed' || match.status === 'cancelled';
+  return (
+    <div
+      className={`flex items-center justify-center shrink-0 tabular-nums ${
+        live ? 'bg-accent text-accent-ink' : pre ? 'bg-surface-2 text-ink' : 'bg-ink text-bg'
+      } ${className}`}
+      style={{ clipPath: 'var(--tf-plate)' }}
+    >
+      {pre ? (
+        <span className={`font-mono font-bold ${timeClass}`}>{kickoffLabel(match)}</span>
+      ) : (
+        <span className={`font-display font-extrabold leading-none flex items-center gap-[0.18em] ${digitClass}`}>
+          <span>{match.home_score}</span>
+          <span className="opacity-50 font-normal">-</span>
+          <span>{match.away_score}</span>
+        </span>
       )}
     </div>
   );
+};
 
-  if (showLink) {
-    return <Link to={`/matches/${match.id}`} className="block">{content}</Link>;
+const teamName = (t: Team | undefined, fallback: string) => t?.name ?? fallback;
+
+/** Team plate for the hero bug: flat team fill, readable ink. */
+const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEvent[] }> = ({ team, side, goals }) => {
+  const { fill, ink, edge } = useCrestColors(team?.primary_color, team?.secondary_color);
+  const away = side === 'away';
+  return (
+    <div className={`min-w-0 flex flex-col ${away ? 'items-end text-right' : 'items-start'}`}>
+      <div
+        className={`w-full flex items-center gap-3 sm:gap-4 px-2.5 sm:px-5 min-h-[72px] sm:h-[104px] ${away ? 'flex-row-reverse' : ''}`}
+        style={{
+          background: fill ?? 'var(--surface-2)',
+          color: ink ?? 'var(--ink)',
+          boxShadow: edge ? `inset 0 -5px 0 ${edge}` : undefined,
+        }}
+      >
+        {team && <Crest name={team.name} primary={ink ?? undefined} size={44} className="hidden sm:inline-grid" />}
+        <span className="tf-display text-inherit text-[18px] [[data-theme=matchday-press]_&]:max-sm:text-[14px] [[data-theme=knockout]_&]:max-sm:text-[14px] [[data-theme=tinker]_&]:max-sm:text-[14px] sm:text-[clamp(28px,3.6vw,52px)] [[data-theme=matchday-press]_&]:sm:text-[clamp(24px,2.7vw,38px)] leading-[0.95] sm:line-clamp-2 [overflow-wrap:anywhere]">
+          {teamName(team, side === 'home' ? 'Home TBD' : 'Away TBD')}
+        </span>
+      </div>
+      {goals.length > 0 && (
+        <ul className={`mt-2.5 flex flex-col gap-1 font-mono text-[11px] sm:text-xs text-muted ${away ? 'items-end' : ''}`}>
+          {goals.map(g => (
+            <li key={g.id}>{goalText(g)}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false, showLink = true, size, className = '' }) => {
+  const variant = size ?? (isCompact ? 'compact' : 'default');
+  const home = match.home_team;
+  const away = match.away_team;
+  const live = match.status === 'live';
+  const { home: homeGoals, away: awayGoals } = goalsBySide(match);
+
+  let content: React.ReactNode;
+
+  if (variant === 'compact') {
+    content = (
+      <div
+        className={`grid grid-cols-[40px_minmax(0,1fr)_64px_minmax(0,1fr)] sm:grid-cols-[52px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 sm:gap-x-3 min-h-[48px] py-1.5 ${
+          showLink ? 'hover:bg-surface-2 transition-colors' : ''
+        } ${className}`}
+      >
+        <span className="pl-2 sm:pl-3 font-mono text-[11px] text-muted tabular-nums">
+          {live ? <span className="tf-live">{match.current_minute ? `${match.current_minute}'` : 'Live'}</span> : match.status === 'completed' ? 'FT' : `#${match.match_number}`}
+        </span>
+        <span className="flex items-center justify-end gap-2 min-w-0">
+          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink text-right">{teamName(home, 'TBD')}</span>
+          <Crest team={home} name={teamName(home, 'TBD')} size={24} className="hidden sm:inline-grid" />
+        </span>
+        <ScoreBox match={match} className="h-8 w-16" digitClass="text-[19px]" timeClass="text-[12px]" />
+        <span className="flex items-center gap-2 min-w-0 pr-3">
+          <Crest team={away} name={teamName(away, 'TBD')} size={24} className="hidden sm:inline-grid" />
+          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink">{teamName(away, 'TBD')}</span>
+        </span>
+      </div>
+    );
+  } else if (variant === 'hero') {
+    content = (
+      <div className={`flex flex-col gap-4 ${className}`}>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-4 tf-label">
+            <MatchStatusBadge status={match.status} minute={match.current_minute} />
+            <span>{stageLabel(match.stage)}</span>
+            <span className="hidden sm:inline">Match {match.match_number}</span>
+            <span className="hidden sm:inline">{match.venue}</span>
+          </div>
+          {match.status === 'scheduled' && <span className="tf-label">Kick-off {kickoffLabel(match)}</span>}
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start">
+          <HeroPlate team={home} side="home" goals={homeGoals} />
+          <ScoreBox
+            match={match}
+            className="h-[72px] sm:h-[104px] min-w-[96px] sm:min-w-[208px] px-3 sm:px-6"
+            digitClass="text-[44px] sm:text-[84px]"
+            timeClass="text-[20px] sm:text-[40px]"
+          />
+          <HeroPlate team={away} side="away" goals={awayGoals} />
+        </div>
+      </div>
+    );
+  } else {
+    content = (
+      <div
+        className={`tf-panel overflow-hidden ${showLink ? 'transition-colors hover:border-muted' : ''} ${className}`}
+        style={{ boxShadow: 'none' }}
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch">
+          <div className="flex items-center gap-3 min-w-0 px-3 sm:px-4 py-3" style={{ boxShadow: `inset 4px 0 0 ${home?.primary_color ?? 'var(--line)'}` }}>
+            <Crest team={home} name={teamName(home, 'TBD')} size={36} className="hidden sm:inline-grid" />
+            <span className="min-w-0">
+              <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
+                {teamName(home, 'TBD')}
+              </span>
+              <span className="tf-label !text-[9.5px] block mt-1.5">Home</span>
+            </span>
+          </div>
+          <ScoreBox
+            match={match}
+            className="min-w-[84px] sm:min-w-[112px] px-3 my-2.5"
+            digitClass="text-[26px] sm:text-[32px]"
+            timeClass="text-[15px] sm:text-[17px]"
+          />
+          <div
+            className="flex items-center justify-end gap-3 min-w-0 px-3 sm:px-4 py-3 text-right"
+            style={{ boxShadow: `inset -4px 0 0 ${away?.primary_color ?? 'var(--line)'}` }}
+          >
+            <span className="min-w-0">
+              <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
+                {teamName(away, 'TBD')}
+              </span>
+              <span className="tf-label !text-[9.5px] block mt-1.5">Away</span>
+            </span>
+            <Crest team={away} name={teamName(away, 'TBD')} size={36} className="hidden sm:inline-grid" />
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2 border-t border-line">
+          <div className="flex items-center gap-3 min-w-0 tf-label !text-[10px] overflow-hidden">
+            <span className="shrink-0">{stageLabel(match.stage)}</span>
+            <span className="shrink-0">#{match.match_number}</span>
+            <span className="truncate hidden sm:inline">{match.venue}</span>
+            {(homeGoals.length > 0 || awayGoals.length > 0) && (
+              <span className="truncate normal-case tracking-normal text-muted hidden md:inline">
+                {[...homeGoals, ...awayGoals]
+                  .sort((a, b) => a.minute - b.minute)
+                  .map(goalText)
+                  .join('  ·  ')}
+              </span>
+            )}
+          </div>
+          <span className="shrink-0">
+            <MatchStatusBadge status={match.status} minute={match.current_minute} />
+          </span>
+        </div>
+      </div>
+    );
   }
 
-  return content;
+  if (showLink) {
+    return (
+      <Link to={`/matches/${match.id}`} className="block" aria-label={`${teamName(home, 'TBD')} v ${teamName(away, 'TBD')}`}>
+        {content}
+      </Link>
+    );
+  }
+  return <>{content}</>;
 };

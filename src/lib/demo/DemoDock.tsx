@@ -1,0 +1,138 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
+import { SoundToggle } from '@/lib/sfx/SoundToggle';
+import {
+  isAutopilotRunning,
+  isDemoMode,
+  nominateNext,
+  onAutopilotChange,
+  resetDemo,
+  simulateBid,
+  simulateBurst,
+  simulateSell,
+  simulateUnsold,
+  joinAutopilot,
+  setAutopilotEnabled,
+  togglePause,
+  type SimResult,
+} from './auctionSimulator';
+
+function param(name: string): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get(name);
+  } catch {
+    return null;
+  }
+}
+const truthy = (v: string | null) => v === '1' || v === 'true';
+
+export interface DemoDockProps {
+  /** Hide the tiny toggle button (the ` key still works). */
+  hideToggle?: boolean;
+}
+
+/**
+ * Floating demo control panel (demo/offline mode only). Toggle with the ` key or the small button.
+ * URL: ?dock=1 opens it, ?autopilot=1 switches the shared autopilot on for every open auction tab; the tab you are looking at drives it.
+ */
+export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
+  const enabled = isDemoMode();
+  const [open, setOpen] = useState(() => truthy(param('dock')));
+  const [auto, setAuto] = useState(isAutopilotRunning);
+  const [status, setStatus] = useState<string>('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const off = onAutopilotChange(setAuto);
+    if (truthy(param('autopilot'))) setAutopilotEnabled(true);
+    const leave = joinAutopilot();
+    return () => {
+      off();
+      leave();
+    };
+  }, [enabled]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '`') return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      setOpen(o => !o);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [enabled]);
+
+  const run = useCallback(async (fn: () => Promise<SimResult> | SimResult) => {
+    setBusy(true);
+    try {
+      const r = await fn();
+      setStatus(r.message);
+    } catch (e) {
+      setStatus((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  if (!enabled) return null;
+
+  const btn =
+    'px-2.5 py-1.5 rounded-card-sm border border-line bg-surface-2 text-ink text-xs font-body font-semibold cursor-pointer hover:border-accent disabled:opacity-50 disabled:cursor-not-allowed';
+
+  return (
+    <div className="fixed bottom-3 right-3 z-[80] flex flex-col items-end gap-2 font-body" data-demo-dock="">
+      {open && (
+        <div
+          className="w-64 max-h-[calc(100dvh-24px)] overflow-y-auto p-3 rounded-card border border-line bg-surface text-ink shadow-card flex flex-col gap-2"
+          role="region"
+          aria-label="Demo controls"
+          onClick={e => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Demo auction</span>
+            <SoundToggle size={24} label className="ml-auto mr-2" />
+            <button type="button" className="text-xs text-muted hover:text-ink cursor-pointer" onClick={() => setOpen(false)} aria-label="Close demo dock">
+              ✕
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" className={btn} disabled={busy} onClick={() => run(simulateBid)}>Bid</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(() => simulateBurst(3))}>Burst ×3</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(simulateSell)}>Sell</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(simulateUnsold)}>Unsold</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(nominateNext)}>Next player</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(togglePause)}>Pause / resume</button>
+            <button type="button" className={btn} disabled={busy} onClick={() => run(resetDemo)}>Reset demo</button>
+          </div>
+          <button
+            type="button"
+            aria-pressed={auto}
+            onClick={() => setAutopilotEnabled(!auto)}
+            className={`px-2.5 py-1.5 rounded-card-sm border text-xs font-semibold cursor-pointer ${
+              auto ? 'bg-accent text-accent-ink border-accent' : 'bg-surface-2 text-ink border-line hover:border-accent'
+            }`}
+          >
+            Autopilot: {auto ? 'ON' : 'OFF'}
+          </button>
+          <ThemeSwitcher layout="list" />
+          <p className="min-h-4 text-[11px] font-mono text-muted truncate" aria-live="polite">{status}</p>
+        </div>
+      )}
+      {!hideToggle && (
+        <button
+          type="button"
+          onClick={() => setOpen(o => !o)}
+          className="w-7 h-7 rounded-full border border-line bg-surface text-muted text-[11px] font-mono opacity-0 hover:opacity-100 focus-visible:opacity-100 cursor-pointer"
+          title="Demo controls (`)"
+          aria-label="Toggle demo controls"
+          aria-expanded={open}
+        >
+          {auto ? '▶' : '`'}
+        </button>
+      )}
+    </div>
+  );
+};

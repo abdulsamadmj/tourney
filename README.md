@@ -137,6 +137,35 @@ npm run build
 
 ---
 
+## 🎬 Live Auction Experiences (redesign)
+
+The whole app is themed by five swappable "experiences". Each one is a full token set for every page plus its own full-screen, no-scroll auction stage, bid overlay and sold ceremony:
+
+| id | Name | Feel |
+|---|---|---|
+| `deadline-day` (default) | Deadline Day | Transfer-deadline TV broadcast: sheared plates, volt on navy, "DONE DEAL" |
+| `solari` | Solari | Split-flap departure board, amber tiles that really flip |
+| `matchday-press` | Matchday Press | Light. Risograph programme and sticker album, halftone photos and stamps |
+| `knockout` | Knockout | Fighting-game versus screen, health-bar budgets, a "SOLD!" K.O. card |
+| `tinker` | TinkerHub × TinkerSpace | Light. Maker's-desk zine on graph paper, stickers, polaroids, pixel digits |
+
+Switch with the theme switcher in the nav or rail, or with `?theme=<id>`.
+
+### Run it locally with sample data (no Supabase needed)
+```bash
+npm install
+printf 'VITE_DEMO_MODE=true\n' > .env.local   # offline demo store with 6 teams and 16 auction players
+npm run dev
+```
+- Projector screen: `/auction` (add `?kiosk=1` to hide chrome, `?motion=reduce` for reduced motion)
+- Self-running demo: `/auction?autopilot=1` nominates players, places bids and sells on a loop
+- Demo dock: press <kbd>`</kbd> on the auction screen for Bid / Burst / Sell / Unsold / Next / Pause / Reset / Autopilot and the theme switcher
+- Roles: sign in from `/login` with the demo role switcher (Admin console at `/admin/auction`, captain bidding at `/captain/auction`). Open several tabs; they stay in sync.
+
+Design spec: `docs/design/DIRECTIONS.md`. Experience plug-in contract: `src/features/auction/experiences/README.md`.
+
+---
+
 ## 🗄️ Supabase Setup & Database Deployment
 
 ### Step 1: Create a Supabase Project

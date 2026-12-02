@@ -1,0 +1,69 @@
+import type React from 'react';
+import type { SfxPack } from '@/lib/sfx/types';
+import type {
+  AuctionEvent,
+  BidEvent,
+  LiveAuctionState,
+  NominatedEvent,
+  OverlayEvent,
+  SoldEvent,
+  UnsoldEvent,
+} from '../live/types';
+
+export type { AuctionEvent, BidEvent, LiveAuctionState, NominatedEvent, OverlayEvent, SoldEvent, UnsoldEvent };
+
+export interface ExperienceMeta {
+  /** Also the `data-theme` value and the folder name convention. */
+  id: string;
+  name: string;
+  tagline: string;
+  /** 3–5 hex colours shown in the ThemeSwitcher. */
+  swatches: string[];
+  /** Sort order in the switcher (lower first). */
+  order: number;
+  colorScheme: 'light' | 'dark';
+  /** Default theme when nothing is persisted (else `deadline-day`, else lowest order). */
+  isDefault?: boolean;
+  /** Hidden from the switcher whenever at least one non-hidden experience exists (still reachable via ?theme=id). */
+  hidden?: boolean;
+  /** Stylesheet URLs (e.g. Google Fonts css2 links) injected as <link> while this theme is active. */
+  fonts?: string[];
+}
+
+export interface StageProps {
+  live: LiveAuctionState;
+  /** Overlay currently on screen (from the overlay host), so the Stage can react (dim, freeze, etc.). */
+  activeEvent: AuctionEvent | null;
+  reducedMotion: boolean;
+  /** `?kiosk=1` projector mode: hide any chrome/status strip you consider non-essential. */
+  kiosk: boolean;
+}
+
+export interface OverlayProps<E> {
+  event: E;
+  live: LiveAuctionState;
+  /** Call once when the overlay is finished (also called by the host on skip / safety timeout). */
+  onDone: () => void;
+  reducedMotion: boolean;
+  /** true inside captain/admin consoles: render smaller, contained overlays. */
+  compact?: boolean;
+  /**
+   * Burst size: number of bids within the last 2000ms including this one (BidFlash only).
+   * ≥ 3 means burst mode (spec 0.3): skip the entry beat, plate + value only, ~600ms.
+   */
+  burst?: number;
+}
+
+export interface AuctionExperience {
+  meta: ExperienceMeta;
+  Stage: React.FC<StageProps>;
+  BidFlash: React.FC<OverlayProps<BidEvent>>;
+  SoldCeremony: React.FC<OverlayProps<SoldEvent>>;
+  UnsoldStamp: React.FC<OverlayProps<UnsoldEvent>>;
+  NominatedIntro?: React.FC<OverlayProps<NominatedEvent>>;
+  /**
+   * Optional custom sounds, merged over the default pack (`src/lib/sfx/defaultPack.ts`): define
+   * only the cues you want to change. Played centrally by the overlay host; see README "Sound".
+   */
+  sfx?: Partial<SfxPack>;
+}

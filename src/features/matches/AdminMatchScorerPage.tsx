@@ -5,21 +5,33 @@ import type { Match, Team, MatchEvent, Player } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { MatchStatusBadge } from '@/components/ui/Badge';
 import confetti from 'canvas-confetti';
-import {
-  PlaySquare,
-  Play,
-  CheckCircle,
-  Plus,
-  Minus,
-  Clock,
-  MapPin,
-  Trophy,
-  AlertTriangle,
-  RotateCcw,
-} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { Play, CheckCircle, Plus, Minus, Clock, MapPin } from 'lucide-react';
+import { monogram } from '@/features/auction/live/teamIdentity';
+import { inkOn } from '@/components/ui/Crest';
+import { usePrefersReducedMotion } from '@/features/auction/live/useReducedMotion';
+
+/** Big scorebug digit: old number slides out, new one snaps in (transform + opacity only). */
+const ScoreDigit: React.FC<{ value: number; reduced: boolean }> = ({ value, reduced }) => (
+  <span className="relative inline-flex overflow-hidden justify-center min-w-[1.2ch] font-display font-bold text-ink tabular-nums leading-none text-8xl sm:text-[10rem]">
+    <AnimatePresence mode="popLayout" initial={false}>
+      <motion.span
+        key={value}
+        initial={reduced ? { opacity: 0 } : { y: '-55%', opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        exit={reduced ? { opacity: 0 } : { y: '55%', opacity: 0 }}
+        transition={{ duration: reduced ? 0.12 : 0.2, ease: [0.2, 0.9, 0.1, 1] }}
+        className="inline-block"
+      >
+        {value}
+      </motion.span>
+    </AnimatePresence>
+  </span>
+);
 
 export const AdminMatchScorerPage: React.FC = () => {
   const { success, error, info } = useToast();
+  const reducedMotion = usePrefersReducedMotion();
   const [matches, setMatches] = useState<Match[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -161,9 +173,9 @@ export const AdminMatchScorerPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-500/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Opening Match Console...</p>
+      <div className="py-20 flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-full border-2 border-line border-t-accent animate-spin" />
+        <p className="text-muted font-mono text-xs uppercase tracking-widest">Opening Match Console...</p>
       </div>
     );
   }
@@ -172,26 +184,71 @@ export const AdminMatchScorerPage: React.FC = () => {
   const awaySquad = currentMatch?.away_team?.members || [];
   const selectedTeamSquad = eventTeamId === currentMatch?.home_team_id ? homeSquad : awaySquad;
 
+  const renderSide = (side: 'home' | 'away') => {
+    if (!currentMatch) return null;
+    const team = side === 'home' ? currentMatch.home_team : currentMatch.away_team;
+    const score = side === 'home' ? currentMatch.home_score : currentMatch.away_score;
+    const fallback = side === 'home' ? 'H' : 'A';
+    const label = side === 'home' ? 'Home Team' : 'Away Team';
+    const color = team?.primary_color || 'var(--muted)';
+    return (
+      <div className="flex flex-col items-center gap-5 py-2">
+        <div className="flex items-center gap-3 min-w-0 max-w-full">
+          <div
+            className="tf-crest w-14 h-14 shrink-0 overflow-hidden inline-flex items-center justify-center font-display font-bold text-xl"
+            style={{ background: color, color: inkOn(team?.primary_color) }}
+          >
+            {team ? monogram(team.name) : fallback}
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-lg sm:text-xl font-bold font-display text-ink truncate">{team?.name || 'TBD'}</h3>
+            <span className="text-[11px] text-muted uppercase tracking-widest font-mono">{label}</span>
+          </div>
+        </div>
+
+        <div className="h-1 w-24" style={{ background: color }} aria-hidden />
+
+        <ScoreDigit value={score} reduced={reducedMotion} />
+
+        <div className="flex items-stretch gap-2">
+          <button
+            onClick={() => handleScoreChange(side, 1)}
+            aria-label={`${label} plus one`}
+            className="tf-btn h-14 w-28 inline-flex items-center justify-center gap-1.5 font-display font-bold text-2xl active:scale-95 transition-transform"
+          >
+            <Plus className="w-5 h-5" />1
+          </button>
+          <button
+            onClick={() => handleScoreChange(side, -1)}
+            aria-label={`${label} minus one`}
+            className="tf-btn tf-btn-quiet h-14 w-16 inline-flex items-center justify-center gap-1 font-display font-bold text-lg active:scale-95 transition-transform"
+          >
+            <Minus className="w-4 h-4" />1
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      {/* Header row */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-black font-display text-slate-900 tracking-tight flex items-center gap-2.5">
-            <PlaySquare className="w-6 h-6 text-emerald-600" />
+          <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">
             Live Match Scorer & Event Console
           </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+          <p className="text-xs sm:text-sm text-muted mt-1">
             Real-time score adjustments, goal event recording, and automatic tournament standings calculation.
           </p>
         </div>
 
         {/* Match Selector Dropdown */}
-        <div className="w-full sm:w-72">
+        <div className="w-full sm:w-80">
           <select
             value={selectedMatchId}
             onChange={(e) => setSelectedMatchId(e.target.value)}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-900 font-display text-xs font-bold uppercase shadow-sm focus:border-emerald-500 focus:outline-none"
+            className="tf-input w-full font-display text-xs font-bold uppercase"
           >
             {matches.map((m) => (
               <option key={m.id} value={m.id}>
@@ -204,19 +261,22 @@ export const AdminMatchScorerPage: React.FC = () => {
 
       {currentMatch ? (
         <div className="space-y-6">
-          {/* MAIN LIVE SCOREBOARD CONSOLE */}
-          <div className="rounded-3xl bg-gradient-to-b from-white via-slate-50 to-slate-100/70 border border-slate-200 p-6 sm:p-8 shadow-sm relative overflow-hidden">
-            {/* Stage, Status & Minute Bar */}
-            <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-6">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold font-display uppercase tracking-wider text-emerald-600">
+          {/* SCOREBUG CONSOLE */}
+          <section className="tf-panel">
+            {/* Stage, status and minute bar */}
+            <div className="tf-panel-head flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-line">
+              <div className="flex items-center gap-2 text-xs !p-0 !m-0 !bg-transparent !text-ink !border-0 !shadow-none !rounded-none">
+                <span className="font-bold font-display uppercase tracking-wider text-ink">
                   {currentMatch.stage.replace('_', ' ')} • Match #{currentMatch.match_number}
                 </span>
-                <span className="text-slate-300">•</span>
-                <span className="text-xs text-slate-600 flex items-center gap-1">
+                <span className="text-muted">•</span>
+                <span className="text-muted flex items-center gap-1">
                   <MapPin className="w-3.5 h-3.5" />
                   {currentMatch.venue}
                 </span>
+                {currentMatch.is_knockout && (
+                  <span className="tf-tag font-mono uppercase text-warn ml-2">Knockout Fixture</span>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -224,112 +284,33 @@ export const AdminMatchScorerPage: React.FC = () => {
                 {currentMatch.status === 'live' && (
                   <button
                     onClick={() => handleAdvanceMinute(1)}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-mono font-bold flex items-center gap-1 shadow-sm transition-colors"
+                    className="tf-btn tf-btn-quiet inline-flex items-center gap-1.5 text-xs font-mono font-bold px-3 py-1.5"
                     title="Advance Clock +1 min"
                   >
-                    <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                    <Clock className="w-3.5 h-3.5" />
                     +1 Min
                   </button>
                 )}
               </div>
             </div>
 
-            {/* BIG SCOREBOARD CONTROLS */}
-            <div className="grid grid-cols-1 md:grid-cols-7 items-center gap-6 py-4">
-              {/* HOME TEAM CONTROL */}
-              <div className="md:col-span-3 text-center md:text-left flex flex-col md:flex-row items-center gap-4">
-                <div
-                  className="w-16 h-16 rounded-2xl bg-white border-2 overflow-hidden flex items-center justify-center text-2xl font-black font-display text-slate-800 shadow-md flex-shrink-0"
-                  style={{ borderColor: currentMatch.home_team?.primary_color || '#10b981' }}
-                >
-                  {currentMatch.home_team?.logo_url ? (
-                    <img
-                      src={currentMatch.home_team.logo_url}
-                      alt={currentMatch.home_team.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    currentMatch.home_team?.name.charAt(0) || 'H'
-                  )}
-                </div>
+            {/* BIG CONTROLS */}
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-6 px-5 py-8">
+              {renderSide('home')}
 
-                <div className="min-w-0">
-                  <h3 className="text-lg sm:text-xl font-bold font-display text-slate-900 truncate">
-                    {currentMatch.home_team?.name || 'TBD'}
-                  </h3>
-                  <span className="text-xs text-slate-500 uppercase tracking-widest">Home Team</span>
-
-                  {/* Increment/Decrement Buttons */}
-                  <div className="flex items-center justify-center md:justify-start gap-2 mt-3">
-                    <button
-                      onClick={() => handleScoreChange('home', 1)}
-                      className="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 flex items-center justify-center font-bold transition-all shadow-sm"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleScoreChange('home', -1)}
-                      className="w-8 h-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-bold transition-all shadow-sm"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
+              {/* Centre: clock + divider */}
+              <div className="flex md:flex-col items-center justify-center gap-3 text-center">
+                <span className="font-display text-5xl text-muted font-light leading-none select-none">:</span>
+                <span className="font-mono text-sm text-ink tabular-nums border border-line bg-surface-2 px-3 py-1">
+                  {currentMatch.status === 'scheduled' ? 'KO' : `${currentMatch.current_minute}'`}
+                </span>
               </div>
 
-              {/* CENTER DISPLAY */}
-              <div className="md:col-span-1 text-center">
-                <div className="text-5xl sm:text-6xl font-black font-display text-slate-900 tracking-tighter">
-                  <span>{currentMatch.home_score}</span>
-                  <span className="text-slate-300 font-light mx-2">:</span>
-                  <span>{currentMatch.away_score}</span>
-                </div>
-              </div>
-
-              {/* AWAY TEAM CONTROL */}
-              <div className="md:col-span-3 text-center md:text-right flex flex-col md:flex-row-reverse items-center gap-4">
-                <div
-                  className="w-16 h-16 rounded-2xl bg-white border-2 overflow-hidden flex items-center justify-center text-2xl font-black font-display text-slate-800 shadow-md flex-shrink-0"
-                  style={{ borderColor: currentMatch.away_team?.primary_color || '#ef4444' }}
-                >
-                  {currentMatch.away_team?.logo_url ? (
-                    <img
-                      src={currentMatch.away_team.logo_url}
-                      alt={currentMatch.away_team.name}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    currentMatch.away_team?.name.charAt(0) || 'A'
-                  )}
-                </div>
-
-                <div className="min-w-0">
-                  <h3 className="text-lg sm:text-xl font-bold font-display text-slate-900 truncate">
-                    {currentMatch.away_team?.name || 'TBD'}
-                  </h3>
-                  <span className="text-xs text-slate-500 uppercase tracking-widest">Away Team</span>
-
-                  {/* Increment/Decrement Buttons */}
-                  <div className="flex items-center justify-center md:justify-end gap-2 mt-3">
-                    <button
-                      onClick={() => handleScoreChange('away', 1)}
-                      className="w-8 h-8 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 flex items-center justify-center font-bold transition-all shadow-sm"
-                    >
-                      <Plus className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleScoreChange('away', -1)}
-                      className="w-8 h-8 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-bold transition-all shadow-sm"
-                    >
-                      <Minus className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
+              {renderSide('away')}
             </div>
 
             {/* STATUS ACTION CONTROLS */}
-            <div className="mt-8 pt-6 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="px-5 py-4 border-t border-line flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 {currentMatch.status === 'scheduled' && (
                   <Button variant="primary" onClick={handleStartMatch} isLoading={actionLoading}>
@@ -346,32 +327,26 @@ export const AdminMatchScorerPage: React.FC = () => {
                 )}
 
                 {currentMatch.status === 'completed' && (
-                  <div className="flex items-center gap-2 text-xs font-mono text-slate-600 font-semibold">
-                    <CheckCircle className="w-4 h-4 text-emerald-600" />
+                  <div className="flex items-center gap-2 text-xs font-mono text-ink font-semibold">
+                    <CheckCircle className="w-4 h-4 text-good" />
                     Result Finalized. Standings updated.
                   </div>
                 )}
               </div>
-
-              {currentMatch.is_knockout && (
-                <span className="text-xs font-mono px-3 py-1 rounded-full bg-purple-50 border border-purple-200 text-purple-700 font-bold uppercase">
-                  Knockout Fixture
-                </span>
-              )}
             </div>
-          </div>
+          </section>
 
           {/* GOAL LOGGER & EVENTS TIMELINE */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Log Goal Form */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-700 mb-4 border-b border-slate-200 pb-2">
+            <section className="tf-panel">
+              <h3 className="tf-panel-head text-xs font-bold font-display uppercase tracking-wider text-ink px-5 py-3 border-b border-line">
                 Log Goal Event
               </h3>
 
-              <form onSubmit={handleAddGoal} className="space-y-4">
+              <form onSubmit={handleAddGoal} className="space-y-4 p-5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                     Scoring Team
                   </label>
                   <select
@@ -381,7 +356,7 @@ export const AdminMatchScorerPage: React.FC = () => {
                       setEventTeamId(e.target.value);
                       setEventPlayerId('');
                     }}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                    className="tf-input w-full"
                   >
                     <option value="">Select Scoring Team</option>
                     {currentMatch.home_team && (
@@ -394,13 +369,13 @@ export const AdminMatchScorerPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                     Goal Scorer (Optional)
                   </label>
                   <select
                     value={eventPlayerId}
                     onChange={(e) => setEventPlayerId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                    className="tf-input w-full"
                   >
                     <option value="">Select Scorer from Squad</option>
                     {selectedTeamSquad.map((m) => (
@@ -412,7 +387,7 @@ export const AdminMatchScorerPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                     Description / Goal Type
                   </label>
                   <input
@@ -420,56 +395,53 @@ export const AdminMatchScorerPage: React.FC = () => {
                     value={eventDesc}
                     onChange={(e) => setEventDesc(e.target.value)}
                     placeholder="e.g. Volley from edge of box"
-                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                    className="tf-input w-full"
                   />
                 </div>
 
-                <Button type="submit" variant="primary" disabled={!eventTeamId} className="w-full">
+                <Button type="submit" variant="secondary" disabled={!eventTeamId} className="w-full">
                   <Plus className="w-4 h-4" />
                   Record Goal Event
                 </Button>
               </form>
-            </div>
+            </section>
 
             {/* Events Timeline */}
-            <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-sm">
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-700 mb-4 border-b border-slate-200 pb-2">
+            <section className="tf-panel">
+              <h3 className="tf-panel-head text-xs font-bold font-display uppercase tracking-wider text-ink px-5 py-3 border-b border-line">
                 Match Events Timeline
               </h3>
 
               {currentMatch.events && currentMatch.events.length > 0 ? (
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                <ul className="max-h-72 overflow-y-auto divide-y divide-line">
                   {currentMatch.events.map((event) => (
-                    <div
-                      key={event.id}
-                      className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center font-mono">
+                    <li key={event.id} className="px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-10 shrink-0 font-mono font-bold text-ink tabular-nums">
                           {event.minute}'
                         </span>
-                        <div>
-                          <span className="font-bold text-slate-900 block">
-                            ⚽ {event.player?.full_name || 'Goal'}
+                        <div className="min-w-0">
+                          <span className="font-bold text-ink block truncate">
+                            {event.player?.full_name || 'Goal'}
                           </span>
-                          <span className="text-[11px] text-slate-500">{event.description}</span>
+                          <span className="text-[11px] text-muted">{event.description}</span>
                         </div>
                       </div>
 
-                      <span className="font-semibold text-slate-600">{event.team?.name}</span>
-                    </div>
+                      <span className="font-semibold text-muted shrink-0">{event.team?.name}</span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               ) : (
-                <div className="py-12 text-center text-slate-500 text-xs">
+                <div className="py-12 text-center text-muted text-xs">
                   No events logged for this match yet.
                 </div>
               )}
-            </div>
+            </section>
           </div>
         </div>
       ) : (
-        <div className="py-20 text-center text-slate-500 text-sm">No matches found.</div>
+        <div className="py-20 text-center text-muted text-sm">No matches found.</div>
       )}
     </div>
   );

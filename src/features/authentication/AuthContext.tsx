@@ -109,7 +109,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (DEMO_ACTIVE && !isConfigured) {
       // Dev demo mode — load persisted role from localStorage
-      const saved = localStorage.getItem('tinker_demo_role');
+      // Dev demo only: ?as=admin|captain|spectator sets this tab's role without touching other tabs
+      const asParam = new URLSearchParams(window.location.search).get('as');
+      const saved =
+        asParam === 'admin' || asParam === 'captain' || asParam === 'spectator'
+          ? asParam
+          : localStorage.getItem('tinker_demo_role');
       if (saved === 'captain') {
         setProfile(DEMO_CAPTAIN_PROFILE);
       } else if (saved === 'spectator') {

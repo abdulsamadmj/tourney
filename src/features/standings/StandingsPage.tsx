@@ -1,11 +1,56 @@
 import React, { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
-import type { StandingsRow, Match, TournamentSettings } from '@/types/database.types';
-import { Trophy, BarChart3, GitFork } from 'lucide-react';
+import type { StandingsRow, Match, TournamentSettings, Team } from '@/types/database.types';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { PageLoader } from '@/components/ui/Loader';
+import { Panel } from '@/components/ui/Panel';
+import { Crest } from '@/components/ui/Crest';
+import { Tag } from '@/components/ui/Badge';
+import { StandingsTable } from '@/components/ui/StandingsTable';
+import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { MatchStatusBadge } from '@/components/ui/Badge';
+
+/** One bracket tie: two team lines with scores; the winner in ink, the loser muted. */
+const Tie: React.FC<{ match: Match; homeFallback: string; awayFallback: string; big?: boolean }> = ({
+  match,
+  homeFallback,
+  awayFallback,
+  big,
+}) => {
+  const done = match.status === 'completed';
+  const started = match.status !== 'scheduled';
+  const lines = [
+    { team: match.home_team, name: match.home_team?.name ?? homeFallback, score: match.home_score, id: match.home_team_id },
+    { team: match.away_team, name: match.away_team?.name ?? awayFallback, score: match.away_score, id: match.away_team_id },
+  ];
+  return (
+    <div className="flex flex-col">
+      {lines.map((l, i) => {
+        const lost = done && match.winner_team_id != null && match.winner_team_id !== l.id;
+        return (
+          <div
+            key={i}
+            className={`flex items-center gap-3 ${big ? 'py-3' : 'py-2'} ${i === 0 ? 'border-b border-line' : ''} ${
+              lost ? 'text-muted' : 'text-ink'
+            }`}
+          >
+            <Crest team={l.team} name={l.team?.name ?? ''} size={big ? 34 : 26} />
+            <span className={`flex-1 min-w-0 truncate font-semibold ${big ? 'text-lg' : 'text-sm'}`}>{l.name}</span>
+            <span className={`font-mono font-bold tabular-nums ${big ? 'text-2xl' : 'text-base'}`}>{started ? l.score : '-'}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 export const StandingsPage: React.FC = () => {
+  const location = useLocation();
+  const inAdmin = location.pathname.startsWith('/admin');
   const [standings, setStandings] = useState<StandingsRow[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -15,12 +60,14 @@ export const StandingsPage: React.FC = () => {
         setLoading(true);
         const { tournament, settings: s } = await dataService.getTournament();
         setSettings(s);
-        const [standingsData, matchesData] = await Promise.all([
+        const [standingsData, matchesData, teamsData] = await Promise.all([
           dataService.getStandings(tournament.id),
           dataService.getMatches(tournament.id),
+          dataService.getTeams(tournament.id),
         ]);
         setStandings(standingsData);
         setMatches(matchesData);
+        setTeams(teamsData);
       } catch (err) {
         console.error('Failed to load standings', err);
       } finally {
@@ -30,221 +77,111 @@ export const StandingsPage: React.FC = () => {
     fetchData();
   }, []);
 
-  if (loading) {
-    return (
-      <div className="py-24 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Calculating Standings...</p>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Calculating table" />;
 
-  const semiFinals = matches.filter((m) => m.stage === 'semi_final');
-  const finalMatch = matches.find((m) => m.stage === 'final');
+  const semiFinals = matches.filter(m => m.stage === 'semi_final');
+  const finalMatch = matches.find(m => m.stage === 'final');
+  const advancing = settings?.teams_advancing_per_group ?? 2;
+  const played = matches.filter(m => m.stage === 'group' && m.status === 'completed').length;
+  const groupTotal = matches.filter(m => m.stage === 'group').length;
+
+  const rules = (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 tf-label tabular-nums">
+      <span>
+        Win <span className="text-ink">{settings?.points_win ?? 3}</span>
+      </span>
+      <span>
+        Draw <span className="text-ink">{settings?.points_draw ?? 1}</span>
+      </span>
+      <span>
+        Loss <span className="text-ink">{settings?.points_loss ?? 0}</span>
+      </span>
+      <span>Top {advancing} advance</span>
+    </div>
+  );
 
   return (
-    <div className="space-y-10">
-      {/* Header */}
-      <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
-            <Trophy className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-2xl sm:text-4xl font-black font-display text-slate-900 tracking-tight">
-              Tournament Standings & Brackets
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Automatic table calculation based on completed matches and configured tie-breaker rules.
+    <div className="flex flex-col gap-8">
+      {inAdmin ? (
+        <div className="flex justify-end">{rules}</div>
+      ) : (
+        <PageHeader
+          eyebrow={`Group stage · ${played} of ${groupTotal} played`}
+          title="Standings"
+          actions={rules}
+        />
+      )}
+
+      <Stagger className="flex flex-col gap-8">
+        <Reveal>
+          <Panel padded={false} title="Points table" actions={<span className="tabular-nums">{standings.length} clubs</span>}>
+            <StandingsTable rows={standings} teams={teams} advancing={advancing} />
+            <p className="px-4 py-3 border-t border-line text-xs text-muted">
+              {settings?.tie_breaker_rules?.length
+                ? `Tie-breakers: ${settings.tie_breaker_rules.map(r => r.replace(/_/g, ' ')).join(', ')}. `
+                : ''}
+              The line marks the knockout places.
             </p>
-          </div>
-        </div>
-      </div>
+          </Panel>
+        </Reveal>
 
-      {/* 1. POINTS TABLE */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-            <BarChart3 className="w-5 h-5 text-emerald-700" />
-            Points Table
-          </h2>
-          <span className="text-xs text-slate-500 font-mono">
-            Rules: Win = {settings?.points_win ?? 3} pts • Draw = {settings?.points_draw ?? 1} pt • Loss = {settings?.points_loss ?? 0}
-          </span>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-slate-200 shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold font-display uppercase tracking-wider text-slate-600">
-                <tr>
-                  <th className="py-3.5 px-4 w-12 text-center">Pos</th>
-                  <th className="py-3.5 px-4">Club</th>
-                  <th className="py-3.5 px-3 text-center">P</th>
-                  <th className="py-3.5 px-3 text-center">W</th>
-                  <th className="py-3.5 px-3 text-center">D</th>
-                  <th className="py-3.5 px-3 text-center">L</th>
-                  <th className="py-3.5 px-3 text-center hidden sm:table-cell">GF</th>
-                  <th className="py-3.5 px-3 text-center hidden sm:table-cell">GA</th>
-                  <th className="py-3.5 px-3 text-center">GD</th>
-                  <th className="py-3.5 px-4 text-center font-black text-emerald-700">PTS</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-                {standings.map((row, idx) => {
-                  const isTop2 = idx < (settings?.teams_advancing_per_group ?? 2);
-                  return (
-                    <tr
-                      key={row.team_id}
-                      className={`hover:bg-slate-50 transition-colors ${
-                        isTop2 ? 'bg-emerald-50/50' : ''
-                      }`}
-                    >
-                      <td className="py-3.5 px-4 text-center font-display font-bold">
-                        <span
-                          className={`inline-flex items-center justify-center w-6 h-6 rounded-md text-xs ${
-                            isTop2 ? 'bg-emerald-100 text-emerald-800 font-bold' : 'text-slate-500'
-                          }`}
-                        >
-                          {idx + 1}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-7 h-7 rounded-lg overflow-hidden bg-slate-100 border border-slate-200 flex-shrink-0 flex items-center justify-center font-bold text-xs text-slate-800">
-                            {row.team_logo ? (
-                              <img src={row.team_logo} alt={row.team_name} className="w-full h-full object-cover" />
-                            ) : (
-                              row.team_name.charAt(0)
-                            )}
-                          </div>
-                          <span className="font-bold text-slate-900 tracking-tight">{row.team_name}</span>
-                        </div>
-                      </td>
-
-                      <td className="py-3.5 px-3 text-center font-mono text-slate-600">{row.played}</td>
-                      <td className="py-3.5 px-3 text-center font-mono text-emerald-700 font-bold">{row.won}</td>
-                      <td className="py-3.5 px-3 text-center font-mono text-amber-700">{row.drawn}</td>
-                      <td className="py-3.5 px-3 text-center font-mono text-rose-700">{row.lost}</td>
-                      <td className="py-3.5 px-3 text-center font-mono text-slate-500 hidden sm:table-cell">
-                        {row.goals_for}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono text-slate-500 hidden sm:table-cell">
-                        {row.goals_against}
-                      </td>
-                      <td className="py-3.5 px-3 text-center font-mono font-bold text-slate-700">
-                        {row.goal_difference > 0 ? `+${row.goal_difference}` : row.goal_difference}
-                      </td>
-                      <td className="py-3.5 px-4 text-center font-mono font-black text-emerald-700 text-base">
-                        {row.points}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. KNOCKOUT BRACKET VISUALIZER */}
-      {semiFinals.length > 0 && (
-        <div className="space-y-4 pt-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-              <GitFork className="w-5 h-5 text-purple-700" />
-              Knockout Progression Bracket
-            </h2>
-            <span className="text-xs text-slate-500 font-mono">Single Turf Sequential Elimination</span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-xs relative">
-            {/* SEMI FINALS COLUMN */}
-            <div className="space-y-6">
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-slate-500 mb-2">
-                Semi-Finals
-              </h3>
-
-              {semiFinals.map((sf) => (
-                <div
-                  key={sf.id}
-                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 shadow-xs space-y-2 relative"
-                >
-                  <div className="flex items-center justify-between text-xs text-slate-500 border-b border-slate-200 pb-1.5 mb-2">
-                    <span className="font-mono">Match #{sf.match_number}</span>
-                    <span className="uppercase font-bold text-emerald-700">{sf.status}</span>
-                  </div>
-
-                  {/* Home */}
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-slate-900">{sf.home_team?.name || 'Winner Group A'}</span>
-                    <span className="font-mono font-bold text-emerald-700 text-base">{sf.home_score}</span>
-                  </div>
-
-                  {/* Away */}
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-slate-900">{sf.away_team?.name || 'Runner-up Group B'}</span>
-                    <span className="font-mono font-bold text-emerald-700 text-base">{sf.away_score}</span>
-                  </div>
+        {(semiFinals.length > 0 || finalMatch) && (
+          <Reveal>
+            <Panel padded={false} title="Knockout bracket" actions={<span className="hidden sm:inline">Single turf, sequential</span>}>
+              <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_40px_minmax(0,1.15fr)] items-center gap-6 md:gap-0 p-4 sm:p-6">
+                <div className="flex flex-col gap-5">
+                  <span className="tf-label">Semi-finals</span>
+                  {semiFinals.map((sf, i) => (
+                    <div key={sf.id} className="border border-line bg-bg px-4 pt-2 pb-1">
+                      <div className="flex items-center justify-between tf-label !text-[10px] pb-1">
+                        <span className="tabular-nums">Match {sf.match_number}</span>
+                        <MatchStatusBadge status={sf.status} minute={sf.current_minute} />
+                      </div>
+                      <Tie
+                        match={sf}
+                        homeFallback={i === 0 ? 'Group winner' : 'Group runner-up'}
+                        awayFallback={i === 0 ? 'Group runner-up' : 'Group winner'}
+                      />
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
 
-            {/* GRAND FINAL COLUMN */}
-            <div>
-              <h3 className="text-xs font-bold font-display uppercase tracking-wider text-amber-700 mb-2 flex items-center gap-1.5">
-                <Trophy className="w-4 h-4 text-amber-600" />
-                Grand Final
-              </h3>
+                {/* connector */}
+                <div className="hidden md:flex h-full items-center" aria-hidden>
+                  <div className="w-full h-[55%] border-y border-r border-line" />
+                </div>
 
-              {finalMatch ? (
-                <div className="p-6 rounded-2xl bg-gradient-to-b from-amber-50/50 via-white to-white border-2 border-amber-300 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between text-xs text-amber-800 border-b border-amber-200 pb-2">
-                    <span className="font-bold uppercase tracking-wider">Championship Match</span>
-                    <span className="font-mono">{finalMatch.venue}</span>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-black font-display text-base text-slate-900">
-                        {finalMatch.home_team?.name || 'Winner Semi-Final 1'}
-                      </span>
-                      <span className="font-mono font-black text-2xl text-amber-700">
-                        {finalMatch.home_score}
-                      </span>
+                <div className="flex flex-col gap-3">
+                  <span className="tf-label text-ink">Final</span>
+                  {finalMatch ? (
+                    <div className="border-2 border-ink bg-bg px-5 pt-3 pb-2">
+                      <div className="flex items-center justify-between tf-label !text-[10px] pb-1">
+                        <span className="tabular-nums">
+                          Match {finalMatch.match_number} · {finalMatch.venue}
+                        </span>
+                        <MatchStatusBadge status={finalMatch.status} minute={finalMatch.current_minute} />
+                      </div>
+                      <Tie match={finalMatch} homeFallback="Winner semi-final 1" awayFallback="Winner semi-final 2" big />
+                      {finalMatch.status === 'completed' && finalMatch.winner_team && (
+                        <div className="flex items-center gap-3 pt-3 mt-1 border-t border-line">
+                          <Tag tone="accent" stamp>
+                            Champions
+                          </Tag>
+                          <span className="tf-display text-[28px]">{finalMatch.winner_team.name}</span>
+                        </div>
+                      )}
                     </div>
-
-                    <div className="flex items-center justify-between">
-                      <span className="font-black font-display text-base text-slate-900">
-                        {finalMatch.away_team?.name || 'Winner Semi-Final 2'}
-                      </span>
-                      <span className="font-mono font-black text-2xl text-amber-700">
-                        {finalMatch.away_score}
-                      </span>
-                    </div>
-                  </div>
-
-                  {finalMatch.status === 'completed' && finalMatch.winner_team && (
-                    <div className="pt-3 border-t border-amber-200 text-center">
-                      <span className="text-[10px] text-amber-800 font-bold tracking-widest uppercase block">
-                        Champion
-                      </span>
-                      <span className="text-lg font-black font-display text-slate-900">
-                        🏆 {finalMatch.winner_team.name}
-                      </span>
+                  ) : (
+                    <div className="border border-dashed border-line px-5 py-8 text-center text-sm text-muted">
+                      The final is drawn once both semi-finals are set.
                     </div>
                   )}
                 </div>
-              ) : (
-                <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 text-center text-slate-500 text-xs">
-                  Grand Final not generated yet.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+              </div>
+            </Panel>
+          </Reveal>
+        )}
+      </Stagger>
     </div>
   );
 };

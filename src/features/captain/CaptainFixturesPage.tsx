@@ -3,7 +3,7 @@ import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Match, Team } from '@/types/database.types';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Calendar, AlertCircle } from 'lucide-react';
+import { AlertCircle } from 'lucide-react';
 
 export const CaptainFixturesPage: React.FC = () => {
   const { profile } = useAuth();
@@ -46,9 +46,9 @@ export const CaptainFixturesPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-cyan-600/20 border-t-cyan-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Matches...</p>
+      <div className="py-20 flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-full border-2 border-line border-t-accent animate-spin" />
+        <p className="text-muted font-mono text-xs uppercase tracking-widest">Loading Matches...</p>
       </div>
     );
   }
@@ -56,11 +56,11 @@ export const CaptainFixturesPage: React.FC = () => {
   if (error || !team) {
     return (
       <div className="py-20 flex flex-col items-center justify-center gap-4">
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 max-w-md text-center flex items-start gap-3">
-          <AlertCircle className="w-5 h-5 text-rose-600 flex-shrink-0 mt-0.5" />
+        <div className="tf-panel p-4 max-w-md flex items-start gap-3 border-l-4 border-l-bad">
+          <AlertCircle className="w-5 h-5 text-bad flex-shrink-0 mt-0.5" />
           <div className="text-left">
-            <p className="text-rose-800 font-semibold text-sm">Unable to load fixtures</p>
-            <p className="text-rose-600 text-xs mt-1">{error ?? 'No team assigned.'}</p>
+            <p className="text-bad font-semibold text-sm">Unable to load fixtures</p>
+            <p className="text-muted text-xs mt-1">{error ?? 'No team assigned.'}</p>
           </div>
         </div>
       </div>
@@ -69,24 +69,23 @@ export const CaptainFixturesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Header row */}
       <div>
-        <h1 className="text-2xl font-black font-display text-slate-900 tracking-tight flex items-center gap-2.5">
-          <Calendar className="w-6 h-6 text-cyan-600" />
+        <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">
           {team.name} Match Schedule
         </h1>
-        <p className="text-xs sm:text-sm text-slate-500 mt-1">
+        <p className="text-xs sm:text-sm text-muted mt-1">
           Sequential fixtures, live scores, and progression stages for your club on Turf 1.
         </p>
       </div>
 
-      <div className="space-y-4">
+      <div className="space-y-3">
         {matches.map((m) => (
           <Scoreboard key={m.id} match={m} />
         ))}
 
         {matches.length === 0 && (
-          <div className="py-20 text-center text-slate-500 text-sm bg-white border border-slate-200 rounded-3xl">
+          <div className="tf-panel py-16 text-center text-muted text-sm">
             No matches scheduled for your team yet.
           </div>
         )}

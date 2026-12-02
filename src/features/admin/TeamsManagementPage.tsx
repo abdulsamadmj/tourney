@@ -5,13 +5,37 @@ import type { Team, TeamMember, Profile } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
-import { Users, Plus, Edit2, Trash2, Shield, Eye, Coins, AlertTriangle } from 'lucide-react';
+import { Plus, Edit2, Trash2, Eye, AlertTriangle } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+
+const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <label className="block">
+    <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">{label}</span>
+    {children}
+  </label>
+);
+
+const ColorField: React.FC<{ label: string; value: string; onChange: (v: string) => void }> = ({ label, value, onChange }) => (
+  <div>
+    <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">{label}</span>
+    <div className="flex items-center gap-3">
+      <input
+        type="color"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-10 h-10 rounded-card-sm cursor-pointer bg-transparent border border-line p-0.5"
+      />
+      <span className="text-xs font-mono text-muted uppercase">{value}</span>
+    </div>
+  </div>
+);
 
 export const TeamsManagementPage: React.FC = () => {
   const { success, error } = useToast();
   const [teams, setTeams] = useState<Team[]>([]);
   const [captains, setCaptains] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
+  const reduce = useReducedMotion();
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -141,22 +165,22 @@ export const TeamsManagementPage: React.FC = () => {
   if (loading) {
     return (
       <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-500/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Teams...</p>
+        <div className="w-10 h-10 rounded-full border-2 border-line border-t-accent animate-spin mb-4" />
+        <p className="text-muted font-mono text-xs uppercase tracking-widest">Loading Teams...</p>
       </div>
     );
   }
 
+  const captainName = (team: Team) =>
+    team.captain_user_id ? captains.find((c) => c.id === team.captain_user_id)?.display_name || 'Assigned' : null;
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black font-display text-slate-900 tracking-tight flex items-center gap-2.5">
-            <Users className="w-6 h-6 text-emerald-600" />
-            Tournament Teams
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+          <h1 className="tf-page-title">Tournament Teams</h1>
+          <p className="text-xs sm:text-sm text-muted mt-1 max-w-2xl">
             Manage participating teams, assigned captains, token budgets, and squad lists.
           </p>
         </div>
@@ -167,138 +191,151 @@ export const TeamsManagementPage: React.FC = () => {
         </Button>
       </div>
 
-      {/* Teams Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        {teams.map((team) => {
-          const squad = team.members || [];
-          const wallet = team.wallet;
-          const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
+      {/* Teams table */}
+      <section className="tf-panel">
+        <div className="overflow-x-auto">
+          <table className="tf-table w-full text-sm">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
+                <th className="px-4 py-2.5 font-semibold">Team</th>
+                <th className="px-3 py-2.5 font-semibold">Captain</th>
+                <th className="px-3 py-2.5 font-semibold">Kit</th>
+                <th className="px-3 py-2.5 font-semibold text-right">Squad Size</th>
+                <th className="px-3 py-2.5 font-semibold text-right">Tokens Left</th>
+                <th className="px-4 py-2.5 font-semibold text-right">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {teams.map((team, idx) => {
+                const squad = team.members || [];
+                const wallet = team.wallet;
+                const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
+                const captain = captainName(team);
 
-          return (
-            <div
-              key={team.id}
-              className="rounded-2xl bg-white border border-slate-200 hover:border-slate-300 transition-all p-5 shadow-sm flex flex-col justify-between"
-            >
-              <div>
-                {/* Team Top Header */}
-                <div className="flex items-start justify-between gap-3 mb-4">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className="w-12 h-12 rounded-xl bg-slate-100 border-2 overflow-hidden flex items-center justify-center text-lg font-black font-display text-slate-800"
-                      style={{ borderColor: team.primary_color }}
-                    >
-                      {team.logo_url ? (
-                        <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
+                return (
+                  <motion.tr
+                    key={team.id}
+                    className="border-t border-line"
+                    initial={reduce ? false : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.18, delay: Math.min(idx, 12) * 0.015, ease: [0.2, 0.9, 0.1, 1] }}
+                  >
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className="w-10 h-10 rounded-card-sm bg-surface-2 border-2 overflow-hidden flex items-center justify-center text-base font-black font-display text-ink flex-shrink-0"
+                          style={{ borderColor: team.primary_color }}
+                        >
+                          {team.logo_url ? (
+                            <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
+                          ) : (
+                            team.name.charAt(0)
+                          )}
+                        </div>
+                        <span className="font-display font-bold text-ink tracking-tight truncate">{team.name}</span>
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-xs">
+                      {captain ? (
+                        <span className="text-ink">{captain}</span>
                       ) : (
-                        team.name.charAt(0)
+                        <span className="text-muted">Not Assigned</span>
                       )}
-                    </div>
-                    <div>
-                      <h3 className="text-base font-bold text-slate-900 tracking-tight">{team.name}</h3>
-                      <span className="text-[11px] text-slate-500 font-mono">
-                        Captain:{' '}
-                        {team.captain_user_id
-                          ? captains.find((c) => c.id === team.captain_user_id)?.display_name || 'Assigned'
-                          : 'Not Assigned'}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="inline-flex items-center gap-2" title={`Primary Color: ${team.primary_color}`}>
+                        <span
+                          className="w-4 h-4 rounded-full border border-line"
+                          style={{ backgroundColor: team.primary_color }}
+                        />
+                        <span className="font-mono text-[11px] text-muted uppercase">{team.primary_color}</span>
                       </span>
-                    </div>
-                  </div>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                      <span className="font-bold text-ink">{squad.length}</span>
+                      <span className="text-muted text-xs"> / 10</span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-mono tabular-nums">
+                      <span className="font-bold text-ink">{remainingTokens}</span>
+                      <span className="text-muted text-xs"> TKN</span>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSquad(team)}
+                          className="tf-btn tf-btn-quiet inline-flex items-center gap-1.5 px-2 py-1 text-xs cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Squad ({squad.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(team)}
+                          className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-ink cursor-pointer"
+                          title="Edit Team"
+                          aria-label={`Edit ${team.name}`}
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenDelete(team)}
+                          className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-bad cursor-pointer"
+                          title="Delete Team"
+                          aria-label={`Delete ${team.name}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </motion.tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
 
-                  <span
-                    className="w-4 h-4 rounded-full border border-slate-300 shadow-inner"
-                    style={{ backgroundColor: team.primary_color }}
-                    title={`Primary Color: ${team.primary_color}`}
-                  />
-                </div>
+        {teams.length === 0 && (
+          <div className="py-16 text-center text-muted text-sm">No teams registered yet.</div>
+        )}
 
-                {/* Team Stats & Tokens */}
-                <div className="grid grid-cols-2 gap-2 py-3 px-3.5 rounded-xl bg-slate-50 border border-slate-200 mb-4">
-                  <div>
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">
-                      Squad Size
-                    </span>
-                    <span className="text-sm font-bold font-display text-slate-900">
-                      {squad.length} <span className="text-xs text-slate-500 font-normal">/ 10</span>
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block">
-                      Tokens Left
-                    </span>
-                    <span className="text-sm font-bold font-mono text-emerald-600">
-                      {remainingTokens} <span className="text-xs text-slate-500 font-normal">TKN</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Actions Footer */}
-              <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2">
-                <Button variant="outline" size="sm" onClick={() => handleOpenSquad(team)} className="text-xs flex-1 bg-white">
-                  <Eye className="w-3.5 h-3.5" />
-                  Squad ({squad.length})
-                </Button>
-
-                <button
-                  onClick={() => handleOpenEdit(team)}
-                  className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
-                  title="Edit Team"
-                >
-                  <Edit2 className="w-4 h-4" />
-                </button>
-
-                <button
-                  onClick={() => handleOpenDelete(team)}
-                  className="p-2 rounded-xl text-slate-500 hover:text-rose-600 hover:bg-slate-100 transition-colors"
-                  title="Delete Team"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+        <div className="px-4 py-2 border-t border-line text-[11px] font-mono text-muted">
+          {teams.length} {teams.length === 1 ? 'team' : 'teams'}
+        </div>
+      </section>
 
       {/* CREATE TEAM MODAL */}
       <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Register New Team">
         <form onSubmit={handleCreateTeam} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Team Name
-            </label>
+          <Field label="Team Name">
             <input
               type="text"
               required
               value={teamName}
               onChange={(e) => setTeamName(e.target.value)}
               placeholder="e.g. Neon Strikers FC"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Logo Image URL (Optional)
-            </label>
+          <Field label="Logo Image URL (Optional)">
             <input
               type="url"
               value={logoUrl}
               onChange={(e) => setLogoUrl(e.target.value)}
               placeholder="https://..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Assign Captain (Optional)
-            </label>
+          <Field label="Assign Captain (Optional)">
             <select
               value={captainUserId}
               onChange={(e) => setCaptainUserId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             >
               <option value="">— No Captain Assigned —</option>
               {captains.map((cap) => {
@@ -310,22 +347,9 @@ export const TeamsManagementPage: React.FC = () => {
                 );
               })}
             </select>
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Primary Kit Color
-            </label>
-            <div className="flex items-center gap-3">
-              <input
-                type="color"
-                value={primaryColor}
-                onChange={(e) => setPrimaryColor(e.target.value)}
-                className="w-10 h-10 rounded-lg cursor-pointer bg-transparent border-0"
-              />
-              <span className="text-xs font-mono text-slate-600 uppercase">{primaryColor}</span>
-            </div>
-          </div>
+          <ColorField label="Primary Kit Color" value={primaryColor} onChange={setPrimaryColor} />
 
           <div className="pt-2 flex justify-end gap-3">
             <Button type="button" variant="ghost" onClick={() => setIsAddModalOpen(false)}>
@@ -341,39 +365,30 @@ export const TeamsManagementPage: React.FC = () => {
       {/* EDIT TEAM MODAL */}
       <Modal isOpen={isEditModalOpen} onClose={() => setIsEditModalOpen(false)} title={`Edit ${selectedTeam?.name}`}>
         <form onSubmit={handleUpdateTeam} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Team Name
-            </label>
+          <Field label="Team Name">
             <input
               type="text"
               required
               value={teamName}
               onChange={(e) => setTeamName(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Logo Image URL
-            </label>
+          <Field label="Logo Image URL">
             <input
               type="url"
               value={logoUrl}
               onChange={(e) => setLogoUrl(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             />
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Assigned Captain
-            </label>
+          <Field label="Assigned Captain">
             <select
               value={captainUserId}
               onChange={(e) => setCaptainUserId(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+              className="tf-input w-full"
             >
               <option value="">— No Captain Assigned —</option>
               {captains.map((cap) => {
@@ -387,22 +402,9 @@ export const TeamsManagementPage: React.FC = () => {
                 );
               })}
             </select>
-          </div>
+          </Field>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-              Primary Color
-            </label>
-            <div className="flex items-center gap-3">
-              <input
-                type="color"
-                value={primaryColor}
-                onChange={(e) => setPrimaryColor(e.target.value)}
-                className="w-10 h-10 rounded-lg cursor-pointer bg-transparent border-0"
-              />
-              <span className="text-xs font-mono text-slate-600 uppercase">{primaryColor}</span>
-            </div>
-          </div>
+          <ColorField label="Primary Color" value={primaryColor} onChange={setPrimaryColor} />
 
           <div className="pt-2 flex justify-end gap-3">
             <Button type="button" variant="ghost" onClick={() => setIsEditModalOpen(false)}>
@@ -423,38 +425,33 @@ export const TeamsManagementPage: React.FC = () => {
         maxWidth="lg"
       >
         <div className="space-y-4">
-          <div className="flex items-center justify-between text-xs text-slate-600 border-b border-slate-200 pb-2">
+          <div className="flex items-center justify-between text-xs text-muted border-b border-line pb-2">
             <span>Total Squad: {selectedTeam?.members?.length || 0} players</span>
-            <span className="font-mono text-emerald-600 font-bold">
+            <span className="font-mono text-ink font-bold">
               Budget: {selectedTeam?.wallet ? selectedTeam.wallet.allocated_tokens - selectedTeam.wallet.spent_tokens : 1000} TKN
             </span>
           </div>
 
           {selectedTeam?.members && selectedTeam.members.length > 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto pr-1">
+            <ul className="max-h-[60vh] overflow-y-auto divide-y divide-line border border-line rounded-card-sm">
               {selectedTeam.members.map((member) => (
-                <div
-                  key={member.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3"
-                >
+                <li key={member.id} className="px-3 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <span className="font-bold text-sm text-slate-900 block truncate">
+                    <span className="font-semibold text-sm text-ink block truncate">
                       {member.player?.full_name || 'Player'}
                     </span>
-                    <span className="text-[11px] text-slate-500 uppercase font-mono">
-                      {member.assignment_type.replace('_', ' ')}
-                    </span>
+                    <span className="tf-tag">{member.assignment_type.replace('_', ' ')}</span>
                   </div>
                   {member.acquisition_price > 0 && (
-                    <span className="text-xs font-mono font-bold text-emerald-600 flex-shrink-0">
+                    <span className="text-xs font-mono font-bold text-ink flex-shrink-0 tabular-nums">
                       {member.acquisition_price} TKN
                     </span>
                   )}
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : (
-            <div className="py-8 text-center text-slate-500 text-xs">
+            <div className="py-8 text-center text-muted text-xs">
               No players currently assigned to this squad. Fill remaining slots in the Live Auction!
             </div>
           )}
@@ -469,8 +466,8 @@ export const TeamsManagementPage: React.FC = () => {
         maxWidth="sm"
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-            <AlertTriangle className="w-5 h-5 flex-shrink-0 text-rose-600" />
+          <div className="flex items-center gap-3 p-3 rounded-card-sm bg-surface-2 border border-bad text-ink text-xs">
+            <AlertTriangle className="w-5 h-5 flex-shrink-0 text-bad" />
             <span>
               Are you sure you want to remove <strong>{selectedTeam?.name}</strong>? This action cannot be undone.
             </span>

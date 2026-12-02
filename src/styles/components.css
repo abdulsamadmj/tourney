@@ -1,0 +1,1171 @@
+/* ==========================================================================
+   tf-* SHELL HOOKS: default styles (owned by the shell).
+   Everything reads semantic tokens. Experience themes restyle any hook under
+   [data-theme="<id>"] in their own theme.css; those rules win because these
+   defaults live in @layer components (and Tailwind utilities also win over them).
+
+   Shell knobs (override per theme, or inline per element):
+     --tf-rule          border width of panels, inputs, tables      (1px)
+     --tf-row-line      table row separator colour                 (var(--line))
+     --tf-row-style     table row separator style                  (solid)
+     --tf-label-font    caps labels, table heads, tags             (var(--font-mono))
+     --tf-nav-font      nav / rail links                           (var(--font-body))
+     --tf-btn-font      buttons                                    (var(--font-body))
+     --tf-btn-shadow    resting button shadow (hard offset themes)  (none)
+     --tf-press-x/y     press translation                          (0 / 1px)
+     --tf-plate         clip-path for one-line plates (nav link, btn, tag) (none)
+     --tf-panel-shadow  panel shadow                               (none)
+     --tf-panel-slab    left slab width on panels                  (0px)
+     --tf-slab          slab colour (set inline to a team colour)  (var(--line))
+     --tf-nav-h / --tf-topbar-h   56px
+   ========================================================================== */
+
+:where(:root) {
+  --tf-rule: 1px;
+  --tf-row-line: var(--line);
+  --tf-row-style: solid;
+  --tf-label-font: var(--font-mono);
+  --tf-nav-font: var(--font-body);
+  --tf-btn-font: var(--font-body);
+  --tf-btn-shadow: none;
+  --tf-press-x: 0px;
+  --tf-press-y: 1px;
+  --tf-plate: none;
+  --tf-panel-shadow: none;
+  --tf-panel-slab: 0px;
+  --tf-slab: var(--line);
+  --tf-nav-h: 56px;
+  --tf-topbar-h: 56px;
+  --tf-content-max: 1280px;
+  --tf-gutter: 24px;
+}
+
+/* --------------------------------------------------------------------------
+   Theme-flavoured knob values (zero specificity: any [data-theme] rule in a
+   theme.css overrides them). They translate each direction's "Shell notes".
+   -------------------------------------------------------------------------- */
+:where([data-theme='deadline-day']) {
+  --tf-nav-font: var(--font-body);
+  --tf-plate: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  --tf-panel-slab: 4px;
+  --tf-slab: var(--surface-2);
+}
+:where([data-theme='solari']) {
+  --tf-nav-font: var(--font-display);
+  --tf-btn-font: var(--font-display);
+}
+:where([data-theme='matchday-press']) {
+  --tf-rule: 1.5px;
+  --tf-row-style: dotted;
+  --tf-nav-font: var(--font-mono);
+  --tf-btn-shadow: 4px 4px 0 var(--ink);
+  --tf-press-x: 4px;
+  --tf-press-y: 4px;
+  --tf-panel-shadow: none;
+  --tf-slab: var(--ink);
+}
+:where([data-theme='knockout']) {
+  --tf-rule: 3px;
+  --tf-row-line: color-mix(in srgb, var(--ink) 20%, transparent);
+  --tf-nav-font: var(--font-mono);
+  --tf-btn-font: var(--font-body);
+  --tf-btn-shadow: 6px 6px 0 var(--ink);
+  --tf-press-x: 6px;
+  --tf-press-y: 6px;
+  --tf-plate: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+  --tf-panel-shadow: 6px 6px 0 var(--ink);
+  --tf-slab: var(--accent);
+}
+
+@layer base {
+  ::selection {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  img {
+    -webkit-user-drag: none;
+  }
+}
+
+@layer components {
+  /* ---------------------------------------------------------------- shell */
+  .tf-shell {
+    position: relative;
+    isolation: isolate;
+    min-height: 100dvh;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+  }
+  /* Static texture layer, painted once (no background-attachment: fixed). */
+  .tf-shell::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  :where([data-theme='deadline-day']) .tf-shell::before {
+    background-image:
+      radial-gradient(ellipse 70% 55% at 30% 0%, color-mix(in srgb, var(--surface-2) 55%, transparent), transparent 70%),
+      repeating-linear-gradient(97deg, color-mix(in srgb, var(--ink) 3%, transparent) 0 1px, transparent 1px 14px);
+  }
+  :where([data-theme='solari']) .tf-shell::before {
+    background-image: repeating-linear-gradient(180deg, color-mix(in srgb, var(--ink) 2.5%, transparent) 0 1px, transparent 1px 3px);
+  }
+  :where([data-theme='matchday-press']) .tf-shell::before {
+    opacity: 0.06;
+    mix-blend-mode: multiply;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  :where([data-theme='knockout']) .tf-shell::before {
+    background-image: radial-gradient(color-mix(in srgb, var(--ink) 7%, transparent) 1.6px, transparent 1.8px);
+    background-size: 6px 6px;
+    -webkit-mask-image: radial-gradient(circle at 100% 100%, #000 0, transparent 60%);
+    mask-image: radial-gradient(circle at 100% 100%, #000 0, transparent 60%);
+  }
+
+  .tf-container {
+    width: 100%;
+    max-width: var(--tf-content-max);
+    margin-inline: auto;
+    padding-inline: 16px;
+  }
+  @media (min-width: 640px) {
+    .tf-container {
+      padding-inline: var(--tf-gutter);
+    }
+  }
+
+  /* ------------------------------------------------------------- wordmark */
+  .tf-wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 19px;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .tf-wordmark::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    background: var(--accent-2);
+    clip-path: var(--tf-plate);
+    flex: none;
+  }
+  :where([data-theme='deadline-day']) .tf-wordmark {
+    font-style: italic;
+    font-weight: 900;
+    font-size: 22px;
+  }
+  :where([data-theme='matchday-press']) .tf-wordmark {
+    font-weight: 900;
+    font-stretch: 125%;
+    font-size: 18px;
+  }
+  :where([data-theme='matchday-press']) .tf-wordmark::before {
+    background: var(--accent);
+    box-shadow: 2px 2px 0 var(--accent-2);
+  }
+  :where([data-theme='knockout']) .tf-wordmark {
+    font-weight: 400;
+    font-size: 18px;
+  }
+  :where([data-theme='knockout']) .tf-wordmark::before {
+    background: var(--accent);
+  }
+  :where([data-theme='solari']) .tf-wordmark {
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    font-size: 20px;
+  }
+  :where([data-theme='solari']) .tf-wordmark::before {
+    background: var(--accent);
+    width: 8px;
+    height: 14px;
+  }
+
+  /* ------------------------------------------------------------ public nav */
+  .tf-nav {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: var(--tf-nav-h);
+    background: var(--bg);
+    border-bottom: var(--tf-rule) solid var(--line);
+  }
+  :where([data-theme='deadline-day']) .tf-nav {
+    border-top: 3px solid var(--accent);
+    border-bottom-color: var(--line);
+  }
+  :where([data-theme='solari']) .tf-nav {
+    box-shadow: 0 2px 0 var(--bg), 0 3px 0 var(--line);
+  }
+  :where([data-theme='matchday-press']) .tf-nav {
+    border-bottom-color: var(--ink);
+  }
+  :where([data-theme='knockout']) .tf-nav {
+    border-bottom: 3px solid var(--ink);
+  }
+
+  .tf-nav-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 12px;
+    font-family: var(--tf-nav-font);
+    font-weight: 700;
+    font-size: 12.5px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
+    border-radius: var(--radius-sm);
+    transition: color 120ms var(--ease-snap);
+  }
+  .tf-nav-link:hover {
+    color: var(--ink);
+  }
+  .tf-nav-link[aria-current='page'] {
+    color: var(--accent-ink);
+    background: var(--accent);
+    clip-path: var(--tf-plate);
+  }
+  :where([data-theme='deadline-day']) .tf-nav-link[aria-current='page'],
+  :where([data-theme='knockout']) .tf-nav-link[aria-current='page'] {
+    padding-inline: 16px;
+  }
+  :where([data-theme='solari']) .tf-nav-link {
+    font-weight: 600;
+    font-size: 15px;
+    letter-spacing: 0.06em;
+  }
+  :where([data-theme='solari']) .tf-nav-link[aria-current='page'] {
+    background: none;
+    color: var(--accent);
+  }
+  :where([data-theme='solari']) .tf-nav-link[aria-current='page']::before {
+    content: '>';
+    font-family: var(--font-mono);
+    margin-right: -2px;
+  }
+  :where([data-theme='matchday-press']) .tf-nav-link {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-nav-link[aria-current='page'] {
+    color: var(--ink);
+    background: linear-gradient(transparent 22%, var(--accent) 22%, var(--accent) 82%, transparent 82%);
+  }
+
+  /* ---------------------------------------------------------- rail (admin) */
+  .tf-rail {
+    display: flex;
+    flex-direction: column;
+    width: var(--tf-rail-w, 216px);
+    height: 100dvh;
+    background: var(--surface);
+    border-right: var(--tf-rule) solid var(--line);
+    color: var(--ink);
+  }
+  :where([data-theme='deadline-day']) .tf-rail {
+    background: var(--bg);
+    border-right: 0;
+    box-shadow: inset -1px 0 0 var(--line);
+  }
+  :where([data-theme='knockout']) .tf-rail {
+    border-right: 3px solid var(--ink);
+  }
+  .tf-rail-link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 40px;
+    padding: 0 22px;
+    font-family: var(--tf-nav-font);
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    transition: color 120ms var(--ease-snap);
+  }
+  .tf-rail-link svg {
+    width: 18px;
+    height: 18px;
+    flex: none;
+  }
+  .tf-rail-link:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+  }
+  .tf-rail-link[aria-current='page'] {
+    color: var(--ink);
+    background: var(--surface-2);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  :where([data-theme='deadline-day']) .tf-rail-link[aria-current='page'],
+  :where([data-theme='knockout']) .tf-rail-link[aria-current='page'] {
+    background: var(--accent);
+    color: var(--accent-ink);
+    box-shadow: none;
+  }
+  :where([data-theme='solari']) .tf-rail-link {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  :where([data-theme='solari']) .tf-rail-link[aria-current='page'] {
+    color: var(--accent);
+    background: var(--surface-2);
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  :where([data-theme='matchday-press']) .tf-rail-link {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-rail-link[aria-current='page'] {
+    background: var(--accent);
+    color: var(--ink);
+    box-shadow: inset 0 -1.5px 0 var(--ink), inset 0 1.5px 0 var(--ink);
+  }
+
+  /* ---------------------------------------------------------------- topbar */
+  .tf-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    height: var(--tf-topbar-h);
+    padding: 0 16px;
+    background: var(--bg);
+    border-bottom: var(--tf-rule) solid var(--line);
+  }
+  @media (min-width: 1024px) {
+    .tf-topbar {
+      padding: 0 24px;
+    }
+  }
+  :where([data-theme='knockout']) .tf-topbar {
+    border-bottom-width: 3px;
+  }
+
+  .tf-page-title {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 22px;
+    line-height: 1;
+    letter-spacing: -0.005em;
+    text-transform: uppercase;
+    color: var(--ink);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :where([data-theme='deadline-day']) .tf-page-title {
+    font-style: italic;
+    font-weight: 900;
+    font-size: 26px;
+  }
+  :where([data-theme='knockout']) .tf-page-title {
+    font-weight: 400;
+  }
+  :where([data-theme='solari']) .tf-page-title {
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    font-size: 24px;
+  }
+  :where([data-theme='matchday-press']) .tf-page-title {
+    font-weight: 900;
+    font-stretch: 125%;
+  }
+
+  /* Display heading used by PageHeader on public pages. */
+  .tf-display {
+    font-family: var(--font-display);
+    font-weight: 800;
+    line-height: 0.92;
+    letter-spacing: -0.01em;
+    text-transform: uppercase;
+    color: var(--ink);
+    text-wrap: balance;
+  }
+  :where([data-theme='deadline-day']) .tf-display {
+    font-style: italic;
+    font-weight: 900;
+  }
+  :where([data-theme='knockout']) .tf-display {
+    font-weight: 400;
+    line-height: 0.95;
+  }
+  :where([data-theme='solari']) .tf-display {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+  :where([data-theme='matchday-press']) .tf-display {
+    font-weight: 900;
+    font-stretch: 125%;
+    letter-spacing: -0.02em;
+  }
+
+  /* Caps label (eyebrows, column heads, stat labels). */
+  .tf-label {
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 11px;
+    line-height: 1.2;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  /* ----------------------------------------------------------------- panel */
+  .tf-panel {
+    position: relative;
+    min-width: 0;
+    background: var(--surface);
+    color: var(--ink);
+    border: var(--tf-rule) solid var(--line);
+    border-left-width: max(var(--tf-rule), var(--tf-panel-slab));
+    border-left-color: var(--tf-slab);
+    border-radius: var(--radius);
+    box-shadow: var(--tf-panel-shadow);
+  }
+  :where([data-theme='deadline-day']) .tf-panel {
+    border-top: 0;
+    border-right: 0;
+    border-bottom: 0;
+  }
+  .tf-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    padding: 10px 16px;
+    border-bottom: var(--tf-rule) solid var(--line);
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 11.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .tf-panel-head > :first-child {
+    color: var(--ink);
+  }
+  .tf-panel-head a {
+    color: var(--muted);
+    transition: color 120ms var(--ease-snap);
+  }
+  .tf-panel-head a:hover {
+    color: var(--ink);
+  }
+  :where([data-theme='deadline-day']) .tf-panel-head {
+    border-bottom-color: var(--surface-2);
+    font-family: var(--font-body);
+    font-weight: 700;
+  }
+  :where([data-theme='matchday-press']) .tf-panel-head {
+    border-bottom: 1.5px solid var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-panel-head > :first-child {
+    display: inline-block;
+    padding: 3px 8px;
+    margin: -4px 0 -4px -8px;
+    background: var(--ink);
+    color: var(--bg);
+  }
+  :where([data-theme='knockout']) .tf-panel {
+    border-left-color: var(--line);
+  }
+  :where([data-theme='knockout']) .tf-panel-head {
+    border-bottom: 3px solid var(--line);
+    font-weight: 700;
+  }
+  :where([data-theme='knockout']) .tf-panel-head > :first-child {
+    display: inline-block;
+    padding: 2px 8px;
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  /* --------------------------------------------------------------- buttons */
+  .tf-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 16px;
+    font-family: var(--tf-btn-font);
+    font-weight: 700;
+    font-size: 12.5px;
+    line-height: 1;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--ink);
+    background: var(--surface-2);
+    border: var(--tf-rule) solid var(--line);
+    border-radius: var(--radius-sm);
+    box-shadow: var(--tf-btn-shadow);
+    cursor: pointer;
+    user-select: none;
+    transition:
+      transform 80ms var(--ease-snap),
+      background-color 120ms var(--ease-snap),
+      color 120ms var(--ease-snap);
+  }
+  .tf-btn svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .tf-btn:hover {
+    border-color: var(--muted);
+  }
+  .tf-btn:active:not(:disabled) {
+    transform: translate(var(--tf-press-x), var(--tf-press-y));
+    box-shadow: none;
+  }
+  .tf-btn:disabled,
+  .tf-btn[aria-disabled='true'] {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .tf-btn-sm {
+    height: 30px;
+    padding: 0 11px;
+    font-size: 11px;
+    gap: 6px;
+  }
+  .tf-btn-sm svg {
+    width: 14px;
+    height: 14px;
+  }
+  .tf-btn-lg {
+    height: 48px;
+    padding: 0 22px;
+    font-size: 14px;
+    gap: 10px;
+  }
+  .tf-btn-lg svg {
+    width: 18px;
+    height: 18px;
+  }
+  .tf-btn-primary {
+    color: var(--accent-ink);
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .tf-btn-primary:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 88%, var(--ink));
+  }
+  .tf-btn-quiet {
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .tf-btn-quiet:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+    border-color: transparent;
+  }
+  .tf-btn-danger {
+    color: var(--bad);
+    background: transparent;
+    border-color: var(--bad);
+  }
+  .tf-btn-danger:hover {
+    color: var(--bg);
+    background: var(--bad);
+    border-color: var(--bad);
+  }
+  :where([data-theme='deadline-day']) .tf-btn:hover:not(:disabled) {
+    transform: translateX(3px);
+  }
+  :where([data-theme='deadline-day']) .tf-btn:active:not(:disabled) {
+    background: var(--ink);
+    color: var(--bg);
+    transform: none;
+  }
+  :where([data-theme='matchday-press']) .tf-btn {
+    border-color: var(--ink);
+    background: var(--surface);
+    font-family: var(--font-mono);
+    font-weight: 500;
+  }
+  :where([data-theme='matchday-press']) .tf-btn-primary {
+    background: var(--accent);
+    color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-btn-quiet,
+  :where([data-theme='knockout']) .tf-btn-quiet {
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  :where([data-theme='matchday-press']) .tf-btn-danger {
+    color: var(--accent);
+    border-color: var(--ink);
+  }
+  :where([data-theme='knockout']) .tf-btn {
+    border-color: var(--ink);
+    background: var(--surface);
+    font-weight: 800;
+    transition: none;
+  }
+  :where([data-theme='knockout']) .tf-btn-primary {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  :where([data-theme='knockout']) .tf-btn-danger {
+    color: var(--bad);
+  }
+  :where([data-theme='solari']) .tf-btn {
+    font-weight: 600;
+    font-size: 14px;
+    letter-spacing: 0.06em;
+  }
+  :where([data-theme='solari']) .tf-btn-sm {
+    font-size: 12.5px;
+  }
+
+  /* Segmented control (filters): buttons with .tf-seg-btn and aria-pressed. */
+  .tf-seg {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    border-bottom: var(--tf-rule) solid var(--line);
+  }
+  .tf-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 12px;
+    margin-bottom: calc(var(--tf-rule) * -1);
+    font-family: var(--tf-nav-font);
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--muted);
+    border-bottom: 3px solid transparent;
+    cursor: pointer;
+    transition: color 120ms var(--ease-snap);
+  }
+  .tf-seg-btn:hover {
+    color: var(--ink);
+  }
+  .tf-seg-btn[aria-pressed='true'] {
+    color: var(--ink);
+    border-bottom-color: var(--ink);
+  }
+  .tf-seg-btn .tf-seg-count {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  :where([data-theme='solari']) .tf-seg-btn {
+    font-weight: 600;
+    font-size: 14px;
+  }
+  :where([data-theme='solari']) .tf-seg-btn[aria-pressed='true'] {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+  :where([data-theme='matchday-press']) .tf-seg-btn {
+    font-weight: 500;
+    color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-seg-btn[aria-pressed='true'] {
+    background: var(--ink);
+    color: var(--bg);
+    border-bottom-color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-seg-btn[aria-pressed='true'] .tf-seg-count {
+    color: var(--bg);
+  }
+
+  /* ------------------------------------------------------------------ tags */
+  .tf-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 10.5px;
+    line-height: 1;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+  .tf-tag::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    flex: none;
+    background: currentColor;
+  }
+  .tf-tag[data-tone='ink'] {
+    color: var(--ink);
+  }
+  .tf-tag[data-tone='accent'] {
+    color: var(--accent);
+  }
+  .tf-tag[data-tone='good'] {
+    color: var(--good);
+  }
+  .tf-tag[data-tone='bad'] {
+    color: var(--bad);
+  }
+  .tf-tag[data-tone='warn'] {
+    color: var(--warn);
+  }
+  .tf-tag[data-plain]::before {
+    display: none;
+  }
+  :where([data-theme='matchday-press']) .tf-tag[data-tone='accent'] {
+    color: var(--accent-2);
+  }
+  :where([data-theme='matchday-press']) .tf-tag[data-stamp] {
+    padding: 3px 6px;
+    border: 1.5px solid currentColor;
+    transform: rotate(-2deg);
+  }
+  :where([data-theme='matchday-press']) .tf-tag[data-stamp]::before {
+    display: none;
+  }
+  :where([data-theme='knockout']) .tf-tag {
+    font-weight: 700;
+  }
+
+  /* ------------------------------------------------------------------ live */
+  .tf-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--tf-label-font);
+    font-weight: 700;
+    font-size: 10.5px;
+    line-height: 1;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--bad);
+    white-space: nowrap;
+  }
+  .tf-live::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border-radius: 50%;
+    background: currentColor;
+    animation: tf-live-blink 1.2s steps(2, jump-none) infinite;
+  }
+  :where([data-theme='deadline-day']) .tf-live::before,
+  :where([data-theme='solari']) .tf-live::before,
+  :where([data-theme='knockout']) .tf-live::before {
+    border-radius: 0;
+  }
+  :where([data-theme='solari']) .tf-live {
+    color: var(--accent);
+  }
+  @keyframes tf-live-blink {
+    0% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0.25;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tf-live::before {
+      animation: none;
+    }
+  }
+
+  /* ---------------------------------------------------------------- loader */
+  .tf-loader-bar {
+    animation: tf-loader 900ms var(--ease-snap) infinite;
+  }
+  @keyframes tf-loader {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tf-loader-bar {
+      animation: none;
+      transform: translateX(100%);
+    }
+  }
+
+  /* ----------------------------------------------------------------- input */
+  .tf-input {
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 12px;
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--ink);
+    background: var(--bg);
+    border: var(--tf-rule) solid var(--line);
+    border-radius: var(--radius-sm);
+    transition: border-color 120ms var(--ease-snap);
+  }
+  .tf-input::placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+  .tf-input:hover {
+    border-color: var(--muted);
+  }
+  .tf-input:focus,
+  .tf-input:focus-visible {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .tf-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  select.tf-input {
+    appearance: none;
+    padding-right: 32px;
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+    background-position:
+      calc(100% - 17px) 50%,
+      calc(100% - 12px) 50%;
+    background-size: 5px 5px;
+    background-repeat: no-repeat;
+  }
+  textarea.tf-input {
+    min-height: 88px;
+    resize: vertical;
+  }
+  :where([data-theme='matchday-press']) .tf-input {
+    background: var(--surface);
+    border-color: var(--ink);
+  }
+  :where([data-theme='deadline-day']) .tf-input {
+    background: var(--surface-2);
+    border-color: transparent;
+    border-bottom: 2px solid var(--line);
+  }
+  :where([data-theme='deadline-day']) .tf-input:focus {
+    border-bottom-color: var(--accent);
+    box-shadow: none;
+  }
+  :where([data-theme='knockout']) .tf-input {
+    border: 2px solid color-mix(in srgb, var(--ink) 45%, transparent);
+  }
+  :where([data-theme='knockout']) .tf-input:focus {
+    border-color: var(--ink);
+    box-shadow: none;
+  }
+
+  /* ----------------------------------------------------------------- table */
+  .tf-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .tf-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .tf-table th {
+    padding: 9px 12px;
+    text-align: left;
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: var(--tf-rule) solid var(--line);
+    white-space: nowrap;
+  }
+  .tf-table td {
+    padding: 10px 12px;
+    border-bottom: 1px var(--tf-row-style) var(--tf-row-line);
+    vertical-align: middle;
+  }
+  .tf-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+  .tf-table tbody tr {
+    transition: background-color 120ms var(--ease-snap);
+  }
+  .tf-table tbody tr:hover {
+    background: var(--surface-2);
+  }
+  .tf-table .tf-num,
+  .tf-table [data-num] {
+    text-align: right;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .tf-table th.tf-num,
+  .tf-table th[data-num] {
+    text-align: right;
+  }
+  .tf-table tr[data-highlight] td {
+    background: var(--surface-2);
+  }
+  .tf-table tr[data-highlight] td:first-child {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .tf-table-dense th {
+    padding: 7px 10px;
+  }
+  .tf-table-dense td {
+    padding: 7px 10px;
+  }
+  :where([data-theme='deadline-day']) .tf-table td {
+    border-bottom: 0;
+  }
+  :where([data-theme='deadline-day']) .tf-table tbody tr:nth-child(even) td {
+    background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  }
+  :where([data-theme='deadline-day']) .tf-table tbody tr[data-highlight] td {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  :where([data-theme='deadline-day']) .tf-table tbody tr[data-highlight] td:first-child {
+    box-shadow: inset 4px 0 0 var(--accent);
+  }
+  :where([data-theme='solari']) .tf-table th {
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 2px 0 var(--surface), 0 3px 0 var(--line);
+  }
+  :where([data-theme='solari']) .tf-table tbody tr[data-highlight] td {
+    background: none;
+    color: var(--accent);
+  }
+  :where([data-theme='solari']) .tf-table tbody tr[data-highlight] td:first-child {
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
+  :where([data-theme='matchday-press']) .tf-table th {
+    border-bottom: 1.5px solid var(--ink);
+    color: var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-table tbody tr[data-highlight] td {
+    background: color-mix(in srgb, var(--accent-2) 14%, transparent);
+  }
+  :where([data-theme='matchday-press']) .tf-table tbody tr[data-highlight] td:first-child {
+    box-shadow: inset 4px 0 0 var(--accent-2);
+  }
+  :where([data-theme='knockout']) .tf-table th {
+    border-bottom: 3px solid var(--ink);
+  }
+  :where([data-theme='knockout']) .tf-table tbody tr[data-highlight] td {
+    background: none;
+  }
+  :where([data-theme='knockout']) .tf-table tbody tr[data-highlight] td:first-child {
+    box-shadow: inset 5px 0 0 var(--accent-2);
+  }
+
+  /* ------------------------------------------------------------------ stat */
+  .tf-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .tf-stat-value {
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: 28px;
+    line-height: 0.95;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+  .tf-stat-value small {
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-left: 4px;
+  }
+  .tf-stat-label {
+    font-family: var(--tf-label-font);
+    font-weight: 500;
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .tf-stat[data-tone='accent'] .tf-stat-value {
+    color: var(--accent);
+  }
+  .tf-stat[data-tone='good'] .tf-stat-value {
+    color: var(--good);
+  }
+  .tf-stat[data-tone='bad'] .tf-stat-value {
+    color: var(--bad);
+  }
+  :where([data-theme='knockout']) .tf-stat-value {
+    font-weight: 400;
+  }
+  :where([data-theme='matchday-press']) .tf-stat[data-tone='accent'] .tf-stat-value {
+    color: var(--accent-2);
+  }
+
+  /* ----------------------------------------------------------------- crest */
+  .tf-crest {
+    --crest-size: 32px;
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: var(--crest-size);
+    height: var(--crest-size);
+    font-family: var(--font-display);
+    font-weight: 800;
+    font-size: calc(var(--crest-size) * 0.4);
+    line-height: 1;
+    letter-spacing: 0;
+    text-transform: uppercase;
+    font-variant-numeric: tabular-nums;
+    background: var(--crest-fill, var(--surface-2));
+    color: var(--crest-ink, var(--ink));
+    border-radius: var(--radius-sm);
+    box-shadow: inset 0 calc(var(--crest-size) * -0.09) 0 var(--crest-edge, transparent);
+    user-select: none;
+  }
+  :where([data-theme='deadline-day']) .tf-crest {
+    clip-path: polygon(0 0, 100% 0, 100% 64%, 50% 100%, 0 64%);
+  }
+  .tf-crest[data-empty] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  :where([data-theme='solari']) .tf-crest:not([data-small]):not([data-empty])::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 1px;
+    background: rgb(0 0 0 / 0.55);
+  }
+  :where([data-theme='matchday-press']) .tf-crest {
+    border: 1.5px solid var(--ink);
+    box-shadow: 2px 2px 0 var(--ink);
+  }
+  :where([data-theme='knockout']) .tf-crest {
+    font-weight: 400;
+    clip-path: polygon(0 0, 100% 0, 100% 78%, 78% 100%, 0 100%);
+  }
+
+  /* ------------------------------------------------------------ player card */
+  .tf-player-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--surface);
+    border: var(--tf-rule) solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--tf-panel-shadow);
+    overflow: hidden;
+  }
+  .tf-photo {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: var(--photo-fill, var(--surface-2));
+  }
+  .tf-photo > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 22%;
+  }
+  .tf-photo > img.tf-photo-tone {
+    mix-blend-mode: luminosity;
+    filter: contrast(1.12);
+  }
+  .tf-photo > img.tf-photo-color {
+    opacity: 0;
+    transition: opacity 220ms var(--ease-snap);
+  }
+  .tf-player-card:hover .tf-photo-color,
+  .tf-player-card:focus-within .tf-photo-color,
+  .tf-photo[data-color] .tf-photo-color {
+    opacity: 1;
+  }
+  :where([data-theme='matchday-press']) .tf-player-card {
+    border: 1.5px solid var(--ink);
+    box-shadow: 4px 4px 0 var(--ink);
+  }
+  :where([data-theme='matchday-press']) .tf-player-card .tf-photo {
+    margin: 8px 8px 0;
+    outline: 1.5px solid var(--ink);
+  }
+  :where([data-theme='deadline-day']) .tf-player-card {
+    border: 0;
+  }
+  :where([data-theme='knockout']) .tf-player-card {
+    border: 3px solid var(--ink);
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   Unlayered overrides for third-party markup inside the shell (they must beat
+   Tailwind utilities on ThemeSwitcher, which this file does not own).
+   ---------------------------------------------------------------------------- */
+.tf-rail[data-collapsed] .tf-theme-slot [aria-haspopup] > span:not([aria-hidden]) {
+  display: none;
+}
+.tf-rail .tf-theme-slot [role='listbox'] {
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+.tf-rail .tf-theme-slot > div {
+  left: 0;
+  right: auto;
+}

@@ -6,7 +6,19 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { PositionBadge } from '@/components/ui/Badge';
-import { UserPlus, Search, Filter, Edit2, Trash2, Sliders, AlertTriangle, Upload, X, Image as ImageIcon } from 'lucide-react';
+import { UserPlus, Search, Edit2, Trash2, AlertTriangle, Upload, X, Image as ImageIcon, LayoutList, LayoutGrid } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+
+const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
+  label,
+  className = '',
+  children,
+}) => (
+  <label className={`block ${className}`}>
+    <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">{label}</span>
+    {children}
+  </label>
+);
 
 export const PlayersManagementPage: React.FC = () => {
   const { success, error } = useToast();
@@ -14,6 +26,8 @@ export const PlayersManagementPage: React.FC = () => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [playerTeamMap, setPlayerTeamMap] = useState<Record<string, Team>>({});
   const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<'table' | 'cards'>('table');
+  const reduce = useReducedMotion();
 
   // Filters
   const [search, setSearch] = useState('');
@@ -196,16 +210,15 @@ export const PlayersManagementPage: React.FC = () => {
     return matchesSearch && matchesPos && matchesStatus && matchesTeam;
   });
 
+  const statusLabel = (p: Player) => p.registration_status.replace('_', ' ');
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-4">
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-black font-display text-slate-900 tracking-tight flex items-center gap-2.5">
-            <UserPlus className="w-6 h-6 text-emerald-600" />
-            Tournament Players Roster
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600 mt-1">
+          <h1 className="tf-page-title">Tournament Players Roster</h1>
+          <p className="text-xs sm:text-sm text-muted mt-1 max-w-2xl">
             Manage auction pool contenders, pre-registered squad stars, position ratings, and stats.
           </p>
         </div>
@@ -216,112 +229,234 @@ export const PlayersManagementPage: React.FC = () => {
         </Button>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search players by name or nickname..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 placeholder-slate-400 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
-          />
-        </div>
+      <section className="tf-panel">
+        {/* Filter & Search Bar */}
+        <div className="tf-panel-head flex flex-col lg:flex-row lg:items-center gap-3">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search players by name or nickname..."
+              className="tf-input w-full"
+              style={{ paddingLeft: 36 }}
+            />
+          </div>
 
-        <div className="flex gap-2">
-          <select
-            value={positionFilter}
-            onChange={(e) => setPositionFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-xs font-semibold uppercase font-display focus:bg-white focus:border-emerald-500 focus:outline-none"
-          >
-            <option value="ALL">All Positions</option>
-            <option value="GK">Goalkeepers (GK)</option>
-            <option value="DEF">Defenders (DEF)</option>
-            <option value="MID">Midfielders (MID)</option>
-            <option value="FWD">Forwards (FWD)</option>
-            <option value="ALL_ROUNDER">All-Rounders</option>
-          </select>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={positionFilter}
+              onChange={(e) => setPositionFilter(e.target.value)}
+              className="tf-input text-xs font-semibold uppercase font-display"
+              style={{ width: 'auto', minWidth: 140 }}
+            >
+              <option value="ALL">All Positions</option>
+              <option value="GK">Goalkeepers (GK)</option>
+              <option value="DEF">Defenders (DEF)</option>
+              <option value="MID">Midfielders (MID)</option>
+              <option value="FWD">Forwards (FWD)</option>
+              <option value="ALL_ROUNDER">All-Rounders</option>
+            </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-xs font-semibold uppercase font-display focus:bg-white focus:border-emerald-500 focus:outline-none"
-          >
-            <option value="ALL">All Statuses</option>
-            <option value="auction_pool">Auction Pool</option>
-            <option value="pre_registered">Pre-Registered</option>
-          </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="tf-input text-xs font-semibold uppercase font-display"
+              style={{ width: 'auto', minWidth: 140 }}
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="auction_pool">Auction Pool</option>
+              <option value="pre_registered">Pre-Registered</option>
+            </select>
 
-          <select
-            value={teamFilter}
-            onChange={(e) => setTeamFilter(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-xs font-semibold uppercase font-display focus:bg-white focus:border-emerald-500 focus:outline-none"
-          >
-            <option value="ALL">All Teams</option>
-            <option value="UNASSIGNED">Unassigned</option>
-            {teams.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+            <select
+              value={teamFilter}
+              onChange={(e) => setTeamFilter(e.target.value)}
+              className="tf-input text-xs font-semibold uppercase font-display"
+              style={{ width: 'auto', minWidth: 140 }}
+            >
+              <option value="ALL">All Teams</option>
+              <option value="UNASSIGNED">Unassigned</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
 
-      {/* Players Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
-        {filteredPlayers.map((player) => {
-          const assignedTeam = playerTeamMap[player.id];
-          return (
-            <div key={player.id} className="relative group">
-              <PlayerCard
-                player={player}
-                badgeLabel={assignedTeam ? assignedTeam.name : player.registration_status.replace('_', ' ')}
-              />
-
-              {/* Team badge + Action bar */}
-              <div className="mt-2 flex items-center justify-between gap-2">
-                {assignedTeam ? (
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold truncate max-w-[145px]">
-                    <span
-                      className="w-2 h-2 rounded-full flex-shrink-0"
-                      style={{ backgroundColor: assignedTeam.primary_color || '#10b981' }}
-                    />
-                    <span className="truncate">{assignedTeam.name}</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-500 text-[11px] font-medium">
-                    Unassigned
-                  </span>
-                )}
-
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  <button
-                    onClick={() => handleOpenEdit(player)}
-                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-700 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <Edit2 className="w-3.5 h-3.5" />
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => handleOpenDelete(player)}
-                    className="p-1 rounded-lg bg-slate-100 hover:bg-rose-50 border border-slate-200 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+            <div className="flex items-center rounded-card-sm border border-line overflow-hidden" role="group" aria-label="View">
+              {([
+                ['table', LayoutList, 'Table view'],
+                ['cards', LayoutGrid, 'Card view'],
+              ] as const).map(([key, Icon, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={view === key}
+                  title={label}
+                  onClick={() => setView(key)}
+                  className={`p-2 cursor-pointer transition-colors ${
+                    view === key ? 'bg-surface-2 text-ink' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                </button>
+              ))}
             </div>
-          );
-        })}
-      </div>
-
-      {filteredPlayers.length === 0 && !loading && (
-        <div className="py-16 text-center text-slate-500 text-sm">
-          No players found matching your search and filter criteria.
+          </div>
         </div>
-      )}
+
+        {view === 'table' ? (
+          <div className="overflow-x-auto">
+            <table className="tf-table w-full text-sm">
+              <thead>
+                <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
+                  <th className="px-4 py-2.5 font-semibold">Player</th>
+                  <th className="px-3 py-2.5 font-semibold">Pos</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">No.</th>
+                  <th className="px-3 py-2.5 font-semibold text-right">Rating</th>
+                  <th className="px-3 py-2.5 font-semibold">Pool</th>
+                  <th className="px-3 py-2.5 font-semibold">Team</th>
+                  <th className="px-4 py-2.5 font-semibold text-right">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredPlayers.map((player, idx) => {
+                  const assignedTeam = playerTeamMap[player.id];
+                  return (
+                    <motion.tr
+                      key={player.id}
+                      className="border-t border-line"
+                      initial={reduce ? false : { opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, delay: Math.min(idx, 12) * 0.012, ease: [0.2, 0.9, 0.1, 1] }}
+                    >
+                      <td className="px-4 py-2">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-card-sm bg-surface-2 border border-line overflow-hidden flex items-center justify-center flex-shrink-0 font-display font-bold text-muted">
+                            {player.photo_url ? (
+                              <img src={player.photo_url} alt={player.full_name} className="w-full h-full object-cover object-top" />
+                            ) : (
+                              player.full_name.charAt(0)
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-ink truncate">{player.full_name}</div>
+                            {player.nickname && <div className="text-[11px] text-muted truncate">&ldquo;{player.nickname}&rdquo;</div>}
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <PositionBadge position={player.position} />
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums text-muted">{player.player_number ?? '-'}</td>
+                      <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-ink">{player.rating}</td>
+                      <td className="px-3 py-2">
+                        <span className="tf-tag">{statusLabel(player)}</span>
+                      </td>
+                      <td className="px-3 py-2">
+                        {assignedTeam ? (
+                          <span className="inline-flex items-center gap-2 text-ink text-xs font-semibold min-w-0">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                              style={{ backgroundColor: assignedTeam.primary_color || '#10b981' }}
+                            />
+                            <span className="truncate">{assignedTeam.name}</span>
+                          </span>
+                        ) : (
+                          <span className="text-muted text-xs">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(player)}
+                            className="tf-btn tf-btn-quiet inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDelete(player)}
+                            title="Delete player"
+                            aria-label={`Delete ${player.full_name}`}
+                            className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-bad cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </motion.tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filteredPlayers.map((player) => {
+              const assignedTeam = playerTeamMap[player.id];
+              return (
+                <div key={player.id} className="relative group">
+                  <PlayerCard
+                    player={player}
+                    badgeLabel={assignedTeam ? assignedTeam.name : statusLabel(player)}
+                  />
+
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    {assignedTeam ? (
+                      <span className="inline-flex items-center gap-1.5 text-ink text-[11px] font-semibold truncate max-w-[145px]">
+                        <span
+                          className="w-2 h-2 rounded-full flex-shrink-0"
+                          style={{ backgroundColor: assignedTeam.primary_color || '#10b981' }}
+                        />
+                        <span className="truncate">{assignedTeam.name}</span>
+                      </span>
+                    ) : (
+                      <span className="text-muted text-[11px]">Unassigned</span>
+                    )}
+
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEdit(player)}
+                        className="tf-btn tf-btn-quiet inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
+                      >
+                        <Edit2 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenDelete(player)}
+                        title="Delete player"
+                        aria-label={`Delete ${player.full_name}`}
+                        className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-bad cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {filteredPlayers.length === 0 && !loading && (
+          <div className="py-16 text-center text-muted text-sm">
+            No players found matching your search and filter criteria.
+          </div>
+        )}
+
+        <div className="px-4 py-2 border-t border-line text-[11px] font-mono text-muted">
+          {filteredPlayers.length} of {players.length} players
+        </div>
+      </section>
 
       {/* ADD/EDIT PLAYER MODAL */}
       <Modal
@@ -334,42 +469,33 @@ export const PlayersManagementPage: React.FC = () => {
         maxWidth="lg"
       >
         <form onSubmit={isAddModalOpen ? handleCreatePlayer : handleUpdatePlayer} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Full Name
-              </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3 gap-y-3.5">
+            <Field label="Full Name">
               <input
                 type="text"
                 required
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="e.g. Marcus Vance"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               />
-            </div>
+            </Field>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Nickname / Moniker
-              </label>
+            <Field label="Nickname / Moniker">
               <input
                 type="text"
                 value={nickname}
                 onChange={(e) => setNickname(e.target.value)}
                 placeholder="e.g. The Bullet"
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               />
-            </div>
+            </Field>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Position
-              </label>
+            <Field label="Position">
               <select
                 value={position}
                 onChange={(e) => setPosition(e.target.value as PlayerPosition)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               >
                 <option value="GK">Goalkeeper (GK)</option>
                 <option value="DEF">Defender (DEF)</option>
@@ -377,64 +503,55 @@ export const PlayersManagementPage: React.FC = () => {
                 <option value="FWD">Forward (FWD)</option>
                 <option value="ALL_ROUNDER">All-Rounder</option>
               </select>
-            </div>
+            </Field>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Status Pool
-              </label>
+            <Field label="Status Pool">
               <select
                 value={regStatus}
                 onChange={(e) => setRegStatus(e.target.value as RegistrationStatus)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full"
               >
                 <option value="auction_pool">Live Auction Pool (Biddable)</option>
                 <option value="pre_registered">Pre-Registered (Direct Assignment)</option>
               </select>
-            </div>
+            </Field>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Jersey Number
-              </label>
+            <Field label="Jersey Number">
               <input
                 type="number"
                 min="1"
                 max="99"
                 value={playerNumber}
                 onChange={(e) => setPlayerNumber(parseInt(e.target.value) || 10)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full font-mono tabular-nums"
               />
-            </div>
+            </Field>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                Overall FIFA Rating (40-99)
-              </label>
+            <Field label="Overall FIFA Rating (40-99)">
               <input
                 type="number"
                 min="40"
                 max="99"
                 value={rating}
                 onChange={(e) => setRating(parseInt(e.target.value) || 80)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-sm font-bold text-emerald-600 focus:bg-white focus:border-emerald-500 focus:outline-none"
+                className="tf-input w-full font-mono tabular-nums font-bold"
               />
-            </div>
+            </Field>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+              <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">
                 Player Photo (Supabase Storage)
-              </label>
-              <div className="flex items-center gap-4 p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="w-14 h-14 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center flex-shrink-0">
+              </span>
+              <div className="flex items-center gap-4 p-3 rounded-card-sm bg-surface-2 border border-line">
+                <div className="w-14 h-14 rounded-card-sm bg-surface border border-line overflow-hidden flex items-center justify-center flex-shrink-0">
                   {photoUrl ? (
                     <img src={photoUrl} alt="Player preview" className="w-full h-full object-cover object-top" />
                   ) : (
-                    <ImageIcon className="w-6 h-6 text-slate-300" />
+                    <ImageIcon className="w-6 h-6 text-muted" />
                   )}
                 </div>
                 <div className="flex-1 flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer transition-colors">
+                  <label className="tf-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer">
                     <Upload className="w-3.5 h-3.5" />
                     {isUploadingPhoto ? 'Uploading...' : photoUrl ? 'Replace Photo' : 'Upload Photo'}
                     <input
@@ -449,13 +566,13 @@ export const PlayersManagementPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setPhotoUrl('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-medium cursor-pointer"
+                      className="tf-btn tf-btn-quiet inline-flex items-center gap-1 px-2.5 py-2 text-xs cursor-pointer"
                     >
                       <X className="w-3.5 h-3.5" />
                       Remove
                     </button>
                   )}
-                  <p className="w-full text-[11px] text-slate-500">JPG, PNG, or WebP — auto-compressed for fast loading.</p>
+                  <p className="w-full text-[11px] text-muted">JPG, PNG, or WebP — auto-compressed for fast loading.</p>
                 </div>
               </div>
             </div>
@@ -487,8 +604,8 @@ export const PlayersManagementPage: React.FC = () => {
         maxWidth="sm"
       >
         <div className="space-y-4">
-          <div className="flex items-center gap-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs">
-            <AlertTriangle className="w-5 h-5 flex-shrink-0 text-rose-600" />
+          <div className="flex items-center gap-3 p-3 rounded-card-sm bg-surface-2 border border-bad text-ink text-xs">
+            <AlertTriangle className="w-5 h-5 flex-shrink-0 text-bad" />
             <span>
               Are you sure you want to remove <strong>{selectedPlayer?.full_name}</strong>?
             </span>

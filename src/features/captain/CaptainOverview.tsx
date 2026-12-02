@@ -4,7 +4,9 @@ import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team, Match, Auction } from '@/types/database.types';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Trophy, Gavel, Calendar, Users, Coins, ArrowRight } from 'lucide-react';
+import { Gavel, Users, Coins, ArrowRight } from 'lucide-react';
+import { monogram } from '@/features/auction/live/teamIdentity';
+import { inkOn } from '@/components/ui/Crest';
 import { Button } from '@/components/ui/Button';
 
 export const CaptainOverview: React.FC = () => {
@@ -53,9 +55,9 @@ export const CaptainOverview: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="py-20 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-cyan-600/20 border-t-cyan-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Opening Captain Hub...</p>
+      <div className="py-20 flex flex-col items-center justify-center gap-3">
+        <div className="w-10 h-10 rounded-full border-2 border-line border-t-accent animate-spin" />
+        <p className="text-muted font-mono text-xs uppercase tracking-widest">Opening Captain Hub...</p>
       </div>
     );
   }
@@ -63,9 +65,9 @@ export const CaptainOverview: React.FC = () => {
   if (error || !team) {
     return (
       <div className="py-20 flex flex-col items-center justify-center gap-4">
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 max-w-md text-center">
-          <p className="text-rose-800 font-semibold text-sm">Unable to open Captain Hub</p>
-          <p className="text-rose-600 text-xs mt-2">
+        <div className="tf-panel p-4 max-w-md text-center border-l-4 border-l-bad">
+          <p className="text-bad font-semibold text-sm">Unable to open Captain Hub</p>
+          <p className="text-muted text-xs mt-2">
             {error ?? 'Your captain account has not been assigned to a team yet. Please contact the tournament administrator.'}
           </p>
         </div>
@@ -78,30 +80,54 @@ export const CaptainOverview: React.FC = () => {
   const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
   const nextMatch = teamMatches.find((m) => m.status === 'scheduled');
 
+  const stats = [
+    { label: 'Remaining Budget', value: `${remainingTokens}`, unit: 'TKN', note: `Spent: ${wallet?.spent_tokens || 0} TKN`, tone: 'text-ink' },
+    { label: 'Current Squad', value: `${members.length} / 10`, unit: '', note: `${10 - members.length} slots open`, tone: 'text-ink' },
+    { label: 'Tournament Matches', value: `${teamMatches.length}`, unit: '', note: 'Single-turf schedule', tone: 'text-ink' },
+    { label: 'Auction Status', value: auction?.status || 'Pending', unit: '', note: 'Real-time floor', tone: 'text-accent' },
+  ];
+
+  const shortcuts = [
+    {
+      to: '/captain/auction',
+      icon: Gavel,
+      title: 'Live Auction Bidding',
+      text: `Compete for star players within your ${remainingTokens} TKN budget.`,
+      cta: 'Open Floor',
+    },
+    {
+      to: '/captain/squad',
+      icon: Users,
+      title: 'My Team Squad',
+      text: 'Review pre-registered stars and acquired auction players.',
+      cta: 'View Squad',
+    },
+    {
+      to: '/captain/wallet',
+      icon: Coins,
+      title: 'Wallet & Token Ledger',
+      text: 'Track token allocations, expenditure per player, and balance.',
+      cta: 'Check Ledger',
+    },
+  ];
+
   return (
-    <div className="space-y-8">
-      {/* Top Banner */}
-      <div className="rounded-3xl bg-gradient-to-r from-white via-slate-50 to-cyan-50/50 border border-slate-200 p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
+    <div className="space-y-6">
+      {/* Header row: team identity and the one primary action */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
           <div
-            className="w-16 h-16 rounded-2xl bg-slate-100 border-2 overflow-hidden flex items-center justify-center text-2xl font-black font-display text-slate-900 shadow-sm flex-shrink-0"
-            style={{ borderColor: team.primary_color }}
+            className="tf-crest w-14 h-14 shrink-0 overflow-hidden inline-flex items-center justify-center font-display font-bold text-xl"
+            style={{ background: team.primary_color, color: inkOn(team.primary_color) }}
           >
-            {team.logo_url ? (
-              <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
-            ) : (
-              team.name.charAt(0)
-            )}
+            {monogram(team.name)}
           </div>
-          <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-50 border border-cyan-200 text-cyan-800 text-xs font-mono mb-1">
-              <Trophy className="w-3.5 h-3.5" />
-              Captain Dashboard
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black font-display text-slate-900 tracking-tight">
+          <div className="min-w-0">
+            <p className="font-mono text-[11px] uppercase tracking-widest text-muted">Captain Dashboard</p>
+            <h1 className="tf-page-title font-display text-ink text-2xl sm:text-3xl font-bold tracking-tight truncate mt-1.5 max-sm:!whitespace-normal max-sm:!text-[20px] max-sm:!leading-tight">
               {team.name}
             </h1>
-            <p className="text-xs text-slate-500">Welcome, {profile?.display_name || 'Captain'}</p>
+            <p className="text-xs text-muted mt-1.5">Welcome, {profile?.display_name || 'Captain'}</p>
           </div>
         </div>
 
@@ -113,116 +139,51 @@ export const CaptainOverview: React.FC = () => {
         </Link>
       </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block mb-1">
-            Remaining Budget
-          </span>
-          <div className="text-2xl font-black font-mono text-emerald-700">{remainingTokens} TKN</div>
-          <p className="text-[10px] text-slate-400 mt-1 font-mono">Spent: {wallet?.spent_tokens || 0} TKN</p>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block mb-1">
-            Current Squad
-          </span>
-          <div className="text-2xl font-black font-display text-slate-900">{members.length} / 10</div>
-          <p className="text-[10px] text-slate-400 mt-1 font-mono">{10 - members.length} slots open</p>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block mb-1">
-            Tournament Matches
-          </span>
-          <div className="text-2xl font-black font-display text-cyan-700">{teamMatches.length}</div>
-          <p className="text-[10px] text-slate-400 mt-1 font-mono">Single-turf schedule</p>
-        </div>
-
-        <div className="rounded-2xl bg-white border border-slate-200 p-5 shadow-xs">
-          <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider block mb-1">
-            Auction Status
-          </span>
-          <div className="text-lg font-black font-display text-amber-700 uppercase">
-            {auction?.status || 'Pending'}
+      {/* Stat strip */}
+      <div className="tf-panel grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-line">
+        {stats.map((st) => (
+          <div key={st.label} className="tf-stat px-5 py-4">
+            <div className={`font-display text-[26px] min-[420px]:text-4xl sm:text-5xl font-bold tabular-nums leading-none uppercase ${st.tone}`}>
+              {st.value}
+              {st.unit && <span className="text-sm font-mono text-muted ml-1.5">{st.unit}</span>}
+            </div>
+            <div className="mt-2 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
+              {st.label}
+            </div>
+            <p className="text-[11px] text-muted mt-0.5 font-mono tabular-nums">{st.note}</p>
           </div>
-          <p className="text-[10px] text-slate-400 mt-1 font-mono">Real-time floor</p>
-        </div>
+        ))}
       </div>
 
       {/* Next Fixture Spotlight */}
       {nextMatch && (
-        <div className="space-y-3">
-          <h2 className="text-sm font-bold font-display uppercase tracking-wider text-slate-800 flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-emerald-600" />
+        <section className="space-y-2">
+          <h2 className="text-xs font-bold font-display uppercase tracking-wider text-muted">
             Upcoming Club Match
           </h2>
           <Scoreboard match={nextMatch} />
-        </div>
+        </section>
       )}
 
-      {/* Quick Navigation Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <Link
-          to="/captain/auction"
-          className="group rounded-2xl bg-white border border-slate-200 p-5 hover:border-cyan-500 transition-all flex flex-col justify-between shadow-xs hover:shadow-sm"
-        >
-          <div>
-            <div className="w-10 h-10 rounded-xl bg-cyan-50 border border-cyan-200 flex items-center justify-center text-cyan-700 mb-3">
-              <Gavel className="w-5 h-5" />
+      {/* Shortcuts */}
+      <section className="tf-panel divide-y divide-line">
+        {shortcuts.map((c) => (
+          <Link
+            key={c.to}
+            to={c.to}
+            className="group flex items-center gap-4 px-5 py-4 hover:bg-surface-2 transition-colors"
+          >
+            <c.icon className="w-5 h-5 text-muted group-hover:text-accent shrink-0" />
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display font-bold text-ink">{c.title}</h3>
+              <p className="text-xs text-muted mt-0.5">{c.text}</p>
             </div>
-            <h3 className="text-base font-bold font-display text-slate-900 group-hover:text-cyan-700">
-              Live Auction Bidding
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Compete for star players within your {remainingTokens} TKN budget.
-            </p>
-          </div>
-          <span className="mt-4 text-xs font-bold font-display text-cyan-700 flex items-center gap-1">
-            Open Floor <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-
-        <Link
-          to="/captain/squad"
-          className="group rounded-2xl bg-white border border-slate-200 p-5 hover:border-emerald-500 transition-all flex flex-col justify-between shadow-xs hover:shadow-sm"
-        >
-          <div>
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 mb-3">
-              <Users className="w-5 h-5" />
-            </div>
-            <h3 className="text-base font-bold font-display text-slate-900 group-hover:text-emerald-700">
-              My Team Squad
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Review pre-registered stars and acquired auction players.
-            </p>
-          </div>
-          <span className="mt-4 text-xs font-bold font-display text-emerald-700 flex items-center gap-1">
-            View Squad <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-
-        <Link
-          to="/captain/wallet"
-          className="group rounded-2xl bg-white border border-slate-200 p-5 hover:border-amber-500 transition-all flex flex-col justify-between shadow-xs hover:shadow-sm"
-        >
-          <div>
-            <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 mb-3">
-              <Coins className="w-5 h-5" />
-            </div>
-            <h3 className="text-base font-bold font-display text-slate-900 group-hover:text-amber-700">
-              Wallet & Token Ledger
-            </h3>
-            <p className="text-xs text-slate-500 mt-1">
-              Track token allocations, expenditure per player, and balance.
-            </p>
-          </div>
-          <span className="mt-4 text-xs font-bold font-display text-amber-700 flex items-center gap-1">
-            Check Ledger <ArrowRight className="w-3.5 h-3.5" />
-          </span>
-        </Link>
-      </div>
+            <span className="flex items-center gap-1.5 text-xs font-bold font-display uppercase tracking-wider text-ink whitespace-nowrap">
+              {c.cta} <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-1" />
+            </span>
+          </Link>
+        ))}
+      </section>
     </div>
   );
 };

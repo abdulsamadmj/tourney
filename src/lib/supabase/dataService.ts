@@ -21,6 +21,22 @@ import type {
 // ============================================================================
 const DEFAULT_TOURNAMENT_ID = 'a0000000-0000-0000-0000-000000000001';
 
+/**
+ * Bump whenever the local demo seed changes shape or content. A saved
+ * localStorage snapshot with a different version is discarded and replaced
+ * with the fresh seed on load.
+ */
+export const LOCAL_SEED_VERSION = 3;
+const LOCAL_STORE_KEY = 'tinker_tournament_store';
+/** Same-tab broadcast fired (coalesced, async) after every local store write. */
+export const LOCAL_STORE_EVENT = 'tinker-store-update';
+
+/** Large, face-cropped Unsplash portrait (hero-ready). All ids verified to return 200. */
+const portrait = (photoId: string) =>
+  `https://images.unsplash.com/photo-${photoId}?w=900&h=1100&fit=crop&crop=faces&auto=format&q=80`;
+
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value));
+
 const INITIAL_TOURNAMENT: Tournament = {
   id: DEFAULT_TOURNAMENT_ID,
   name: 'Super 7s Champions Cup 2026',
@@ -166,6 +182,35 @@ const INITIAL_WALLETS: Record<string, TeamWallet> = INITIAL_TEAMS.reduce((acc, t
   return acc;
 }, {} as Record<string, TeamWallet>);
 
+/** Compact builder for auction-pool demo players (ids d0000000-…-0000000000NN). */
+function poolPlayer(
+  n: number,
+  full_name: string,
+  nickname: string,
+  photoId: string,
+  position: Player['position'],
+  player_number: number,
+  rating: number,
+  stats: Player['stats'],
+  notes: string
+): Player {
+  return {
+    id: `d0000000-0000-0000-0000-${String(n).padStart(12, '0')}`,
+    tournament_id: DEFAULT_TOURNAMENT_ID,
+    full_name,
+    nickname,
+    photo_url: portrait(photoId),
+    position,
+    player_number,
+    rating,
+    stats,
+    notes,
+    registration_status: 'auction_pool',
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  };
+}
+
 const INITIAL_PLAYERS: Player[] = [
   // Star Auction Pool Players
   {
@@ -173,7 +218,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Marcus Vance',
     nickname: 'The Bullet',
-    photo_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1506794778202-cad84cf45f1d'),
     position: 'FWD',
     player_number: 9,
     rating: 88,
@@ -188,7 +233,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Lucas Silva',
     nickname: 'El Mago',
-    photo_url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1500648767791-00dcc994a43e'),
     position: 'MID',
     player_number: 10,
     rating: 89,
@@ -203,7 +248,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Tariq Al-Mansoor',
     nickname: 'The Wall',
-    photo_url: 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1530268729831-4b0b9e170218'),
     position: 'DEF',
     player_number: 4,
     rating: 86,
@@ -218,7 +263,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Dmitri Petrov',
     nickname: 'Spider',
-    photo_url: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1535713875002-d1d0cf377fde'),
     position: 'GK',
     player_number: 1,
     rating: 87,
@@ -233,7 +278,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Mateo Rossi',
     nickname: 'Dynamo',
-    photo_url: 'https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1492562080023-ab3db95bfbce'),
     position: 'ALL_ROUNDER',
     player_number: 8,
     rating: 85,
@@ -248,7 +293,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Kofi Mensah',
     nickname: 'Flash',
-    photo_url: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1463453091185-61582044d556'),
     position: 'FWD',
     player_number: 7,
     rating: 84,
@@ -258,13 +303,43 @@ const INITIAL_PLAYERS: Player[] = [
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   },
+  poolPlayer(7, 'Hiro Tanaka', 'Metronome', '1542909168-82c3e7fdca5c', 'MID', 6, 84,
+    { pace: 78, shooting: 72, passing: 90, defense: 70, physical: 66 },
+    'Never gives the ball away. Dictates tempo with one-touch passing.'),
+  poolPlayer(8, 'Diego Ramírez', 'El Toro', '1564564321837-a57b7070ac4f', 'FWD', 20, 83,
+    { pace: 80, shooting: 88, passing: 68, defense: 42, physical: 90 },
+    'Bullies centre-backs and buries everything inside the box.'),
+  poolPlayer(9, 'Sven Lindqvist', 'Viking', '1599566150163-29194dcaad36', 'DEF', 5, 82,
+    { pace: 70, shooting: 48, passing: 74, defense: 88, physical: 91 },
+    'Towering stopper who wins every header and organises the back line.'),
+  poolPlayer(10, 'Andre Okafor', 'Octopus', '1566492031773-4f4e44671857', 'GK', 12, 85,
+    { pace: 72, shooting: 35, passing: 78, defense: 89, physical: 82 },
+    'Sweeper-keeper with long arms and a laser distribution game.'),
+  poolPlayer(11, 'Rafael Costa', 'Ginga', '1605462863863-10d9e47e15ee', 'ALL_ROUNDER', 11, 81,
+    { pace: 86, shooting: 78, passing: 80, defense: 72, physical: 74 },
+    'Street-football flair. Can play anywhere and nutmeg anyone.'),
+  poolPlayer(12, 'Tane Kealoha', 'The Rock', '1507003211169-0a1dd7228f2d', 'DEF', 2, 79,
+    { pace: 74, shooting: 50, passing: 70, defense: 84, physical: 89 },
+    'Physical full-back who loves a crunching, clean slide tackle.'),
+  poolPlayer(13, 'Oliver Brandt', 'Professor', '1570295999919-56ceb5ecca61', 'MID', 14, 80,
+    { pace: 72, shooting: 76, passing: 86, defense: 74, physical: 70 },
+    'Reads the game two passes ahead. Set-piece specialist.'),
+  poolPlayer(14, 'Arjun Nair', 'Cobra', '1595152452543-e5fc28ebc2b8', 'FWD', 17, 82,
+    { pace: 89, shooting: 84, passing: 74, defense: 38, physical: 68 },
+    'Strikes like lightning off the shoulder of the last defender.'),
+  poolPlayer(15, 'Callum Reid', 'Safe Hands', '1590086782957-93c06ef21604', 'GK', 23, 78,
+    { pace: 62, shooting: 30, passing: 68, defense: 82, physical: 78 },
+    'Calm, positional keeper who rarely needs a dramatic save.'),
+  poolPlayer(16, 'Nico Moreau', 'Le Petit', '1513956589380-bad6acb9b9d4', 'MID', 19, 77,
+    { pace: 88, shooting: 70, passing: 79, defense: 60, physical: 58 },
+    'Teenage wildcard. Tiny, fearless, and impossible to knock off the ball.'),
   // 4 Pre-registered players for Neon Strikers
   {
     id: 'e0000000-0000-0000-0001-000000000001',
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Aiden Walker',
     nickname: 'Captain Aiden',
-    photo_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1531427186611-ecfd6d936c79'),
     position: 'FWD',
     player_number: 9,
     rating: 85,
@@ -279,7 +354,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Liam Cooper',
     nickname: 'Coop',
-    photo_url: 'https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1539571696357-5a69c17a67c6'),
     position: 'MID',
     player_number: 8,
     rating: 80,
@@ -294,7 +369,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Noah Miller',
     nickname: 'Shield',
-    photo_url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1557862921-37829c790f19'),
     position: 'DEF',
     player_number: 3,
     rating: 81,
@@ -309,7 +384,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Ethan Davis',
     nickname: 'Gloves',
-    photo_url: 'https://images.unsplash.com/photo-1501196354995-cbb51c65aaea?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1615109398623-88346a601842'),
     position: 'GK',
     player_number: 1,
     rating: 79,
@@ -325,7 +400,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Vikram Seth',
     nickname: 'Captain Vik',
-    photo_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1548372290-8d01b6c8e78c'),
     position: 'FWD',
     player_number: 10,
     rating: 86,
@@ -340,7 +415,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Rohan Mehra',
     nickname: 'Engine',
-    photo_url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1607990281513-2c110a25bd8c'),
     position: 'MID',
     player_number: 7,
     rating: 82,
@@ -355,7 +430,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Dev Patel',
     nickname: 'Anchor',
-    photo_url: 'https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1633332755192-727a05c4013d'),
     position: 'DEF',
     player_number: 5,
     rating: 80,
@@ -370,7 +445,7 @@ const INITIAL_PLAYERS: Player[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     full_name: 'Samir Khan',
     nickname: 'Iron',
-    photo_url: 'https://images.unsplash.com/photo-1519085360753-af0119f7cbe7?w=150&auto=format&fit=crop&q=80',
+    photo_url: portrait('1519085360753-af0119f7cbe7'),
     position: 'GK',
     player_number: 1,
     rating: 80,
@@ -467,80 +542,27 @@ const INITIAL_AUCTION: Auction = {
   updated_at: new Date().toISOString(),
 };
 
-const INITIAL_AUCTION_PLAYERS: AuctionPlayer[] = [
-  {
-    id: 'ap-1',
+/** Starting bids keyed by pool order (1-based). Player 1 opens in the ring at 50. */
+const POOL_STARTING_BIDS: Record<number, number> = {
+  1: 50, 2: 60, 3: 50, 4: 50, 5: 60, 6: 50, 7: 70, 8: 60,
+  9: 50, 10: 60, 11: 50, 12: 50, 13: 60, 14: 70, 15: 50, 16: 50,
+};
+
+// Every auction-pool player gets an auction_players row, in pool order.
+const INITIAL_AUCTION_PLAYERS: AuctionPlayer[] = INITIAL_PLAYERS
+  .filter(p => p.registration_status === 'auction_pool')
+  .map((p, i) => ({
+    id: `ap-${i + 1}`,
     tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000001',
-    order_index: 1,
-    status: 'in_ring',
-    starting_bid: 50,
+    player_id: p.id,
+    order_index: i + 1,
+    status: i === 0 ? 'in_ring' : 'upcoming',
+    starting_bid: POOL_STARTING_BIDS[i + 1] ?? 50,
     final_price: null,
     winning_team_id: null,
     auctioned_at: null,
-    player: INITIAL_PLAYERS[0],
-  },
-  {
-    id: 'ap-2',
-    tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000002',
-    order_index: 2,
-    status: 'upcoming',
-    starting_bid: 60,
-    final_price: null,
-    winning_team_id: null,
-    auctioned_at: null,
-    player: INITIAL_PLAYERS[1],
-  },
-  {
-    id: 'ap-3',
-    tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000003',
-    order_index: 3,
-    status: 'upcoming',
-    starting_bid: 50,
-    final_price: null,
-    winning_team_id: null,
-    auctioned_at: null,
-    player: INITIAL_PLAYERS[2],
-  },
-  {
-    id: 'ap-4',
-    tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000004',
-    order_index: 4,
-    status: 'upcoming',
-    starting_bid: 50,
-    final_price: null,
-    winning_team_id: null,
-    auctioned_at: null,
-    player: INITIAL_PLAYERS[3],
-  },
-  {
-    id: 'ap-5',
-    tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000005',
-    order_index: 5,
-    status: 'upcoming',
-    starting_bid: 60,
-    final_price: null,
-    winning_team_id: null,
-    auctioned_at: null,
-    player: INITIAL_PLAYERS[4],
-  },
-  {
-    id: 'ap-6',
-    tournament_id: DEFAULT_TOURNAMENT_ID,
-    player_id: 'd0000000-0000-0000-0000-000000000006',
-    order_index: 6,
-    status: 'upcoming',
-    starting_bid: 50,
-    final_price: null,
-    winning_team_id: null,
-    auctioned_at: null,
-    player: INITIAL_PLAYERS[5],
-  },
-];
+    player: p,
+  }));
 
 const INITIAL_MATCHES: Match[] = [
   {
@@ -802,19 +824,29 @@ const INITIAL_MATCH_EVENTS: MatchEvent[] = [
 ];
 
 // In-memory / localStorage state container
+/** Fresh copy of the seed auction with "now" timestamps (player 1 in the ring, active). */
+function freshAuction(): Auction {
+  const now = new Date().toISOString();
+  return { ...clone(INITIAL_AUCTION), timer_started_at: now, started_at: now, updated_at: now };
+}
+
+// In-memory / localStorage state container.
+// Every field starts as a deep copy so runtime mutations never leak into the seed constants.
 class LocalTournamentStore {
-  tournament: Tournament = INITIAL_TOURNAMENT;
-  settings: TournamentSettings = INITIAL_SETTINGS;
-  teams: Team[] = INITIAL_TEAMS;
-  wallets: Record<string, TeamWallet> = INITIAL_WALLETS;
-  players: Player[] = INITIAL_PLAYERS;
-  teamMembers: TeamMember[] = INITIAL_TEAM_MEMBERS;
-  auction: Auction = INITIAL_AUCTION;
-  auctionPlayers: AuctionPlayer[] = INITIAL_AUCTION_PLAYERS;
+  tournament: Tournament = clone(INITIAL_TOURNAMENT);
+  settings: TournamentSettings = clone(INITIAL_SETTINGS);
+  teams: Team[] = clone(INITIAL_TEAMS);
+  wallets: Record<string, TeamWallet> = clone(INITIAL_WALLETS);
+  players: Player[] = clone(INITIAL_PLAYERS);
+  teamMembers: TeamMember[] = clone(INITIAL_TEAM_MEMBERS);
+  auction: Auction = freshAuction();
+  auctionPlayers: AuctionPlayer[] = clone(INITIAL_AUCTION_PLAYERS);
   bids: Bid[] = [];
-  matches: Match[] = INITIAL_MATCHES;
-  matchEvents: MatchEvent[] = INITIAL_MATCH_EVENTS;
+  matches: Match[] = clone(INITIAL_MATCHES);
+  matchEvents: MatchEvent[] = clone(INITIAL_MATCH_EVENTS);
   transactions: TokenTransaction[] = [];
+
+  private notifyScheduled = false;
 
   constructor() {
     this.loadFromStorage();
@@ -823,9 +855,14 @@ class LocalTournamentStore {
   loadFromStorage() {
     try {
       if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-        const saved = window.localStorage.getItem('tinker_tournament_store');
+        const saved = window.localStorage.getItem(LOCAL_STORE_KEY);
         if (saved) {
           const parsed = JSON.parse(saved);
+          if (parsed?.seedVersion !== LOCAL_SEED_VERSION) {
+            // Stale snapshot from an older seed: replace it with the current seed.
+            this.resetToDefault();
+            return;
+          }
           this.tournament = parsed.tournament || this.tournament;
           this.settings = parsed.settings || this.settings;
           this.teams = parsed.teams || this.teams;
@@ -848,8 +885,9 @@ class LocalTournamentStore {
     try {
       if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
         window.localStorage.setItem(
-          'tinker_tournament_store',
+          LOCAL_STORE_KEY,
           JSON.stringify({
+            seedVersion: LOCAL_SEED_VERSION,
             tournament: this.tournament,
             settings: this.settings,
             teams: this.teams,
@@ -867,25 +905,65 @@ class LocalTournamentStore {
     } catch (e) {
       // ignore
     }
+    this.notifySameTab();
+  }
+
+  /**
+   * `storage` events only reach OTHER tabs, so broadcast writes to this tab too.
+   * Coalesced into one async dispatch per microtask: several writes in a row
+   * produce one event, and a listener that writes again cannot recurse synchronously.
+   */
+  private notifySameTab() {
+    if (typeof window === 'undefined' || this.notifyScheduled) return;
+    this.notifyScheduled = true;
+    queueMicrotask(() => {
+      this.notifyScheduled = false;
+      try {
+        window.dispatchEvent(new CustomEvent(LOCAL_STORE_EVENT));
+      } catch (e) {
+        // ignore
+      }
+    });
   }
 
   resetToDefault() {
-    this.tournament = JSON.parse(JSON.stringify(INITIAL_TOURNAMENT));
-    this.settings = JSON.parse(JSON.stringify(INITIAL_SETTINGS));
-    this.teams = JSON.parse(JSON.stringify(INITIAL_TEAMS));
-    this.wallets = JSON.parse(JSON.stringify(INITIAL_WALLETS));
-    this.players = JSON.parse(JSON.stringify(INITIAL_PLAYERS));
-    this.teamMembers = JSON.parse(JSON.stringify(INITIAL_TEAM_MEMBERS));
-    this.auction = JSON.parse(JSON.stringify(INITIAL_AUCTION));
-    this.auctionPlayers = JSON.parse(JSON.stringify(INITIAL_AUCTION_PLAYERS));
+    this.tournament = clone(INITIAL_TOURNAMENT);
+    this.settings = clone(INITIAL_SETTINGS);
+    this.teams = clone(INITIAL_TEAMS);
+    this.wallets = clone(INITIAL_WALLETS);
+    this.players = clone(INITIAL_PLAYERS);
+    this.teamMembers = clone(INITIAL_TEAM_MEMBERS);
+    this.auction = freshAuction();
+    this.auctionPlayers = clone(INITIAL_AUCTION_PLAYERS);
     this.bids = [];
-    this.matches = JSON.parse(JSON.stringify(INITIAL_MATCHES));
-    this.matchEvents = JSON.parse(JSON.stringify(INITIAL_MATCH_EVENTS));
+    this.matches = clone(INITIAL_MATCHES);
+    this.matchEvents = clone(INITIAL_MATCH_EVENTS);
     this.saveToStorage();
   }
 }
 
 const localStore = new LocalTournamentStore();
+
+/**
+ * Local-mode realtime: re-read the shared localStorage snapshot when another tab
+ * writes it (`storage`), and react to same-tab writes (LOCAL_STORE_EVENT, where the
+ * in-memory store is already current). Returns an unsubscribe function.
+ */
+function subscribeLocalStore(onUpdate: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== null && e.key !== LOCAL_STORE_KEY) return;
+    localStore.loadFromStorage();
+    onUpdate();
+  };
+  const onLocal = () => onUpdate();
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(LOCAL_STORE_EVENT, onLocal);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(LOCAL_STORE_EVENT, onLocal);
+  };
+}
 
 /**
  * Resizes and compresses an image file in the browser using an offscreen canvas.
@@ -1356,7 +1434,7 @@ export const dataService = {
     localStore.auction.updated_at = new Date().toISOString();
 
     const newBid: Bid = {
-      id: `bid-${Date.now()}`,
+      id: `bid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tournament_id: tournamentId,
       auction_id: localStore.auction.id,
       player_id: playerId,
@@ -1399,7 +1477,7 @@ export const dataService = {
 
     // 2. Add squad member
     localStore.teamMembers.push({
-      id: `tm-${Date.now()}`,
+      id: `tm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tournament_id: tournamentId,
       team_id: teamId,
       player_id: playerId,
@@ -1990,10 +2068,8 @@ export const dataService = {
   // 7. REALTIME SUBSCRIPTION HELPERS
   subscribeAuction(tournamentId: string, onUpdate: () => void) {
     if (!isSupabaseConfigured()) {
-      // In local mode, listen to window custom event or storage
-      const handler = () => onUpdate();
-      window.addEventListener('storage', handler);
-      return () => window.removeEventListener('storage', handler);
+      // Local mode: cross-tab `storage` events (reloads the store) + same-tab write events
+      return subscribeLocalStore(onUpdate);
     }
 
     const channel = supabase
@@ -2022,9 +2098,8 @@ export const dataService = {
 
   subscribeLiveMatches(tournamentId: string, onUpdate: () => void) {
     if (!isSupabaseConfigured()) {
-      const handler = () => onUpdate();
-      window.addEventListener('storage', handler);
-      return () => window.removeEventListener('storage', handler);
+      // Local mode: cross-tab `storage` events (reloads the store) + same-tab write events
+      return subscribeLocalStore(onUpdate);
     }
 
     const channel = supabase

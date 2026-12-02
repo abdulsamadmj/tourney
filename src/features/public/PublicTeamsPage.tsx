@@ -1,18 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Team } from '@/types/database.types';
-import { Users, ArrowRight } from 'lucide-react';
+import type { Team, TournamentSettings } from '@/types/database.types';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { PageLoader } from '@/components/ui/Loader';
+import { Crest } from '@/components/ui/Crest';
+import { Stat } from '@/components/ui/Stat';
+import { PlayerPhoto } from '@/components/ui/PlayerCard';
+import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { walletLeft } from '@/features/auction/live/teamIdentity';
 
 export const PublicTeamsPage: React.FC = () => {
   const [teams, setTeams] = useState<Team[]>([]);
+  const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchTeams = async () => {
       try {
         setLoading(true);
-        const { tournament } = await dataService.getTournament();
+        const { tournament, settings: s } = await dataService.getTournament();
+        setSettings(s);
         const teamsData = await dataService.getTeams(tournament.id);
         setTeams(teamsData);
       } catch (err) {
@@ -24,99 +33,66 @@ export const PublicTeamsPage: React.FC = () => {
     fetchTeams();
   }, []);
 
-  if (loading) {
-    return (
-      <div className="py-24 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Teams...</p>
-      </div>
-    );
-  }
+  if (loading) return <PageLoader label="Loading clubs" />;
+
+  const maxSquad = settings?.max_squad_size ?? 10;
+  const budget = settings?.token_budget_per_team ?? 1000;
+  const players = teams.reduce((n, t) => n + (t.members?.length ?? 0), 0);
 
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="rounded-3xl bg-white border border-slate-200 p-6 sm:p-8 shadow-xs">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">
-            <Users className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-2xl sm:text-4xl font-black font-display text-slate-900 tracking-tight">
-              Tournament Teams & Squads
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-1">
-              Explore participating clubs, team captains, pre-registered players, and auction acquisitions.
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="flex flex-col gap-8">
+      <PageHeader
+        eyebrow={`${teams.length} clubs · ${players} players signed`}
+        title="Clubs"
+        description="Squads build up as the auction runs. Each club starts with the same token budget."
+      />
 
-      {/* Grid of Teams */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {teams.map((team) => {
+      <Stagger className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+        {teams.map(team => {
           const members = team.members || [];
-          const wallet = team.wallet;
-          const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
-
           return (
-            <Link
-              key={team.id}
-              to={`/teams/${team.id}`}
-              className="group rounded-3xl bg-white border border-slate-200 hover:border-emerald-500 transition-all p-6 shadow-xs hover:shadow-md flex flex-col justify-between"
-            >
-              <div>
-                <div className="flex items-center gap-4 mb-5">
-                  <div
-                    className="w-14 h-14 rounded-2xl bg-slate-100 border-2 overflow-hidden flex items-center justify-center text-xl font-black font-display text-slate-900 shadow-sm flex-shrink-0 group-hover:scale-105 transition-transform"
-                    style={{ borderColor: team.primary_color }}
-                  >
-                    {team.logo_url ? (
-                      <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
-                    ) : (
-                      team.name.charAt(0)
+            <Reveal key={team.id}>
+              <Link
+                to={`/teams/${team.id}`}
+                className="tf-panel group flex flex-col h-full transition-colors hover:border-muted"
+                style={{ '--tf-slab': team.primary_color, '--tf-panel-slab': '4px' } as React.CSSProperties}
+              >
+                <div className="flex items-center gap-4 p-5 pb-4">
+                  <Crest team={team} size={56} />
+                  <div className="min-w-0">
+                    <h2 className="tf-display text-[26px] [[data-theme=matchday-press]_&]:text-[20px] leading-[0.95] line-clamp-2">{team.name}</h2>
+                    <p className="tf-label !text-[10px] mt-2">{team.captain_user_id ? 'Captain confirmed' : 'Captain to be named'}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 px-5 py-4 border-y border-line">
+                  <Stat value={members.length} unit={`/ ${maxSquad}`} label="Squad" size={26} />
+                  <Stat value={walletLeft(team, budget)} unit="TKN" label="Tokens left" size={26} />
+                </div>
+
+                <div className="flex items-center justify-between gap-3 px-5 py-3.5 mt-auto">
+                  <div className="flex -space-x-2 min-w-0" aria-hidden>
+                    {members.slice(0, 7).map(m =>
+                      m.player ? (
+                        <PlayerPhoto
+                          key={m.id}
+                          player={m.player}
+                          fill={team.primary_color}
+                          className="w-8 h-8 ring-2 ring-surface"
+                        />
+                      ) : null
                     )}
+                    {members.length === 0 && <span className="text-xs text-muted">No players yet</span>}
                   </div>
-                  <div>
-                    <h3 className="text-lg font-bold font-display text-slate-900 group-hover:text-emerald-700 transition-colors">
-                      {team.name}
-                    </h3>
-                    <span className="text-xs text-slate-500 font-mono">
-                      Captain: {team.captain_user_id ? 'Active' : 'Unassigned'}
-                    </span>
-                  </div>
+                  <span className="tf-label inline-flex items-center gap-1.5 group-hover:text-ink transition-colors shrink-0">
+                    Squad <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                  </span>
                 </div>
-
-                {/* Squad Count & Budget */}
-                <div className="grid grid-cols-2 gap-3 py-3 px-4 rounded-xl bg-slate-50 border border-slate-200 mb-4">
-                  <div>
-                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                      Squad Size
-                    </span>
-                    <span className="text-sm font-bold font-display text-slate-800">
-                      {members.length} <span className="text-xs text-slate-400 font-normal">/ 10</span>
-                    </span>
-                  </div>
-
-                  <div>
-                    <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                      Tokens Left
-                    </span>
-                    <span className="text-sm font-bold font-mono text-emerald-700">
-                      {remainingTokens} <span className="text-xs text-slate-400 font-normal">TKN</span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold font-display text-emerald-700 uppercase tracking-wider">
-                <span>View Full Squad</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </div>
-            </Link>
+              </Link>
+            </Reveal>
           );
         })}
-      </div>
+      </Stagger>
     </div>
   );
 };

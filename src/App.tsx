@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom';
 import { AuthProvider } from '@/features/authentication/AuthContext';
 import { ToastProvider } from '@/components/ui/Toast';
 import { ProtectedRoute } from '@/features/authentication/ProtectedRoute';
+import { ThemeProvider } from '@/theme/ThemeProvider';
 
 // Layouts
 import { Navbar } from '@/components/layout/Navbar';
@@ -12,7 +13,7 @@ import { CaptainLayout } from '@/components/layout/CaptainLayout';
 
 // Public Pages
 import { HomePage } from '@/features/public/HomePage';
-import { PublicLiveAuctionPage } from '@/features/auction/PublicLiveAuctionPage';
+import { LiveAuctionScreen } from '@/features/auction/LiveAuctionScreen';
 import { PublicFixturesPage } from '@/features/fixtures/PublicFixturesPage';
 import { MatchDetailsPage } from '@/features/matches/MatchDetailsPage';
 import { StandingsPage } from '@/features/standings/StandingsPage';
@@ -40,9 +41,9 @@ import { CaptainFixturesPage } from '@/features/captain/CaptainFixturesPage';
 // Public Layout Wrapper
 const PublicLayout: React.FC = () => {
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div className="tf-shell flex flex-col">
       <Navbar />
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="tf-container flex-1 pt-6 sm:pt-8 pb-16">
         <Outlet />
       </main>
       <Footer />
@@ -52,61 +53,65 @@ const PublicLayout: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <ToastProvider>
-        <BrowserRouter>
-          <Routes>
-            {/* Public Visitor Routes */}
-            <Route element={<PublicLayout />}>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/auction" element={<PublicLiveAuctionPage />} />
-              <Route path="/fixtures" element={<PublicFixturesPage />} />
-              <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
-              <Route path="/standings" element={<StandingsPage />} />
-              <Route path="/teams" element={<PublicTeamsPage />} />
-              <Route path="/teams/:teamId" element={<PublicTeamDetailsPage />} />
-              <Route path="/login" element={<LoginPage />} />
-            </Route>
+    <ThemeProvider>
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter>
+            <Routes>
+              {/* Full-viewport live auction stage (no site navbar/footer) */}
+              <Route path="/auction" element={<LiveAuctionScreen />} />
 
-            {/* Admin Dashboard Protected Routes */}
-            <Route
-              path="/admin"
-              element={
-                <ProtectedRoute allowedRole="admin">
-                  <AdminLayout />
-                </ProtectedRoute>
-              }
-            >
-              <Route index element={<AdminOverview />} />
-              <Route path="settings" element={<TournamentSettingsPage />} />
-              <Route path="teams" element={<TeamsManagementPage />} />
-              <Route path="players" element={<PlayersManagementPage />} />
-              <Route path="auction" element={<AdminAuctionController />} />
-              <Route path="fixtures" element={<AdminFixturesPage />} />
-              <Route path="matches" element={<AdminMatchScorerPage />} />
-              <Route path="standings" element={<StandingsPage />} />
-              <Route path="captains" element={<CaptainProvisioningPage />} />
-            </Route>
+              {/* Public Visitor Routes */}
+              <Route element={<PublicLayout />}>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/fixtures" element={<PublicFixturesPage />} />
+                <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
+                <Route path="/standings" element={<StandingsPage />} />
+                <Route path="/teams" element={<PublicTeamsPage />} />
+                <Route path="/teams/:teamId" element={<PublicTeamDetailsPage />} />
+                <Route path="/login" element={<LoginPage />} />
+              </Route>
 
-            {/* Captain Dashboard Protected Routes */}
-            <Route
-              path="/captain"
-              element={
-                <ProtectedRoute allowedRole="captain">
-                  <CaptainLayout />
-                </ProtectedRoute>
-              }
-            >
-              <Route index element={<CaptainOverview />} />
-              <Route path="squad" element={<CaptainSquadPage />} />
-              <Route path="auction" element={<CaptainAuctionBiddingPage />} />
-              <Route path="wallet" element={<CaptainWalletPage />} />
-              <Route path="fixtures" element={<CaptainFixturesPage />} />
-            </Route>
-          </Routes>
-        </BrowserRouter>
-      </ToastProvider>
-    </AuthProvider>
+              {/* Admin Dashboard Protected Routes */}
+              <Route
+                path="/admin"
+                element={
+                  <ProtectedRoute allowedRole="admin">
+                    <AdminLayout />
+                  </ProtectedRoute>
+                }
+              >
+                <Route index element={<AdminOverview />} />
+                <Route path="settings" element={<TournamentSettingsPage />} />
+                <Route path="teams" element={<TeamsManagementPage />} />
+                <Route path="players" element={<PlayersManagementPage />} />
+                <Route path="auction" element={<AdminAuctionController />} />
+                <Route path="fixtures" element={<AdminFixturesPage />} />
+                <Route path="matches" element={<AdminMatchScorerPage />} />
+                <Route path="standings" element={<StandingsPage />} />
+                <Route path="captains" element={<CaptainProvisioningPage />} />
+              </Route>
+
+              {/* Captain Dashboard Protected Routes */}
+              <Route
+                path="/captain"
+                element={
+                  <ProtectedRoute allowedRole="captain">
+                    <CaptainLayout />
+                  </ProtectedRoute>
+                }
+              >
+                <Route index element={<CaptainOverview />} />
+                <Route path="squad" element={<CaptainSquadPage />} />
+                <Route path="auction" element={<CaptainAuctionBiddingPage />} />
+                <Route path="wallet" element={<CaptainWalletPage />} />
+                <Route path="fixtures" element={<CaptainFixturesPage />} />
+              </Route>
+            </Routes>
+          </BrowserRouter>
+        </ToastProvider>
+      </AuthProvider>
+    </ThemeProvider>
   );
 };
 

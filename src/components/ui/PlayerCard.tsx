@@ -1,6 +1,9 @@
 import React from 'react';
-import type { Player } from '@/types/database.types';
-import { PositionBadge } from './Badge';
+import type { Player, Team } from '@/types/database.types';
+import { PositionBadge, Tag } from './Badge';
+import { Crest, useCrestColors } from './Crest';
+
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
 
 interface PlayerCardProps {
   player: Player;
@@ -9,7 +12,48 @@ interface PlayerCardProps {
   badgeLabel?: string;
   onClick?: () => void;
   isCompact?: boolean;
+  /** Team for the crest and the photo tint (optional; falls back to `teamName`). */
+  team?: TeamLike | null;
+  /** Show the photo in full colour (default: team-tinted, colour on hover). */
+  fullColor?: boolean;
+  className?: string;
 }
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map(w => w[0])
+    .join('')
+    .toUpperCase();
+}
+
+/** Team-tinted portrait: luminosity blend over the team colour, colour layer fades in on hover. */
+export const PlayerPhoto: React.FC<{
+  player: Pick<Player, 'full_name' | 'photo_url'>;
+  fill?: string;
+  fullColor?: boolean;
+  className?: string;
+  style?: React.CSSProperties;
+}> = ({ player, fill, fullColor, className = '', style }) => (
+  <div
+    className={`tf-photo ${className}`}
+    data-color={fullColor ? '' : undefined}
+    style={{ ...(fill ? ({ '--photo-fill': fill } as React.CSSProperties) : {}), ...style }}
+  >
+    {player.photo_url ? (
+      <>
+        <img src={player.photo_url} alt="" className="tf-photo-tone" loading="lazy" decoding="async" />
+        <img src={player.photo_url} alt={player.full_name} className="tf-photo-color" loading="lazy" decoding="async" />
+      </>
+    ) : (
+      <span className="absolute inset-0 grid place-items-center font-display font-extrabold text-muted text-[clamp(18px,40%,64px)]">
+        {initials(player.full_name)}
+      </span>
+    )}
+  </div>
+);
 
 export const PlayerCard: React.FC<PlayerCardProps> = ({
   player,
@@ -18,107 +62,104 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
   badgeLabel,
   onClick,
   isCompact = false,
+  team,
+  fullColor,
+  className = '',
 }) => {
-  const stats = player.stats || {};
+  const { fill } = useCrestColors(team?.primary_color, team?.secondary_color);
+  const hasPrice = price !== undefined && price !== null;
+  const clubName = team?.name ?? teamName;
+  const interactive = onClick
+    ? {
+        role: 'button' as const,
+        tabIndex: 0,
+        onClick,
+        onKeyDown: (e: React.KeyboardEvent) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onClick();
+          }
+        },
+      }
+    : {};
 
   if (isCompact) {
     return (
       <div
-        onClick={onClick}
-        className={`flex items-center gap-3 p-3 rounded-xl bg-white border border-slate-200 hover:border-slate-300 shadow-sm transition-all ${
-          onClick ? 'cursor-pointer hover:bg-slate-50' : ''
-        }`}
+        {...interactive}
+        className={`tf-player-card !flex-row items-center gap-3 p-2 pr-3 ${onClick ? 'cursor-pointer hover:bg-surface-2' : ''} ${className}`}
       >
-        <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 flex-shrink-0 border border-slate-200">
-          {player.photo_url ? (
-            <img src={player.photo_url} alt={player.full_name} className="w-full h-full object-cover" />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center font-display font-bold text-slate-400">
-              {player.full_name.charAt(0)}
-            </div>
-          )}
-        </div>
+        <PlayerPhoto player={player} fill={fill} fullColor={fullColor} className="w-11 h-11 shrink-0 !m-0" />
         <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sm text-slate-900 truncate">{player.full_name}</span>
-            <PositionBadge position={player.position} />
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-semibold text-sm text-ink truncate">{player.full_name}</span>
+            <PositionBadge position={player.position} className="shrink-0" />
           </div>
-          <p className="text-xs text-slate-500 truncate">
-            {teamName ? teamName : player.nickname ? `"${player.nickname}"` : `Rating: ${player.rating}`}
+          <p className="text-xs text-muted truncate mt-0.5">
+            {clubName ? clubName : player.nickname ? player.nickname : `Rating ${player.rating}`}
           </p>
         </div>
-        {price !== undefined && price !== null && (
-          <div className="text-right flex-shrink-0">
-            <span className="text-xs font-mono font-bold text-emerald-600">{price} TKN</span>
-          </div>
+        {hasPrice && (
+          <span className="shrink-0 font-mono text-sm font-bold tabular-nums text-ink">
+            {price}
+            <span className="text-[10px] text-muted ml-1">TKN</span>
+          </span>
         )}
       </div>
     );
   }
 
   return (
-    <div
-      onClick={onClick}
-      className={`group relative rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 transition-all duration-300 overflow-hidden shadow-sm hover:shadow-md ${
-        onClick ? 'cursor-pointer hover:-translate-y-1' : ''
-      }`}
-    >
-      {/* Top Banner with Rating & Position */}
-      <div className="relative p-4 pb-2 flex items-start justify-between z-10">
-        <div>
-          <div className="text-2xl font-black font-display text-slate-900 tracking-tighter flex items-baseline gap-1">
-            {player.rating}
-            <span className="text-[10px] text-emerald-600 font-sans tracking-widest font-normal uppercase">OVR</span>
-          </div>
-          <PositionBadge position={player.position} className="mt-1" />
+    <article {...interactive} className={`tf-player-card group ${onClick ? 'cursor-pointer' : ''} ${className}`}>
+      <div className="relative">
+        <PlayerPhoto
+          player={player}
+          fill={fill}
+          fullColor={fullColor}
+          className="aspect-[4/5]"
+          style={{ clipPath: 'polygon(0 0, 100% 0, 100% 90%, 0 100%)' }}
+        />
+        {/* Rating plate */}
+        <div className="absolute left-0 top-0 bg-bg text-ink px-2.5 pt-2 pb-1.5 flex flex-col items-center">
+          <span className="font-display font-extrabold text-[30px] leading-none tabular-nums">{player.rating}</span>
+          <span className="tf-label !text-[9px] mt-1">OVR</span>
         </div>
-
-        {badgeLabel ? (
-          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-display">
-            {badgeLabel}
+        {(team || teamName) && (
+          <span className="absolute right-2.5 top-2.5 flex">
+            <Crest team={team ?? { name: teamName }} size={30} />
           </span>
-        ) : teamName ? (
-          <span className="text-[11px] font-medium text-slate-500 max-w-[120px] truncate">
-            {teamName}
-          </span>
-        ) : null}
-      </div>
-
-      {/* Player Photo */}
-      <div className="relative h-44 w-full flex items-center justify-center overflow-hidden bg-slate-100">
-        {player.photo_url ? (
-          <img
-            src={player.photo_url}
-            alt={player.full_name}
-            className="h-full w-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
-          />
-        ) : (
-          <div className="w-24 h-24 rounded-full bg-slate-200 border-2 border-slate-300 flex items-center justify-center text-3xl font-bold font-display text-slate-400">
-            {player.full_name.charAt(0)}
-          </div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-white via-transparent to-transparent opacity-80" />
       </div>
 
-      {/* Info & Stats */}
-      <div className="relative p-4 pt-1 z-10 bg-white">
-        <div className="mb-1">
-          <h4 className="text-base font-bold text-slate-900 tracking-tight truncate group-hover:text-emerald-700 transition-colors">
-            {player.full_name}
-          </h4>
-          {player.nickname && (
-            <p className="text-xs text-emerald-700 font-medium italic truncate">"{player.nickname}"</p>
+      <div className="flex flex-col gap-2 p-3.5 pt-2.5 flex-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0">
+          <span className="flex items-center gap-2.5">
+            <PositionBadge position={player.position} />
+            {player.player_number != null && (
+              <span className="font-mono text-[11px] text-muted tabular-nums">#{player.player_number}</span>
+            )}
+          </span>
+          {badgeLabel && (
+            <Tag tone="muted" plain>
+              {badgeLabel}
+            </Tag>
           )}
         </div>
+        <h4 className="font-display font-extrabold uppercase text-[21px] leading-[0.95] text-ink line-clamp-2 [overflow-wrap:anywhere]">
+          {player.full_name}
+        </h4>
+        {player.nickname && <p className="text-xs text-muted italic truncate -mt-0.5">{player.nickname}</p>}
+        {clubName && !badgeLabel && <p className="text-xs text-muted truncate">{clubName}</p>}
 
-        {/* Price / Assignment Footer */}
-        {price !== undefined && price !== null && (
-          <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between">
-            <span className="text-[11px] text-slate-500 uppercase tracking-wider">Acquisition Price</span>
-            <span className="text-xs font-mono font-bold text-emerald-700">{price} Tokens</span>
+        {hasPrice && (
+          <div className="mt-auto pt-2.5 border-t border-line flex items-baseline justify-between">
+            <span className="tf-label !text-[10px]">Fee</span>
+            <span className="font-mono text-sm font-bold tabular-nums text-ink">
+              {price} <span className="text-[10px] text-muted">TKN</span>
+            </span>
           </div>
         )}
       </div>
-    </div>
+    </article>
   );
 };

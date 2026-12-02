@@ -1,244 +1,330 @@
-import React, { useEffect, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ArrowRight } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Tournament, Match, Team, Auction, StandingsRow } from '@/types/database.types';
+import type { Tournament, TournamentSettings, Match, Team, StandingsRow } from '@/types/database.types';
+import { useLiveAuction, useCountdown } from '@/features/auction/live';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Trophy, Gavel, Calendar, Users, ArrowRight, MapPin, Sparkles } from 'lucide-react';
-import { Button } from '@/components/ui/Button';
+import { Panel } from '@/components/ui/Panel';
+import { Crest, useCrestColors } from '@/components/ui/Crest';
+import { PlayerPhoto } from '@/components/ui/PlayerCard';
+import { PositionBadge, Tag, LiveIndicator } from '@/components/ui/Badge';
+import { StandingsTable } from '@/components/ui/StandingsTable';
+import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { PageLoader } from '@/components/ui/Loader';
+import { buttonClass } from '@/components/ui/Button';
+
+/* ------------------------------------------------------------------ helpers */
+
+/** live first, then upcoming by number, then results (latest first). */
+function orderFixtures(matches: Match[]) {
+  const live = matches.filter(m => m.status === 'live');
+  const upcoming = matches.filter(m => m.status === 'scheduled').sort((a, b) => a.match_number - b.match_number);
+  const results = matches.filter(m => m.status === 'completed').sort((a, b) => b.match_number - a.match_number);
+  return { live, upcoming, results };
+}
+
+function nameSize(name: string) {
+  // spec 0.4: shrink by character count, never truncate
+  if (name.length > 20) return 'text-[clamp(26px,4.2vw,64px)]';
+  if (name.length > 14) return 'text-[clamp(32px,5.2vw,80px)]';
+  return 'text-[clamp(36px,6.4vw,100px)]';
+}
+
+/* --------------------------------------------------------------- auction hero */
+
+const AuctionClock: React.FC<{ endsAt: number | null; total: number }> = ({ endsAt, total }) => {
+  const left = useCountdown(endsAt);
+  if (left == null) return <span className="font-mono text-sm text-muted">No clock</span>;
+  const secs = Math.ceil(left);
+  const frac = total > 0 ? Math.max(0, Math.min(1, left / total)) : 0;
+  const urgent = left <= 10;
+  return (
+    <div className="flex items-center gap-3 w-full">
+      <span className={`font-mono font-bold text-[22px] tabular-nums leading-none ${urgent ? 'text-bad' : 'text-ink'}`}>
+        0:{String(secs).padStart(2, '0')}
+      </span>
+      <span className="relative flex-1 h-[3px] bg-line overflow-hidden">
+        <span
+          className={`absolute inset-0 origin-left ${urgent ? 'bg-bad' : 'bg-ink'}`}
+          style={{ transform: `scaleX(${frac})` }}
+        />
+      </span>
+    </div>
+  );
+};
+
+const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ live }) => {
+  const { auction, currentPlayer: player, currentBidderTeam: leader, currentAuctionPlayer } = live;
+  const { fill } = useCrestColors(leader?.primary_color, leader?.secondary_color);
+  const paused = auction?.status === 'paused';
+  const lot = currentAuctionPlayer?.order_index;
+  const total = live.auctionPlayers.length;
+  const bidCount = live.currentBids.length;
+  const lastSold = live.sold[0];
+  const next = live.upcoming[0]?.player;
+
+  return (
+    <section className="tf-panel overflow-hidden" aria-label="Live auction">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 h-12 border-b border-line">
+        <div className="flex items-center gap-4 min-w-0">
+          {paused ? <Tag tone="warn">Auction paused</Tag> : <LiveIndicator label="Live auction" />}
+          {lot != null && total > 0 && (
+            <span className="tf-label tabular-nums whitespace-nowrap">
+              Lot {lot} / {total}
+            </span>
+          )}
+          <span className="tf-label hidden sm:inline tabular-nums">{live.sold.length} sold</span>
+        </div>
+        <Link to="/auction" className={buttonClass('primary', 'sm')}>
+          Watch live <ArrowRight />
+        </Link>
+      </div>
+
+      {player ? (
+        <div className="grid grid-cols-[112px_minmax(0,1fr)] md:grid-cols-[280px_minmax(0,1fr)_minmax(250px,320px)] lg:grid-cols-[340px_minmax(0,1fr)_360px]">
+          <PlayerPhoto
+            player={player}
+            fill={fill}
+            fullColor={!leader}
+            className="h-full min-h-[170px] md:min-h-[400px]"
+          />
+          <div className="min-w-0 p-4 sm:p-6 lg:p-8 flex flex-col justify-end gap-3">
+            <div className="flex items-center gap-4">
+              <PositionBadge position={player.position} />
+            </div>
+            <h2 className={`tf-display ${nameSize(player.full_name)} [overflow-wrap:anywhere]`}>{player.full_name}</h2>
+          </div>
+          <div className="col-span-2 md:col-span-1 border-t md:border-t-0 md:border-l border-line p-4 sm:p-6 lg:p-8 flex flex-col justify-end gap-5 bg-surface-2/40">
+            <div>
+              <div className="tf-label mb-2">{leader ? 'Current bid' : 'Opening bid'} · tokens</div>
+              <div className="font-display font-extrabold leading-[0.85] tabular-nums text-accent text-[clamp(64px,8vw,120px)]">
+                {auction?.current_bid ?? currentAuctionPlayer?.starting_bid ?? 0}
+              </div>
+            </div>
+            <div className="flex items-center gap-3 min-h-[36px]">
+              {leader ? (
+                <>
+                  <Crest team={leader} size={34} />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-ink truncate leading-tight">{leader.name}</div>
+                    <div className="tf-label !text-[10px] mt-0.5 tabular-nums">
+                      Leads · {bidCount} bid{bidCount === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <span className="text-sm text-muted">Waiting for the opening bid</span>
+              )}
+            </div>
+            {!paused && <AuctionClock endsAt={live.timerEndsAt} total={auction?.timer_seconds ?? 30} />}
+          </div>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2">
+          <div className="p-5 sm:p-8 flex flex-col gap-3">
+            <span className="tf-label">Between lots</span>
+            <h2 className="tf-display text-[clamp(36px,5vw,72px)]">{next ? `Next up: ${next.full_name}` : 'The ring is empty'}</h2>
+          </div>
+          {lastSold?.player && (
+            <div className="p-5 sm:p-8 border-t md:border-t-0 md:border-l border-line flex flex-col justify-end gap-3">
+              <span className="tf-label">Last sold</span>
+              <div className="flex items-center gap-3">
+                {lastSold.winning_team && <Crest team={lastSold.winning_team} size={36} />}
+                <div className="min-w-0">
+                  <div className="font-semibold text-ink truncate">{lastSold.player.full_name}</div>
+                  <div className="text-sm text-muted truncate">
+                    to {lastSold.winning_team?.name ?? 'a team'} for{' '}
+                    <span className="font-mono text-ink tabular-nums">{lastSold.final_price ?? '-'} TKN</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};
+
+/* ----------------------------------------------------------------- match hero */
+
+const MatchHero: React.FC<{ match: Match }> = ({ match }) => {
+  const label = match.status === 'live' ? 'On the pitch' : match.status === 'scheduled' ? 'Next match' : 'Latest result';
+  return (
+    <section className="tf-panel overflow-hidden" aria-label={label}>
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 h-12 border-b border-line">
+        <span className="tf-label text-ink">{label}</span>
+        <Link to={`/matches/${match.id}`} className={buttonClass('primary', 'sm')}>
+          Match centre <ArrowRight />
+        </Link>
+      </div>
+      <div className="p-4 sm:p-6 lg:p-8">
+        <Scoreboard match={match} size="hero" showLink={false} />
+      </div>
+    </section>
+  );
+};
+
+/** Auction hero when the auction is running, otherwise the live / next / latest match. */
+const HomeHero = memo<{ featured: Match | null }>(({ featured }) => {
+  const live = useLiveAuction({ bidLimit: 20 });
+  if (live.loading) return <div className="tf-panel h-[300px] md:h-[390px]" aria-busy="true" />;
+  const status = live.auction?.status;
+  if (status === 'active' || status === 'paused') return <AuctionHero live={live} />;
+  if (featured) return <MatchHero match={featured} />;
+  return null;
+});
+HomeHero.displayName = 'HomeHero';
+
+/* ----------------------------------------------------------------- columns */
+
+const FixtureGroup: React.FC<{ title: string; matches: Match[] }> = ({ title, matches }) =>
+  matches.length ? (
+    <div>
+      <div className="tf-label !text-[10px] px-4 pt-3 pb-1.5">{title}</div>
+      <div className="divide-y divide-line">
+        {matches.map(m => (
+          <Scoreboard key={m.id} match={m} isCompact />
+        ))}
+      </div>
+    </div>
+  ) : null;
+
+/* -------------------------------------------------------------------- page */
 
 export const HomePage: React.FC = () => {
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [matches, setMatches] = useState<Match[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
-  const [auction, setAuction] = useState<Auction | null>(null);
   const [standings, setStandings] = useState<StandingsRow[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const loadHomeData = async () => {
-      try {
-        setLoading(true);
-        const { tournament: t } = await dataService.getTournament();
-        setTournament(t);
-
-        const [matchesData, teamsData, aucData, standingsData] = await Promise.all([
-          dataService.getMatches(t.id),
-          dataService.getTeams(t.id),
-          dataService.getAuctionSession(t.id),
-          dataService.getStandings(t.id),
-        ]);
-
-        setMatches(matchesData);
-        setTeams(teamsData);
-        setAuction(aucData);
-        setStandings(standingsData);
-      } catch (err) {
-        console.error('Failed to load home data', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    loadHomeData();
+  const load = useCallback(async () => {
+    const { tournament: t, settings: s } = await dataService.getTournament();
+    const [matchesData, teamsData, standingsData] = await Promise.all([
+      dataService.getMatches(t.id),
+      dataService.getTeams(t.id),
+      dataService.getStandings(t.id),
+    ]);
+    setTournament(t);
+    setSettings(s);
+    setMatches(matchesData);
+    setTeams(teamsData);
+    setStandings(standingsData);
+    return t.id;
   }, []);
 
-  if (loading || !tournament) {
-    return (
-      <div className="py-28 flex flex-col items-center justify-center">
-        <div className="w-12 h-12 rounded-full border-4 border-emerald-600/20 border-t-emerald-600 animate-spin mb-4" />
-        <p className="text-slate-500 font-mono text-xs uppercase tracking-widest">Loading Tournament Stadium...</p>
-      </div>
-    );
-  }
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    let alive = true;
+    load()
+      .then(id => {
+        if (alive) unsubscribe = dataService.subscribeLiveMatches(id, () => void load().catch(() => undefined));
+      })
+      .catch(err => console.error('Failed to load home data', err))
+      .finally(() => alive && setLoading(false));
+    return () => {
+      alive = false;
+      unsubscribe?.();
+    };
+  }, [load]);
 
-  const liveMatch = matches.find((m) => m.status === 'live');
-  const nextMatch = matches.find((m) => m.status === 'scheduled');
-  const featuredMatch = liveMatch || nextMatch || matches[0];
+  const { live, upcoming, results } = useMemo(() => orderFixtures(matches), [matches]);
+  const featured = live[0] ?? upcoming[0] ?? results[0] ?? null;
+
+  if (loading || !tournament) return <PageLoader label="Loading tournament" />;
+
+  const dateLabel = new Date(`${tournament.tournament_date}T00:00:00`).toLocaleDateString([], {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
 
   return (
-    <div className="space-y-12 pb-12">
-      {/* HERO SECTION */}
-      <div className="relative rounded-3xl bg-gradient-to-br from-white via-slate-50 to-emerald-50/60 border border-slate-200 p-8 sm:p-12 overflow-hidden shadow-sm">
-        <div className="absolute top-0 right-0 w-96 h-96 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-mono mb-4">
-            <span className="w-2 h-2 rounded-full bg-emerald-600 animate-ping" />
-            1-Day Football Tournament • Turf 1
-          </div>
-
-          <h1 className="text-3xl sm:text-5xl font-black font-display text-slate-900 tracking-tight leading-none mb-4">
-            {tournament.name}
-          </h1>
-
-          <p className="text-slate-600 text-sm sm:text-base leading-relaxed mb-8">
-            Experience intense 7s football competition, live player auction bidding, real-time match scoring, and automatic standings progression.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-4">
-            <Link to="/auction">
-              <Button variant="primary" size="lg" className="font-display">
-                <Gavel className="w-5 h-5" />
-                Live Player Auction
-              </Button>
-            </Link>
-
-            <Link to="/fixtures">
-              <Button variant="outline" size="lg" className="font-display">
-                <Calendar className="w-5 h-5" />
-                Fixtures & Scores
-              </Button>
-            </Link>
-          </div>
+    <Stagger className="flex flex-col gap-6 lg:gap-8">
+      <Reveal className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <h1 className="tf-display text-[28px] sm:text-[40px]">{tournament.name}</h1>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tf-label">
+          <span className="text-ink">{tournament.venue_name}</span>
+          <span className="tabular-nums">{dateLabel}</span>
+          <span className="tabular-nums">
+            {tournament.start_time.slice(0, 5)} to {tournament.end_time.slice(0, 5)}
+          </span>
         </div>
+      </Reveal>
 
-        {/* Quick Venue Badge */}
-        <div className="mt-8 pt-6 border-t border-slate-200 flex flex-wrap items-center gap-6 text-xs text-slate-500">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-emerald-600" />
-            <span className="font-semibold text-slate-700">{tournament.venue_name}</span>
-          </div>
-          <div>•</div>
-          <div>{tournament.venue_address}</div>
-          <div>•</div>
-          <div className="font-mono text-emerald-700 font-bold">Date: {tournament.tournament_date}</div>
-        </div>
-      </div>
+      <Reveal>
+        <HomeHero featured={featured} />
+      </Reveal>
 
-      {/* FEATURED MATCH / LIVE SCORE TICKER */}
-      {featuredMatch && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-              <Sparkles className="w-5 h-5 text-emerald-600" />
-              {liveMatch ? 'Match In Progress' : 'Featured Upcoming Fixture'}
-            </h2>
-            <Link to="/fixtures" className="text-xs text-emerald-700 hover:underline font-bold flex items-center gap-1 font-display">
-              View All Fixtures <ArrowRight className="w-3.5 h-3.5" />
+      <Reveal className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <Panel
+          className="lg:col-span-7"
+          padded={false}
+          title="Fixtures"
+          actions={
+            <Link to="/fixtures" className="inline-flex items-center gap-1.5">
+              All fixtures <ArrowRight className="w-3.5 h-3.5" />
             </Link>
+          }
+        >
+          <div className="pb-2">
+            <FixtureGroup title="Live" matches={live} />
+            <FixtureGroup title="Up next" matches={upcoming.slice(0, 5)} />
+            <FixtureGroup title="Results" matches={results.slice(0, 4)} />
+            {matches.length === 0 && <p className="px-4 py-10 text-sm text-muted text-center">Fixtures have not been drawn yet.</p>}
           </div>
+        </Panel>
 
-          <Scoreboard match={featuredMatch} />
-        </div>
-      )}
-
-      {/* AUCTION SPOTLIGHT TEASER */}
-      {auction && (
-        <div className="rounded-3xl bg-gradient-to-r from-emerald-50 via-white to-slate-50 border border-emerald-200 p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-emerald-700 flex-shrink-0">
-              <Gavel className="w-7 h-7" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold font-display uppercase tracking-wider text-emerald-800">
-                  Live Auction Floor
-                </span>
-                <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
-              </div>
-              <h3 className="text-xl font-bold font-display text-slate-900 mt-0.5">
-                {auction.current_player
-                  ? `Now Bidding: ${auction.current_player.full_name} (${auction.current_bid} TKN)`
-                  : 'Auction Session Active'}
-              </h3>
-              <p className="text-xs text-slate-600 mt-1">
-                Captains compete for star players using virtual token budgets.
-              </p>
-            </div>
-          </div>
-
-          <Link to="/auction">
-            <Button variant="primary" className="font-display">
-              Enter Auction Floor
-              <ArrowRight className="w-4 h-4" />
-            </Button>
-          </Link>
-        </div>
-      )}
-
-      {/* TEAMS SHOWCASE & MINI STANDINGS */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Teams List (6 cols) */}
-        <div className="lg:col-span-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-              <Users className="w-5 h-5 text-cyan-600" />
-              Competing Teams ({teams.length})
-            </h2>
-            <Link to="/teams" className="text-xs text-cyan-700 hover:underline font-bold font-display">
-              All Squads →
+        <Panel
+          className="lg:col-span-5"
+          padded={false}
+          title="Table"
+          actions={
+            <Link to="/standings" className="inline-flex items-center gap-1.5">
+              Full table <ArrowRight className="w-3.5 h-3.5" />
             </Link>
-          </div>
+          }
+        >
+          <StandingsTable
+            rows={standings}
+            teams={teams}
+            advancing={settings?.teams_advancing_per_group ?? 0}
+            dense
+            showGoals={false}
+          />
+        </Panel>
+      </Reveal>
 
-          <div className="grid grid-cols-2 gap-3">
-            {teams.map((t) => (
+      <Reveal>
+        <Panel
+          padded={false}
+          title={`Clubs · ${teams.length}`}
+          actions={
+            <Link to="/teams" className="inline-flex items-center gap-1.5">
+              All squads <ArrowRight className="w-3.5 h-3.5" />
+            </Link>
+          }
+        >
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
+            {teams.map(t => (
               <Link
                 key={t.id}
                 to={`/teams/${t.id}`}
-                className="p-3.5 rounded-2xl bg-white border border-slate-200 hover:border-emerald-500 transition-all flex items-center gap-3 group shadow-xs hover:shadow-sm"
+                className="flex items-center gap-3 px-4 py-3.5 min-w-0 border-line border-b sm:border-b-0 sm:border-r last:border-r-0 hover:bg-surface-2 transition-colors"
               >
-                <div
-                  className="w-10 h-10 rounded-xl bg-slate-100 border overflow-hidden flex items-center justify-center font-bold text-slate-900 flex-shrink-0"
-                  style={{ borderColor: t.primary_color }}
-                >
-                  {t.logo_url ? (
-                    <img src={t.logo_url} alt={t.name} className="w-full h-full object-cover" />
-                  ) : (
-                    t.name.charAt(0)
-                  )}
-                </div>
-                <div className="min-w-0">
-                  <h4 className="font-bold text-xs sm:text-sm text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
-                    {t.name}
-                  </h4>
-                  <span className="text-[10px] text-slate-500 font-mono">
-                    Squad: {t.members?.length || 0} players
-                  </span>
-                </div>
+                <Crest team={t} size={34} />
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-ink truncate">{t.name}</span>
+                  <span className="block tf-label !text-[10px] mt-1 tabular-nums">{t.members?.length ?? 0} players</span>
+                </span>
               </Link>
             ))}
           </div>
-        </div>
-
-        {/* Mini Standings (6 cols) */}
-        <div className="lg:col-span-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold font-display uppercase tracking-wider text-slate-900 flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-amber-600" />
-              Current Standings
-            </h2>
-            <Link to="/standings" className="text-xs text-amber-700 hover:underline font-bold font-display">
-              Full Points Table →
-            </Link>
-          </div>
-
-          <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold font-display uppercase tracking-wider text-slate-500">
-                <tr>
-                  <th className="py-2.5 px-3 w-8 text-center">#</th>
-                  <th className="py-2.5 px-3">Team</th>
-                  <th className="py-2.5 px-2 text-center">P</th>
-                  <th className="py-2.5 px-2 text-center">W</th>
-                  <th className="py-2.5 px-2 text-center">GD</th>
-                  <th className="py-2.5 px-3 text-center text-emerald-700 font-bold">PTS</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 font-medium">
-                {standings.slice(0, 4).map((row, idx) => (
-                  <tr key={row.team_id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 text-center font-display font-bold text-slate-500">{idx + 1}</td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 truncate max-w-[140px]">{row.team_name}</td>
-                    <td className="py-2.5 px-2 text-center text-slate-600 font-mono">{row.played}</td>
-                    <td className="py-2.5 px-2 text-center text-emerald-700 font-mono font-bold">{row.won}</td>
-                    <td className="py-2.5 px-2 text-center font-mono text-slate-600">{row.goal_difference}</td>
-                    <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">{row.points}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
+        </Panel>
+      </Reveal>
+    </Stagger>
   );
 };
