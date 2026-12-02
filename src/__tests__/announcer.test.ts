@@ -330,6 +330,49 @@ describe('prefetch planner', () => {
   });
 });
 
+describe('prefetch planner with intensity', () => {
+  const teams = ['Red Titans', 'Blue Thunder', 'Shadow Wolves', 'Golden Hawks'];
+  const base = {
+    script: defaultAnnouncerScript, increment: 10, teams, leader: 'Red Titans', amount: 120, bidCount: 8,
+    player: { name: 'Lucas Silva' }, next: { lot: 4, name: 'Tariq Al-Mansoor', position: 'DEF' as const, amount: 50 },
+  };
+  it('without intensity: the same plan as before', () => {
+    const a = planLines({ ...base, picker: new LinePicker(firstRng) }).map(l => l.text);
+    const b = planLines({ ...base, picker: new LinePicker(firstRng), intensity: null, armed: [] }).map(l => l.text);
+    expect(b).toEqual(a);
+  });
+  it('armed callouts come right after the first block, before the ladder and the team calls', () => {
+    const plan = planLines({
+      ...base, picker: new LinePicker(firstRng), ladder: { from: 50, to: 400 },
+      intensity: { level: 'heated', hush: false, peakLevel: 'heated', activeBidders: ['Red Titans', 'Blue Thunder'] },
+      armed: [{ id: 'duel', teams: ['Red Titans', 'Blue Thunder'], data: { beat: 4 } }, { id: 'lull', teams: [] }, { id: 'hotSold', teams: ['Blue Thunder'] }],
+    });
+    const texts = plan.map(l => l.text);
+    const nom = plan.findIndex(l => l.moment === 'nominate');
+    const duel = texts.indexOf('Two-horse race! Red Titans! Blue Thunder!');
+    expect(duel).toBeGreaterThan(nom);
+    expect(texts.indexOf('Silence in the room…')).toBeGreaterThan(nom);
+    expect(texts).toContain('Sold! Blue Thunder! One-twenty! What a battle!');
+    const firstTeamCall = texts.findIndex(t => /^One-thirty! .+/.test(t));
+    expect(duel).toBeLessThan(firstTeamCall);
+    expect(duel).toBeLessThan(texts.indexOf('Two hundred!'));
+    // heated tails of the active bidders are ahead of the far ladder
+    expect(texts.indexOf('Blue Thunder hit back!')).toBeGreaterThan(-1);
+    expect(texts.indexOf('Blue Thunder hit back!')).toBeLessThan(texts.indexOf('Two hundred!'));
+    // idle warm-up: generic callout parts
+    expect(texts).toContain('A new record for the night!');
+  });
+  it('predicted bid lines at a level match what is said; frenzy plans the price chant', () => {
+    const picker = new LinePicker(firstRng);
+    const I = { level: 'heated' as const, hush: false, peakLevel: 'heated' as const, activeBidders: ['Red Titans'] };
+    const texts = planLines({ ...base, picker, intensity: I }).map(l => l.text);
+    const said = bidLine(defaultAnnouncerScript, picker, { amount: 130, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 9, level: 'heated' });
+    expect(texts).toContain(said!.text);
+    const f = planLines({ ...base, picker: new LinePicker(firstRng), intensity: { ...I, level: 'frenzy' } }).map(l => l.text);
+    expect(f.slice(0, 3)).toEqual(['One-thirty!', 'One-forty!', 'One-fifty!']);
+  });
+});
+
 describe('going once / going twice rules', () => {
   const ok: CountdownCallState = {
     call: 'once',

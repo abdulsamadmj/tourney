@@ -8,7 +8,13 @@
  * nomination · sold and countdown at the next price · further bid calls · unsold · idle warm-up
  * of every team's bid phrases.
  * The engine renders lines by clip part, so shared parts ("Sold!", "Seventy!") cost once.
+ *
+ * With intensity (design section 6): predicted lines use the live level; armed callouts (the
+ * tracker's near-trigger hints) come right after the first block; from `building` up the level
+ * tails of the active bidders come next; the idle warm-up adds level tails for every team and the
+ * generic callout parts.
  */
+import type { ArmedHint, CalloutId, IntensityLevel } from '@/features/auction/live/intensity';
 import {
   bidLine,
   countdownLine,
@@ -19,7 +25,9 @@ import {
   bidWords,
   capitalise,
   splitParts,
+  pricePart,
   type AnnouncerScript,
+  type CalloutCtx,
   type Line,
   type LinePicker,
   type PositionCode,
@@ -51,6 +59,28 @@ export interface PlanInput {
   bids?: boolean | 'amounts';
   /** Idle warm-up of every price clip in this range (prices repeat every lot). */
   ladder?: { from: number; to: number } | null;
+  /** Live intensity (absent / null: plan exactly as without intensity). */
+  intensity?: { level: IntensityLevel; hush: boolean; peakLevel: IntensityLevel; activeBidders: string[] } | null;
+  /** Callouts close to triggering (tracker hints): rendered right after the first block. */
+  armed?: ArmedHint[];
+}
+
+const WARM_LEVELS: IntensityLevel[] = ['building', 'heated'];
+
+/** Every variant of a script moment as clip lines (variants are cheap to render ahead). */
+function variantsOf<K extends keyof AnnouncerScript>(script: AnnouncerScript, moment: K, ctx: Parameters<AnnouncerScript[K]>[0], only: 'all' | 'tail' = 'all'): Line[] {
+  let raw: string[] = [];
+  try {
+    raw = (script[moment] as (c: typeof ctx) => string[])(ctx);
+  } catch {
+    raw = [];
+  }
+  const out: Line[] = [];
+  for (const v of Array.isArray(raw) ? raw : []) {
+    const parts = only === 'tail' ? splitParts(v).slice(1) : splitParts(v);
+    if (parts.length) out.push({ text: parts.join(' '), parts, moment, speed: MOMENT_SPEED[moment] ?? 1 });
+  }
+  return out;
 }
 
 export function planLines(p: PlanInput): Line[] {
@@ -65,6 +95,8 @@ export function planLines(p: PlanInput): Line[] {
   const inc = p.increment > 0 ? p.increment : 10;
   const depth = Math.max(1, p.depth ?? 4);
   const bids = p.bids ?? true;
+  const I = p.intensity ?? null;
+  const lv = I ? { level: I.level, hush: I.hush } : {};
 
   const nextLot = () => {
     if (p.next) add(nominateLine(p.script, p.picker.clone(), p.next));
@@ -93,27 +125,29 @@ export function planLines(p: PlanInput): Line[] {
         increment: inc,
         burst: 1,
         count: p.bidCount + k,
+        ...lv,
       });
       if (l) lines.push(bids === 'amounts' ? { ...l, text: l.parts[0], parts: [l.parts[0]] } : l);
     }
     steps.push({ amount, lines });
     // Advance the rotation as if one of them bid.
     if (bidders.length)
-      bidLine(p.script, chain, { amount, team: bidders[0], previousTeam: leader, delta: leader == null ? 0 : inc, increment: inc, burst: 1, count: p.bidCount + k });
+      bidLine(p.script, chain, { amount, team: bidders[0], previousTeam: leader, delta: leader == null ? 0 : inc, increment: inc, burst: 1, count: p.bidCount + k, ...lv });
     leader = bidders[0] ?? leader;
     price = amount;
   }
 
+  const peak = I ? { peakLevel: I.peakLevel } : {};
   const finish = (amount: number, team: string | null) => {
-    if (team) add(soldLine(p.script, p.picker.clone(), { name: p.player!.name, team, amount }, inc));
+    if (team) add(soldLine(p.script, p.picker.clone(), { name: p.player!.name, team, amount, ...peak }, inc));
   };
   const calls = (amount: number, team: string | null) => {
     if (team == null) {
       add(countdownLine(p.script, p.picker.clone(), 'lastCall', { team: 'the room', amount }, inc));
       return;
     }
-    add(countdownLine(p.script, p.picker.clone(), 'goingOnce', { team, amount }, inc));
-    add(countdownLine(p.script, p.picker.clone(), 'goingTwice', { team, amount }, inc));
+    add(countdownLine(p.script, p.picker.clone(), 'goingOnce', { team, amount, ...lv, ...peak }, inc));
+    add(countdownLine(p.script, p.picker.clone(), 'goingTwice', { team, amount, ...lv, ...peak }, inc));
   };
 
   // Price parts for the next prices (raises are often 2-3 increments): short, shared by every
@@ -125,6 +159,7 @@ export function planLines(p: PlanInput): Line[] {
       const amt = first + j * inc;
       const l = bidLine(p.script, p.picker.clone(), { amount: amt, team: 'x', previousTeam: p.leader ?? 'y', delta: inc, increment: inc, burst: 1, count: 2 });
       if (l && l.parts.length > 1) priceParts.push({ ...l, text: l.parts[0], parts: [l.parts[0]] });
+      else if (I) priceParts.push({ text: pricePart(amt), parts: [pricePart(amt)], moment: 'bid', speed: MOMENT_SPEED.bid });
     }
   }
   // Slow device: fewer prices up front and the next lot right after the hammer, so the
@@ -137,6 +172,14 @@ export function planLines(p: PlanInput): Line[] {
   calls(p.amount, p.leader);
   priceParts.slice(3).forEach(add);
   nextLot();
+  if (I) {
+    // Armed callouts: clips for storylines about to trigger.
+    for (const h of p.armed ?? []) armedLines(p, h, inc, lv).forEach(add);
+    // From building up: the active bidders' tails at this level.
+    if (I.level !== 'calm' && bids === true)
+      for (const team of I.activeBidders)
+        for (const m of ['bid', 'war'] as const) variantsOf(p.script, m, { team, amount: 0, price: '', previousTeam: 'x', increments: 1, count: 1, ...lv }, 'tail').forEach(add);
+  }
   // The price ladder from here up (prices repeat every lot; cached clips are skipped): the near
   // end first, then the next team calls, then the rest of the ladder.
   const ladder: Line[] = [];
@@ -163,19 +206,67 @@ export function planLines(p: PlanInput): Line[] {
   if (bids === true) {
     for (const team of p.teams) {
       const ctx = { team, amount: 0, price: '', previousTeam: 'x', increments: 1 };
-      for (const m of ['bid', 'war'] as const) {
-        let variants: string[] = [];
-        try {
-          variants = p.script[m](ctx);
-        } catch {
-          variants = [];
-        }
-        for (const v of variants) {
-          const tail = splitParts(v).slice(1);
-          if (tail.length) planned.push({ text: tail.join(' '), parts: tail, moment: m, speed: MOMENT_SPEED[m] });
-        }
-      }
+      for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, ctx, 'tail'));
+    }
+    if (I) {
+      // Level tails for every team, then the generic callout parts (once rendered, kept by the LRU).
+      for (const level of WARM_LEVELS)
+        for (const team of p.teams)
+          for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, { team, amount: 0, price: '', previousTeam: 'x', increments: 1, count: 1, level }, 'tail'));
+      for (const [id, data] of GENERIC_CALLOUTS) planned.push(...variantsOf(p.script, id, calloutCtx([], p.amount, data)));
     }
   }
   return planned;
 }
+
+/** Callouts whose clips don't depend on a team (rendered in the idle warm-up). */
+const GENERIC_CALLOUTS: Array<[CalloutId, CalloutCtx['data']]> = [
+  ['record', {}],
+  ['duel', { beat: 8 }],
+  ['lull', {}],
+  ['milestone', { multiple: 2 }],
+  ['milestone', { multiple: 3 }],
+  ['firstSale', {}],
+];
+
+const calloutCtx = (teams: string[], amount: number, data: CalloutCtx['data'], level: IntensityLevel | null = null): CalloutCtx => ({
+  team: teams[0] ?? null,
+  teams,
+  amount,
+  price: bidWords(amount),
+  level,
+  form: 'tail',
+  data,
+});
+
+/** Clip lines for one armed hint. */
+function armedLines(p: PlanInput, h: ArmedHint, inc: number, lv: { level?: IntensityLevel; hush?: boolean }): Line[] {
+  const I = p.intensity!;
+  const level = I.level;
+  if (h.id === 'hotSold') {
+    const out: Line[] = [];
+    if (!p.player) return out;
+    for (const team of h.teams.length ? h.teams : p.leader ? [p.leader] : [])
+      for (const amount of [p.amount, p.amount + inc]) {
+        const l = soldLine(p.script, p.picker.clone(), { name: p.player.name, team, amount, peakLevel: maxPeak(I.peakLevel) }, inc);
+        if (l) out.push(l);
+      }
+    return out;
+  }
+  if (h.id === 'hushCountdown') {
+    const team = h.teams[0] ?? p.leader;
+    if (!team) return [];
+    return [
+      countdownLine(p.script, p.picker.clone(), 'goingOnce', { team, amount: p.amount, ...lv, hush: true, peakLevel: maxPeak(I.peakLevel) }, inc),
+      countdownLine(p.script, p.picker.clone(), 'goingTwice', { team, amount: p.amount, ...lv, hush: true, peakLevel: maxPeak(I.peakLevel) }, inc),
+    ].filter((l): l is Line => !!l);
+  }
+  // Team-free hints (third team in) need the names of the teams not yet bidding.
+  const teamSets = h.teams.length ? [h.teams] : h.id === 'newEntrant' ? p.teams.filter(t => !I.activeBidders.includes(t)).map(t => [t]) : [[]];
+  const out: Line[] = [];
+  for (const teams of teamSets) out.push(...variantsOf(p.script, h.id, calloutCtx(teams, p.amount, h.data ?? {}, level)));
+  return out;
+}
+
+/** Armed hot forms are for a lot that reached at least heated. */
+const maxPeak = (l: IntensityLevel): IntensityLevel => (l === 'frenzy' ? 'frenzy' : 'heated');
