@@ -21,6 +21,7 @@ import {
   isNotAvailable,
   readJoinToken,
 } from './AuthParts';
+import { GoogleButton, OrRule } from './GoogleButton';
 
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 256;
@@ -185,9 +186,12 @@ export const SignupPage: React.FC = () => {
       eyebrow="Organisers"
       title="Create an account"
       lead={
-        joinToken
-          ? 'Create your organiser account, then accept the invite to help run the tournament.'
-          : 'Free. Set up your tournament in a couple of minutes, then invite your captains.'
+        // Phones with the Google button: the lead goes, so the form fits one screen.
+        <span className={config.google ? 'hidden sm:inline' : undefined}>
+          {joinToken
+            ? 'Create your organiser account, then accept the invite to help run the tournament.'
+            : 'Free. Set up your tournament in a couple of minutes, then invite your captains.'}
+        </span>
       }
     >
       {profile && role === 'captain' ? (
@@ -216,8 +220,16 @@ export const SignupPage: React.FC = () => {
         </Panel>
       ) : (
         <Panel title="New account">
-          <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate data-testid="signup-form">
+          <form onSubmit={onSubmit} className={`flex flex-col ${config.google ? 'gap-3 sm:gap-4' : 'gap-4'}`} noValidate data-testid="signup-form">
             {formError && <FormError testId="signup-error">{formError}</FormError>}
+
+            {config.google && (
+              <>
+                {/* No bot check for Google: Google has already checked the person. */}
+                <GoogleButton mode="signup" next={joinToken ? '/join' : fromPath(location.state) ?? undefined} inviteToken={joinToken ?? undefined} />
+                <OrRule />
+              </>
+            )}
 
             <Field label="Your name" error={errors.name}>
               {a11y => (

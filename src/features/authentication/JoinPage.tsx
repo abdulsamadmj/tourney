@@ -19,6 +19,7 @@ import {
   readJoinToken,
   writeJoinToken,
 } from './AuthParts';
+import { GoogleButton } from './GoogleButton';
 
 /** Invite problems that will not go away on a retry: forget the stored token. */
 const FINAL_CODES = new Set(['invite_invalid', 'invite_expired', 'invite_revoked', 'invite_used']);
@@ -205,6 +206,8 @@ export const JoinPage: React.FC = () => {
     action = (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted">You need an organiser account to accept.</p>
+        {/* Google returns here: /join finds the kept token and shows Accept. */}
+        <GoogleButton mode={config.signup !== 'closed' ? 'signup' : 'signin'} next="/join" inviteToken={token.current || undefined} />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           {config.signup !== 'closed' && (
             <Link to="/signup" state={backHere} className={buttonClass('primary', 'lg')} data-testid="join-signup">

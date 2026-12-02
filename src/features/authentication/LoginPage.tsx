@@ -8,7 +8,8 @@ import { Loader } from '@/components/ui/Loader';
 import { BACKEND } from '@/lib/backend';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { tPath } from '@/lib/tournament/paths';
-import { Field, FormError, PasswordInput, Spinner, fromPath } from './AuthParts';
+import { Field, FormError, PasswordInput, Spinner, fromPath, readJoinToken } from './AuthParts';
+import { GoogleButton, GoogleCallbackNotice, OrRule, useCallbackError } from './GoogleButton';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -27,6 +28,9 @@ export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const from = fromPath(location.state);
+  const callbackError = useCallbackError();
+  // A pending co-admin invite: after Google, come back to /join (which accepts it).
+  const googleNext = from ?? (readJoinToken() ? '/join' : undefined);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -83,13 +87,14 @@ export const LoginPage: React.FC = () => {
 
   const shownError = error || authError;
   const canSignUp = BACKEND === 'cloudflare' && config.signup !== 'closed';
+  const showGoogle = BACKEND === 'cloudflare' && config.google;
 
   return (
     <Stagger className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-6 items-start py-0 sm:py-4 lg:py-14">
       <Reveal className="lg:col-span-6 lg:pr-10">
         <p className="tf-label mb-3 sm:mb-4">Organisers</p>
         <h1 className="tf-display text-[44px] sm:text-[72px]">Sign in</h1>
-        <p className={`mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed ${isDemoMode ? 'hidden sm:block' : ''}`}>
+        <p className={`mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed ${isDemoMode || callbackError ? 'hidden sm:block' : ''}`}>
           Organisers sign in here. Captains use their invite link. Spectators do not need an account.
         </p>
       </Reveal>
@@ -145,7 +150,14 @@ export const LoginPage: React.FC = () => {
         <Reveal>
           <Panel title="Account">
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              {callbackError && <GoogleCallbackNotice code={callbackError} signupOpen={canSignUp} />}
               {shownError && <FormError testId="login-error">{shownError}</FormError>}
+              {showGoogle && (
+                <>
+                  <GoogleButton mode="signin" next={googleNext} />
+                  <OrRule />
+                </>
+              )}
 
               <Field label="Email">
                 {a11y => (
