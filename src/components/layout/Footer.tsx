@@ -4,7 +4,7 @@ import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament } from '@/types/database.types';
 
-/** One-line public footer: wordmark, tournament, venue, date. */
+/** Public footer: wordmark, tournament, venue, date, and the legal links. */
 export const Footer: React.FC = () => {
   const path = useTournamentPath();
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -39,6 +39,14 @@ export const Footer: React.FC = () => {
             </span>
           )}
           <span>Sevens · single turf</span>
+          <nav aria-label="Legal" className="flex items-center gap-x-5">
+            <Link to="/privacy" className="transition-colors hover:text-ink focus-visible:text-ink" data-testid="footer-privacy">
+              Privacy
+            </Link>
+            <Link to="/terms" className="transition-colors hover:text-ink focus-visible:text-ink" data-testid="footer-terms">
+              Terms
+            </Link>
+          </nav>
         </div>
       </div>
     </footer>

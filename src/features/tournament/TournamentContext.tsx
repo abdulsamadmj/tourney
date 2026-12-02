@@ -38,7 +38,20 @@ type LoadState =
   | { kind: 'loading' }
   | { kind: 'ready'; slug: string; bundle: TournamentBundle }
   | { kind: 'not_found'; slug: string }
+  | { kind: 'disabled'; slug: string }
   | { kind: 'error'; slug: string; message: string };
+
+/** 403 `tournament_disabled`: the platform switched this tournament off (members and captains only; the public gets 404). */
+function isDisabledError(e: unknown): boolean {
+  const err = e as { status?: unknown; code?: unknown } | null;
+  return !!err && err.status === 403 && err.code === 'tournament_disabled';
+}
+
+function failedState(slug: string, e: unknown): LoadState {
+  if (isNotFoundError(e)) return { kind: 'not_found', slug };
+  if (isDisabledError(e)) return { kind: 'disabled', slug };
+  return { kind: 'error', slug, message: e instanceof Error ? e.message : String(e) };
+}
 
 /** Route element for `/t/:slug`: reads the slug, renders <Outlet /> once the tournament is loaded. */
 export const TournamentProvider: React.FC = () => {
@@ -63,8 +76,7 @@ export const TournamentProvider: React.FC = () => {
       const bundle = await dataService.getTournament(slug);
       setState({ kind: 'ready', slug, bundle });
     } catch (e) {
-      if (isNotFoundError(e)) setState({ kind: 'not_found', slug });
-      else setState({ kind: 'error', slug, message: e instanceof Error ? e.message : String(e) });
+      setState(failedState(slug, e));
     }
   }, [slug]);
 
@@ -75,9 +87,7 @@ export const TournamentProvider: React.FC = () => {
       .getTournament(slug)
       .then(bundle => live && setState({ kind: 'ready', slug, bundle }))
       .catch(e => {
-        if (!live) return;
-        if (isNotFoundError(e)) setState({ kind: 'not_found', slug });
-        else setState({ kind: 'error', slug, message: e instanceof Error ? e.message : String(e) });
+        if (live) setState(failedState(slug, e));
       });
     return () => {
       live = false;
@@ -101,7 +111,9 @@ export const TournamentProvider: React.FC = () => {
   }, [ready, slug, load]);
 
   if (state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready') {
-    return state.kind === 'not_found' ? <TournamentNotFoundView /> : <TournamentErrorView message={state.message} onRetry={load} />;
+    if (state.kind === 'not_found') return <TournamentNotFoundView />;
+    if (state.kind === 'disabled') return <TournamentDisabledView />;
+    return <TournamentErrorView message={state.message} onRetry={load} />;
   }
   if (!value) {
     return (
@@ -135,6 +147,33 @@ const TournamentNotFoundView: React.FC = () => {
             </Link>
           )}
           <Link to="/" className={buttonClass('secondary', 'sm')}>
+            Home
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/** Shown to a disabled tournament's members and captains instead of the tournament. */
+export const TournamentDisabledView: React.FC = () => {
+  const { profile } = useAuth();
+  return (
+    <div className="tf-shell min-h-dvh flex items-center justify-center p-4">
+      <div className="tf-panel w-full max-w-md p-6 sm:p-8 text-center space-y-4" data-testid="tournament-disabled">
+        <p className="tf-label">Tournament unavailable</p>
+        <h1 className="tf-display text-2xl sm:text-3xl [overflow-wrap:anywhere]">This tournament has been disabled by the platform</h1>
+        <p className="text-sm text-muted leading-relaxed">
+          It is hidden from the public and cannot be used for now. Nothing has been deleted. To find out why, or to ask for it to be
+          restored, contact the platform admin.
+        </p>
+        <div className="flex flex-wrap justify-center gap-2 pt-1">
+          {profile && (
+            <Link to="/dashboard" className={buttonClass('primary', 'sm')}>
+              My tournaments
+            </Link>
+          )}
+          <Link to="/" className={buttonClass(profile ? 'secondary' : 'primary', 'sm')}>
             Home
           </Link>
         </div>
