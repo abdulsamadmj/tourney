@@ -5,15 +5,17 @@
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { BACKFILL_CHECKS, MIGRATIONS, applyByHand, execFile, migrate, prodSeedSql, query } from '../lib/db.ts';
 
-const base = process.env.E2E_TMP ?? mkdtempSync(join(process.env.TMPDIR ?? '/tmp', 'tourney-mig-'));
-const dirs: string[] = [];
+const ownBase = !process.env.E2E_TMP;
+const base = process.env.E2E_TMP ?? mkdtempSync(join(tmpdir(), 'tourney-mig-'));
+const dirs: string[] = ownBase ? [base] : [];
 const fresh = () => {
   const d = mkdtempSync(join(base, 'mig-'));
-  dirs.push(d);
+  dirs.unshift(d);
   return d;
 };
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
