@@ -53,7 +53,9 @@ export function buildAppConfig(c: Pick<Ctx, 'env' | 'url'>, settings: PlatformSe
     turnstile_site_key: c.env.TURNSTILE_SITE_KEY?.trim() || null,
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
-    limits: { ...APP_LIMITS },
+    // The owned-tournaments cap is a platform setting (effectiveLimits reads the same row), so the
+    // dashboard's "n of N" matches what POST /api/tournaments enforces.
+    limits: { ...APP_LIMITS, tournaments_per_account: settings.tournaments_per_account },
     google: googleEnabledWith(c.env, settings),
   };
 }

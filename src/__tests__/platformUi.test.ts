@@ -154,17 +154,23 @@ describe('audit helpers', () => {
   });
 
   it('builds the API query: action or group, actor user id, and only targets the API can match', () => {
-    expect(auditQuery(EMPTY_AUDIT_FILTER)).toEqual({ action: undefined, actor: undefined, target: undefined });
-    expect(auditQuery({ action: 'user.delete', actor: ' a@b.c ', target: '', from: '2026-12-01', to: '' })).toEqual({
+    const none = { action: undefined, actor: undefined, actor_email: undefined, target: undefined, since: undefined, until: undefined };
+    expect(auditQuery(EMPTY_AUDIT_FILTER)).toEqual(none);
+    // Email text and dates go to the API, so they cover the whole log.
+    expect(auditQuery({ action: 'user.delete', actor: ' A@b.c ', target: '', from: '2026-12-01', to: '' })).toEqual({
+      ...none,
       action: 'user.delete',
-      actor: undefined, // an email is not an actor id; it narrows the loaded rows instead
-      target: undefined,
+      actor_email: 'a@b.c',
+      since: '2026-12-01T00:00:00.000Z',
     });
-    expect(auditQuery({ ...EMPTY_AUDIT_FILTER, action: 'tournament', target: 'user:u-1' }, 'u-admin')).toEqual({
+    expect(auditQuery({ ...EMPTY_AUDIT_FILTER, action: 'tournament', target: 'user:u-1', actor: 'admin@tourney.app', to: '2026-12-02' }, 'u-admin')).toEqual({
+      ...none,
       action: 'tournament',
       actor: 'u-admin',
       target: 'user:u-1',
+      until: '2026-12-02T23:59:59.999Z',
     });
+    expect(auditQuery({ ...EMPTY_AUDIT_FILTER, actor: 'a' }).actor_email).toBeUndefined();
     expect(auditQuery({ ...EMPTY_AUDIT_FILTER, target: 'Summer Cup' }).target).toBeUndefined();
   });
 
@@ -332,10 +338,48 @@ describe('tournament helpers', () => {
       health: 'ok',
       tone: 'good',
       size: '1.5 KB · 3 files',
+      status: '',
+      lastTest: '',
+      platformSize: '',
+      error: '',
     });
     expect(storageView({ backend: 's3', health: 'degraded' })).toMatchObject({ backend: 'S3 (own)', tone: 'warn', size: '' });
     expect(storageView({ backend: 'gcs', health: 'unreachable' })).toMatchObject({ backend: 'gcs', tone: 'bad' });
     expect(storageView(null).backend).toBe('Unknown');
+  });
+
+  it('renders an own bucket (backend byo): provider, status, health, last test, files and bytes', () => {
+    const now = Date.parse('2026-12-02T12:00:00Z');
+    const byo = {
+      backend: 'byo',
+      provider: 'b2',
+      provider_name: 'Backblaze B2',
+      status: 'degraded',
+      health: 'degraded',
+      mode: 'private',
+      checked_at: '2026-12-02T09:00:00Z',
+      last_error_code: 'unavailable',
+      bytes: 2048,
+      objects: 1,
+      platform_bytes: 1024,
+      platform_objects: 2,
+    };
+    expect(storageView(byo, now)).toEqual({
+      backend: 'Backblaze B2 (own bucket)',
+      health: 'degraded',
+      tone: 'warn',
+      size: '2 KB · 1 file',
+      status: 'Degraded',
+      lastTest: 'Last test 3 h ago',
+      platformSize: '1 KB · 2 files in Tourney storage',
+      error: 'unavailable',
+    });
+    expect(storageView({ ...byo, status: 'failed', health: 'unreachable', checked_at: null, platform_objects: 0 }, now)).toMatchObject({
+      tone: 'bad',
+      status: 'Failed',
+      lastTest: 'Never tested',
+      platformSize: '',
+    });
   });
 });
 
@@ -366,13 +410,8 @@ describe('settings helpers', () => {
 });
 
 describe('overview sign-up windows', () => {
-  it('prefers the overview fields and falls back to the abuse report for 7 days', () => {
+  it('reads the three windows from the overview', () => {
     expect(signupWindows({ signups_today: 2, signups_7d: 9, signups_30d: 31 })).toEqual({ today: 2, d7: 9, d30: 31 });
-    expect(signupWindows({ signups_today: 2 }, { accounts_per_day: [{ day: '2026-12-01', count: 3 }, { day: '2026-12-02', count: 2 }] })).toEqual({
-      today: 2,
-      d7: 5,
-      d30: null,
-    });
-    expect(signupWindows({ signups_today: 0 }, null)).toEqual({ today: 0, d7: null, d30: null });
+    expect(signupWindows({ signups_today: 0, signups_7d: 0, signups_30d: 0 })).toEqual({ today: 0, d7: 0, d30: 0 });
   });
 });

@@ -84,7 +84,7 @@ import {
   signupModeVar,
   validateSettingsPatch,
 } from '../platform/settings';
-import { storageInfo } from '../platform/storage';
+import { STORAGE_INFO_COLUMNS, storageInfo } from '../platform/storage';
 import { deleteTournament as deleteTenant, transferOwner } from './tenants';
 
 type Params = Record<string, string>;
@@ -156,9 +156,11 @@ export async function overview(c: Ctx, _p: Params): Promise<Response> {
                   (SELECT COUNT(*) FROM tournaments) AS tournaments,
                   (SELECT COUNT(*) FROM auctions WHERE status = 'active' AND updated_at > ?1) AS live_auctions,
                   (SELECT COALESCE(SUM(media_bytes), 0) FROM tournaments) AS media_bytes,
-                  (SELECT COUNT(*) FROM platform_audit WHERE action = 'user.signup' AND at >= ?2) AS signups_today`,
+                  (SELECT COUNT(*) FROM platform_audit WHERE action = 'user.signup' AND at >= ?2) AS signups_today,
+                  (SELECT COUNT(*) FROM platform_audit WHERE action = 'user.signup' AND at >= ?3) AS signups_7d,
+                  (SELECT COUNT(*) FROM platform_audit WHERE action = 'user.signup' AND at >= ?4) AS signups_30d`,
         )
-        .bind(since, today),
+        .bind(since, today, new Date(Date.now() - 7 * 86_400_000).toISOString(), new Date(Date.now() - 30 * 86_400_000).toISOString()),
       db.prepare(`SELECT * FROM platform_audit ORDER BY id DESC LIMIT ${OVERVIEW_RECENT}`),
     ]),
     loadSettings(c),
@@ -178,6 +180,8 @@ export async function overview(c: Ctx, _p: Params): Promise<Response> {
     media_bytes: Number(t.media_bytes) || 0,
     media_cap_bytes: GLOBAL_MEDIA_CAP_BYTES,
     signups_today: Number(t.signups_today) || 0,
+    signups_7d: Number(t.signups_7d) || 0,
+    signups_30d: Number(t.signups_30d) || 0,
     signup_mode: mode,
     google: googleConfigured(c.env) && settings.google_signin === 'on',
     recent: (recent.results as Record<string, unknown>[]).map(decodeAudit),
@@ -437,13 +441,13 @@ export async function stopImpersonation(c: Ctx, _p: Params): Promise<Response> {
 export async function tournaments(c: Ctx, _p: Params): Promise<Response> {
   requirePlatformAdmin(c);
   const q = parseTournamentQuery(c.url.searchParams);
-  const { sql, args } = tournamentsPageSql(q);
+  const { sql, args } = tournamentsPageSql(q, STORAGE_INFO_COLUMNS);
   const { results } = await c.env.DB.prepare(sql).bind(...args).all<TournamentSqlRow>();
   const more = results.length > TOURNAMENTS_PAGE;
   const rows = more ? results.slice(0, TOURNAMENTS_PAGE) : results;
   const last = rows[rows.length - 1];
   const page: PlatformTournamentsPage = {
-    items: await Promise.all(rows.map(async r => decodeTournamentRow(r, await storageInfo(r)))),
+    items: rows.map(r => decodeTournamentRow(r, storageInfo(r))),
     next_cursor: more && last ? encodeCursor(last.created_at, last.id) : null,
   };
   return json(page);

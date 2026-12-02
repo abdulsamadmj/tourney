@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ChevronDown, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -29,32 +29,6 @@ function secondLine(at: string, now: number): string {
 }
 
 /**
- * The API filters actors by user id. A pinned actor (clicked in a row, or `?actor=<id>`) is used as is;
- * a typed email is looked up and used when exactly one account has it. Otherwise the text only
- * narrows the loaded rows.
- */
-function useActorId(text: string, pinned: string | null): string | null {
-  const [found, setFound] = useState<string | null>(null);
-  useEffect(() => {
-    setFound(null);
-    const t = text.trim().toLowerCase();
-    if (pinned || !t.includes('@') || t.length < 3) return;
-    let live = true;
-    platformApi
-      .users({ q: t.slice(0, 80) })
-      .then(p => {
-        const exact = p.items.filter(u => (u.email ?? '').toLowerCase() === t);
-        if (live && exact.length === 1) setFound(exact[0].id);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [text, pinned]);
-  return pinned ?? found;
-}
-
-/**
  * /platform/audit: every console write and sign-up, newest first, 100 per page. Filter by action,
  * actor, target and date; each row expands to its details JSON.
  */
@@ -65,7 +39,8 @@ export const PlatformAuditPage: React.FC = () => {
   const [actorPin, setActorPin] = useState<string | null>(() => params.get('actor') || null);
   const [openId, setOpenId] = useState<number | null>(null);
   const settled = useDebounced(filter, 300);
-  const actorId = useActorId(settled.actor, actorPin);
+  // A pinned actor (clicked in a row, or `?actor=<id>`) filters by id; typed text by email.
+  const actorId = actorPin;
   const query = useMemo(() => auditQuery(settled, actorId), [settled, actorId]);
 
   const fetchPage = useCallback((cursor?: string) => platformApi.audit({ ...query, cursor }), [query]);
@@ -113,11 +88,11 @@ export const PlatformAuditPage: React.FC = () => {
         </label>
         <label className="space-y-1 min-w-0">
           <span className="tf-label !text-[9.5px]">Actor</span>
-          <input className="tf-input" value={filter.actor} onChange={e => set('actor', e.target.value)} placeholder="Email" data-testid="audit-filter-actor" title={actorId ? 'Matched to one account' : undefined} />
+          <input className="tf-input" value={filter.actor} onChange={e => set('actor', e.target.value)} placeholder="Email" data-testid="audit-filter-actor" title={actorId ? 'This account only' : 'Matches any actor whose email contains this'} />
         </label>
         <label className="space-y-1 min-w-0">
           <span className="tf-label !text-[9.5px]">Target</span>
-          <input className="tf-input" value={filter.target} onChange={e => set('target', e.target.value)} placeholder="Name, or user:<id>" title="Free text matches loaded rows; user:<id>, tournament:<id> or a bare type filter the whole log." data-testid="audit-filter-target" />
+          <input className="tf-input" value={filter.target} onChange={e => set('target', e.target.value)} placeholder="Name, or user:<id>" title="user:<id>, tournament:<id> or a bare type filter the whole log; other text matches the loaded rows." data-testid="audit-filter-target" />
         </label>
         <label className="space-y-1 min-w-0">
           <span className="tf-label !text-[9.5px]">From</span>
@@ -142,7 +117,7 @@ export const PlatformAuditPage: React.FC = () => {
             <LoadingRows rows={8} />
           ) : rows.length === 0 ? (
             <>
-              <EmptyState title="No entries" hint={isAuditFilterEmpty(settled) ? 'Nothing has been recorded yet.' : 'Nothing matches these filters on the loaded pages.'} />
+              <EmptyState title="No entries" hint={isAuditFilterEmpty(settled) ? 'Nothing has been recorded yet.' : 'Nothing matches these filters.'} />
               {list.hasMore && <LoadMore shown={0} more busy={list.loadingMore} onMore={() => void list.loadMore()} noun="entries" />}
             </>
           ) : (

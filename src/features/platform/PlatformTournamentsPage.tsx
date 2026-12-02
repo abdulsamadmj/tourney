@@ -38,7 +38,10 @@ const Storage: React.FC<{ t: PlatformTournamentRow; wide?: boolean }> = ({ t, wi
     <span className="inline-flex items-center gap-2 min-w-0" data-testid="tournament-storage">
       <Dot tone={s.tone} title={`Storage ${s.health}`} />
       <span className="min-w-0">
-        <span className="block text-ink truncate">{s.backend}</span>
+        <span className="block text-ink truncate">
+          {s.backend}
+          {s.status && s.status !== 'Active' && <span className="text-muted"> · {s.status}</span>}
+        </span>
         {wide !== false && <span className="block text-[11.5px] text-muted font-mono truncate">{s.size || formatBytes(t.media_bytes)}</span>}
       </span>
     </span>
@@ -198,7 +201,7 @@ export const PlatformTournamentsPage: React.FC = () => {
                           <Auction status={t.auction_status} />
                           <span className="inline-flex items-center gap-1.5">
                             <Dot tone={storageView(t.storage).tone} />
-                            {storageView(t.storage).backend} · {formatBytes(t.media_bytes)}
+                            {storageView(t.storage).backend} · {storageView(t.storage).size || formatBytes(t.media_bytes)}
                           </span>
                         </span>
                       </button>
@@ -343,12 +346,22 @@ const TournamentDetail: React.FC<{ t: PlatformTournamentRow; onChanged: (row: Pl
           </div>
           <div className="col-span-2">
             <dt className="tf-label !text-[9.5px]">Storage</dt>
-            <dd className="text-ink mt-1 flex items-center gap-2" data-testid="tournament-storage-detail">
-              <Dot tone={storage.tone} title={`Health: ${storage.health}`} />
-              <span>
-                {storage.backend} <span className="text-muted">· {storage.health}</span>
+            <dd className="text-ink mt-1" data-testid="tournament-storage-detail">
+              <span className="flex items-center gap-2">
+                <Dot tone={storage.tone} title={`Health: ${storage.health}`} />
+                <span>
+                  {storage.backend} <span className="text-muted">· {storage.health}</span>
+                </span>
+                <span className="text-muted font-mono ml-auto">{storage.size || `${formatBytes(t.media_bytes)} · ${formatCount(t.media_count)} files`}</span>
               </span>
-              <span className="text-muted font-mono ml-auto">{storage.size || `${formatBytes(t.media_bytes)} · ${formatCount(t.media_count)} files`}</span>
+              {storage.status && (
+                <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted" data-testid="tournament-storage-byo">
+                  <span>Status: {storage.status}</span>
+                  <span>{storage.lastTest}</span>
+                  {storage.error && <span className="font-mono">Last error: {storage.error}</span>}
+                  {storage.platformSize && <span className="font-mono">{storage.platformSize}</span>}
+                </span>
+              )}
             </dd>
           </div>
         </dl>

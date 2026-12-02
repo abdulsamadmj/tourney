@@ -48,7 +48,7 @@ export const PlatformOverviewPage: React.FC = () => {
   if (!data) return <PageLoader label="Loading platform" />;
 
   const now = Date.now();
-  const signups = signupWindows(data, abuse);
+  const signups = signupWindows(data);
   const paused = data.signup_mode === 'closed';
   const mode = SIGNUP_MODES.find(m => m.value === data.signup_mode);
   const storage = ratio(data.media_bytes, data.media_cap_bytes);
@@ -105,11 +105,10 @@ export const PlatformOverviewPage: React.FC = () => {
             <header className="tf-panel-head">
               <span>Sign-ups</span>
             </header>
-            {/* Windows the API does not report (signups_30d today) are left out rather than shown as a dash. */}
-            <div className={`grid divide-x divide-line ${signups.d30 == null ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            <div className="grid grid-cols-3 divide-x divide-line">
               <Figure label="Today" value={formatCount(signups.today)} testId="overview-signups-today" />
-              <Figure label="7 days" value={signups.d7 == null ? '-' : formatCount(signups.d7)} testId="overview-signups-7d" />
-              {signups.d30 != null && <Figure label="30 days" value={formatCount(signups.d30)} testId="overview-signups-30d" />}
+              <Figure label="7 days" value={formatCount(signups.d7)} testId="overview-signups-7d" />
+              <Figure label="30 days" value={formatCount(signups.d30)} testId="overview-signups-30d" />
             </div>
           </section>
 

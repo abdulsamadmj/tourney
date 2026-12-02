@@ -259,6 +259,15 @@ describe('query parsing and cursors', () => {
     expect(status(() => parseAuditQuery(qs('action=user.hack')))).toBe(400);
     expect(status(() => parseAuditQuery(qs('target=planet:1')))).toBe(400);
     expect(status(() => parseAuditQuery(qs('cursor=-1')))).toBe(400);
+    expect(parseAuditQuery(qs('actor_email=%20Admin@Tourney%20&since=2026-11-01&until=2026-11-30T23:59:59.999Z'))).toEqual({
+      actorEmail: 'admin@tourney',
+      since: '2026-11-01T00:00:00.000Z',
+      until: '2026-11-30T23:59:59.999Z',
+    });
+    expect(status(() => parseAuditQuery(qs('since=yesterday')))).toBe(400);
+    expect(status(() => parseAuditQuery(qs('until=2026-13-45')))).toBe(400);
+    expect(status(() => parseAuditQuery(qs('since=2026-12-02&until=2026-12-01')))).toBe(400);
+    expect(status(() => parseAuditQuery(qs('actor_email=a')))).toBe(400);
   });
 
   it('audit SQL binds every filter', () => {
@@ -266,6 +275,10 @@ describe('query parsing and cursors', () => {
     expect(sql).toContain('action LIKE ?');
     expect(sql).toMatch(/ORDER BY id DESC LIMIT 101$/);
     expect(args).toEqual(['user.%', 'user', 'x', 'a', 9]);
+    const dated = auditPageSql({ actorEmail: 'a_b@x', since: '2026-11-01T00:00:00.000Z', until: '2026-11-30T23:59:59.999Z' }, 100);
+    expect(dated.sql).toContain('LOWER(actor_email) LIKE ?');
+    expect(dated.sql).toContain('at >= ? AND at <= ?');
+    expect(dated.args).toEqual(['%a\\_b@x%', '2026-11-01T00:00:00.000Z', '2026-11-30T23:59:59.999Z']);
   });
 
   it('reason, ip', () => {

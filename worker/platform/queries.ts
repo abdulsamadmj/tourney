@@ -215,11 +215,25 @@ export interface AuditQuery {
   target?: { type?: AuditTargetType; id?: string };
   /** Actor user id. */
   actor?: string;
+  /** Actor email contains this (case-insensitive), 2-80 characters. */
+  actorEmail?: string;
+  /** Inclusive ISO bounds on `at`, normalised to `toISOString()` (the column's format). */
+  since?: string;
+  until?: string;
   /** Rows with a smaller id (newest first). */
   before?: number;
 }
 
-/** GET /api/platform/audit?action=&target=&actor=&cursor= */
+/** An ISO date or date-time -> `toISOString()`, or 400. */
+function isoParam(params: URLSearchParams, name: 'since' | 'until'): string | undefined {
+  const v = params.get(name)?.trim();
+  if (!v) return undefined;
+  const t = v.length <= 40 && /^\d{4}-\d{2}-\d{2}/.test(v) ? Date.parse(v) : NaN;
+  if (!Number.isFinite(t)) throw badRequest(`${name} must be an ISO date`, { field: name });
+  return new Date(t).toISOString();
+}
+
+/** GET /api/platform/audit?action=&target=&actor=&actor_email=&since=&until=&cursor= */
 export function parseAuditQuery(params: URLSearchParams): AuditQuery {
   const out: AuditQuery = {};
   const action = params.get('action')?.trim();
@@ -242,6 +256,16 @@ export function parseAuditQuery(params: URLSearchParams): AuditQuery {
     if (actor.length > 80) throw badRequest('actor is too long', { field: 'actor' });
     out.actor = actor;
   }
+  const actorEmail = params.get('actor_email')?.trim().toLowerCase();
+  if (actorEmail) {
+    if (actorEmail.length < 2 || actorEmail.length > 80) throw badRequest('actor_email must be 2-80 characters', { field: 'actor_email' });
+    out.actorEmail = actorEmail;
+  }
+  const since = isoParam(params, 'since');
+  const until = isoParam(params, 'until');
+  if (since) out.since = since;
+  if (until) out.until = until;
+  if (since && until && since > until) throw badRequest('since is after until', { field: 'since' });
   const cursor = params.get('cursor');
   if (cursor) {
     const n = Number(cursor);
@@ -394,7 +418,12 @@ export const TOURNAMENT_SELECT = `SELECT t.*, o.user_id AS owner_id, COALESCE(NU
   LEFT JOIN auth_users ou ON ou.id = o.user_id
   LEFT JOIN profiles op ON op.id = o.user_id`;
 
-export function tournamentsPageSql(q: ReturnType<typeof parseTournamentQuery>): { sql: string; args: (string | number)[] } {
+/**
+ * `extraColumns`: more select-list entries on `t` (the route passes STORAGE_INFO_COLUMNS from
+ * worker/platform/storage.ts, so each row carries its storage backend; kept out of here so this
+ * module stays free of Worker storage code).
+ */
+export function tournamentsPageSql(q: ReturnType<typeof parseTournamentQuery>, extraColumns = ''): { sql: string; args: (string | number)[] } {
   const where: string[] = [];
   const args: (string | number)[] = [];
   if (q.q) {
@@ -411,7 +440,8 @@ export function tournamentsPageSql(q: ReturnType<typeof parseTournamentQuery>): 
     where.push('(t.created_at < ? OR (t.created_at = ? AND t.id < ?))');
     args.push(q.after.createdAt, q.after.createdAt, q.after.id);
   }
-  const sql = `${TOURNAMENT_SELECT}${where.length ? `\n WHERE ${where.join(' AND ')}` : ''}\n ORDER BY t.created_at DESC, t.id DESC LIMIT ${TOURNAMENTS_PAGE + 1}`;
+  const select = extraColumns ? TOURNAMENT_SELECT.replace('SELECT t.*,', `SELECT t.*, ${extraColumns},`) : TOURNAMENT_SELECT;
+  const sql = `${select}${where.length ? `\n WHERE ${where.join(' AND ')}` : ''}\n ORDER BY t.created_at DESC, t.id DESC LIMIT ${TOURNAMENTS_PAGE + 1}`;
   return { sql, args };
 }
 
@@ -436,6 +466,18 @@ export function auditPageSql(q: AuditQuery, limit = AUDIT_PAGE): { sql: string; 
   if (q.actor) {
     where.push('actor_user_id = ?');
     args.push(q.actor);
+  }
+  if (q.actorEmail) {
+    where.push(`LOWER(actor_email) LIKE ? ESCAPE '\\'`);
+    args.push(likePattern(q.actorEmail));
+  }
+  if (q.since) {
+    where.push('at >= ?');
+    args.push(q.since);
+  }
+  if (q.until) {
+    where.push('at <= ?');
+    args.push(q.until);
   }
   if (q.before) {
     where.push('id < ?');

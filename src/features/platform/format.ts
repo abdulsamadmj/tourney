@@ -4,7 +4,6 @@
  * so src/__tests__/platformUi.test.ts covers them directly.
  */
 import type {
-  AbuseReport,
   AuditAction,
   AuditEntry,
   AuditTargetType,
@@ -189,7 +188,7 @@ export interface AuditFilter {
   actor: string;
   /** `type:id`, a bare type, or text matched against target ids and labels. */
   target: string;
-  /** Inclusive day bounds, `YYYY-MM-DD` (UTC). Applied in the browser only. */
+  /** Inclusive day bounds, `YYYY-MM-DD` (UTC); sent to the API as `since` / `until`. */
   from: string;
   to: string;
 }
@@ -231,17 +230,35 @@ export function parseTargetFilter(text: string): { server?: string; type?: Audit
  * Query for GET /api/platform/audit. `actorId` is the actor's user id once the typed email resolves to
  * one account (the API filters on actor_user_id); dates are not an API filter.
  */
-export function auditQuery(f: AuditFilter, actorId?: string | null): { action?: AuditAction | AuditGroup; actor?: string; target?: string } {
+export interface AuditApiQuery {
+  action?: AuditAction | AuditGroup;
+  actor?: string;
+  actor_email?: string;
+  target?: string;
+  since?: string;
+  until?: string;
+}
+
+/**
+ * What the API filters, so every filter covers the whole log and not just the loaded pages: action,
+ * a pinned actor id (else the typed email text as `actor_email`), a typed target, and the dates.
+ */
+export function auditQuery(f: AuditFilter, actorId?: string | null): AuditApiQuery {
+  const email = f.actor.trim().toLowerCase().slice(0, 80);
+  const { since, until } = dayBounds(f.from, f.to);
   return {
     action: f.action || undefined,
     actor: actorId || undefined,
+    actor_email: !actorId && email.length >= 2 ? email : undefined,
     target: parseTargetFilter(f.target).server,
+    since,
+    until,
   };
 }
 
 /**
- * The same filter applied in the browser: the parts the API cannot do (email text, target labels,
- * dates) and, harmlessly, the parts it already did.
+ * The same filter applied in the browser: the one part the API cannot do (free-text target labels)
+ * and, harmlessly, the parts it already did.
  */
 export function filterAudit(entries: AuditEntry[], f: AuditFilter, actorId?: string | null): AuditEntry[] {
   const actor = f.actor.trim().toLowerCase();
@@ -460,24 +477,68 @@ export function tournamentState(t: Pick<PlatformTournamentRow, 'disabled' | 'is_
 }
 
 /**
- * Whatever `storageInfo` returns, as display text. Today only `platform-r2`; the BYO-storage plan adds
- * other backends and health values, which render as they come.
+ * Whatever `storageInfo` returns (worker/platform/storage.ts), as display text: platform R2, or the
+ * tournament's own bucket (`backend: 'byo'`) with its provider, status, health, last connection test
+ * and the files and bytes in that bucket. Unknown backends render as they come.
  */
 export interface StorageLike {
   backend: string;
   health: string;
   bytes?: number;
   objects?: number;
-  checked_at?: string;
+  checked_at?: string | null;
+  /** 'byo' only */
+  provider?: string;
+  provider_name?: string;
+  status?: string;
+  mode?: string;
+  last_error_code?: string | null;
+  platform_bytes?: number;
+  platform_objects?: number;
+}
+
+export interface StorageDisplay {
+  /** "Platform R2", "Backblaze B2 (own bucket)" */
+  backend: string;
+  health: string;
+  tone: Tone;
+  /** Files and bytes where the backend keeps them ("" when unknown). */
+  size: string;
+  /** Own bucket only: "Active", "Degraded", "Failed"; "" otherwise. */
+  status: string;
+  /** Own bucket only: "Last test 3 h ago" / "Never tested"; "" otherwise. */
+  lastTest: string;
+  /** Own bucket only: files still in Tourney's storage (older uploads, fallback); "" when none. */
+  platformSize: string;
+  /** Own bucket only: the last error code, e.g. "auth"; "" when none. */
+  error: string;
 }
 
 const BACKENDS: Record<string, string> = { 'platform-r2': 'Platform R2', s3: 'S3 (own)', 'r2-external': 'R2 (own)' };
+const BYO_STATUS: Record<string, string> = { active: 'Active', degraded: 'Degraded', failed: 'Failed' };
 
-export function storageView(s: StorageLike | null | undefined): { backend: string; health: string; tone: Tone; size: string } {
-  if (!s) return { backend: 'Unknown', health: 'unknown', tone: 'muted', size: '' };
+function sizeText(bytes: number | undefined, objects: number | undefined): string {
+  if (typeof bytes !== 'number') return '';
+  return `${formatBytes(bytes)}${typeof objects === 'number' ? ` · ${formatCount(objects)} ${objects === 1 ? 'file' : 'files'}` : ''}`;
+}
+
+export function storageView(s: StorageLike | null | undefined, now: number = Date.now()): StorageDisplay {
+  const empty = { status: '', lastTest: '', platformSize: '', error: '' };
+  if (!s) return { backend: 'Unknown', health: 'unknown', tone: 'muted', size: '', ...empty };
   const tone: Tone = s.health === 'ok' ? 'good' : s.health === 'degraded' ? 'warn' : s.health === 'unreachable' ? 'bad' : 'muted';
-  const size = typeof s.bytes === 'number' ? `${formatBytes(s.bytes)}${typeof s.objects === 'number' ? ` · ${formatCount(s.objects)} files` : ''}` : '';
-  return { backend: BACKENDS[s.backend] ?? s.backend, health: s.health, tone, size };
+  const size = sizeText(s.bytes, s.objects);
+  if (s.backend !== 'byo') return { backend: BACKENDS[s.backend] ?? s.backend, health: s.health, tone, size, ...empty };
+  const name = s.provider_name || s.provider || 'Own storage';
+  return {
+    backend: `${name} (own bucket)`,
+    health: s.health,
+    tone,
+    size,
+    status: (s.status && BYO_STATUS[s.status]) || s.status || '',
+    lastTest: s.checked_at ? `Last test ${formatRelative(s.checked_at, now)}` : 'Never tested',
+    platformSize: s.platform_objects ? `${sizeText(s.platform_bytes ?? 0, s.platform_objects)} in Tourney storage` : '',
+    error: s.last_error_code ?? '',
+  };
 }
 
 // ---------------------------------------------------------------- settings
@@ -553,16 +614,7 @@ export function signupModeNote(setting: SignupMode, effective: SignupMode): stri
 
 // ---------------------------------------------------------------- overview
 
-/**
- * Sign-ups over the last 7 and 30 days. Uses `signups_7d` / `signups_30d` when the overview has them
- * (proposed addition to PlatformOverview), else sums the last 7 days of `/abuse` accounts_per_day.
- * Null means unknown.
- */
-export function signupWindows(
-  overview: Pick<PlatformOverview, 'signups_today'> & { signups_7d?: number; signups_30d?: number },
-  abuse?: Pick<AbuseReport, 'accounts_per_day'> | null,
-): { today: number; d7: number | null; d30: number | null } {
-  const d7 = typeof overview.signups_7d === 'number' ? overview.signups_7d : abuse ? abuse.accounts_per_day.reduce((n, d) => n + d.count, 0) : null;
-  const d30 = typeof overview.signups_30d === 'number' ? overview.signups_30d : null;
-  return { today: overview.signups_today, d7, d30 };
+/** Sign-ups today and over the last 7 and 30 days, as the overview API reports them. */
+export function signupWindows(overview: Pick<PlatformOverview, 'signups_today' | 'signups_7d' | 'signups_30d'>): { today: number; d7: number; d30: number } {
+  return { today: overview.signups_today, d7: overview.signups_7d, d30: overview.signups_30d };
 }

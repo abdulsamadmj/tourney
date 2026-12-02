@@ -4,6 +4,7 @@
  * Types only: the Worker imports this file too, so keep it free of runtime code and browser APIs.
  */
 import type { Auction, TournamentStatus } from './database.types';
+import type { StorageBackendInfo } from './storage';
 import type { AppConfig, TournamentRole } from './tenancy';
 
 // ---------------------------------------------------------------- settings
@@ -100,7 +101,10 @@ export interface PlatformOverview {
   max_live_auctions: number;
   media_bytes: number;
   media_cap_bytes: number;
+  /** Sign-ups (audit `user.signup`) since 00:00 UTC, in the last 7 days and in the last 30 days. */
   signups_today: number;
+  signups_7d: number;
+  signups_30d: number;
   signup_mode: SignupMode;
   google: boolean;
   recent: AuditEntry[];
@@ -189,11 +193,8 @@ export interface OwnsTournamentsDetails {
 
 // ---------------------------------------------------------------- tournaments
 
-/**
- * Where a tournament's media lives. Ships with one variant; the BYO-storage plan adds
- * `{ backend: 's3' | 'r2-external'; health: 'ok' | 'degraded' | 'unreachable'; checked_at: string; ... }`.
- */
-export type StorageBackendInfo = { backend: 'platform-r2'; health: 'ok'; bytes: number; objects: number };
+/** Where a tournament's media lives: platform R2 or the tournament's own bucket (src/types/storage.ts). */
+export type { StorageBackendInfo } from './storage';
 
 /** GET /api/platform/tournaments?q=&status=&cursor= */
 export interface PlatformTournamentRow {

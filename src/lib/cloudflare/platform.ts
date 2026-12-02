@@ -39,6 +39,11 @@ export interface PlatformAuditQuery {
   target?: string;
   /** Actor user id (not an email). */
   actor?: string;
+  /** Actor email contains this (case-insensitive), 2-80 characters. */
+  actor_email?: string;
+  /** Inclusive ISO bounds on the entry time. */
+  since?: string;
+  until?: string;
   /** The previous page's `next_cursor` (a numeric string). */
   cursor?: string;
 }
