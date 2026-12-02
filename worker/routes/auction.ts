@@ -1,8 +1,9 @@
 /** Auction reads, auction commands (forwarded to the AuctionRoom DO) and the realtime socket. */
 import type { AuctionCommand, CommandResult } from '../auction/room';
-import { ownerTournament, requireUser, room, visibleTournament, type Ctx } from '../context';
+import { ownerTournament, requireUser, room, scopedActor, visibleTournament, type Ctx } from '../context';
 import { getAuction, listAuctionPlayers, listBids } from '../db/queries';
 import { HttpError, badRequest, id, int, json, readJson, str } from '../http';
+import { LIVE_AUCTION_WINDOW_HOURS, MAX_LIVE_AUCTIONS } from '../limits';
 
 /** GET /api/tournaments/:id/auction -> auction with current_player and current_bidder_team, or null */
 export async function auction(c: Ctx, p: Record<string, string>): Promise<Response> {
@@ -25,12 +26,35 @@ export async function bids(c: Ctx, p: Record<string, string>): Promise<Response>
 }
 
 /**
+ * 409 `platform_busy` when making this tournament's auction live would pass MAX_LIVE_AUCTIONS:
+ * auctions `active` and updated within LIVE_AUCTION_WINDOW_HOURS, other tournaments only (an
+ * auction that is already live never counts against itself).
+ */
+async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> {
+  const since = new Date(Date.now() - LIVE_AUCTION_WINDOW_HOURS * 3600_000).toISOString();
+  const row = await c.env.DB
+    .prepare(
+      `SELECT EXISTS(SELECT 1 FROM auctions WHERE tournament_id = ?1 AND status = 'active') AS live,
+              (SELECT COUNT(*) FROM auctions WHERE status = 'active' AND updated_at > ?2 AND tournament_id <> ?1) AS others`,
+    )
+    .bind(tournamentId, since)
+    .first<{ live: number; others: number }>();
+  if (row && !row.live && row.others >= MAX_LIVE_AUCTIONS) {
+    throw new HttpError(409, 'Too many auctions are live on the platform right now. Try again in a little while.', 'platform_busy', {
+      max_live_auctions: MAX_LIVE_AUCTIONS,
+    });
+  }
+}
+
+/**
  * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status)
- * The Worker authenticates; the tournament's AuctionRoom validates and writes, one
- * command at a time.
+ * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
+ * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
+ * AuctionRoom validates and writes, one command at a time.
  */
 export async function command(c: Ctx, p: Record<string, string>): Promise<Response> {
-  const actor = requireUser(c);
+  requireUser(c);
+  const actor = scopedActor(c, p.id);
   const body = await readJson(c.request, 4096);
   let cmd: AuctionCommand;
   switch (p.op) {
@@ -56,6 +80,10 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
       break;
     default:
       throw badRequest('Unknown auction command');
+  }
+  // Going live (status active, or a nomination, which also makes the auction active) is capped platform-wide.
+  if (actor.role === 'admin' && ((cmd.op === 'status' && cmd.status === 'active') || cmd.op === 'nominate')) {
+    await checkLiveAuctionCap(c, p.id);
   }
   const result = (await room(c.env, p.id).command(p.id, actor, cmd)) as CommandResult;
   if (!result.ok) throw new HttpError(result.error.status, result.error.message, result.error.code);

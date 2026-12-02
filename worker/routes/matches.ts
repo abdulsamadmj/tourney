@@ -1,19 +1,41 @@
-/** Fixtures and match scoring routes (admin writes, public reads). Writes notify `matches`. */
+/**
+ * Fixtures and match scoring routes. Reads follow the tournament's visibility; writes need the
+ * tournament's owner or a co-admin, and every referenced team, group, match or player must
+ * belong to the same tournament (422 `bad_reference`). Writes notify `matches`.
+ */
 import type { Match, MatchEvent } from '../../src/types/database.types';
-import { notify, visibleTournament, type Ctx } from '../context';
-// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
-import { requireAdmin } from '../legacyAuth';
+import { notify, requireTournamentRole, requireUser, visibleTournament, type Ctx } from '../context';
 import { findSettings, listMatches } from '../db/queries';
-import { badRequest, conflict, id, int, json, notFound, nowIso, readJson, str } from '../http';
+import { HttpError, badRequest, conflict, id, int, json, notFound, nowIso, readJson, str } from '../http';
 import { decideWinner, generateFixtures, scoreDelta, type Format } from '../matches/rules';
 import { decodeRow, encodeWrite, MATCH_STATUS, FORMATS } from '../schema';
 
 type Row = Record<string, unknown>;
 
-async function loadMatch(c: Ctx, matchId: string): Promise<Match> {
+/** A match of a tournament the caller manages: 401 when signed out, then 404, then 403. */
+async function managedMatch(c: Ctx, matchId: string): Promise<Match> {
+  requireUser(c);
   const row = await c.env.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(matchId).first<Row>();
   if (!row) throw notFound('Match not found');
-  return decodeRow<Match>('matches', row);
+  const m = decodeRow<Match>('matches', row);
+  requireTournamentRole(c, m.tournament_id, 'admin');
+  return m;
+}
+
+type RefTable = 'teams' | 'tournament_groups' | 'matches' | 'players';
+
+/** 422 `bad_reference` unless every given id is a row of `table` in `tournamentId`. */
+async function assertSameTournament(db: D1Database, tournamentId: string, refs: [RefTable, unknown, string][]): Promise<void> {
+  const wanted = refs.filter(([, v]) => v !== undefined && v !== null && v !== '');
+  if (!wanted.length) return;
+  const found = await db.batch<{ ok: number }>(
+    wanted.map(([table, v]) =>
+      db.prepare(`SELECT EXISTS(SELECT 1 FROM ${table} WHERE id = ? AND tournament_id = ?) AS ok`).bind(String(v), tournamentId),
+    ),
+  );
+  wanted.forEach(([, , field], i) => {
+    if (!found[i]?.results[0]?.ok) throw new HttpError(422, `${field} does not belong to this tournament.`, 'bad_reference', { field });
+  });
 }
 
 /** GET /api/tournaments/:id/matches */
@@ -29,13 +51,20 @@ const MATCH_CREATE_FIELDS = [
 
 /** POST /api/matches */
 export async function createMatch(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
   const body = await readJson(c.request);
   const tournamentId = id(body, 'tournament_id')!;
+  requireTournamentRole(c, tournamentId, 'admin');
   const { values, errors } = encodeWrite('matches', body, MATCH_CREATE_FIELDS, ['home_team', 'away_team', 'winner_team', 'events']);
   if (errors.length) throw badRequest(errors.map(e => `${e.field} ${e.message}`).join('; '));
   if (values.home_team_id && values.home_team_id === values.away_team_id) throw badRequest('Home and away teams must be different.');
   const db = c.env.DB;
+  await assertSameTournament(db, tournamentId, [
+    ['teams', values.home_team_id, 'home_team_id'],
+    ['teams', values.away_team_id, 'away_team_id'],
+    ['tournament_groups', values.group_id, 'group_id'],
+    ['matches', values.next_match_id, 'next_match_id'],
+  ]);
   const now = nowIso();
   if (values.match_number === undefined) {
     const max = await db.prepare('SELECT COALESCE(MAX(match_number), 0) AS n FROM matches WHERE tournament_id = ?').bind(tournamentId).first<{ n: number }>();
@@ -57,7 +86,7 @@ export async function createMatch(c: Ctx): Promise<Response> {
  * generator did). Refused once any match is live or finished, so results are never lost.
  */
 export async function generate(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  requireTournamentRole(c, p.id, 'admin');
   const body = await readJson(c.request);
   const format = str(body, 'format', { required: true, max: 30 }) as Format;
   if (!(FORMATS as readonly string[]).includes(format)) throw badRequest(`format must be one of ${FORMATS.join(', ')}`);
@@ -122,11 +151,10 @@ export async function generate(c: Ctx, p: Record<string, string>): Promise<Respo
 
 /** PATCH /api/matches/:id/status {status} (going live stamps started_at). */
 export async function setStatus(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  const m = await managedMatch(c, p.id);
   const body = await readJson(c.request, 1024);
   const status = str(body, 'status', { required: true, max: 20 })!;
   if (!(MATCH_STATUS as readonly string[]).includes(status)) throw badRequest(`status must be one of ${MATCH_STATUS.join(', ')}`);
-  const m = await loadMatch(c, p.id);
   const now = nowIso();
   await c.env.DB
     .prepare(`UPDATE matches SET status = ?, started_at = CASE WHEN ? = 'live' THEN COALESCE(started_at, ?) ELSE started_at END, updated_at = ? WHERE id = ?`)
@@ -138,12 +166,11 @@ export async function setStatus(c: Ctx, p: Record<string, string>): Promise<Resp
 
 /** PATCH /api/matches/:id/score {home_score, away_score, current_minute?} */
 export async function setScore(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  const m = await managedMatch(c, p.id);
   const body = await readJson(c.request, 1024);
   const home = int(body, 'home_score', { required: true, min: 0, max: 999 })!;
   const away = int(body, 'away_score', { required: true, min: 0, max: 999 })!;
   const minute = int(body, 'current_minute', { min: 0, max: 999 });
-  const m = await loadMatch(c, p.id);
   await c.env.DB
     .prepare('UPDATE matches SET home_score = ?, away_score = ?, current_minute = COALESCE(?, current_minute), updated_at = ? WHERE id = ?')
     .bind(home, away, minute ?? null, nowIso(), p.id)
@@ -154,9 +181,8 @@ export async function setScore(c: Ctx, p: Record<string, string>): Promise<Respo
 
 /** POST /api/matches/:id/events: inserts the event and applies its score change atomically. */
 export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  const m = await managedMatch(c, p.id);
   const body = await readJson(c.request);
-  const m = await loadMatch(c, p.id);
   const { values, errors } = encodeWrite(
     'match_events',
     { ...body, match_id: undefined },
@@ -167,11 +193,15 @@ export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Respo
   const teamId = values.team_id as string | undefined;
   if (!teamId || !values.event_type) throw badRequest('team_id and event_type are required');
   if (teamId !== m.home_team_id && teamId !== m.away_team_id) throw badRequest('team_id is not playing in this match');
+  const db = c.env.DB;
+  await assertSameTournament(db, m.tournament_id, [
+    ['players', values.player_id, 'player_id'],
+    ['players', values.assist_player_id, 'assist_player_id'],
+  ]);
   const delta = scoreDelta(m, String(values.event_type), teamId);
   const now = nowIso();
   const cols = { minute: 0, ...values, id: crypto.randomUUID(), match_id: p.id, created_at: now };
   const keys = Object.keys(cols);
-  const db = c.env.DB;
   const [inserted] = await db.batch([
     db.prepare(`INSERT INTO match_events (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')}) RETURNING *`).bind(...Object.values(cols)),
     db
@@ -184,12 +214,11 @@ export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Respo
 
 /** POST /api/matches/:id/finalize {home_score, away_score, winner_team_id?}: completes and advances knockouts. */
 export async function finalize(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  const m = await managedMatch(c, p.id);
   const body = await readJson(c.request, 1024);
   const home = int(body, 'home_score', { required: true, min: 0, max: 999 })!;
   const away = int(body, 'away_score', { required: true, min: 0, max: 999 })!;
   const explicit = id(body, 'winner_team_id', false) ?? null;
-  const m = await loadMatch(c, p.id);
   if (explicit && explicit !== m.home_team_id && explicit !== m.away_team_id) throw badRequest('winner_team_id is not playing in this match');
   const winner = decideWinner(m, home, away, explicit);
   const now = nowIso();

@@ -26,13 +26,20 @@ const decodeAll = <T>(table: TableName, rows: Row[]): T[] => rows.map(r => decod
 
 const byId = <T extends { id: string }>(list: T[]): Map<string, T> => new Map(list.map(x => [x.id, x]));
 
+/** Tournament by id or slug; null when neither is given or nothing matches (never "the first one"). */
 export async function findTournament(db: D1Database, opts: { slug?: string; id?: string }): Promise<Tournament | null> {
   let stmt: D1PreparedStatement;
   if (opts.id) stmt = db.prepare('SELECT * FROM tournaments WHERE id = ?').bind(opts.id);
   else if (opts.slug) stmt = db.prepare('SELECT * FROM tournaments WHERE slug = ?').bind(opts.slug);
-  else stmt = db.prepare('SELECT * FROM tournaments ORDER BY is_public DESC, created_at ASC LIMIT 1');
+  else return null;
   const row = await stmt.first<Row>();
   return row ? decodeRow<Tournament>('tournaments', row) : null;
+}
+
+/** The only tournament on the platform, or null when there are none or several. */
+export async function findOnlyTournament(db: D1Database): Promise<Tournament | null> {
+  const { results } = await db.prepare('SELECT * FROM tournaments LIMIT 2').all<Row>();
+  return results.length === 1 ? decodeRow<Tournament>('tournaments', results[0]) : null;
 }
 
 export async function findSettings(db: D1Database, tournamentId: string): Promise<TournamentSettings | null> {
@@ -182,8 +189,12 @@ export async function getStandings(db: D1Database, tournamentId: string): Promis
   return results;
 }
 
-export async function listCaptains(db: D1Database): Promise<Profile[]> {
-  const { results } = await db.prepare(`SELECT * FROM profiles WHERE role = 'captain' ORDER BY display_name`).all<Row>();
+/** Captain accounts bound to one tournament (profiles.tournament_id). */
+export async function listCaptains(db: D1Database, tournamentId: string): Promise<Profile[]> {
+  const { results } = await db
+    .prepare(`SELECT * FROM profiles WHERE role = 'captain' AND tournament_id = ? ORDER BY display_name`)
+    .bind(tournamentId)
+    .all<Row>();
   return decodeAll<Profile>('profiles', results);
 }
 

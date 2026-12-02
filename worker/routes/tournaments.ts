@@ -1,11 +1,32 @@
 /** Tournament, settings, teams, players and standings routes. */
 import type { Player, Team } from '../../src/types/database.types';
+import type { Tournament } from '../../src/types/database.types';
 import type { TournamentBundle } from '../../src/types/tenancy';
-import { notify, ownerTournament, requireUser, tournamentRole, visibleTournament, type Ctx } from '../context';
-// WP1: remove the legacy shims (requireAdmin / isAdmin) from this file.
-import { isAdmin, requireAdmin } from '../legacyAuth';
-import { findCaptainTeam, findSettings, findTournament, getStandings, listCaptains, listPlayers, listTeams } from '../db/queries';
-import { badRequest, conflict, forbidden, id, json, notFound, nowIso, readJson, str } from '../http';
+import { isReadableSlug, slugProblem } from '../../src/lib/tournament/slug';
+import {
+  canView,
+  notify,
+  ownerTournament,
+  requireRowRole,
+  requireTournamentRole,
+  requireUser,
+  roleAtLeast,
+  tournamentRole,
+  visibleTournament,
+  type Ctx,
+} from '../context';
+import {
+  findCaptainTeam,
+  findOnlyTournament,
+  findSettings,
+  findTournament,
+  getStandings,
+  listCaptains,
+  listPlayers,
+  listTeams,
+} from '../db/queries';
+import { HttpError, ID_RE, badRequest, conflict, forbidden, id, int, json, notFound, nowIso, readJson, str } from '../http';
+import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
@@ -40,17 +61,47 @@ async function insertRow<T>(db: D1Database, table: TableName, values: Record<str
 export const slugify = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') || 'team';
 
+/** `?tournament_id=` of a request, required (400 when missing or malformed). Call after requireUser. */
+export function queryTournamentId(c: Ctx): string {
+  const tournamentId = c.url.searchParams.get('tournament_id') ?? '';
+  if (!ID_RE.test(tournamentId)) throw badRequest('tournament_id is required');
+  return tournamentId;
+}
+
+/** 422 `bad_reference` unless `captainId` (when set) is a captain account of `tournamentId`. */
+async function assertCaptainOf(db: D1Database, captainId: unknown, tournamentId: string): Promise<void> {
+  if (captainId === undefined || captainId === null) return;
+  const ok = await db
+    .prepare(`SELECT 1 FROM profiles WHERE id = ? AND role = 'captain' AND tournament_id = ?`)
+    .bind(String(captainId), tournamentId)
+    .first();
+  if (!ok) throw new HttpError(422, 'captain_user_id must be a captain of this tournament.', 'bad_reference');
+}
+
 // ---------------------------------------------------------------- tournament & settings
 
 /**
- * GET /api/tournament?slug= -> TournamentBundle (first public tournament without slug).
- * WP1: visibility via canView(), and the DEFAULT_TOURNAMENT_SLUG rule when no slug is given.
+ * Tournament that GET /api/tournament serves without `?slug=`: the one named by
+ * DEFAULT_TOURNAMENT_SLUG, else the only tournament on the platform, else none.
+ */
+async function defaultTournament(c: Ctx): Promise<Tournament | null> {
+  const slug = c.env.DEFAULT_TOURNAMENT_SLUG?.trim();
+  if (slug && isReadableSlug(slug)) {
+    const t = await findTournament(c.env.DB, { slug });
+    if (t) return t;
+  }
+  return findOnlyTournament(c.env.DB);
+}
+
+/**
+ * GET /api/tournament?slug= -> TournamentBundle. Without a slug: the default tournament
+ * (defaultTournament). Private tournaments are 404 unless the session has a role in them.
  */
 export async function getTournament(c: Ctx): Promise<Response> {
-  const slug = c.url.searchParams.get('slug') ?? undefined;
-  if (slug !== undefined && !/^[a-z0-9-]{1,120}$/.test(slug)) throw badRequest('Invalid slug');
-  const tournament = await findTournament(c.env.DB, { slug });
-  if (!tournament || (!tournament.is_public && !isAdmin(c))) throw notFound('No tournament found in database.');
+  const slug = c.url.searchParams.get('slug') || undefined;
+  if (slug !== undefined && !isReadableSlug(slug)) throw badRequest('Invalid slug');
+  const tournament = slug ? await findTournament(c.env.DB, { slug }) : await defaultTournament(c);
+  if (!tournament || !canView(c, tournament)) throw notFound('Tournament not found or private');
   const settings = await findSettings(c.env.DB, tournament.id);
   if (!settings) throw notFound('No tournament settings found in database.');
   const role = tournamentRole(c, tournament.id);
@@ -64,11 +115,28 @@ const TOURNAMENT_WRITABLE = [
   'tournament_date', 'start_time', 'end_time', 'status', 'is_public',
 ] as const;
 
-/** PATCH /api/tournaments/:id */
+/**
+ * PATCH /api/tournaments/:id (owner or co-admin). Changing `slug` or `is_public` needs the
+ * owner; sending their current values back (a full-form save) is fine for a co-admin.
+ */
 export async function updateTournament(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  requireTournamentRole(c, p.id, 'admin');
   const values = encodeOrThrow('tournaments', await readJson(c.request), TOURNAMENT_WRITABLE);
-  const t = await updateRow(c.env.DB, 'tournaments', { col: 'id', val: p.id }, values);
+  const db = c.env.DB;
+  const current = await findTournament(db, { id: p.id });
+  if (!current) throw notFound('Tournament not found');
+  const isOwner = tournamentRole(c, p.id) === 'owner';
+  if ('slug' in values && values.slug !== current.slug) {
+    if (!isOwner) throw forbidden('Only the tournament owner can change the link.');
+    const problem = slugProblem(values.slug);
+    if (problem) throw new HttpError(400, problem === 'reserved' ? 'That link is reserved.' : 'Invalid link.', 'bad_request', { reason: problem });
+    const taken = await db.prepare('SELECT 1 FROM tournaments WHERE slug = ? AND id <> ?').bind(values.slug, p.id).first();
+    if (taken) throw new HttpError(409, 'That link is already taken.', 'slug_taken');
+  }
+  if ('is_public' in values && values.is_public !== (current.is_public ? 1 : 0) && !isOwner) {
+    throw forbidden('Only the tournament owner can change the visibility.');
+  }
+  const t = await updateRow(db, 'tournaments', { col: 'id', val: p.id }, values);
   notify(c, p.id, 'auction', 'tournament');
   notify(c, p.id, 'matches', 'tournament');
   return json(t);
@@ -83,11 +151,23 @@ const SETTINGS_WRITABLE = [
   'points_win', 'points_draw', 'points_loss', 'tie_breaker_rules', 'extra_settings',
 ] as const;
 
-/** PATCH /api/tournaments/:id/settings */
+/**
+ * PATCH /api/tournaments/:id/settings (owner or co-admin). `max_teams` is capped at
+ * MAX_TEAMS_PER_TOURNAMENT. `timer_seconds` (the bid clock) is not a settings column: it is
+ * taken out of the payload and written to auctions.timer_seconds.
+ */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
-  const values = encodeOrThrow('tournament_settings', await readJson(c.request), SETTINGS_WRITABLE);
-  const s = await updateRow(c.env.DB, 'tournament_settings', { col: 'tournament_id', val: p.id }, values);
+  requireTournamentRole(c, p.id, 'admin');
+  const body = await readJson(c.request);
+  const timer = int(body, 'timer_seconds', { min: TIMER_SECONDS_MIN, max: TIMER_SECONDS_MAX });
+  delete body.timer_seconds;
+  const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
+  if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
+    throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
+  }
+  const db = c.env.DB;
+  const s = await updateRow(db, 'tournament_settings', { col: 'tournament_id', val: p.id }, values);
+  if (timer !== undefined) await db.prepare('UPDATE auctions SET timer_seconds = ? WHERE tournament_id = ?').bind(timer, p.id).run();
   notify(c, p.id, 'auction', 'settings');
   return json(s);
 }
@@ -114,26 +194,36 @@ export async function team(c: Ctx, p: Record<string, string>): Promise<Response>
   return json(t);
 }
 
-/** GET /api/captains (admin): captain profiles, for the team captain picker. */
+/** GET /api/captains?tournament_id= (owner / co-admin): that tournament's captains, for the team captain picker. */
 export async function captains(c: Ctx): Promise<Response> {
-  requireAdmin(c);
-  return json(await listCaptains(c.env.DB));
+  requireUser(c);
+  const tournamentId = queryTournamentId(c);
+  requireTournamentRole(c, tournamentId, 'admin');
+  return json(await listCaptains(c.env.DB, tournamentId));
 }
 
 /** POST /api/teams {tournament_id, name, primary_color?, logo_url?, captain_user_id?}: team + wallet. */
 export async function createTeam(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
   const body = await readJson(c.request);
   const tournamentId = id(body, 'tournament_id')!;
+  requireTournamentRole(c, tournamentId, 'admin');
   const name = str(body, 'name', { required: true, max: 80 })!.trim();
   if (!name) throw badRequest('name is required');
   const values = encodeOrThrow('teams', body, ['name', 'logo_url', 'primary_color', 'secondary_color', 'captain_user_id']);
-  const settings = await findSettings(c.env.DB, tournamentId);
+  const db = c.env.DB;
+  const [settings, count] = await Promise.all([
+    findSettings(db, tournamentId),
+    db.prepare('SELECT COUNT(*) AS n FROM teams WHERE tournament_id = ?').bind(tournamentId).first<{ n: number }>(),
+  ]);
   if (!settings) throw notFound('Tournament not found');
+  if ((count?.n ?? 0) >= MAX_TEAMS_PER_TOURNAMENT) {
+    throw new HttpError(403, `A tournament can have at most ${MAX_TEAMS_PER_TOURNAMENT} teams.`, 'quota_teams');
+  }
+  await assertCaptainOf(db, values.captain_user_id, tournamentId);
   const teamId = crypto.randomUUID();
   const now = nowIso();
   const cols = { ...values, id: teamId, tournament_id: tournamentId, name, slug: slugify(name), created_at: now, updated_at: now };
-  const db = c.env.DB;
   const keys = Object.keys(cols);
   const [teamRes] = await db.batch([
     db.prepare(`INSERT INTO teams (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')}) RETURNING *`).bind(...Object.values(cols)),
@@ -155,33 +245,38 @@ const CAPTAIN_TEAM_FIELDS = ['name', 'logo_url', 'primary_color', 'secondary_col
 const ADMIN_TEAM_FIELDS = [...CAPTAIN_TEAM_FIELDS, 'slug', 'status', 'captain_user_id'] as const;
 
 /**
- * PATCH /api/teams/:id. Admins edit everything; a captain may edit their own team's
- * name, colours and logo but never captain_user_id or tournament_id (RLS
- * "teams_captain_update_limited").
+ * PATCH /api/teams/:id. The tournament's owner / co-admins edit everything (a new captain
+ * must be a captain of the same tournament); the team's own captain may edit its name,
+ * colours and logo but never captain_user_id or tournament_id (RLS "teams_captain_update_limited").
  */
 export async function updateTeam(c: Ctx, p: Record<string, string>): Promise<Response> {
   const actor = requireUser(c);
   const body = await readJson(c.request);
-  const current = await c.env.DB.prepare('SELECT * FROM teams WHERE id = ?').bind(p.id).first<Record<string, unknown>>();
+  const db = c.env.DB;
+  const current = await db.prepare('SELECT * FROM teams WHERE id = ?').bind(p.id).first<Record<string, unknown>>();
   if (!current) throw notFound('Team not found');
+  const tournamentId = String(current.tournament_id);
+  const role = tournamentRole(c, tournamentId);
   let allowed: readonly string[] = ADMIN_TEAM_FIELDS;
-  if (actor.role !== 'admin') {
-    if (current.captain_user_id !== actor.userId) throw forbidden('You can only edit your own team.');
+  if (!roleAtLeast(role, 'admin')) {
+    if (role !== 'captain' || current.captain_user_id !== actor.userId) throw forbidden('You can only edit your own team.');
     for (const locked of ['captain_user_id', 'tournament_id', 'status', 'slug']) {
       if (locked in body && body[locked] !== current[locked]) throw forbidden(`Captains cannot change ${locked}.`);
     }
     allowed = CAPTAIN_TEAM_FIELDS;
   }
   const values = encodeOrThrow('teams', body, allowed, TEAM_RELATIONS);
-  const t = await updateRow<Team>(c.env.DB, 'teams', { col: 'id', val: p.id }, values);
+  if ('captain_user_id' in values && values.captain_user_id !== current.captain_user_id) {
+    await assertCaptainOf(db, values.captain_user_id, tournamentId);
+  }
+  const t = await updateRow<Team>(db, 'teams', { col: 'id', val: p.id }, values);
   notify(c, t.tournament_id, 'auction', 'team');
   return json(t);
 }
 
 /** DELETE /api/teams/:id */
 export async function deleteTeam(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
-  const tournamentId = await ownerTournament(c, 'teams', p.id);
+  const { tournamentId } = await requireRowRole(c, 'teams', p.id, 'admin');
   await c.env.DB.prepare('DELETE FROM teams WHERE id = ?').bind(p.id).run();
   notify(c, tournamentId, 'auction', 'team');
   notify(c, tournamentId, 'matches', 'team');
@@ -200,13 +295,21 @@ const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player
 
 /** POST /api/players: auction-pool players also join the auction catalogue (at the end). */
 export async function createPlayer(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
   const body = await readJson(c.request);
   const tournamentId = id(body, 'tournament_id')!;
+  requireTournamentRole(c, tournamentId, 'admin');
   if (!str(body, 'full_name', { required: true, max: 120 })?.trim()) throw badRequest('full_name is required');
   const values = encodeOrThrow('players', body, PLAYER_FIELDS);
   if (!values.position) throw badRequest('position is required');
-  if (!(await findTournament(c.env.DB, { id: tournamentId }))) throw notFound('Tournament not found');
+  const count = await c.env.DB
+    .prepare('SELECT EXISTS(SELECT 1 FROM tournaments WHERE id = ?1) AS found, (SELECT COUNT(*) FROM players WHERE tournament_id = ?1) AS n')
+    .bind(tournamentId)
+    .first<{ found: number; n: number }>();
+  if (!count?.found) throw notFound('Tournament not found');
+  if (count.n >= MAX_PLAYERS_PER_TOURNAMENT) {
+    throw new HttpError(403, `A tournament can have at most ${MAX_PLAYERS_PER_TOURNAMENT} players.`, 'quota_players');
+  }
   const now = nowIso();
   const player = await insertRow<Player>(c.env.DB, 'players', {
     registration_status: 'auction_pool',
@@ -233,7 +336,7 @@ export async function createPlayer(c: Ctx): Promise<Response> {
 
 /** PATCH /api/players/:id */
 export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
+  await requireRowRole(c, 'players', p.id, 'admin');
   const values = encodeOrThrow('players', await readJson(c.request), PLAYER_FIELDS);
   const player = await updateRow<Player>(c.env.DB, 'players', { col: 'id', val: p.id }, values);
   notify(c, player.tournament_id, 'auction', 'player');
@@ -242,8 +345,7 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
 
 /** DELETE /api/players/:id (refused while the player is in the auction ring). */
 export async function deletePlayer(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
-  const tournamentId = await ownerTournament(c, 'players', p.id);
+  const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');
   const inRing = await c.env.DB.prepare('SELECT 1 FROM auctions WHERE current_player_id = ?').bind(p.id).first();
   if (inRing) throw conflict('Player is in the auction ring. Sell or mark unsold first.');
   await c.env.DB.prepare('DELETE FROM players WHERE id = ?').bind(p.id).run();
