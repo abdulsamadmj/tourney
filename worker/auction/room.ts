@@ -40,6 +40,8 @@ export type AuctionCommand =
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
 
+const MAX_SNAPSHOT_CHARS = 900_000;
+
 const AUCTION_COLS = 'id, tournament_id, status, current_player_id, current_bid, current_bidder_team_id, bid_count';
 
 export class AuctionRoom extends DurableObject<Env> {
@@ -114,6 +116,8 @@ export class AuctionRoom extends DurableObject<Env> {
     if (seq < this.sentSeq) return 0; // a newer snapshot already went out
     this.sentSeq = seq;
     if (!snapshot) return this.broadcast('auction', reason);
+    // WebSocket messages are capped at 1 MiB; a huge tournament falls back to notify + refetch.
+    if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_CHARS) return this.broadcast('auction', reason);
     return this.broadcast('auction', reason, { epoch: this.epoch, seq, snapshot });
   }
 
