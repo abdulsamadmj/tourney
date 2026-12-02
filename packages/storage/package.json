@@ -1,0 +1,29 @@
+{
+  "name": "@tourney/storage",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Provider-agnostic object storage for Tourney tenants: platform R2, any S3-compatible bucket, Azure Blob (experimental) and an in-memory fake.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./secrets": "./src/secrets.ts",
+    "./testing": "./test/contract.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.src.json"
+  },
+  "dependencies": {
+    "aws4fetch": "1.0.20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "miniflare": "^5.20261129.0-beta",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
