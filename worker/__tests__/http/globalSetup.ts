@@ -5,7 +5,8 @@
  *   3. starts `wrangler dev --local` on a free port with RATE_LIMITS=off;
  *   4. waits for GET /api/auth/me, then provides the base URL and fixtures to the tests;
  * and on teardown kills the wrangler process group it started and removes the temp dir.
- * Never touches the shared .wrangler/ state or any fixed port.
+ * Never touches the shared .wrangler/ state. Ports: API_PORT and API_INSPECTOR_PORT if set,
+ * else free ones.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -71,8 +72,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
   writeFileSync(file, sql);
   wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--file', file]);
 
-  const port = await freePort();
-  const inspector = await freePort();
+  // API_PORT / API_INSPECTOR_PORT pin the ports (a shared machine with an agreed range);
+  // otherwise any free port.
+  const port = Number(process.env.API_PORT) || (await freePort());
+  const inspector = Number(process.env.API_INSPECTOR_PORT) || (await freePort());
   let output = '';
   const child = spawn(
     WRANGLER,
