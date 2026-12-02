@@ -30,7 +30,7 @@ import { effectiveSignupMode } from '../platform/settings';
 import { endOtherSessions, readCredential, unlinkGoogleAccount, writeCredential } from './accounts';
 import { googleConfigured, type AuthCookies, type AuthEngine, type EngineConfig, type GoogleStartOptions } from './engine';
 import { isPlaceholderEmail } from './invite';
-import { hashIterations, hashPassword, iterationsFrom, needsRehash, verifyPassword } from './password';
+import { NO_PASSWORD_ACCOUNT, hashIterations, hashPassword, iterationsFrom, needsRehash, verifyPassword } from './password';
 import { clientIp, organiserDisplayName, ttlDays } from './session';
 
 const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -121,7 +121,7 @@ function build(config: EngineConfig) {
       modelName: 'auth_users',
       fields: { emailVerified: 'email_verified', createdAt: 'created_at', updatedAt: 'updated_at' },
       // auth_users.password_hash is NOT NULL with no default; better-auth must supply a value.
-      additionalFields: { password_hash: { type: 'string', required: false, defaultValue: '!better-auth', input: false, returned: false } },
+      additionalFields: { password_hash: { type: 'string', required: false, defaultValue: NO_PASSWORD_ACCOUNT, input: false, returned: false } },
     },
     session: {
       modelName: 'auth_sessions',

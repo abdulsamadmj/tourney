@@ -14,6 +14,7 @@ import { GoogleButton, GoogleCallbackNotice, OrRule, useCallbackError } from './
 export const LoginPage: React.FC = () => {
   const {
     signIn,
+    user,
     profile,
     role,
     memberships,
@@ -38,15 +39,17 @@ export const LoginPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Signed in (already, or just now): state.from; else a captain -> their auction console;
-  // an organiser with exactly one tournament -> its admin; otherwise the dashboard.
+  // an organiser with exactly one tournament -> its admin; otherwise the dashboard. A temporary
+  // password (reset by the platform admin) goes to Account first, to choose a new one.
+  const mustChange = Boolean((user as { must_change_password?: boolean } | null)?.must_change_password);
   useEffect(() => {
     if (isLoading || !profile) return;
     if (role === 'captain') {
       navigate(from ?? (captainTournament ? tPath(captainTournament.slug, '/captain/auction') : '/'), { replace: true });
     } else if (role === 'admin') {
-      navigate(from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard'), { replace: true });
+      navigate(mustChange ? '/account' : (from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard')), { replace: true });
     }
-  }, [isLoading, profile, role, captainTournament, memberships, from, navigate]);
+  }, [isLoading, profile, role, captainTournament, memberships, from, navigate, mustChange]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { decideWinner, generateFixtures, scoreDelta } from '../matches/rules';
 import { encodeWrite, decodeRow } from '../schema';
 import {
+  LEGACY_NO_PASSWORD,
   NO_PASSWORD,
+  NO_PASSWORD_ACCOUNT,
   dummyHash,
   generateTempPassword,
   hashIterations,
   hashPassword,
+  isPasswordlessHash,
   iterationsFrom,
   needsRehash,
   passwordProblem,
@@ -189,5 +192,17 @@ describe('VITE_BACKEND selection', () => {
     expect(resolveBackend('cloudflare', true)).toBe('cloudflare');
     expect(resolveBackend(' Demo ', true)).toBe('demo');
     expect(resolveBackend('bogus', false)).toBe('demo');
+  });
+});
+
+describe('passwordless placeholders', () => {
+  it('the engine-neutral value and the old better-auth one both mean "no password" and never verify', async () => {
+    expect(NO_PASSWORD_ACCOUNT).toBe('!no-password');
+    for (const h of [NO_PASSWORD, NO_PASSWORD_ACCOUNT, ...LEGACY_NO_PASSWORD]) {
+      expect(isPasswordlessHash(h)).toBe(true);
+      expect(hashIterations(h)).toBeNull();
+      expect(await verifyPassword('anything-at-all', h)).toBe(false);
+    }
+    expect(isPasswordlessHash(await hashPassword('a-real-password', 1000))).toBe(false);
   });
 });

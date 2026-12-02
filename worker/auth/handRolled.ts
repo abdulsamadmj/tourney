@@ -28,7 +28,7 @@ import { effectiveSignupMode } from '../platform/settings';
 import { endOtherSessions, readCredential, unlinkGoogleAccount, writeCredential } from './accounts';
 import { googleConfigured, type AuthCookies, type AuthEngine, type EngineConfig, type GoogleStartOptions } from './engine';
 import { isPlaceholderEmail } from './invite';
-import { dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, verifyPassword } from './password';
+import { NO_PASSWORD_ACCOUNT, dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, verifyPassword } from './password';
 import { BA_COOKIE, clientIp, isDisabled, organiserCookie, organiserDisplayName, readCookie, signCookieValue, ttlDays, verifySignedCookie } from './session';
 
 export const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -446,7 +446,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
               db
                 .prepare(
                   `INSERT INTO auth_users (id, email, password_hash, name, email_verified, image, platform_role, created_at, updated_at)
-                   VALUES (?, ?, '!better-auth', ?, ?, ?, 'user', ?, ?)`,
+                   VALUES (?, ?, '${NO_PASSWORD_ACCOUNT}', ?, ?, ?, 'user', ?, ?)`,
                 )
                 .bind(userId, g.email, name, g.emailVerified ? 1 : 0, g.picture, at, at),
               db.prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'admin', ?, ?)`).bind(userId, name, g.email, at, at),

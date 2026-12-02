@@ -106,6 +106,20 @@ export function dummyHash(iterations: number): string {
 /** password_hash of accounts that cannot sign in with a password (captains with invite links). */
 export const NO_PASSWORD = '!invite-only';
 
+/**
+ * password_hash of an organiser account created without a password (Google sign-up). Engine-neutral;
+ * accounts written before this name carry '!better-auth', which means the same. No code compares
+ * either value: any password_hash that is not a PBKDF2 hash (isPasswordlessHash) never verifies.
+ */
+export const NO_PASSWORD_ACCOUNT = '!no-password';
+/** Placeholder values that existing rows may still carry (all mean "no password"). */
+export const LEGACY_NO_PASSWORD = ['!better-auth'] as const;
+
+/** True for every placeholder password_hash ('!invite-only', '!no-password', '!better-auth', ...). */
+export function isPasswordlessHash(stored: string | null | undefined): boolean {
+  return !stored || stored.startsWith('!');
+}
+
 export function passwordProblem(password: unknown): string | null {
   if (typeof password !== 'string') return 'Password is required.';
   if (password.length < MIN_PASSWORD_LENGTH) return `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;

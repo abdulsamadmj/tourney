@@ -701,6 +701,7 @@ describe('Google sign-in routes and password/set (handlers on the real schema)',
     expect([already.status, already.code]).toEqual([400, 'password_already_set']);
     // A Google-only account: no credential row.
     db.raw.prepare(`DELETE FROM auth_accounts WHERE user_id = ?`).run(org.userId);
+    // The placeholder written before the engine-neutral '!no-password' is still accepted.
     db.raw.prepare(`UPDATE auth_users SET password_hash = '!better-auth' WHERE id = ?`).run(org.userId);
     const short = await errorOf(set(org.cookie, { new_password: 'short' }));
     expect([short.status, short.details]).toEqual([400, { field: 'new_password' }]);
