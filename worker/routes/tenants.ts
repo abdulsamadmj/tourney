@@ -13,10 +13,10 @@ import { findTournament } from '../db/queries';
 import { HttpError, badRequest, id, json, notFound, readJson } from '../http';
 import {
   MAX_TEAMS_PER_TOURNAMENT,
-  MAX_TOURNAMENTS_PER_ACCOUNT,
   TIMER_SECONDS_DEFAULT,
   TIMER_SECONDS_MAX,
   TIMER_SECONDS_MIN,
+  effectiveLimits,
   enforceRate,
   tournamentCreateRateRule,
 } from '../limits';
@@ -176,13 +176,17 @@ export async function create(c: Ctx, _p: Params): Promise<Response> {
   const input = parseCreateInput(await readJson(c.request, 8192));
   const db = c.env.DB;
 
-  const [owned, clash] = await db.batch([
-    db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(actor.userId),
-    db.prepare('SELECT 1 AS hit FROM tournaments WHERE slug = ?').bind(input.slug),
+  const [[owned, clash], limits] = await Promise.all([
+    db.batch([
+      db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(actor.userId),
+      db.prepare('SELECT 1 AS hit FROM tournaments WHERE slug = ?').bind(input.slug),
+    ]),
+    effectiveLimits(c),
   ]);
-  if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= MAX_TOURNAMENTS_PER_ACCOUNT) {
-    throw new HttpError(403, `An account can own at most ${MAX_TOURNAMENTS_PER_ACCOUNT} tournaments. Delete one to create another.`, 'quota_tournaments', {
-      limit: MAX_TOURNAMENTS_PER_ACCOUNT,
+  const maxOwned = limits.tournaments_per_account;
+  if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= maxOwned) {
+    throw new HttpError(403, `An account can own at most ${maxOwned} tournaments. Delete one to create another.`, 'quota_tournaments', {
+      limit: maxOwned,
     });
   }
   if (clash.results.length) throw slugTaken(suggestSlug(input.slug, await takenSlugs(db, input.slug)));
@@ -253,66 +257,124 @@ export async function purgeTournamentMedia(media: Pick<R2Bucket, 'list' | 'delet
   return removed;
 }
 
+export interface DeleteTournamentOptions {
+  /** What the caller typed; must equal the tournament name (trimmed). */
+  confirmName: unknown;
+  /** Extra statements for the same batch (the platform route's audit row), given the loaded row. */
+  extra?: (t: Tournament) => D1PreparedStatement[];
+}
+
+/**
+ * Deletes a tournament (owner route and platform console): 404 when missing, 400 name_mismatch
+ * unless `confirmName` is its name, 409 auction_live while its auction is active. Captain accounts
+ * go first (their sessions and invite links cascade), then the tournament (every other row cascades
+ * from it), in one batch with `extra`; then the R2 prefix is purged in the background and open
+ * screens are told.
+ */
+export async function deleteTournament(c: Ctx, tournamentId: string, opts: DeleteTournamentOptions): Promise<Tournament> {
+  const db = c.env.DB;
+  const t = await findTournament(db, { id: tournamentId });
+  if (!t) throw notFound('Tournament not found');
+  const confirm = typeof opts.confirmName === 'string' ? opts.confirmName.trim() : '';
+  if (confirm !== t.name.trim()) {
+    throw new HttpError(400, 'Type the tournament name exactly to delete it.', 'name_mismatch', { field: 'confirm_name' });
+  }
+  const auction = await db.prepare('SELECT status FROM auctions WHERE tournament_id = ?').bind(tournamentId).first<{ status: string }>();
+  if (auction?.status === 'active') {
+    throw new HttpError(409, 'The auction is live. Pause or finish it before deleting the tournament.', 'auction_live');
+  }
+  const [captains] = await db.batch([
+    db.prepare(`DELETE FROM auth_users WHERE id IN (SELECT id FROM profiles WHERE role = 'captain' AND tournament_id = ?)`).bind(tournamentId),
+    db.prepare('DELETE FROM tournaments WHERE id = ?').bind(tournamentId),
+    ...(opts.extra?.(t) ?? []),
+  ]);
+  c.exec.waitUntil(
+    purgeTournamentMedia(c.env.MEDIA, tournamentId)
+      .then(n => console.log(JSON.stringify({ event: 'tournament_deleted', tournamentId, captains: captains.meta.changes, media: n })))
+      .catch(e => console.error(JSON.stringify({ event: 'media_purge_failed', tournamentId, message: String(e) }))),
+  );
+  // Open screens (auction stage, fixtures) refetch and find the tournament gone.
+  notify(c, tournamentId, 'auction', 'tournament_deleted');
+  notify(c, tournamentId, 'matches', 'tournament_deleted');
+  return t;
+}
+
 /** DELETE /api/tournaments/:id {confirm_name} (owner) -> {success: true} */
 export async function remove(c: Ctx, p: Params): Promise<Response> {
   requireTournamentRole(c, p.id, 'owner');
   const body = await readJson(c.request, 2048);
-  const db = c.env.DB;
-  const t = await findTournament(db, { id: p.id });
-  if (!t) throw notFound('Tournament not found');
-  const confirm = typeof body.confirm_name === 'string' ? body.confirm_name.trim() : '';
-  if (confirm !== t.name.trim()) {
-    throw new HttpError(400, 'Type the tournament name exactly to delete it.', 'name_mismatch', { field: 'confirm_name' });
-  }
-  const auction = await db.prepare('SELECT status FROM auctions WHERE tournament_id = ?').bind(p.id).first<{ status: string }>();
-  if (auction?.status === 'active') {
-    throw new HttpError(409, 'The auction is live. Pause or finish it before deleting the tournament.', 'auction_live');
-  }
-  // Captain accounts first (their sessions and invite links cascade), then the tournament:
-  // every other row (teams, players, auction, matches, members, invites) cascades from it.
-  const [captains] = await db.batch([
-    db.prepare(`DELETE FROM auth_users WHERE id IN (SELECT id FROM profiles WHERE role = 'captain' AND tournament_id = ?)`).bind(p.id),
-    db.prepare('DELETE FROM tournaments WHERE id = ?').bind(p.id),
-  ]);
-  c.exec.waitUntil(
-    purgeTournamentMedia(c.env.MEDIA, p.id)
-      .then(n => console.log(JSON.stringify({ event: 'tournament_deleted', tournamentId: p.id, captains: captains.meta.changes, media: n })))
-      .catch(e => console.error(JSON.stringify({ event: 'media_purge_failed', tournamentId: p.id, message: String(e) }))),
-  );
-  // Open screens (auction stage, fixtures) refetch and find the tournament gone.
-  notify(c, p.id, 'auction', 'tournament_deleted');
-  notify(c, p.id, 'matches', 'tournament_deleted');
+  await deleteTournament(c, p.id, { confirmName: body.confirm_name });
   return json({ success: true });
 }
 
-/** POST /api/tournaments/:id/transfer {user_id} (owner) -> {success: true} */
-export async function transfer(c: Ctx, p: Params): Promise<Response> {
-  const actor = requireTournamentRole(c, p.id, 'owner');
-  const body = await readJson(c.request, 1024);
-  const target = id(body, 'user_id')!;
+export interface TransferOwnerOptions {
+  /**
+   * false (owner route): the new owner must already be a co-admin (400 not_a_member).
+   * true (platform console): any organiser account; added as a member when missing.
+   */
+  addIfMissing: boolean;
+  /** Refuse (403 quota_tournaments) when the new owner already owns the per-account maximum. Default true. */
+  enforceQuota?: boolean;
+  /** Extra statements for the same batch (the platform route's audit row). */
+  extra?: D1PreparedStatement[];
+  /** invited_by of a membership row added by addIfMissing. */
+  invitedBy?: string | null;
+}
+
+/**
+ * Makes `userId` the owner of a tournament; the previous owner stays as co-admin. One batch:
+ * (add the member,) demote, promote, `extra`. Demote first so the one-owner index holds at every
+ * step; both updates are guarded on the target still being a co-admin, so a concurrent removal
+ * leaves the owner in place. Callers check that the target is an organiser account.
+ */
+export async function transferOwner(c: Ctx, tournamentId: string, userId: string, opts: TransferOwnerOptions): Promise<void> {
   const db = c.env.DB;
   const [member, owned] = await db.batch([
-    db.prepare('SELECT role FROM tournament_members WHERE tournament_id = ? AND user_id = ?').bind(p.id, target),
-    db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(target),
+    db.prepare('SELECT role FROM tournament_members WHERE tournament_id = ? AND user_id = ?').bind(tournamentId, userId),
+    db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(userId),
   ]);
   const role = (member.results[0] as { role: string } | undefined)?.role;
-  if (role === 'owner') throw badRequest(target === actor.userId ? 'You already own this tournament.' : 'That member already owns this tournament.');
-  if (role !== 'admin') throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
-  if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= MAX_TOURNAMENTS_PER_ACCOUNT) {
-    throw new HttpError(403, `That account already owns ${MAX_TOURNAMENTS_PER_ACCOUNT} tournaments.`, 'quota_tournaments', { limit: MAX_TOURNAMENTS_PER_ACCOUNT });
+  const self = c.session?.actor.userId === userId;
+  if (role === 'owner') throw badRequest(self ? 'You already own this tournament.' : 'That account already owns this tournament.');
+  if (role !== 'admin' && !opts.addIfMissing) {
+    throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
   }
-  // Demote first, then promote, so the one-owner index holds at every step. Both are guarded on
-  // the target still being a co-admin, so a concurrent removal leaves the owner in place.
-  const [, promoted] = await db.batch([
+  if (opts.enforceQuota !== false) {
+    const { tournaments_per_account: max } = await effectiveLimits(c);
+    if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= max) {
+      throw new HttpError(403, `That account already owns ${max} tournaments.`, 'quota_tournaments', { limit: max });
+    }
+  }
+  const now = new Date().toISOString();
+  const stmts: D1PreparedStatement[] = [];
+  if (role !== 'admin') {
+    stmts.push(
+      db
+        .prepare(`INSERT OR IGNORE INTO tournament_members (tournament_id, user_id, role, invited_by, created_at) VALUES (?, ?, 'admin', ?, ?)`)
+        .bind(tournamentId, userId, opts.invitedBy ?? null, now),
+    );
+  }
+  stmts.push(
     db
       .prepare(
         `UPDATE tournament_members SET role = 'admin'
           WHERE tournament_id = ?1 AND role = 'owner'
             AND EXISTS (SELECT 1 FROM tournament_members WHERE tournament_id = ?1 AND user_id = ?2 AND role = 'admin')`,
       )
-      .bind(p.id, target),
-    db.prepare(`UPDATE tournament_members SET role = 'owner' WHERE tournament_id = ? AND user_id = ? AND role = 'admin'`).bind(p.id, target),
-  ]);
-  if (!promoted.meta.changes) throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
+      .bind(tournamentId, userId),
+    db.prepare(`UPDATE tournament_members SET role = 'owner' WHERE tournament_id = ? AND user_id = ? AND role = 'admin'`).bind(tournamentId, userId),
+  );
+  const promoteAt = stmts.length - 1;
+  stmts.push(...(opts.extra ?? []));
+  const results = await db.batch(stmts);
+  if (!results[promoteAt].meta.changes) throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
+}
+
+/** POST /api/tournaments/:id/transfer {user_id} (owner) -> {success: true} */
+export async function transfer(c: Ctx, p: Params): Promise<Response> {
+  requireTournamentRole(c, p.id, 'owner');
+  const body = await readJson(c.request, 1024);
+  const target = id(body, 'user_id')!;
+  await transferOwner(c, p.id, target, { addIfMissing: false });
   return json({ success: true });
 }
