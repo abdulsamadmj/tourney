@@ -1,14 +1,53 @@
 # Tourney
 
-Tourney is a configurable football tournament and live player auction platform. Set up a tournament, auction players to captains in real time, then run fixtures, live scoring and standings from the same app.
+Tourney is a configurable football tournament and live player auction platform. Organisers sign up,
+create their own tournament, auction players to captains in real time, then run fixtures, live
+scoring and standings from the same app. It runs on one Cloudflare Worker on the **free plan**
+(Worker, D1, R2, a Durable Object per tournament) at https://tourney.samadmj4.workers.dev, and also as
+an offline demo with no backend.
 
 ## Overview
 
-A complete, production-ready full-stack web application for organizing and managing single-day, single-turf 7s football tournaments with an interactive live player auction, captain token budgets, atomic bidding validation, real-time match scoring, sequential fixture scheduling, and automated tournament standings and knockout brackets.
+| | |
+|---|---|
+| **Multi-tenant** | The tenant is the tournament. Anyone can sign up, create up to 3 tournaments (a console setting), invite co-admins, and run them without touching anyone else's. Everything inside a tournament lives under `/t/<slug>/...`. |
+| **Sign-up and sign-in** | Email + password (Cloudflare Turnstile and D1 rate limits on sign-up) or **Continue with Google**. Captains never need an account: they sign in with an invite link. |
+| **Platform console** | `/platform` for the platform owner: users, tournaments, sign-up mode, limits, audit log, abuse tools, read-only "View as". Break-glass SQL in `scripts/cf-platform.ts`. |
+| **Bring your own storage** | A tournament owner can keep photos and logos in their own R2, S3, Backblaze B2, Wasabi, Spaces or other S3-compatible bucket. Credentials are sealed, endpoints are SSRF-checked, and images are served straight from the bucket. |
+| **Free-plan design** | Per-tenant and platform caps, D1 rate limits, pushed live snapshots instead of polling, and a hand-rolled auth engine because the library tried first (better-auth) used 44-57 ms of CPU against the 10 ms limit. |
+
+Status: multi-tenancy (`0005`), the auth platform (`0006`) and bring-your-own storage (`0007`) are
+merged on the integration branch. Rolling them out to production is the runbook in
+[docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md) Part A (production was at migrations 0001-0004
+when this was written).
+
+### Who can do what
+
+| Role | How they sign in | Can |
+|---|---|---|
+| Public | no sign-in | Read public tournaments: homepage, live auction screen, fixtures, standings, teams. |
+| Captain | invite link `/invite#<token>` (bound to one tournament) | Bid for their team, see their squad, wallet and fixtures, edit their team's name, colours and logo. |
+| Co-admin | organiser account, invited by the owner at `/join#<token>` | Run the tournament: settings, teams, players, captains, import, media, auction, fixtures, matches. |
+| Owner | organiser account that created the tournament | Everything, plus slug, visibility, co-admins, transfer, delete, storage. |
+| Platform admin | organiser account with the platform role | Opens `/platform`; acts as owner of any tournament; disables accounts, tournaments, sign-up. |
+
+### Routes
+
+| Path | What |
+|---|---|
+| `/`, `/t/<slug>/{auction,fixtures,standings,teams,matches/:id}` | Public site and the live auction screen |
+| `/t/<slug>/admin/*`, `/t/<slug>/captain/*` | Tournament admin (setup, settings, teams, players, auction, fixtures, matches, captains, members, storage) and captain console |
+| `/signup`, `/login`, `/join`, `/invite#<token>` | Sign-up, sign-in, co-admin invite, captain invite |
+| `/dashboard`, `/new`, `/account` | An organiser's tournaments, new-tournament wizard, sign-in methods and password |
+| `/platform/{users,tournaments,settings,audit}` | Platform console (platform admins only; 404 for everyone else) |
+| `/privacy`, `/terms` | Legal pages (also linked from the Google consent screen) |
+| `/api/*`, `/media/*` | The Worker: JSON API and media; everything else is the static SPA |
+
+Old single-tournament links (`/auction`, `/admin/...`) redirect to the default tournament.
 
 ---
 
-## 🌟 Key Product Features
+## Key product features
 
 ### 1. Public Tournament Website
 - **Dynamic Homepage**: Adapts to tournament lifecycle state (`draft` ➔ `registration` ➔ `auction` ➔ `ready` ➔ `in_progress` ➔ `completed`). Displays live match scoreboards, next upcoming games, quick standings table, and club roster teasers.
@@ -22,7 +61,7 @@ A complete, production-ready full-stack web application for organizing and manag
 - **Admin Auction Controller**:
   - Nominate players into the ring with customizable starting bids.
   - Pause, resume, or finish auction sessions.
-  - **Atomic Player Sale**: Invokes PostgreSQL `sell_player` RPC to confirm winner, deduct tokens from team wallet, append to immutable audit ledger, assign player to squad, and celebrate with confetti.
+  - **Atomic Player Sale**: one auction command (the tournament's Durable Object on Cloudflare, the `sell_player` RPC on Supabase) confirms the winner, deduct tokens from team wallet, append to immutable audit ledger, assign player to squad, and celebrate with confetti.
   - **Mark Unsold**: Clears current ring and updates catalogue.
   - Real-time synchronization across all spectator screens and captain consoles.
 - **Captain Bidding Console**:
@@ -35,7 +74,7 @@ A complete, production-ready full-stack web application for organizing and manag
 - **Team & Captain Management**: Register clubs with custom kit colors, logos, and assign captain accounts. View and manage team wallets and squads.
 - **Player Roster**: Register players with positions (`GK`, `DEF`, `MID`, `FWD`, `ALL_ROUNDER`), FIFA overall ratings (40–99), skill attributes, and registration pool (`auction_pool` vs `pre_registered`).
 - **Single-Turf Sequential Scheduler**: Auto-generates sequential match slots for single-turf venues respecting match duration, break intervals, and tournament start times.
-- **Live Match Scorer Console**: Real-time score ticker (+1 / -1), minute clock ticker, goal logger with squad scorer assignment, and **Finalize Result** RPC that advances knockout winners automatically to the final.
+- **Live Match Scorer Console**: Real-time score ticker (+1 / -1), minute clock ticker, goal logger with squad scorer assignment, and **Finalize Result**, which advances knockout winners automatically to the final.
 
 ### 4. Captain Dashboard
 - **Team Overview**: Token balance, squad size vs limits, upcoming matches, and live auction floor status.
@@ -45,103 +84,103 @@ A complete, production-ready full-stack web application for organizing and manag
 
 ---
 
-## 🛠️ Technology Stack
+## Technology stack
 
-- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, React Router v7, Lucide Icons.
-- **State & Data**: TanStack Query & Supabase Client.
-- **Backend / Database**: Supabase (PostgreSQL 15+, Supabase Auth, Supabase Realtime, Supabase Storage).
-- **Transactional Logic**: PostgreSQL Functions (Stored Procedures / RPCs) with `FOR UPDATE` row locking to prevent race conditions during concurrent bidding and player sales.
-- **Testing**: Vitest automated test suite for auction validation, budget constraints, standings, and knockout progression.
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, React Router v7, Lucide Icons. TanStack Query.
+- **Backend (production)**: one Cloudflare Worker (`worker/`, hand-rolled routing, strict TypeScript) with
+  **D1** (SQLite, raw SQL migrations in `migrations/`), **R2** (media), a **Durable Object** per tournament
+  (serialised bidding, WebSocket fan-out) and a daily cron. Cloudflare Turnstile guards sign-up.
+- **Auth**: hand-rolled engine (PBKDF2 passwords, Google OAuth with PKCE, signed cookie sessions in D1);
+  better-auth is kept dormant behind a one-line switch for the paid plan.
+- **Storage**: `packages/storage` (`@tourney/storage`): S3 / R2 / Azure drivers on `aws4fetch`, AES-GCM
+  credential sealing, SSRF guard, connection test.
+- **Backends selected at build time** (`VITE_BACKEND`): `cloudflare` (production), `demo` (offline, public
+  demo build) and `supabase` (the original backend, kept for rollback; see "Supabase setup (legacy)").
+- **Testing**: Vitest, API tests against a local Worker, Playwright end-to-end suites.
 
 ---
 
-## 📂 Project Structure
+## Project structure
 
 ```text
-├── src/
-│   ├── __tests__/                     # Vitest automated test suite
-│   │   ├── auctionValidation.test.ts  # Atomic bid validation & sale tests
-│   │   ├── knockoutAdvancement.test.ts# Knockout winner bracket progression tests
-│   │   └── standingsCalculation.test.ts# Points, GD, GF standings tests
-│   ├── components/
-│   │   ├── layout/                    # Navbar, Footer, AdminLayout, CaptainLayout
-│   │   └── ui/                        # Badge, Button, Modal, PlayerCard, Scoreboard, Toast
-│   ├── features/
-│   │   ├── admin/                     # Overview, Settings, Teams, Players management
-│   │   ├── auction/                   # Admin Controller, Captain Bidding, Public Auction
-│   │   ├── authentication/            # AuthContext, ProtectedRoute, LoginPage
-│   │   ├── captain/                   # Overview, Squad, Wallet Ledger, Fixtures
-│   │   ├── fixtures/                  # Admin Scheduler & Public Fixtures
-│   │   ├── matches/                   # Live Scorer Console & Match Details
-│   │   ├── public/                    # Homepage, Public Teams, Team Details
-│   │   └── standings/                 # Standings Points Table & Knockout Bracket
-│   ├── lib/
-│   │   └── supabase/                  # Supabase client & Data Service (with offline store)
-│   ├── types/
-│   │   └── database.types.ts          # Complete TypeScript entity & RPC types
-│   ├── App.tsx                        # Client-side router configuration
-│   ├── index.css                      # Tailwind CSS v4 & custom sports design tokens
-│   └── main.tsx                       # React application entry point
-├── supabase/
-│   ├── migrations/
-│   │   ├── 20260101000000_initial_schema.sql  # Normalized PostgreSQL tables & constraints
-│   │   ├── 20260101000001_rpc_functions.sql   # Atomic stored procedures (bidding, sale, scoring)
-│   │   ├── 20260101000002_rls_policies.sql    # Row Level Security policies & Realtime pub
-│   │   └── 20260101000003_seed_data.sql       # Initial Super 7s Champions Cup 2026 data
-│   └── storage_setup.sql                      # Storage buckets & access policies
-├── .env.example
-├── package.json
-├── tsconfig.json
-└── vite.config.ts
+├── src/                    React SPA
+│   ├── features/           admin, auction, authentication, captain, dashboard, fixtures,
+│   │                       matches, platform (console), public, standings, tournament
+│   ├── components/         layout (rails, navbar, impersonation banner) and ui
+│   ├── lib/                cloudflare/ (API client), supabase/ (legacy + demo store), tournament/, media/
+│   ├── types/              tenancy.ts, platform.ts, storage.ts, database.types.ts
+│   └── __tests__/          unit tests
+├── worker/                 Cloudflare Worker
+│   ├── index.ts            route table, cron
+│   ├── auth/               engine seam, hand-rolled engine, dormant better-auth, sessions, Turnstile
+│   ├── routes/             auth, account, google, platform, tenants, members, storage, media, ...
+│   ├── platform/           audit, settings, console queries
+│   ├── storage/            bring-your-own-storage resolver, rules, audit
+│   ├── auction/, matches/  Durable Object room and pure rules
+│   └── __tests__/          unit tests and http/*.api.ts API tests
+├── packages/storage/       @tourney/storage (own tests and README)
+├── migrations/             0001-0007 D1 migrations
+├── scripts/                cf-create-user, cf-invite, cf-platform, Supabase export
+├── e2e/                    Playwright suites and the runner
+├── docs/                   see "Documentation"
+├── supabase/               legacy Supabase migrations
+├── wrangler.jsonc          Worker config (vars, bindings, cron)
+└── wrangler.demo.jsonc     static public demo Worker
 ```
 
 ---
 
-## 🚀 Getting Started
+## Getting started
 
-### 1. Prerequisites
-- Node.js `v18+` or `v22+`
-- npm `v9+` or `v10+`
+### Prerequisites
+- Node.js 22.18+ (scripts are TypeScript run directly by Node; 24 tested)
+- npm 10+
 
-### 2. Installation
+### Offline demo (no backend, no accounts)
 ```bash
 git clone https://github.com/your-username/tourney.git
 cd tourney
 npm install
+printf 'VITE_DEMO_MODE=true\n' > .env.local   # offline demo store with 6 teams and 16 auction players
+npm run dev                                   # http://localhost:5173
 ```
 
-### 3. Environment Configuration
-Copy the example environment file:
+### Full stack locally (Worker + D1 + R2)
 ```bash
-cp .env.example .env
+cp .dev.vars.example .dev.vars                # optional secrets; none are needed on localhost
+npm run db:migrate:local                      # migrations 0001-0007, an empty "Tourney Cup 2026"
+npm run db:seed:local                         # optional: demo tournament instead
+TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin   # first admin = platform admin
+npm run cf:build && npm run cf:dev            # http://localhost:8787
 ```
-Fill in your Supabase project credentials in `.env`:
-```env
-VITE_SUPABASE_URL=https://your-project.supabase.co
-VITE_SUPABASE_ANON_KEY=your-anon-key-here
-VITE_DEFAULT_TOURNAMENT_SLUG=super-7s-champions-cup-2026
-```
-*(Note: If no Supabase credentials are provided, the application runs seamlessly in local interactive preview mode with the embedded store and full realtime simulation.)*
+On localhost Turnstile is skipped, sessions use a fixed development secret, and bucket credentials a
+fixed development key. Google sign-in needs real keys on the registered dev origins
+([docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md)); tests use a fake Google. For hot reload run
+`VITE_BACKEND=cloudflare npm run dev` beside `npm run cf:dev`. More: DEPLOY.md "Local development".
 
-### 4. Running the Development Server
+### Building for production
 ```bash
-npm run dev
-```
-Open your browser at `http://localhost:5173`.
-
-### 5. Running the Automated Tests
-```bash
-npx vitest run
-```
-
-### 6. Building for Production
-```bash
-npm run build
+npm run cf:deploy     # = VITE_BACKEND=cloudflare vite build + wrangler deploy (production deploys go
+                      #   through Workers Builds; see docs/cloudflare/DEPLOY.md)
+npm run build         # the offline demo SPA (not the Cloudflare build)
 ```
 
 ---
 
-## 🎬 Live Auction Experiences (redesign)
+## Tests
+
+| Command | What it runs | Needs |
+|---|---|---|
+| `npm test` | Vitest unit suites for the SPA and the Worker (rules, sessions and cookies, platform guards and settings, storage rules, CSV import, standings, narration, ...). Offline. | nothing |
+| `npm run test:api` | `worker/__tests__/http/*.api.ts` against a local `wrangler dev` with a temp D1, a fake Google and a fake S3: accounts, Google flows, authorisation matrix, tenants, members, platform console, storage, concurrency. One file at a time. | wrangler from `node_modules`; free local ports (`API_PORT` pins them) |
+| `npm run e2e` | Playwright browser suites (`e2e/specs`: onboarding, regression, migration, demo) on a production-like local database. Builds the SPA twice. `npm run e2e -- onboarding` runs one spec. | Chrome, and `playwright-core` from `$PLAYWRIGHT_CORE` or a resolvable install (not a project dependency). Ports 4871, 4873, 9371. |
+| `cd packages/storage && npm install && npm test` | The storage package: SigV4 vectors, SSRF cases, secrets, connection test, driver contract (memory, fake S3, Miniflare R2). Offline, about 5 s. Optional `STORAGE_DOCKER=1` and `STORAGE_LIVE=1` runs. | its own `npm install`; ports 4880-4889 |
+| `npm run typecheck` | The SPA, the Worker, the scripts and the e2e project | |
+| `npm run cf:check` | The full gate: types, typecheck, tests, both builds, both `wrangler deploy --dry-run` | |
+
+---
+
+## Live auction experiences (redesign)
 
 The whole app is themed by five swappable "experiences". Each one is a full token set for every page plus its own full-screen, no-scroll auction stage, bid overlay and sold ceremony:
 
@@ -170,20 +209,31 @@ Design spec: `docs/design/DIRECTIONS.md`. Experience plug-in contract: `src/feat
 
 ---
 
-## ☁️ Cloudflare Backend (Worker + D1 + R2 + Durable Objects)
+## Cloudflare backend
 
-The app can also run on a single Cloudflare Worker: JSON API, D1 database, R2 media,
-an `AuctionRoom` Durable Object per tournament for atomic bidding and realtime, and the
-built SPA as static assets. Build with `VITE_BACKEND=cloudflare` (`npm run cf:build`);
-the Supabase path below stays available for rollback.
+One Worker serves the JSON API, media from R2 and the built SPA. Build with `VITE_BACKEND=cloudflare`
+(`npm run cf:build`). The Supabase path stays available for rollback.
 
-- Local: `npm run db:migrate:local && npm run db:seed:local`, create an admin with
-  `TF_PASSWORD=... npm run cf:user -- --email you@example.com --name You`, then
-  `npm run cf:build && npm run cf:dev` (http://localhost:8787).
-- Design and Supabase mapping: [docs/cloudflare/MIGRATION.md](docs/cloudflare/MIGRATION.md)
-- Deploy runbook, data migration, rollback: [docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md)
+## Documentation
 
-## 🗄️ Supabase Setup & Database Deployment
+| Doc | Read it for |
+|---|---|
+| [docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md) | **Runbook**: config reference (vars and secrets), the production rollout of migrations 0005-0007 (bookmark, apply, verify, secrets, deploy, smoke, Google on, rollback), first-time setup, local development |
+| [docs/cloudflare/FREE_TIER.md](docs/cloudflare/FREE_TIER.md) | Free-plan limits, the shared 100,000 requests a day, per-tenant limits, serving images from buckets, CPU numbers and the better-auth decision |
+| [docs/cloudflare/MIGRATION.md](docs/cloudflare/MIGRATION.md) | Supabase to Cloudflare mapping, and the 0005-0007 schema and backfills |
+| [docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md) | Google Cloud Console steps, testing vs published, the `workers.dev` branding limit, where the values go |
+| [docs/cloudflare/BYO_STORAGE.md](docs/cloudflare/BYO_STORAGE.md) | Bring-your-own storage: providers and tiers, security model, serving modes, migration, rotating `CRED_KEK` |
+| [docs/cloudflare/BULK_IMPORT.md](docs/cloudflare/BULK_IMPORT.md) | CSV import of teams, players and photos |
+| [docs/PLATFORM_ADMIN.md](docs/PLATFORM_ADMIN.md) | Using the `/platform` console and `scripts/cf-platform.ts` |
+| [docs/design/MULTI_TENANT.md](docs/design/MULTI_TENANT.md) | Phase 1 plan: tenancy model, permissions, API, limits, test matrix |
+| [docs/design/AUTH_PLATFORM.md](docs/design/AUTH_PLATFORM.md) | Phase 2 as built (hand-rolled auth, Google, console), CPU gate, differences from the plan |
+| [docs/design/AUTH_PLATFORM_PLAN.md](docs/design/AUTH_PLATFORM_PLAN.md) | The phase 2 plan as written (decision record, unchanged) |
+| [packages/storage/README.md](packages/storage/README.md) | The storage package API, tests and what is and is not verified |
+| `docs/design/DIRECTIONS.md` | Auction experience design spec; plug-in contract in `src/features/auction/experiences/README.md` |
+
+---
+
+## Supabase setup (legacy backend)
 
 ### Step 1: Create a Supabase Project
 1. Log in to [supabase.com](https://supabase.com) and create a new project.
@@ -208,13 +258,25 @@ WHERE email = 'admin@example.com';
 
 ---
 
-## 🔒 Security & Concurrency Architecture
+## Security and concurrency architecture
 
-- **Row Level Security (RLS)**: Public visitors can view published tournament data, captains can access their team dashboard, and only administrators can alter configurations, nominate players, finalize sales, or score matches.
-- **Atomic Operations (`FOR UPDATE`)**: The `place_bid` and `sell_player` stored procedures lock the auction session and team wallet rows during execution, preventing race conditions, negative token balances, duplicate player assignments, or stale bids.
-- **Client Privilege Isolation**: Role checking is enforced in the database via `public.is_admin()` and RLS checks, never relying solely on frontend state.
+- **Roles are per tournament.** Access is a row in `tournament_members` (owner or co-admin), a captain's
+  binding to one tournament, or `is_public`. Every route checks it (`worker/context.ts`); a platform
+  admin acts as owner everywhere. Cross-tenant requests answer 404 or 403.
+- **Atomic bidding.** Each tournament has one Durable Object that serialises auction commands; writes are
+  one D1 batch (a transaction) guarded by a bid counter, so there is never a double leader or a negative
+  balance. (The Supabase path does the same with `FOR UPDATE` row locks in `place_bid` and `sell_player`.)
+- **Sessions.** Signed, HttpOnly cookies; organiser sessions and captain invite sessions are separate
+  tables; a disabled account is refused at session load. State-changing requests from other origins are
+  refused, and the API sends no CORS headers.
+- **Abuse limits.** Turnstile on sign-up, D1 rate limits (per IP and platform-wide), per-account and
+  per-tournament caps, a live-auction cap, an audit log of every platform action.
+- **Storage.** Bucket keys are AES-GCM sealed and write-only, endpoints are SSRF-checked, uploads are
+  magic-byte checked and fail closed ([docs/cloudflare/BYO_STORAGE.md](docs/cloudflare/BYO_STORAGE.md)).
+- **Row Level Security (Supabase path)**: public visitors read published data, captains their team,
+  administrators everything; role checks live in the database (`public.is_admin()`), never only in the UI.
 
 ---
 
-## 📜 License
+## License
 MIT License. Built for organizing configurable football tournaments and live player auctions.

@@ -1,21 +1,313 @@
-# Deploying to Cloudflare (fresh start, free plan)
+# Deploying to Cloudflare
 
-Exact runbook for a **fresh** production launch: an empty tournament, no data copied from
-Supabase. Design: [MIGRATION.md](./MIGRATION.md). Free-plan limits and expected usage:
-[FREE_TIER.md](./FREE_TIER.md). CSV column rules: [BULK_IMPORT.md](./BULK_IMPORT.md).
+Two runbooks in one page:
+
+- **Part A: rollout of the multi-tenant platform** (migrations `0005`, `0006`, `0007`: multi-tenancy,
+  auth platform with Google sign-in and the `/platform` console, bring-your-own storage) onto the
+  **live production app**, which today has migrations `0001`-`0004` only.
+- **Part B: first-time setup of a fresh environment** (empty database, no data copied).
+
+Related: schema and backfills [MIGRATION.md](./MIGRATION.md) · limits [FREE_TIER.md](./FREE_TIER.md) ·
+Google [GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md) · buckets [BYO_STORAGE.md](./BYO_STORAGE.md) ·
+console [../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md) · design
+[../design/AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md), [../design/MULTI_TENANT.md](../design/MULTI_TENANT.md) ·
+CSV rules [BULK_IMPORT.md](./BULK_IMPORT.md).
 
 | Resource | Name | Notes |
 |---|---|---|
 | Worker (app + API) | `tourney` | `wrangler.jsonc` → https://tourney.samadmj4.workers.dev |
-| D1 database | `tourney` | id `aff6a331-9515-423e-803f-fc2e2d332c77`, APAC (already created) |
-| R2 bucket | `tourney-media` | APAC (already created) |
-| Durable Object | `AuctionRoom` | SQLite-backed (`new_sqlite_classes`), created by the first deploy |
+| D1 database | `tourney` | id `aff6a331-9515-423e-803f-fc2e2d332c77`, APAC |
+| R2 bucket | `tourney-media` | APAC. Platform storage; tournaments may bring their own ([BYO_STORAGE.md](./BYO_STORAGE.md)) |
+| Durable Object | `AuctionRoom` | SQLite-backed (`new_sqlite_classes`), one per tournament |
 | Worker (public demo) | `tourney-demo` | `wrangler.demo.jsonc`, static assets only → https://tourney-demo.samadmj4.workers.dev |
 
-Account id `41a4ec479abec7959c5e7004ef851e5e` is set in both wrangler configs. Everything runs
-from the repository root.
+Account id `41a4ec479abec7959c5e7004ef851e5e` is set in both wrangler configs.
 
-## 0. Prerequisites and local check
+## Configuration reference
+
+Everything the Worker reads. **Vars** live in `wrangler.jsonc` (committed; a deploy overwrites vars that
+are set only in the dashboard, unless `--keep-vars` is used). **Secrets** are set on the Worker and survive deploys. Never commit a
+secret value.
+
+| Name | Kind | Required | Current / value | Used for |
+|---|---|---|---|---|
+| `BETTER_AUTH_SECRET` | secret | **Yes**. Declared in `secrets.required`: a deploy is refused while it is missing (a dry run is not). | 32 random bytes, base64 (`openssl rand -base64 32`) | HMAC key of the organiser session cookie. Used by the hand-rolled engine too (the name is historical). Lost or changed: every organiser signs in again, captains unaffected. Keep it in the password manager. Off localhost, unset = sign-in answers 503. |
+| `CRED_KEK_V1` (`CRED_KEK_V2`, ...) | secret | No | 32 random bytes, base64 | Encrypts the keys of buckets that owners connect. Unset: connecting a bucket answers 503 and everyone keeps using R2. The highest version seals new rows; never delete a version a row still uses ([BYO_STORAGE.md](./BYO_STORAGE.md) "Rotating"). |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | No | From [GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md) | "Continue with Google". Both set **and** the console switch on = Google is offered. |
+| `TURNSTILE_SECRET` | secret | For sign-up | Turnstile widget secret | Sign-up bot check. Unset off localhost: sign-up is closed (the UI hides it, the API answers 503). |
+| `TURNSTILE_SITE_KEY` | var | For sign-up | `""` today | Public widget key shown to the browser. Commit it in `wrangler.jsonc`. |
+| `SIGNUP_MODE` | var | | `open` | `open`, `invite` (needs a co-admin invite link) or `closed`. The kill switch: the effective mode is the stricter of this and the console setting. |
+| `BETTER_AUTH_URL` | var | | `https://tourney.samadmj4.workers.dev` | Public origin: cookie scope and the Google redirect URI (`<origin>/api/auth/callback/google`). Must match what is registered in Google. On localhost the request origin is used. |
+| `DEFAULT_TOURNAMENT_SLUG` | var | | `tourney-cup-2026` | Target of old links and of `GET /api/tournament` without a slug. |
+| `RATE_LIMITS` | var | | `on` | D1 rate limits. `off` is honoured only on localhost (API tests). |
+| `SESSION_TTL_DAYS` | var | | `14` | Organiser session lifetime (captain invite sessions: 30 days). |
+| `PASSWORD_HASH_ITERATIONS` | var | | `20000` | PBKDF2 cost, about 4 ms CPU (Free limit 10 ms). Stored in each hash; a changed value re-hashes on the next sign-in. Max 100000 (Paid plan only). |
+| `MEDIA_PUBLIC_BASE` | var | | `/media` | Prefix of media URLs written for platform R2 uploads. |
+| `GOOGLE_OAUTH_MOCK`, `STORAGE_TEST_LOOPBACK` | tests only | **Never set** | | Honoured only when the request host is localhost. |
+
+## API helpers (this Mac is not logged in to wrangler)
+
+Production D1 changes and Worker secrets go through the **Cloudflare API**. `npx wrangler login` is
+not set up here, and Workers Builds does the deploys. In a Claude session the same calls go through
+the Cloudflare API tool (same method, path and body). From a shell:
+
+```sh
+export CF_ACCOUNT=41a4ec479abec7959c5e7004ef851e5e
+export CF_DB=aff6a331-9515-423e-803f-fc2e2d332c77
+export CF_API="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT"
+# CLOUDFLARE_API_TOKEN must already be in the environment. Needs: D1 Edit, Workers Scripts Edit,
+# and (for the Turnstile widget) Account > Turnstile > Edit. Never put it in a file or a commit.
+
+cf()     { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+d1()     { jq -n --arg sql "$1" '{sql: $sql}' | cf -X POST "$CF_API/d1/database/$CF_DB/query" --data @-; }
+d1file() { d1 "$(sed '/^[[:space:]]*--/d' "$1")"; }   # drops full-line comments (two contain a ';')
+# put_secret NAME: the value is read from the environment variable NAME, so it is not in argv or history
+put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"}' | cf -X PUT "$CF_API/workers/scripts/tourney/secrets" --data @-; }
+```
+
+A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part A: rollout of 0005 + 0006 + 0007 to production
+
+**Migrate first, deploy second.** All three migrations are additive and the Worker that is live now
+ignores new tables and columns, so the schema can change before the code does. The migrations are
+**not repeatable** (`ALTER TABLE ... ADD COLUMN`): run each once.
+
+Phase 1 (multi-tenancy) was never applied to production, so this is one combined rollout:
+`0005` makes `admin@tourney.app` owner of the seeded tournament and platform admin (their
+password and sessions keep working), `0006` adds auth and console tables, `0007` adds storage
+tables and registers existing uploads. Backfills: [MIGRATION.md](./MIGRATION.md).
+
+## R0. Before you start
+
+| Check | How |
+|---|---|
+| Merged branch is green | `npm run cf:check`, `npm run test:api`, `npm run e2e` (see README "Tests"). |
+| Rehearsed on a production-like local database | `npm run e2e` builds one the way production got there (0001-0004 by hand, a seed, then 0005+). |
+| Owner's go-ahead to merge to the deploy branch | Needed: Workers Builds deploys on push to the fork branch `feat/experience-upgrade`. |
+| Quiet window | No live auction: `d1 "SELECT COUNT(*) AS live FROM auctions WHERE status = 'active'"` → `0`. |
+| Secret values generated and **stored** | `BETTER_AUTH_SECRET`, `CRED_KEK_V1` (and Google values when ready) in the password manager before they are set. |
+| Turnstile | Check whether a widget and `TURNSTILE_SECRET` already exist. If not, R5 creates them. Without them, sign-up stays closed. |
+
+## R1. D1 Time Travel bookmark
+
+```sh
+cf "$CF_API/d1/database/$CF_DB/time_travel/bookmark"      # result.bookmark
+date -u +%FT%TZ                                           # write both down
+```
+
+Free plan keeps 7 days. A restore discards **every** write after the bookmark, so do R1-R4 in one
+sitting while nobody is writing.
+
+## R2. Baseline
+
+```sh
+d1 "SELECT name FROM d1_migrations ORDER BY id"
+d1 "SELECT (SELECT COUNT(*) FROM tournaments) AS tournaments, (SELECT COUNT(*) FROM auth_users) AS users, (SELECT COUNT(*) FROM profiles WHERE role='admin') AS admins, (SELECT COUNT(*) FROM profiles WHERE role='captain') AS captains, (SELECT COUNT(*) FROM teams) AS teams, (SELECT COUNT(*) FROM players) AS players, (SELECT COUNT(*) FROM bids) AS bids, (SELECT COUNT(*) FROM sessions) AS sessions"
+```
+
+Expect the four migrations `0001`-`0004` and no more. Save the counts.
+
+## R3. Apply 0005, 0006, 0007 and record them
+
+In order (0006's backfill reads the platform-admin flag that 0005 sets). After each file, check
+every statement succeeded, then record it so a later `wrangler d1 migrations apply` skips it.
+
+```sh
+d1file migrations/0005_multi_tenant.sql | jq '[.success, (.result | map(.success) | all)]'   # [true,true]
+d1 "INSERT INTO d1_migrations (name) VALUES ('0005_multi_tenant.sql')"
+
+d1file migrations/0006_auth_platform.sql | jq '[.success, (.result | map(.success) | all)]'
+d1 "INSERT INTO d1_migrations (name) VALUES ('0006_auth_platform.sql')"
+
+d1file migrations/0007_byo_storage.sql | jq '[.success, (.result | map(.success) | all)]'
+d1 "INSERT INTO d1_migrations (name) VALUES ('0007_byo_storage.sql')"
+```
+
+- If the API rejects a multi-statement body, use the import flow used for 0001-0004
+  (`POST .../d1/database/$CF_DB/import`: init, upload, ingest, poll).
+- **Any error: stop.** Do not re-run the file. Look at what exists
+  (`SELECT name FROM sqlite_master WHERE type='table'`) and, if in doubt, restore the R1 bookmark (R9).
+  Whether a failed multi-statement `/query` rolls back as a unit is **not confirmed**.
+- A scratch SQLite rehearsal ran these exact files, comment lines stripped, on a database built from
+  0001-0004 plus an admin, a captain and a player photo.
+
+## R4. Verify
+
+One query, one row per check. Expected values are for production as described (one tournament, one
+platform admin, no data created through sign-up yet). Where production holds more captains, players
+or photos, the same checks still read `0` or the stated value, because they compare against what must
+be true after the backfill.
+
+```sql
+SELECT 'migrations_recorded' AS check_name, COUNT(*) AS value FROM d1_migrations WHERE name IN ('0005_multi_tenant.sql', '0006_auth_platform.sql', '0007_byo_storage.sql')
+UNION ALL SELECT 'new_tables', COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'auth_sessions', 'auth_accounts', 'auth_verifications', 'platform_audit', 'platform_settings', 'storage_backends', 'media_objects', 'storage_audit')
+UNION ALL SELECT 'auth_users_new_columns', COUNT(*) FROM pragma_table_info('auth_users') WHERE name IN ('email_verified_at', 'is_platform_admin', 'name', 'email_verified', 'image', 'platform_role', 'disabled_reason', 'disabled_until')
+UNION ALL SELECT 'tournaments_new_columns', COUNT(*) FROM pragma_table_info('tournaments') WHERE name IN ('media_bytes', 'media_count', 'disabled_at', 'disabled_reason')
+UNION ALL SELECT 'profiles_tournament_id', COUNT(*) FROM pragma_table_info('profiles') WHERE name = 'tournament_id'
+UNION ALL SELECT 'tournaments_without_one_owner', COUNT(*) FROM tournaments t WHERE (SELECT COUNT(*) FROM tournament_members m WHERE m.tournament_id = t.id AND m.role = 'owner') <> 1
+UNION ALL SELECT 'admins_without_access', COUNT(*) FROM profiles p CROSS JOIN tournaments t WHERE p.role = 'admin' AND NOT EXISTS (SELECT 1 FROM tournament_members m WHERE m.user_id = p.id AND m.tournament_id = t.id)
+UNION ALL SELECT 'captains_without_tournament', COUNT(*) FROM profiles WHERE role = 'captain' AND tournament_id IS NULL
+UNION ALL SELECT 'captain_team_mismatch', COUNT(*) FROM teams tm JOIN profiles p ON p.id = tm.captain_user_id WHERE p.tournament_id <> tm.tournament_id
+UNION ALL SELECT 'platform_admins', COUNT(*) FROM auth_users WHERE platform_role = 'admin' AND is_platform_admin = 1
+UNION ALL SELECT 'platform_role_mismatch', COUNT(*) FROM auth_users WHERE (platform_role = 'admin') <> (is_platform_admin = 1)
+UNION ALL SELECT 'password_accounts_without_one_matching_credential', COUNT(*) FROM auth_users u WHERE u.password_hash LIKE 'pbkdf2_sha256$%' AND (SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential' AND a.password = u.password_hash) <> 1
+UNION ALL SELECT 'captains_with_credential', COUNT(*) FROM auth_accounts a JOIN profiles p ON p.id = a.user_id WHERE p.role = 'captain'
+UNION ALL SELECT 'names_not_copied', COUNT(*) FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.name <> p.display_name
+UNION ALL SELECT 'verified_accounts', COALESCE(SUM(email_verified), 0) FROM auth_users
+UNION ALL SELECT 'disabled_accounts', COALESCE(SUM(disabled), 0) FROM auth_users
+UNION ALL SELECT 'media_urls_without_row', COUNT(*) FROM (SELECT substr(photo_url, 8) AS k FROM players WHERE photo_url LIKE '/media/_%' UNION SELECT substr(logo_url, 8) FROM teams WHERE logo_url LIKE '/media/_%' UNION SELECT substr(logo_url, 8) FROM tournaments WHERE logo_url LIKE '/media/_%' UNION SELECT substr(banner_url, 8) FROM tournaments WHERE banner_url LIKE '/media/_%') r WHERE r.k NOT IN (SELECT key FROM media_objects)
+UNION ALL SELECT 'media_rows_not_platform_r2', COUNT(*) FROM media_objects WHERE backend_id <> 'platform-r2'
+UNION ALL SELECT 'storage_backends', COUNT(*) FROM storage_backends
+UNION ALL SELECT 'platform_settings_rows', COUNT(*) FROM platform_settings;
+```
+
+| `check_name` | Expected | Means |
+|---|---|---|
+| `migrations_recorded` | 3 | R3 inserts are in `d1_migrations` |
+| `new_tables` | 12 | 4 from 0005, 5 from 0006, 3 from 0007 |
+| `auth_users_new_columns` | 8 | 0005 and 0006 columns present |
+| `tournaments_new_columns` | 4 | quota counters and disable columns |
+| `profiles_tournament_id` | 1 | |
+| `tournaments_without_one_owner` | 0 | every tournament has exactly one owner |
+| `admins_without_access` | 0 | no admin lost access |
+| `captains_without_tournament` | 0 | every captain is bound to a tournament |
+| `captain_team_mismatch` | 0 | binding matches the team |
+| `platform_admins` | 1 | `admin@tourney.app` |
+| `platform_role_mismatch` | 0 | role and rollback mirror agree |
+| `password_accounts_without_one_matching_credential` | 0 | each password account has one `credential` row with the same hash |
+| `captains_with_credential` | 0 | no captain got a password path |
+| `names_not_copied` | 0 | `auth_users.name` equals the profile name |
+| `verified_accounts` | 0 | nothing is marked verified (no address ever was) |
+| `disabled_accounts` | same as the R2 baseline (0) | nobody disabled by accident |
+| `media_urls_without_row` | 0 | every `/media/...` URL has a `media_objects` row |
+| `media_rows_not_platform_r2` | 0 | all existing files are registered as platform R2 |
+| `storage_backends` | 0 | nobody has connected a bucket yet |
+| `platform_settings_rows` | 0 | defaults apply (sign-up `open`, Google `off`) |
+
+Also: the baseline counts saved in step R2 (tournaments, users, admins, captains, teams, players, bids) are **unchanged**,
+and the platform admin row is `admin@tourney.app`:
+
+```sh
+d1 "SELECT t.slug, u.email FROM tournaments t JOIN tournament_members m ON m.tournament_id = t.id AND m.role = 'owner' JOIN auth_users u ON u.id = m.user_id"
+d1 "SELECT email, platform_role, is_platform_admin FROM auth_users WHERE platform_role = 'admin'"
+```
+
+(`pragma_table_info` as a table-valued function is **not confirmed** on D1; if it is rejected,
+check the columns with `PRAGMA table_info(auth_users)` and so on.) **Any other value: stop and restore (R9)
+before going on.**
+
+## R5. Secrets, Turnstile and vars
+
+All can be set **before** the deploy. A secret the live Worker does not read is harmless, and
+`BETTER_AUTH_SECRET` **must** exist before the merge or Workers Builds is refused.
+
+```sh
+export BETTER_AUTH_SECRET="$(openssl rand -base64 32)"   # store it in the password manager now
+put_secret BETTER_AUTH_SECRET | jq .success
+
+export CRED_KEK_V1="$(openssl rand -base64 32)"          # store it too; losing it orphans connected buckets
+put_secret CRED_KEK_V1 | jq .success
+
+unset BETTER_AUTH_SECRET CRED_KEK_V1
+```
+
+Google, once you have the values ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md)); Google stays off until R8
+even with these set:
+
+```sh
+export GOOGLE_CLIENT_ID='<client id>' GOOGLE_CLIENT_SECRET='<client secret>'   # type them, do not save them
+put_secret GOOGLE_CLIENT_ID | jq .success
+put_secret GOOGLE_CLIENT_SECRET | jq .success
+unset GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET
+```
+
+Turnstile, if no widget exists yet (token needs Turnstile Edit):
+
+```sh
+cf -X POST "$CF_API/challenges/widgets" \
+  --data '{"name":"Tourney","domains":["tourney.samadmj4.workers.dev"],"mode":"managed"}' | jq '.result | {sitekey, secret}'
+```
+
+- `sitekey` → commit it as `TURNSTILE_SITE_KEY` in `wrangler.jsonc` on the deploy branch (it is public).
+- `secret` → `export TURNSTILE_SECRET=...; put_secret TURNSTILE_SECRET | jq .success; unset TURNSTILE_SECRET`.
+- Free: 20 widgets, 10 hostnames each. Whether the API **accepts a `workers.dev` hostname is not
+  confirmed**; if it rejects it, create the widget in the dashboard (Turnstile) and note the error.
+  Local dev and tests use Cloudflare's test keys, not this widget.
+- Until the site key and secret both exist, sign-up stays closed. Everything else works.
+
+Check vars in `wrangler.jsonc` before merging: `SIGNUP_MODE` (`open`, or `invite` for a softer
+start), `BETTER_AUTH_URL` (the public origin), `TURNSTILE_SITE_KEY`. Secrets survive later deploys.
+Setting a secret creates a new Worker version without a code upload; **whether it takes effect
+immediately is not confirmed**, so R7 checks the live behaviour.
+
+## R6. Deploy with Google off
+
+1. Merge the integration branch (`feat/auth-platform`) into the deploy branch
+   `feat/experience-upgrade` and push (owner's go-ahead). Workers Builds deploys `tourney` and
+   `tourney-demo`. It does not run migrations, which is why R3 recorded them.
+2. Watch the build. A failure naming `BETTER_AUTH_SECRET` means R5 was skipped.
+3. Google is **off** on its own: the console setting `google_signin` defaults to `off`, so no button
+   shows even though the Google secrets exist.
+
+## R7. Smoke checklist
+
+| # | Check | Expect |
+|---|---|---|
+| 1 | A browser already signed in as admin before the deploy | Still signed in (its old `tf_session` still works). |
+| 2 | `curl -s https://tourney.samadmj4.workers.dev/api/auth/me` | 200, `"user":null`, `config` with `signup` (`open` if Turnstile is set up, else `closed`), `turnstile_site_key`, `"google":false`. |
+| 3 | `curl -si -X POST .../api/auth/sign-in/email` and `GET .../api/auth/admin/list-users` and `GET .../api/platform/overview` | 404, 404, 401 (signed out). |
+| 4 | Sign out, sign in as `admin@tourney.app` with the existing password | Dashboard with one card, role Owner. Cookie `__Secure-tf.session_token`. `/platform` opens. |
+| 5 | `/platform` Overview and `/platform/settings` | Totals show; sign-up mode `open`; Google switch disabled "Add Google keys first" if the secrets are not set. |
+| 6 | `/auction`, `/fixtures`, `/standings`, `/teams` signed out | Redirect to `/t/tourney-cup-2026/...`, same content as before. |
+| 7 | An existing captain invite link, and an already open captain session | Lands on `/t/tourney-cup-2026/captain/auction`; can bid. |
+| 8 | Sign up with a new email (needs Turnstile) | Wizard → a new tournament; it cannot open `/t/tourney-cup-2026/admin`. Then in the console: view it as that user, disable, delete (clean up). |
+| 9 | Admin → Storage (`/t/tourney-cup-2026/admin/storage`) | Page loads; "Connect your own bucket" is available only when `CRED_KEK_V1` is set. |
+| 10 | Upload a team logo | Works, shown through `/media/...`. |
+| 11 | `https://tourney-demo.samadmj4.workers.dev` | Demo unchanged, no Google button. |
+| 12 | Workers Logs (dashboard → `tourney` → Logs) | No error 1102 (CPU limit) and no `unhandled_error`; read `cpuTime` of a sign-in and a sign-up and compare with [FREE_TIER.md](./FREE_TIER.md) (the local numbers have **not** been confirmed on a real Free isolate); a tournament read shows no CPU change. |
+| 13 | Next day after 03:17 UTC | A `cleanup` log line including `auth_sessions`, `auth_verifications`, `platform_audit` counts, and a `platform_totals` line. |
+
+Any red check: use the matching row of R9.
+
+## R8. Turn Google on
+
+1. Google Cloud client created and the two secrets set ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md), R5).
+2. Sign in as the platform admin → `/platform/settings` → **Offer "Continue with Google"** on → Save.
+   `/api/auth/me` now shows `"google":true`; the login page shows the button.
+3. `admin@tourney.app` is not a Google account: sign in with the password, `/account` → connect
+   **your** Google account (sign out and in once first if the session predates the deploy:
+   `sign_in_again`). Sign out, **Continue with Google**: same account.
+4. Google app in Testing mode: only listed test users. Then **Publish app**, and test with a second
+   Google account.
+5. Misbehaving: switch it off in the console (seconds, no deploy).
+
+## R9. Rollback
+
+| Problem | Action | Consequence |
+|---|---|---|
+| Google misbehaves | Console switch off, or delete the `GOOGLE_CLIENT_SECRET` secret. | Seconds. Linked users need a password (reset in the console). |
+| Sign-up abuse | Console **Pause sign-ups**; or `node scripts/cf-platform.ts signup-mode closed` (SQL); or `SIGNUP_MODE=closed` and a deploy. | |
+| Bad deploy, data fine | Dashboard → `tourney` → Deployments → **Rollback**, or revert the merge and push. | The old Worker ignores the new tables. Password users still sign in (hashes are mirrored to `auth_users.password_hash`). Organisers who signed in under the new code sign in again. **Google-only accounts cannot sign in** until the redeploy. **Photos that live in an owner's own bucket and are referenced as `/media/<key>` stop loading** (the old Worker only reads platform R2); direct public URLs keep working. |
+| Redeploy after such a rollback | Re-run the repeatable backfills: the credential `INSERT` (statement 2 of 0006's backfill) and the four `INSERT OR IGNORE INTO media_objects` statements at the end of 0007. | Accounts and uploads created by the old Worker get their rows. |
+| Migration or backfill wrong (R4) | `cf -X POST "$CF_API/d1/database/$CF_DB/time_travel/restore?bookmark=<R1 bookmark>"`, then `d1 "DELETE FROM d1_migrations WHERE name IN ('0005_multi_tenant.sql','0006_auth_platform.sql','0007_byo_storage.sql')"`. | Loses every write after the bookmark. Keep the response: it should carry a bookmark that lets you undo the restore (**not verified**). |
+| Console unreachable, urgent abuse | `scripts/cf-platform.ts` prints the SQL; send it with `d1 "$(node scripts/cf-platform.ts disable <email>)"` ([PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md)). | |
+
+**Do not restore D1 once real organisers have signed up or a bucket has been connected**, unless
+losing their data is accepted. Prefer a code rollback. The Supabase app (Vercel) is untouched, but
+it does not have the Cloudflare data.
+
+---
+
+# Part B: first-time setup of a fresh environment
+
+For a **new** D1 database and Worker (an empty tournament, no data copied from Supabase).
+Production is already past this; use it for a new account, a staging copy, or a rebuild. Commands
+here use wrangler (`npx wrangler login` first); on this Mac use the API helpers above instead.
+
+## B0. Prerequisites and local check
 
 ```sh
 node --version          # 22.18+ (scripts are TypeScript run directly by Node; 24 tested)
@@ -24,41 +316,36 @@ cp .dev.vars.example .dev.vars   # stops wrangler reading the Vite .env.local in
 npm run cf:check        # types, typecheck, tests, both builds, both `wrangler deploy --dry-run`
 ```
 
-## 1. Log in
+## B1. Log in
 
 ```sh
 npx wrangler login
 npx wrangler whoami     # must show account 41a4ec479abec7959c5e7004ef851e5e
 ```
 
-(CI: an API token with Workers Scripts Edit, D1 Edit and R2 Edit, exported as
-`CLOUDFLARE_API_TOKEN`; the account id comes from the config.)
+(CI: an API token with Workers Scripts Edit, D1 Edit and R2 Edit, exported as `CLOUDFLARE_API_TOKEN`.)
 
-## 2. D1 and R2 (already done)
+## B2. D1 and R2
 
-The database and bucket exist. For the record, they were created with:
+Created once with:
 
 ```sh
 npx wrangler d1 create tourney --location apac
 npx wrangler r2 bucket create tourney-media --location apac
 ```
 
-and the database id is in `wrangler.jsonc`. Check:
+The database id goes in `wrangler.jsonc`. Check with `npx wrangler d1 info tourney` and
+`npx wrangler r2 bucket info tourney-media`.
 
-```sh
-npx wrangler d1 info tourney
-npx wrangler r2 bucket info tourney-media
-```
-
-## 3. Apply the schema (creates the empty tournament)
+## B3. Apply the schema
 
 ```sh
 npm run db:migrate      # = wrangler d1 migrations apply tourney --remote
 ```
 
-Applies, in order: `0001_schema.sql` (tables), `0002_sessions.sql` (sessions, sign-in
-throttle), `0003_invites.sql` (captain invite links), `0004_fresh_start.sql` (one tournament
-"Tourney Cup 2026", default settings, a pending auction; no teams, players or matches).
+Applies `0001`-`0007` in order: tables (`0001`), sessions and sign-in throttle (`0002`), captain
+invite links (`0003`), the empty tournament "Tourney Cup 2026" with default settings and a pending
+auction (`0004`), multi-tenancy (`0005`), auth platform (`0006`), bring-your-own storage (`0007`).
 Verify:
 
 ```sh
@@ -68,54 +355,59 @@ npx wrangler d1 execute tourney --remote --command "SELECT t.name, t.slug, t.sta
 One row: `Tourney Cup 2026 | tourney-cup-2026 | registration | 1000 | pending`.
 **Never** apply `seed/demo.sql` remotely: it replaces the tournament with demo data.
 
-## 4. Deploy the app Worker
+## B4. Secrets, then deploy
+
+Set `BETTER_AUTH_SECRET` first (the deploy is refused without it; see the configuration reference):
+
+```sh
+openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET
+```
+
+Optional: `CRED_KEK_V1` (bring-your-own storage), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`,
+`TURNSTILE_SECRET` (+ `TURNSTILE_SITE_KEY` in `wrangler.jsonc`) for sign-up.
 
 ```sh
 npm run cf:deploy       # = VITE_BACKEND=cloudflare vite build && wrangler deploy
 ```
 
-Always use `cf:deploy` (a plain `npm run build` produces the offline demo SPA). The first
-deploy creates the `AuctionRoom` class (migration tag `v1`) and the daily cleanup cron.
-No secrets are needed: sessions and invite links are random tokens stored as SHA-256 hashes,
-passwords are PBKDF2 hashes. Settings are `vars` in `wrangler.jsonc`:
-
-| var | value | meaning |
-|---|---|---|
-| `MEDIA_PUBLIC_BASE` | `/media` | prefix for new media URLs |
-| `SESSION_TTL_DAYS` | `14` | admin session lifetime (invite-link sessions: 30 days) |
-| `PASSWORD_HASH_ITERATIONS` | `20000` | PBKDF2 cost for admin passwords, ~4 ms CPU (Free plan limit is 10 ms). Stored in each hash; a changed value re-hashes on the next sign-in |
+Always use `cf:deploy` (a plain `npm run build` produces the offline demo SPA). The first deploy
+creates the `AuctionRoom` class (migration tag `v1`) and the daily cleanup cron (03:17 UTC).
 
 Smoke test:
 
 ```sh
-curl -s https://tourney.samadmj4.workers.dev/api/auth/me        # {"user":null,"profile":null,"captainTeam":null}
+curl -s https://tourney.samadmj4.workers.dev/api/auth/me        # {"user":null,...,"config":{...}}
 curl -s https://tourney.samadmj4.workers.dev/api/tournament     # {"tournament":{"name":"Tourney Cup 2026",...},"settings":{...}}
 curl -sI https://tourney.samadmj4.workers.dev/samples/teams.csv # 200
 ```
 
-## 5. First admin
+## B5. First admin
 
 ```sh
 TF_PASSWORD='choose-a-long-password' npm run cf:user -- --email you@example.com --name "Your Name" --role admin --remote
 ```
 
-The password is hashed locally (20,000 PBKDF2 iterations) and only the hash goes to D1.
-Without `TF_PASSWORD` a random password is generated and printed once. Forgotten password:
+The password is hashed locally and only the hash goes to D1 (without `TF_PASSWORD` a random one is
+printed once). On a database with no platform admin and an ownerless tournament, this account becomes
+**platform admin** and **owner** of the seeded tournament. Forgotten password:
 `TF_PASSWORD='new-one' npm run cf:user -- --email you@example.com --reset-password --remote`.
+Details: the script header and [../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md).
 
-## 6. Set up the tournament (in the app)
+## B6. Set up the tournament (in the app)
 
-1. https://tourney.samadmj4.workers.dev/login → sign in → `/admin`.
+1. https://tourney.samadmj4.workers.dev/login → sign in → `/dashboard` → the tournament → Admin
+   (`/t/<slug>/admin`). New organisers can sign up themselves at `/signup` and create their own
+   tournaments at `/new`.
 2. **Settings**: name, venue, date, budget, squad sizes, bid increment.
-3. **Teams → Import CSV** with `teams.csv` (sample: "Download sample CSV"). Rows with
-   `captain_name` create the captain and an invite link: press **Download invite links CSV**
-   right after the import (links are shown once).
-4. **Players → Import CSV** with `players.csv`; then **Upload photos** (files named after the
-   player or their number).
-5. **Captains**: create captains one by one instead (name, optional email, team) with Copy /
-   Share / QR code; Regenerate or Revoke a link; Export invite links CSV.
-6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`. It signs
-   them in for 30 days on each device they open it on and lands on `/captain/auction`.
+3. **Teams → Import CSV** (sample: "Download sample CSV"). Rows with `captain_name` create the captain
+   and an invite link: press **Download invite links CSV** right after the import (links are shown once).
+4. **Players → Import CSV**, then **Upload photos** (files named after the player or their number).
+5. **Captains**: create captains one by one (name, optional email, team) with Copy / Share / QR code;
+   Regenerate or Revoke a link; Export invite links CSV.
+6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`. It signs them
+   in for 30 days on each device and lands on `/t/<slug>/captain/auction`.
+7. Optional: **Storage** to keep photos in your own bucket ([BYO_STORAGE.md](./BYO_STORAGE.md));
+   **Members** to invite co-admins.
 
 From a terminal instead of the app:
 
@@ -125,61 +417,63 @@ npm run cf:invite -- --team <short-code-or-id> --regenerate --remote   # new lin
 npm run cf:invite -- --team <short-code-or-id> --revoke --remote
 ```
 
-## 7. Deploy the public demo
+## B7. Deploy the public demo
 
 ```sh
 npm run demo:deploy     # = npm run build:demo && wrangler deploy -c wrangler.demo.jsonc
 ```
 
-`build:demo` builds with `VITE_BACKEND=demo VITE_PUBLIC_DEMO=true` into `dist-demo/`. The demo
-has no backend and no bindings: every visitor gets their own simulated tournament in their
-browser. Role switching works there (`/login` role buttons, `?as=admin|captain|spectator`,
-`/captain/auction?as=captain&team=<slug>`), `/auction` starts the autopilot by itself (until
-someone switches it off in the dock, or `?autopilot=0`) and shows a small "Demo" badge.
-Share https://tourney-demo.samadmj4.workers.dev/auction.
+`build:demo` builds with `VITE_BACKEND=demo VITE_PUBLIC_DEMO=true` into `dist-demo/`. The demo has no
+backend and no bindings: every visitor gets their own simulated tournament in their browser. Role
+switching works there (`/login` role buttons, `?as=admin|captain|spectator`), `/auction` starts the
+autopilot by itself (until switched off in the dock, or `?autopilot=0`) and shows a small "Demo"
+badge. Share https://tourney-demo.samadmj4.workers.dev/auction.
 
-## 8. Check the live app
+## B8. Check the live app
 
-1. Sign in as admin, open `/admin/auction`; `/auction` on a big screen; a captain opens their
-   invite link on a phone.
-2. Nominate, bid from two captains, sell: stage and consoles update without reloads (the room
-   pushes a snapshot to every screen).
+1. Sign in as admin, open `/t/<slug>/admin/auction`; `/t/<slug>/auction` on a big screen; a captain
+   opens their invite link on a phone.
+2. Nominate, bid from two captains, sell: stage and consoles update without reloads.
 3. Revoke a test captain's link on Captains: their phone is signed out and the link shows
    "This invite link was turned off".
-4. `npx wrangler tail tourney` shows structured logs (`auction_command`, `cleanup`, errors);
-   the dashboard has them under Workers → tourney → Logs.
+4. `npx wrangler tail tourney` shows structured logs (`auction_command`, `cleanup`,
+   `platform_totals`, errors); the dashboard has them under Workers → tourney → Logs.
 
-## 9. Custom domain (optional)
+## B9. Custom domain (optional)
 
-Workers → tourney → Settings → Domains & Routes → Add → Custom domain (zone on Cloudflare), or
-in `wrangler.jsonc`: `"routes": [{ "pattern": "auction.example.com", "custom_domain": true }]`,
-then `npm run cf:deploy`. Invite links use the host the admin creates them on, so create (or
-regenerate) them on the final domain; sessions do not carry over between hosts. On a custom
-domain the edge cache also serves repeat `/media/*` requests.
+Workers → tourney → Settings → Domains & Routes → Add → Custom domain (zone on Cloudflare), or in
+`wrangler.jsonc`: `"routes": [{ "pattern": "auction.example.com", "custom_domain": true }]`, then
+deploy. On a new domain also:
 
-## 10. Rollback
+- set `BETTER_AUTH_URL` to it;
+- add the origin and `/api/auth/callback/google` redirect URI in Google ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md));
+- add the hostname to the Turnstile widget;
+- create (or regenerate) captain invite links on the final domain (links carry the host they were
+  created on); sessions do not carry over between hosts.
 
-- **Bad Worker deploy**: `npx wrangler rollback` (or Deployments → pick a version → Rollback);
-  the same for the demo with `-c wrangler.demo.jsonc`.
-- **Bad data change**: D1 Time Travel (7 days on Free):
-  `npx wrangler d1 time-travel info tourney`, then
-  `npx wrangler d1 time-travel restore tourney --timestamp <ISO time>`.
+On a custom domain the edge cache also serves repeat `/media/*` requests.
+
+---
+
+## Rollback of a single change (outside the Part A rollout)
+
+- **Bad Worker deploy**: `npx wrangler rollback` (or Deployments → pick a version → Rollback); the
+  same for the demo with `-c wrangler.demo.jsonc`.
+- **Bad data change**: D1 Time Travel (7 days on Free): `npx wrangler d1 time-travel info tourney`,
+  then `npx wrangler d1 time-travel restore tourney --timestamp <ISO time>`.
 - **Backup before the auction**: `npx wrangler d1 export tourney --remote --output tourney-backup.sql`.
-- The Supabase app (Vercel, `vercel.json`) is untouched and can be redeployed with
-  `VITE_BACKEND=supabase` if needed; it does not have the Cloudflare data.
 
 ## Limits
 
-See [FREE_TIER.md](./FREE_TIER.md). Short version: one auction with 9 captains and ~100
-spectators uses ~13% of the daily Workers Free requests and ~6% of the D1 read allowance;
-the largest static file is 2.2 MB (the narrator's 21.6 MB onnxruntime wasm loads from
-jsDelivr, pinned to the installed `@huggingface/transformers` version); admin sign-in is the
-only PBKDF2 (~4 ms CPU).
+See [FREE_TIER.md](./FREE_TIER.md). Short version: one auction with 9 captains and ~100 spectators
+uses ~13% of the daily Workers Free requests (100,000 for **all** tenants together) and ~6% of the
+D1 read allowance; the platform admits at most 4 live auctions at once. Sign-in is the only PBKDF2
+(~4 ms CPU).
 
 ## Local development
 
 ```sh
-npm run db:migrate:local                                    # empty "Tourney Cup 2026"
+npm run db:migrate:local                                    # empty "Tourney Cup 2026" (0001-0007)
 npm run db:seed:local                                       # optional: demo tournament instead
 TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin
 npm run cf:build && npm run cf:dev                          # http://localhost:8787
@@ -189,15 +483,18 @@ npm run build:demo && npx wrangler dev -c wrangler.demo.jsonc   # the public dem
 npm run db:reset:local                                      # back to migrations + demo seed
 ```
 
-`--persist-to <dir>` works on `wrangler dev`, `d1 migrations apply`, `cf:user` and `cf:invite`
-for an isolated local state.
+On localhost the Worker needs no secrets: it uses a fixed dev session secret and a fixed dev key for
+bucket credentials, skips Turnstile, and can use real Google only on the registered dev origins
+(`.dev.vars.example`). `--persist-to <dir>` works on `wrangler dev`, `d1 migrations apply`, `cf:user`
+and `cf:invite` for an isolated local state. Tests: README "Tests".
 
-## Not part of this launch: copying Supabase data
+## Not part of the rollout: copying Supabase data
 
-`npm run cf:migrate` (`scripts/migrate-supabase-to-cloudflare.ts`) still exports a Supabase
-project into D1/R2 (see MIGRATION.md "Data migration"); it is not used for the fresh start.
-If ever used, run it before inviting captains, with `--wipe`, and note that migrated accounts
-get temporary passwords rather than invite links.
+`npm run cf:migrate` (`scripts/migrate-supabase-to-cloudflare.ts`) still exports a Supabase project
+into D1/R2 (see MIGRATION.md "Data migration"). It predates 0005-0007: it writes no tournament
+owners, `media_objects` or credential rows. If ever used, run it before inviting captains, with
+`--wipe`, then create the first admin with `cf:user` (it claims ownerless tournaments); migrated
+accounts get temporary passwords rather than invite links.
 
 ## Optional: deploy from GitHub Actions
 
@@ -221,10 +518,12 @@ jobs:
 
 ## Open decisions for the owner
 
-1. **Domain**: workers.dev to start, or a custom domain before sending invite links (links
-   carry the host they were created on).
-2. **Visibility**: wallets and live bids are public (the stage shows them; snapshots are pushed
-   to every viewer). Restricting them would also mean dropping the snapshot push.
-3. **Admin proxy bids**: allowed (the admin console has the panel).
-4. **Plan**: Free is enough for one auction day (FREE_TIER.md). Workers Paid ($5/month) adds
-   head room and allows `PASSWORD_HASH_ITERATIONS=100000`.
+1. **Domain**: `workers.dev` to start, or a custom domain. A custom domain also unlocks the name and
+   logo on Google's consent screen and email ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md)).
+2. **Sign-up on day one**: `open` (default), or `invite` until it has been watched.
+3. **Privacy and terms contact address** (public; Google asks for these pages).
+4. **Who else is a platform admin** (default: only you).
+5. **Visibility**: wallets and live bids are public (the stage shows them). Restricting them would
+   also mean dropping the snapshot push.
+6. **Plan**: Free is enough for one auction day (FREE_TIER.md). Workers Paid ($5/month) adds head
+   room, allows `PASSWORD_HASH_ITERATIONS=100000`, and would allow the dormant better-auth engine.

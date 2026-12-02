@@ -15,7 +15,9 @@ The Supabase path is still in the code. `VITE_BACKEND` picks the backend at buil
 | `demo` | offline localStorage demo store |
 | unset | the old behaviour: Supabase when `VITE_SUPABASE_*` is set, otherwise the demo |
 
-Deployment steps are in [DEPLOY.md](./DEPLOY.md).
+Deployment steps are in [DEPLOY.md](./DEPLOY.md). After the move, three more migrations turned the
+single-tournament app into a multi-tenant platform: see [Schema 0005-0007](#schema-0005-0007-multi-tenancy-auth-platform-bring-your-own-storage)
+below, [../design/MULTI_TENANT.md](../design/MULTI_TENANT.md) and [../design/AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md).
 
 ## Architecture
 
@@ -143,6 +145,10 @@ ring, paused), 422 business rule (tokens, squad full).
 
 ### RLS → handler checks
 
+(Single-tenant mapping, as migrated. Since multi-tenancy the global admin check is replaced by a
+per-tournament role: owner, co-admin, captain or public. The route-to-role table is
+[MULTI_TENANT.md section 2.4](../design/MULTI_TENANT.md); `requireAdmin` no longer exists.)
+
 | Policy (after hardening) | Worker |
 |---|---|
 | tournaments readable if `is_public` or admin | `visibleTournament()` guards every per-tournament read |
@@ -196,7 +202,9 @@ The browser still resizes and re-encodes to WebP/JPEG (600 px, q 0.82) before up
 (`src/lib/media/compress.ts`, shared by both backends). Keys are
 `<bucket>/<tournament>/<timestamp>-<random>.<ext>` and never reused, so URLs are stable and
 cache forever. To serve media from an R2 custom domain instead, set `MEDIA_PUBLIC_BASE` (see
-DEPLOY.md); existing `/media/...` values keep working through the Worker.
+DEPLOY.md); existing `/media/...` values keep working through the Worker. Since `0007` every file
+has a `media_objects` row (backend id + key) and a tournament owner can keep its files in their own
+bucket instead: [BYO_STORAGE.md](./BYO_STORAGE.md).
 
 ### Auth → Worker auth
 
@@ -204,18 +212,113 @@ DEPLOY.md); existing `/media/...` values keep working through the Worker.
 |---|---|
 | email + password (admins) | `POST /api/auth/login`; PBKDF2-HMAC-SHA256, 20,000 iterations by default (~4 ms CPU, inside the Workers Free 10 ms; `PASSWORD_HASH_ITERATIONS`, max 100,000), 16-byte salt, stored as `pbkdf2_sha256$iter$salt$hash`; a hash at another cost is re-hashed on the next sign-in |
 | — (captains) | **invite links** `https://<host>/invite#<token>`: 32-byte base64url token in the URL fragment, SHA-256 stored in `invites` (0003), reusable until revoked or expired (30 days); the SPA posts it to `POST /api/auth/invite`, which sets a 30-day session tied to the invite (`sessions.invite_id`), so revoking or regenerating the link signs those devices out. Admin: `/api/admin/captains` (list, create, regenerate, revoke), `/api/admin/invites/regenerate`; CLI `npm run cf:invite` |
-| JWT in localStorage, auto refresh | random 256-bit token in a `tf_session` cookie: `HttpOnly; Secure; SameSite=Strict; Path=/`, 14-day lifetime (`SESSION_TTL_DAYS`); D1 stores only its SHA-256 |
+| JWT in localStorage, auto refresh | Two kinds of cookie session. Captains (invite links) and sessions older than phase 2: random 256-bit token in `tf_session` (`HttpOnly; Secure; SameSite=Strict`), D1 `sessions` stores its SHA-256. Organisers: signed cookie `tf.session_token` (`__Secure-` on https, `SameSite=Lax`, 14 days, extended while in use) and a raw-token row in `auth_sessions`. One SQL query resolves either ([AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md)) |
+| — (sign-up, Google) | `POST /api/auth/signup` (Turnstile, rate limits, sign-up mode) and "Continue with Google" (PKCE, `auth_accounts`); organisers create their own tournaments. Phase 1 and 2 are described in MULTI_TENANT.md and AUTH_PLATFORM.md |
 | `getSession` / `onAuthStateChange` | `GET /api/auth/me` on load (200 with nulls when signed out) |
 | `signOut` | `POST /api/auth/logout` deletes the session row |
-| — | `POST /api/auth/password` (change password; signs out other sessions). No UI yet. |
+| — | `POST /api/auth/password` (change password; signs out other sessions), `POST /api/auth/password/set` (first password of a Google-only account); both on `/account` |
 | roles from `profiles.role` | same; loaded with the session |
 | edge function `provision-captain` | `POST /api/admin/captains {team_id, display_name, email?}`: captain account without a password, assigned to a team that has no captain, returns the invite link (once) |
-| first admin via dashboard / SQL | `scripts/cf-create-user.ts` (see DEPLOY.md) |
+| first admin via dashboard / SQL | `scripts/cf-create-user.ts` (see DEPLOY.md); the platform owner then manages accounts in the `/platform` console ([../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md)) |
 
 Hardening: failed sign-ins are throttled (8 per email, 30 per IP, per 15 min); unknown emails
 take as long as wrong passwords (a dummy hash is verified); state-changing requests from
 another origin are refused (`Origin` / `Sec-Fetch-Site` check, on top of SameSite=Strict); the
 API sends no CORS headers (same-origin only); a daily cron deletes expired sessions.
+
+## Schema 0005-0007: multi-tenancy, auth platform, bring-your-own storage
+
+Three additive migrations (no drops, no rewrites of existing rows except the backfills below). Each
+file is one D1 batch with no `BEGIN`/`COMMIT`. They are safe under the Worker that was live before
+them, which is why a rollout can migrate first and deploy second ([DEPLOY.md](./DEPLOY.md) Part A).
+`ADD COLUMN` is not repeatable: apply each file once, in order, and record it in `d1_migrations`.
+
+| File | Adds | Used by |
+|---|---|---|
+| `0005_multi_tenant.sql` | `tournament_members`, `member_invites`, `rate_events`, `email_tokens`; columns `auth_users.email_verified_at`, `auth_users.is_platform_admin`, `profiles.tournament_id`, `tournaments.media_bytes`, `tournaments.media_count` | Per-tournament roles, co-admin invites, D1 rate limits, upload quotas |
+| `0006_auth_platform.sql` | `auth_sessions`, `auth_accounts`, `auth_verifications`, `platform_audit`, `platform_settings`; columns `auth_users.name`, `email_verified`, `image`, `platform_role`, `disabled_reason`, `disabled_until`, `tournaments.disabled_at`, `disabled_reason` | Organiser sessions, password and Google sign-in methods, OAuth state, the `/platform` console |
+| `0007_byo_storage.sql` | `storage_backends`, `media_objects`, `storage_audit` | Bring-your-own buckets, where every uploaded file lives |
+
+### 0005: multi-tenancy
+
+| Table or column | Meaning |
+|---|---|
+| `tournament_members(tournament_id, user_id, role)` | Who manages a tournament. `role` is `owner` or `admin`; a unique index allows **one owner per tournament** (cascade on delete of either side). |
+| `member_invites` | Co-admin invite links `https://<host>/join#<token>`: only the SHA-256 is stored; single use, 7 days; revoke and accept timestamps. |
+| `rate_events(bucket, key, at)` | Sliding-window counters (sign-up per IP, tournament creation, invites, Google starts, storage tries). Cron deletes rows older than 2 days. |
+| `email_tokens` | Verify and reset tokens. **Unused** (no email exists); cron still cleans it. |
+| `auth_users.email_verified_at` | Superseded by `email_verified` in 0006; unused. |
+| `auth_users.is_platform_admin` | The 0005 platform-admin flag. Since 0006 it is a **rollback mirror** of `platform_role`. |
+| `profiles.tournament_id` | The tournament a captain belongs to (null for organisers). |
+| `tournaments.media_bytes`, `media_count` | Counters for the platform-R2 upload quota. |
+
+Backfill (in the file, in order):
+
+1. The earliest admin account becomes **owner** of every tournament that has no owner.
+2. Every other existing admin becomes **co-admin** of every existing tournament (`INSERT OR IGNORE`).
+3. Captains are bound to their team's tournament (or the oldest tournament when they have no team).
+4. The earliest admin gets `is_platform_admin = 1`.
+5. Accounts that existed before sign-up get `email_verified_at = created_at` (not proof of anything;
+   0006 deliberately does **not** carry this over).
+
+### 0006: auth platform
+
+| Table or column | Meaning |
+|---|---|
+| `auth_users.name` | Display name copied from `profiles.display_name`. |
+| `auth_users.email_verified` | 0 or 1. Every existing account stays **0**: no address was ever verified, and 1 is what lets a matching Google account link itself in. |
+| `auth_users.platform_role` | `user` or `admin`. Drives the console and "owner everywhere". |
+| `auth_users.disabled` (existing), `disabled_reason`, `disabled_until` | Account disable, with a reason and an optional expiry. |
+| `auth_users.image` | Google picture URL (console only). |
+| `auth_sessions` | Organiser sessions: `token` (raw, unique), `user_id`, `expires_at`, `ip_address`, `user_agent`, `impersonated_by` (set for "View as"). Captain sessions stay in `sessions`. |
+| `auth_accounts` | Sign-in methods: `provider_id = 'credential'` (`password` holds the PBKDF2 hash) or `'google'` (`account_id` = Google `sub`). Unique on `(provider_id, account_id)`. No Google token is stored. |
+| `auth_verifications` | OAuth state (single use, 10 minutes). |
+| `tournaments.disabled_at`, `disabled_reason` | Platform disable of a tournament. |
+| `platform_audit` | Insert-only log of console and platform actions. **No foreign keys**: rows outlive users and tournaments. 365-day retention (cron). `detail` is JSON and never holds a secret. |
+| `platform_settings` | `key`, JSON `value`: `signup_mode`, `google_signin`, `tournaments_per_account`, `max_live_auctions`, `signups_global_day`. A missing row means the default. |
+
+Backfill:
+
+1. `name` and `platform_role` for every user (`admin` where `is_platform_admin = 1`).
+2. Every `pbkdf2_sha256$...` password hash becomes a `credential` row (`id = 'cred_' || user id`),
+   skipped when one exists. **Repeatable**; also the repair step after a code rollback.
+
+What it does to production:
+
+| Row | Result |
+|---|---|
+| `admin@tourney.app` | Same id; owner of the seeded tournament and platform admin; one `credential` row with the same hash, so the same password works; stays unverified. |
+| Captains (`...@invite.invalid`, `password_hash = '!invite-only'`) | `name` filled; no `credential` row, so no password or Google path. Invite links and open sessions untouched. |
+| `sessions`, `invites`, `profiles`, teams, players, bids | Not modified. Open `tf_session` sessions keep working. |
+
+Kept for a rollback window, then removed by a later cleanup migration: `auth_users.password_hash` (the
+hash is mirrored there), `is_platform_admin`, `email_verified_at`, `email_tokens`.
+
+### 0007: bring-your-own storage
+
+| Table | Meaning |
+|---|---|
+| `storage_backends` | One row per bucket a tournament connected; at most one **current** (`status != 'disabled'`, a unique partial index). Holds provider, non-secret config JSON, the form answers (to prefill Edit), endpoint host, bucket, the **sealed** access key and secret (`key_version` = the `CRED_KEK_V<n>` that sealed them), masked key hint, status (`unverified`, `active`, `degraded`, `failed`, `disabled`), serving `mode` (`public`/`private`), last test (JSON steps, codes and hints only), failure counter, `cache_gen`, fallback opt-in and cap. Retired rows keep their sealed keys while files still live in that bucket. |
+| `media_objects` | Where every uploaded file lives: `backend_id` (`platform-r2` or a `storage_backends.id`) + `key` (`<bucket>/<tournament_id>/<time>-<random>.<ext>`), never a URL. `size` (0 = unknown), `content_type`, `etag`, `status` (`active`/`missing`), `fallback`, `migrated_at`. |
+| `storage_audit` | Insert-only log of every storage change; **no foreign keys**; never a secret. |
+
+Backfill: every `/media/<key>` URL in `players.photo_url`, `teams.logo_url`, `tournaments.logo_url` and
+`tournaments.banner_url` becomes a `media_objects` row with `backend_id = 'platform-r2'` and size 0
+(`INSERT OR IGNORE`, **repeatable**: keys are unique). Files copied to a bucket later keep their
+`/media/<key>` value in those columns; the Worker redirects.
+
+### Verifying and rolling back
+
+The verification query with expected results, the Time Travel bookmark and the restore steps are in
+[DEPLOY.md](./DEPLOY.md) (R1, R4, R9). The migrations ran, comment lines stripped, on a database built
+from 0001-0004 plus an admin, a captain and a player photo, and every check there read as listed.
+Local development: `npm run db:migrate:local` applies all seven; the e2e runner builds a
+production-like database (0001-0004 by hand, a seed, then `wrangler d1 migrations apply`).
+
+`seed/demo.sql` and `cf:migrate` predate these migrations: they write no `tournament_members`,
+`media_objects` or credential rows. The first `cf:user` run claims ownerless tournaments, and sign-in
+creates a missing `credential` row from a valid `auth_users.password_hash`; file reads fall back to
+platform R2 when there is no `media_objects` row.
 
 ## Data migration
 
@@ -244,8 +347,13 @@ is built. `scripts/rehearsal/mock-supabase.ts` imitates the Supabase endpoints s
 - **Snapshots over the socket for the auction**, notifications for matches: the existing
   `useLiveAuction` diffing works unchanged (it reads through dataService, which answers from
   the pushed snapshot), and request volume no longer grows with viewers × changes.
-- **Hand-rolled email + password auth** instead of better-auth: the app needs two roles,
-  admin-created accounts, no sign-up and no email verification: a few hundred lines on WebCrypto and D1, no dependency.
+- **Hand-rolled auth, still, after phase 2.** The first version needed two roles and no sign-up, so a
+  few hundred lines on WebCrypto and D1 were enough. Phase 2 added sign-up, Google and a console and
+  planned to use better-auth, but better-auth measured 44-57 ms of CPU on first use against the 10 ms
+  Workers Free limit, so the plan's fallback was built: a hand-rolled engine on the same tables, with
+  better-auth kept dormant behind a one-line switch for the paid plan ([FREE_TIER.md](./FREE_TIER.md)).
+- **Tenant = the tournament** (no organisation layer): access is a row in `tournament_members`;
+  captains stay invite-link accounts bound to one tournament.
 - **Media through the Worker** (`/media/*`) by default: same origin, no extra DNS, and the
   stored URLs do not depend on a domain. An R2 custom domain is an option.
 - **React SPA kept** (DOSA prefers vanilla TS): rewriting the UI was out of scope.
@@ -254,7 +362,9 @@ is built. `scripts/rehearsal/mock-supabase.ts` imitates the Supabase endpoints s
 ## Risks
 
 - **CPU on Workers Free.** Resolved: PBKDF2 defaults to 20,000 iterations (~4 ms) and only
-  admins use passwords; captains use invite links (one SHA-256).
+  organisers use passwords; captains use invite links (one SHA-256). A library-based auth engine did
+  not fit (measured), so the engine is hand-rolled. Real-isolate `cpuTime` is still to be confirmed in
+  Workers Logs.
 - **Region.** D1 has one primary; every auction command does D1 round trips from the DO. Create
   D1 near the venue (`--location apac` for India) so the DO, which starts near its first user,
   and D1 are close. Locally a burst of 30 simultaneous bids completed in < 100 ms each.
