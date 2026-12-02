@@ -8,11 +8,13 @@ export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, ''
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, message: string, code = 'error') {
+  readonly details?: unknown;
+  constructor(status: number, message: string, code = 'error', details?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -44,8 +46,8 @@ export async function api<T>(method: Method, path: string, body?: unknown, init:
     }
   }
   if (!res.ok) {
-    const err = (data ?? {}) as { error?: string; code?: string };
-    throw new ApiError(res.status, err.error || `Request failed (${res.status})`, err.code);
+    const err = (data ?? {}) as { error?: string; code?: string; details?: unknown };
+    throw new ApiError(res.status, err.error || `Request failed (${res.status})`, err.code, err.details);
   }
   return data as T;
 }

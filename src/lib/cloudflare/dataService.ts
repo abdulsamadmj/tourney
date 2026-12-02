@@ -19,9 +19,24 @@ import type {
 import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult } from '@/lib/supabase/dataService';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { ApiError, api, del, get, patch, post } from './api';
+import type { CsvRecord } from '@/lib/import/csv';
+import type { RowIssue } from '@/lib/import/rules';
+import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
 
 const enc = encodeURIComponent;
+
+async function importCall<T>(path: string, tournamentId: string, headers: string[], records: CsvRecord[]): Promise<T> {
+  try {
+    return await post<T>(path, { tournament_id: tournamentId, headers, records });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'invalid_import') {
+      const d = (e.details ?? {}) as { errors?: RowIssue[]; warnings?: RowIssue[] };
+      throw new ImportRejected(e.message, d.errors ?? [], d.warnings ?? []);
+    }
+    throw e;
+  }
+}
 
 export function createCloudflareDataService(resetLocalDemo: () => void): DataService {
   return {
@@ -187,6 +202,14 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
         team_name: link.team_name,
         message: `Invite link: ${link.url}`,
       };
+    },
+
+    // 9. CSV IMPORT: one request, one D1 batch (all-or-nothing). 422 -> ImportRejected.
+    async importTeams(tournamentId: string, headers: string[], records: CsvRecord[]) {
+      return importCall<TeamImportResult>('/api/admin/import/teams', tournamentId, headers, records);
+    },
+    async importPlayers(tournamentId: string, headers: string[], records: CsvRecord[]) {
+      return importCall<PlayerImportResult>('/api/admin/import/players', tournamentId, headers, records);
     },
 
     // Only touches the browser's offline demo store; server data is never reset from the UI.

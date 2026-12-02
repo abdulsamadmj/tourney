@@ -1,0 +1,35 @@
+/** Admin captain + invite-link calls (Cloudflare backend). */
+import type { InviteLink } from '@/lib/import/types';
+import { del, get, post } from './api';
+
+export type { InviteLink };
+export type InviteState = 'active' | 'revoked' | 'expired';
+
+export interface CaptainListItem {
+  id: string;
+  display_name: string;
+  email: string | null;
+  team_id: string | null;
+  team_name: string | null;
+  team_slug: string | null;
+  active_sessions: number;
+  invite: {
+    id: string;
+    state: InviteState;
+    created_at: string;
+    expires_at: string;
+    revoked_at: string | null;
+    last_used_at: string | null;
+    use_count: number;
+  } | null;
+}
+
+const enc = encodeURIComponent;
+
+export const captainsApi = {
+  list: () => get<CaptainListItem[]>('/api/admin/captains'),
+  create: (input: { team_id: string; display_name: string; email?: string }) => post<InviteLink>('/api/admin/captains', input),
+  regenerate: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite`),
+  revoke: (captainId: string) => del<{ success: boolean; revoked: number; sessions_ended: number }>(`/api/admin/captains/${enc(captainId)}/invite`),
+  regenerateAll: (tournamentId: string) => post<InviteLink[]>('/api/admin/invites/regenerate', { tournament_id: tournamentId }),
+};

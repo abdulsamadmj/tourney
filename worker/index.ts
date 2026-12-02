@@ -9,6 +9,7 @@ import { errorResponse, forbidden, json } from './http';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
+import * as imports from './routes/imports';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as t from './routes/tournaments';
@@ -58,6 +59,10 @@ route('POST', '/api/players', t.createPlayer);
 route('PATCH', '/api/players/:id', t.updatePlayer);
 route('DELETE', '/api/players/:id', t.deletePlayer);
 route('POST', '/api/media/:bucket', media.upload);
+
+// CSV bulk import (admin, all-or-nothing)
+route('POST', '/api/admin/import/teams', imports.teams);
+route('POST', '/api/admin/import/players', imports.players);
 
 // Auction
 route('GET', '/api/tournaments/:id/auction', auction.auction);
