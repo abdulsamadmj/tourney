@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { useAuth } from '@/features/authentication/AuthContext';
 import { useToast } from '@/components/ui/Toast';
 import type { Tournament, TournamentSettings, Team, Player, Match } from '@/types/database.types';
 import {
@@ -9,6 +11,7 @@ import {
   CheckCircle,
   ArrowRight,
   RotateCcw,
+  ListChecks,
   Sliders,
   PlaySquare,
 } from 'lucide-react';
@@ -19,6 +22,8 @@ import { inkOn } from '@/components/ui/Crest';
 
 export const AdminOverview: React.FC = () => {
   const { success, error } = useToast();
+  const { path } = useTournament();
+  const { isDemoMode } = useAuth();
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -96,21 +101,21 @@ export const AdminOverview: React.FC = () => {
 
   const shortcuts = [
     {
-      to: '/admin/auction',
+      to: path('/admin/auction'),
       icon: Gavel,
       title: 'Live Auction Controller',
       text: 'Nominate players into the ring, accept real-time captain bids, sell players with atomic token deduction.',
       cta: 'Enter Controller',
     },
     {
-      to: '/admin/fixtures',
+      to: path('/admin/fixtures'),
       icon: Calendar,
       title: 'Single-Turf Scheduler',
       text: 'Auto-generate sequential single-turf matches respecting match duration, break intervals, and knockout brackets.',
       cta: 'Manage Fixtures',
     },
     {
-      to: '/admin/matches',
+      to: path('/admin/matches'),
       icon: PlaySquare,
       title: 'Live Scorer & Events',
       text: 'Update live match scores, log goal scorers, manage match clock, and trigger automatic knockout winner progression.',
@@ -137,17 +142,19 @@ export const AdminOverview: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={handleResetDemo}>
-            <RotateCcw className="w-3.5 h-3.5" />
-            Reset Demo
-          </Button>
-          <Link to="/admin/settings">
+          {isDemoMode && (
+            <Button variant="ghost" size="sm" onClick={handleResetDemo}>
+              <RotateCcw className="w-3.5 h-3.5" />
+              Reset Demo
+            </Button>
+          )}
+          <Link to={path('/admin/settings')}>
             <Button variant="secondary" size="sm">
               <Sliders className="w-3.5 h-3.5" />
               Tournament Rules
             </Button>
           </Link>
-          <Link to="/admin/auction">
+          <Link to={path('/admin/auction')}>
             <Button variant="primary" size="sm">
               <Gavel className="w-3.5 h-3.5" />
               Auction Ring
@@ -155,6 +162,28 @@ export const AdminOverview: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* Finish setup: only while the tournament has no teams or no players */}
+      {(teams.length === 0 || players.length === 0) && (
+        <Link
+          to={path('/admin/setup')}
+          data-testid="overview-setup-banner"
+          className="tf-panel group flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-l-4 border-l-accent"
+        >
+          <ListChecks className="w-5 h-5 text-muted group-hover:text-accent shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-display font-bold text-ink text-sm">Finish setup</p>
+            <p className="text-xs text-muted">
+              {teams.length === 0 && players.length === 0
+                ? 'Add teams and players to get the auction going.'
+                : teams.length === 0
+                  ? 'Add your teams to get the auction going.'
+                  : 'Add your players to get the auction going.'}
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-ink transition-transform group-hover:translate-x-1 shrink-0" />
+        </Link>
+      )}
 
       {/* Live match strip */}
       {liveMatch && (
@@ -173,7 +202,7 @@ export const AdminOverview: React.FC = () => {
               </h3>
             </div>
           </div>
-          <Link to="/admin/matches">
+          <Link to={path('/admin/matches')}>
             <Button variant="danger" size="sm">
               <PlaySquare className="w-4 h-4" />
               Manage Live Scorer
@@ -239,7 +268,7 @@ export const AdminOverview: React.FC = () => {
         <section className="tf-panel xl:col-span-3">
           <div className="tf-panel-head flex items-center justify-between px-5 py-3 border-b border-line">
             <span className="text-xs font-bold font-display uppercase tracking-wider">Schedule</span>
-            <Link to="/admin/fixtures" className="text-xs font-mono text-ink underline decoration-accent decoration-2 underline-offset-4">
+            <Link to={path('/admin/fixtures')} className="text-xs font-mono text-ink underline decoration-accent decoration-2 underline-offset-4">
               Manage Fixtures
             </Link>
           </div>
