@@ -44,10 +44,15 @@ export class AuctionIntensityStore {
     this.publish(fresh.length > 0);
   }
 
-  /** Cues (any form) raised by these events. */
+  /** Cues (any form) raised by these events and still in play (not released by a later bid). */
   cuesFor(events: readonly AuctionEvent[]): Cue[] {
     const seqs = new Set(events.map(e => e.seq));
-    return this.tracker.recentCues().filter(c => c.seq != null && seqs.has(c.seq));
+    return this.tracker.recentCues().filter(c => c.seq != null && seqs.has(c.seq) && !c.released);
+  }
+
+  /** What became of a cue's line (from the narrator's `onSettle`): only heard callouts hold the budget. */
+  settleCue(serial: number, outcome: 'spoken' | 'cut' | 'dropped') {
+    this.tracker.settleCue(serial, outcome);
   }
 
   subscribe = (cb: () => void) => {

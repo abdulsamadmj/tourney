@@ -23,7 +23,7 @@ speakers. Design: `NARRATION_INTENSITY.md`; how it works: the "Read the room" se
 | 1 | Quiet lot: **Bid** a few times with 8s between, let the clock run, **Sell** | Sounds like today: full lines ("Seventy! Blue Thunder take the lead."), plain "Going once", no callout (an unsold-risk line is fine) | |
 | 2 | **Duel** | Lines shorten as it heats ("One-forty! Hit back!"), "Two-horse race" lands once, the voice feels closer, not louder, then a battle sold line | |
 | 3 | **Frenzy** | A clean price chant: "One-sixty!", "One-seventy!", no clipped word, no line about a price already beaten, the tempo feels quicker but not chipmunk | |
-| 4 | **Lull** | After the fight, "Silence in the room…" (or one of its variants) about 8s after the last bid, then a slower "One-eighty with Golden Hawks… going once…"; the drop in energy is audible | |
+| 4 | **Lull** | After the fight, "Silence in the room…" (or one of its variants) at about 11s left on the clock (the beat before the countdown), then a slower "One-eighty with Golden Hawks… going once…"; the drop in energy is audible | |
 | 5 | Late bid: place a bid in the last 5s of a lot (the clock is on screen) | "Late bid" arrives with the bid, not after it | |
 | 6 | **Record** (after its warm-up sales) | "New record" said once on the bid, once on the sold line; the first sale of a fresh demo ends with a first-signing line ("First signing of the night!") once | |
 | 7 | Autopilot for ten lots | No callout phrase heard more than twice, nothing sounds like a gimmick, no shouting | |

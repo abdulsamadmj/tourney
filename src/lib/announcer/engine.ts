@@ -193,7 +193,10 @@ class AnnouncerEngine {
   /** Bumped on every speak / cancel so a late neural clip never plays over a newer line. */
   private speakToken = 0;
   /** Speed and clip parts per line text (set by `say`, read when the line starts). */
-  private lines = new Map<string, { speed: number; parts: string[]; alt?: string[]; plain?: string[]; callout?: CalloutId }>();
+  private lines = new Map<
+    string,
+    { speed: number; parts: string[]; alt?: string[]; plain?: string[]; callout?: CalloutId; settle?: (o: 'spoken' | 'cut' | 'dropped') => void }
+  >();
   private neuralClient: KokoroClient | null = null;
   private neuralStatus: NeuralStatus | null = null;
   private neuralLoading = false;
@@ -477,7 +480,9 @@ class AnnouncerEngine {
     const parts = typeof line === 'string' ? [line] : line.parts?.length ? line.parts : [line.text];
     this.lines.set(
       text,
-      typeof line === 'string' ? { speed, parts } : { speed, parts, alt: line.alt, plain: line.plain, callout: line.callout }
+      typeof line === 'string'
+        ? { speed, parts }
+        : { speed, parts, alt: line.alt, plain: line.plain, callout: line.callout, ...(line.callout && o?.onSettle ? { settle: o.onSettle } : {}) }
     );
     if (this.lines.size > 300) this.lines.delete(this.lines.keys().next().value as string);
     this.narrator.say(text, kind, o);
@@ -532,7 +537,7 @@ class AnnouncerEngine {
     this.utterance = null;
   }
 
-  private speakNow(text: string, onEnd: () => void, kind: LineKind) {
+  private speakNow(text: string, onEnd: (skipped?: boolean) => void, kind: LineKind) {
     const token = ++this.speakToken;
     const meta = this.lines.get(text);
     const speed = this.speedOf(meta?.speed ?? 1);
@@ -553,7 +558,7 @@ class AnnouncerEngine {
     // Color lines (gap callouts) play only from rendered clips: a miss is skipped, zero wait.
     if (kind === 'color' && !parts.every(p => c.get(p, speed))) {
       if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, silent: 'not-rendered' });
-      onEnd();
+      onEnd(true);
       return;
     }
     // A callout (bid tail / sold suffix) whose clip isn't rendered: the plain line instead (the
@@ -561,6 +566,7 @@ class AnnouncerEngine {
     if (meta?.plain?.length && !parts.every(p => c.get(p, speed))) {
       parts = meta.plain;
       if (e) e.calloutDropped = true;
+      meta.settle?.('dropped'); // the callout itself wasn't heard
     }
     const cachedAll = parts.map(p => c.get(p, speed));
     if (kind === 'bid') cachedAll.every(Boolean) ? c.stats.hits++ : c.stats.misses++;
@@ -611,7 +617,7 @@ class AnnouncerEngine {
         this.fallbackSpeak(text, onEnd, speed, e, 'neural-slow');
       } else {
         if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: NEURAL_WAIT_MS[kind] });
-        onEnd();
+        onEnd(true);
       }
     }, NEURAL_WAIT_MS[kind]);
     this.pendingDrop = () => {
@@ -636,17 +642,17 @@ class AnnouncerEngine {
         if (onClipFailed({ fallback: this.fallbackOn() }) === 'browser') this.fallbackSpeak(text, onEnd, speed, e, 'neural-failed');
         else {
           if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, silent: 'neural-failed' });
-          onEnd();
+          onEnd(true);
         }
       }
     );
   }
 
   /** Browser fallback voice, or silence (skip) when the fallback is off. */
-  private fallbackSpeak(text: string, onEnd: () => void, speed: number, e: NarrationLogEntry | undefined, reason: string) {
+  private fallbackSpeak(text: string, onEnd: (skipped?: boolean) => void, speed: number, e: NarrationLogEntry | undefined, reason: string) {
     if (!this.fallbackOn()) {
       if (e) Object.assign(e, { skipped: true, silent: reason });
-      onEnd();
+      onEnd(true);
       return;
     }
     if (e) Object.assign(e, { provider: 'browser' as const, fallback: reason });
@@ -664,9 +670,9 @@ class AnnouncerEngine {
     return st === 'ready' && this.neuralClient ? 'ready' : st === 'loading' ? 'loading' : st === 'error' ? 'error' : 'not-loaded';
   }
 
-  private speakBrowser(text: string, onEnd: () => void, speed = 1) {
+  private speakBrowser(text: string, onEnd: (skipped?: boolean) => void, speed = 1) {
     const s = synth();
-    if (!s) return onEnd();
+    if (!s) return onEnd(true);
     // Chrome can report a stuck `speaking` state: always cancel before speaking.
     if (s.speaking || s.pending) s.cancel();
     if (s.paused) s.resume();

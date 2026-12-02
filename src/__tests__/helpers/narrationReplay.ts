@@ -128,6 +128,7 @@ export interface ReplayResult {
   lines: SpokenLine[];
   said: SaidLine[];
   bids: ReplayBid[];
+  /** Callouts that hold the budget (raised, and their line not cut or dropped). */
   cues: Cue[];
   /** Level changes: [t, level]. */
   levels: Array<[number, IntensityLevel]>;
@@ -252,7 +253,14 @@ export function replayLot(fixture: LotFixture, opts: ReplayOptions = {}): Replay
       const twice = ctx.timerEndsAt - GOING_TWICE_AT * 1000;
       mustEndBy = now < once ? once : now < twice ? twice : ctx.timerEndsAt;
     }
-    say(line, 'color', { expiresAt: cue.expiresAt, priority: cue.priority, mustEndBy, durationMs: estimateSpeechMs(line, delivery) });
+    say(line, 'color', {
+      expiresAt: cue.expiresAt,
+      priority: cue.priority,
+      mustEndBy,
+      durationMs: estimateSpeechMs(line, delivery),
+      valid: () => !cue.released,
+      onSettle: o => tracker.settleCue(cue.serial, o),
+    });
   };
 
   const countdownTimers: unknown[] = [];
@@ -345,7 +353,8 @@ export function replayLot(fixture: LotFixture, opts: ReplayOptions = {}): Replay
           },
           tail
         ),
-        'bid'
+        'bid',
+        tail ? { onSettle: o => tracker.settleCue(tail.serial, o) } : {}
       );
       for (const c of newCues) if (c.form === 'gap' && c.seq === ev.seq) sayGap(c);
       scheduleCountdown();
@@ -370,7 +379,10 @@ export function replayLot(fixture: LotFixture, opts: ReplayOptions = {}): Replay
       const st = tracker.state;
       const suffix = newCues.find(c => c.form === 'suffix' && c.seq === ev.seq) ?? null;
       const peakLevel = st.endedLot?.seq === ev.seq ? st.endedLot.peakLevel : st.peakLevel;
-      say(soldLine(script, picker, { name: 'Lucas Silva', team: TEAMS[step.team], amount: step.price, peakLevel }, increment, suffix), 'major', { delayMs: SOLD_DELAY_MS });
+      say(soldLine(script, picker, { name: 'Lucas Silva', team: TEAMS[step.team], amount: step.price, peakLevel }, increment, suffix), 'major', {
+        delayMs: SOLD_DELAY_MS,
+        ...(suffix ? { onSettle: (o: 'spoken' | 'cut' | 'dropped') => tracker.settleCue(suffix.serial, o) } : {}),
+      });
     } else if (step.do === 'unsold') {
       ceremonyAt = now;
       ctx = { ...ctx, playerId: null, timerEndsAt: null };
@@ -412,7 +424,10 @@ export function replayLot(fixture: LotFixture, opts: ReplayOptions = {}): Replay
     }
   }
 
-  return { fixture, lines, said, bids, cues, levels, maxHeat, timeline: formatTimeline(fixture, lines, said, bids, cues) };
+  // Cues whose line was cut or never started gave their budget back: the result lists the
+  // callouts that hold the budget (the timeline shows every cue and what became of it).
+  const heard = cues.filter(c => !c.released);
+  return { fixture, lines, said, bids, cues: heard, levels, maxHeat, timeline: formatTimeline(fixture, lines, said, bids, cues) };
 }
 
 /* ------------------------------------------------------------------ timeline */
@@ -422,7 +437,12 @@ const sec = (ms: number) => (ms / 1000).toFixed(1).padStart(5);
 export function formatTimeline(fixture: LotFixture, lines: SpokenLine[], said: SaidLine[], bids: ReplayBid[], cues: Cue[]): string {
   type Row = { t: number; order: number; s: string };
   const rows: Row[] = [];
-  for (const c of cues) rows.push({ t: c.at - T0, order: 0, s: `       cue    ${c.id} (${c.form}, priority ${c.priority})` });
+  for (const c of cues)
+    rows.push({
+      t: c.at - T0,
+      order: 0,
+      s: `       cue    ${c.id} (${c.form}, priority ${c.priority})${c.released === 'dropped' ? '  (not heard: budget given back)' : c.released === 'cut' ? '  (cut: budget and spacing given back)' : ''}`,
+    });
   for (const b of bids) rows.push({ t: b.t, order: 1, s: `       bid    ${b.team} ${b.amount}` });
   for (const l of lines) {
     const tag = `[${l.hush ? 'hush' : l.level} ${l.heat.toFixed(2)}]`;

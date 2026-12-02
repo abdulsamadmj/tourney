@@ -115,7 +115,16 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
       const twice = l.timerEndsAt - GOING_TWICE_AT * 1000;
       mustEndBy = now < once ? once : now < twice ? twice : l.timerEndsAt;
     }
-    engine.say(line, 'color', { expiresAt: cue.expiresAt, priority: cue.priority, mustEndBy, durationMs: engine.estimateMs(line) });
+    const st = storeRef.current;
+    engine.say(line, 'color', {
+      expiresAt: cue.expiresAt,
+      priority: cue.priority,
+      mustEndBy,
+      durationMs: engine.estimateMs(line),
+      // Quiet check at speak time: a bid since the cue was raised makes it stale (and released).
+      valid: () => !cue.released,
+      onSettle: o => st?.settleCue(cue.serial, o),
+    });
   };
   const sayGapRef = useRef(sayGap);
   sayGapRef.current = sayGap;
@@ -216,7 +225,8 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
             },
             tail
           ),
-          'bid'
+          'bid',
+          tail ? { onSettle: o => storeRef.current?.settleCue(tail.serial, o) } : {}
         );
         // A gap callout raised by this bid (a milestone) waits for the bid line, then may speak.
         for (const c of cues) if (c.form === 'gap' && c.seq === bid.seq) sayGap(c);
@@ -228,7 +238,7 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
         engine.say(
           soldLine(sc, picker, { name: ceremony.player.full_name, team: ceremony.team?.name ?? null, amount: ceremony.price, ...(peakLevel ? { peakLevel } : {}) }, increment, suffix),
           'major',
-          { delayMs: soldDelayRef.current }
+          { delayMs: soldDelayRef.current, ...(suffix ? { onSettle: (o: 'spoken' | 'cut' | 'dropped') => storeRef.current?.settleCue(suffix.serial, o) } : {}) }
         );
       } else if (ceremony.type === 'unsold') {
         engine.say(scriptLine(sc, picker, 'unsold', { name: ceremony.player.full_name }), 'major', { delayMs: UNSOLD_DELAY_MS });

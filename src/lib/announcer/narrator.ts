@@ -19,7 +19,13 @@
  *    no bid or major line is due, the last line ended at least `colorQuietMs` ago, it hasn't
  *    expired (`expiresAt`) and it fits before `mustEndBy` (the next countdown call). Any bid,
  *    major or countdown line drops a waiting color line and cuts a speaking one. Never queued.
+ *  - `onSettle` (any kind) reports what became of a line: spoken to the end, cut while speaking,
+ *    or dropped without starting (replaced, expired, gated, skipped by the port). The intensity
+ *    tracker uses it so only callouts the room heard count against the budget.
  */
+
+/** What became of a line. */
+export type LineOutcome = 'spoken' | 'cut' | 'dropped';
 
 export type LineKind = 'bid' | 'timer' | 'major' | 'color';
 
@@ -27,9 +33,9 @@ export interface SpeechPort {
   /**
    * Start speaking now (the port cancels anything still speaking first). Call `onEnd` once when
    * done, failed or skipped (e.g. a neural clip that wasn't ready in time). `kind` lets the port
-   * apply per-kind latency rules.
+   * apply per-kind latency rules. Pass `skipped = true` when the line was not voiced at all.
    */
-  speak(text: string, onEnd: () => void, kind: LineKind): void;
+  speak(text: string, onEnd: (skipped?: boolean) => void, kind: LineKind): void;
   /** Stop speaking and drop anything the engine queued. */
   cancel(): void;
 }
@@ -75,6 +81,10 @@ export interface SayOptions {
   mustEndBy?: number;
   /** Color lines: expected duration (ms), for the `mustEndBy` check. */
   durationMs?: number;
+  /** Color lines: checked again right before starting (e.g. no bid since it was raised); false drops it. */
+  valid?: () => boolean;
+  /** What became of this line (called once). */
+  onSettle?: (outcome: LineOutcome) => void;
 }
 
 interface PendingColor {
@@ -83,6 +93,7 @@ interface PendingColor {
   priority: number;
   mustEndBy: number | null;
   durationMs: number;
+  valid: (() => boolean) | null;
 }
 
 interface Current {
@@ -128,6 +139,8 @@ export class Narrator {
   private colorTimer: unknown = null;
   /** Clock time the last line ended or was cut. */
   private lastEndAt = -Infinity;
+  /** `onSettle` callbacks by line text (pending or speaking). */
+  private settles = new Map<string, (o: LineOutcome) => void>();
 
   constructor(port: SpeechPort, opts: NarratorOptions = {}) {
     this.port = port;
@@ -160,6 +173,11 @@ export class Narrator {
 
   say(text: string | null | undefined, kind: LineKind, o: SayOptions = {}) {
     if (!text) return;
+    if (o.onSettle) {
+      const prev = this.settles.get(text);
+      this.settles.set(text, o.onSettle);
+      if (prev && prev !== o.onSettle) prev('dropped');
+    }
     if (kind === 'color') return this.sayColor(text, o);
     // Anything else makes a color line stale: drop the waiting one, cut the one speaking.
     this.clearColor();
@@ -176,6 +194,7 @@ export class Narrator {
     this.clearMajor();
     this.clearDelay();
     const had = this.current;
+    if (had) this.settle(had.text, 'cut');
     this.endCurrent();
     if (had) this.port.cancel();
     this.opts.onIdle?.();
@@ -184,6 +203,7 @@ export class Narrator {
   /* ------------------------------------------------------------------------ bids */
 
   private sayBid(text: string) {
+    if (this.pendingBid && this.pendingBid !== text) this.settle(this.pendingBid, 'dropped'); // the latest wins
     this.pendingBid = text;
     if (this.majorOwnsFloor()) return; // speaks after the major line, if still the latest
     this.scheduleBid();
@@ -209,6 +229,7 @@ export class Narrator {
   }
 
   private clearBid() {
+    if (this.pendingBid) this.settle(this.pendingBid, 'dropped');
     this.pendingBid = null;
     if (this.bidTimer != null) this.clock.clearTimeout(this.bidTimer);
     this.bidTimer = null;
@@ -217,7 +238,7 @@ export class Narrator {
   /* ------------------------------------------------------------------------ countdown */
 
   private sayTimer(text: string, force: boolean) {
-    if (this.majorOwnsFloor() || this.pendingBid) return; // stale: something more important is due
+    if (this.majorOwnsFloor() || this.pendingBid) return this.settle(text, 'dropped'); // stale: something more important is due
     this.start(text, 'timer', force);
   }
 
@@ -231,10 +252,11 @@ export class Narrator {
       priority: o.priority ?? 3,
       mustEndBy: o.mustEndBy ?? null,
       durationMs: Math.max(0, o.durationMs ?? 0),
+      valid: o.valid ?? null,
     };
-    if (now > p.expiresAt || this.majorOwnsFloor()) return;
+    if (now > p.expiresAt || this.majorOwnsFloor()) return this.settle(text, 'dropped');
     const w = this.pendingColor;
-    if (w && now <= w.expiresAt && w.priority < p.priority) return; // a more important one waits
+    if (w && now <= w.expiresAt && w.priority < p.priority) return this.settle(text, 'dropped'); // a more important one waits
     this.clearColor();
     this.pendingColor = p;
     this.tryColor();
@@ -249,6 +271,7 @@ export class Narrator {
     const now = this.clock.now();
     if (now > p.expiresAt || this.majorOwnsFloor()) {
       this.pendingColor = null;
+      this.settle(p.text, 'dropped');
       if (!this.current && !this.pendingBid) this.opts.onIdle?.();
       return;
     }
@@ -257,6 +280,7 @@ export class Narrator {
     if (wait > 0) {
       if (now + wait > p.expiresAt) {
         this.pendingColor = null;
+        this.settle(p.text, 'dropped');
         this.opts.onIdle?.();
         return;
       }
@@ -267,14 +291,17 @@ export class Narrator {
       return;
     }
     this.pendingColor = null;
-    if (p.mustEndBy != null && now + p.durationMs + this.colorQuietMs > p.mustEndBy) {
-      this.opts.onIdle?.(); // would run into the countdown call: skip
+    // Would run into the countdown call, or no longer true (a bid since it was raised): skip.
+    if ((p.mustEndBy != null && now + p.durationMs + this.colorQuietMs > p.mustEndBy) || (p.valid && !p.valid())) {
+      this.settle(p.text, 'dropped');
+      this.opts.onIdle?.();
       return;
     }
     this.start(p.text, 'color', false);
   }
 
   private clearColor() {
+    if (this.pendingColor) this.settle(this.pendingColor.text, 'dropped');
     this.pendingColor = null;
     if (this.colorTimer != null) this.clock.clearTimeout(this.colorTimer);
     this.colorTimer = null;
@@ -314,20 +341,22 @@ export class Narrator {
         if (p && !this.delayedMajor) {
           this.cut();
           this.start(p.text, 'major', p.force);
-        }
+        } else if (p) this.settle(p.text, 'dropped');
       }, this.majorWaitMs + extra);
       return;
     }
     this.start(text, 'major', force);
   }
 
-  private clearMajor() {
+  private clearMajor(settle = true) {
+    if (settle && this.pendingMajor) this.settle(this.pendingMajor.text, 'dropped');
     this.pendingMajor = null;
     if (this.majorTimer != null) this.clock.clearTimeout(this.majorTimer);
     this.majorTimer = null;
   }
 
   private clearDelay() {
+    if (this.delayedMajor) this.settle(this.delayedMajor.text, 'dropped');
     this.delayedMajor = null;
     if (this.delayTimer != null) this.clock.clearTimeout(this.delayTimer);
     this.delayTimer = null;
@@ -342,6 +371,7 @@ export class Narrator {
   private start(text: string, kind: LineKind, force: boolean) {
     const reason = force ? null : this.opts.gate?.() ?? null;
     if (reason) {
+      this.settle(text, 'dropped');
       this.opts.onDrop?.(text, kind, reason);
       if (this.current) this.cut();
       this.afterLine();
@@ -354,7 +384,7 @@ export class Narrator {
     this.opts.onStart?.(text, kind, at);
     this.watchdog = this.clock.setTimeout(() => this.ended(token), this.maxLineMs);
     try {
-      this.port.speak(text, () => this.ended(token), kind);
+      this.port.speak(text, skipped => this.ended(token, !!skipped), kind);
     } catch {
       this.ended(token);
     }
@@ -365,6 +395,7 @@ export class Narrator {
     const c = this.current;
     if (!c) return;
     this.opts.onCut?.(c.text, c.kind, this.clock.now());
+    this.settle(c.text, 'cut');
     this.endCurrent();
     this.port.cancel();
   }
@@ -376,10 +407,22 @@ export class Narrator {
     this.current = null;
   }
 
-  private ended(token: number) {
+  private ended(token: number, skipped = false) {
     if (!this.current || this.current.token !== token) return; // a cut line's late onend
+    this.settle(this.current.text, skipped ? 'dropped' : 'spoken');
     this.endCurrent();
     this.afterLine();
+  }
+
+  private settle(text: string, outcome: LineOutcome) {
+    const f = this.settles.get(text);
+    if (!f) return;
+    this.settles.delete(text);
+    try {
+      f(outcome);
+    } catch {
+      /* a listener's error never breaks the queue */
+    }
   }
 
   private afterLine() {
@@ -387,7 +430,7 @@ export class Narrator {
     if (this.delayedMajor) return; // its timer will start it (then the waiting major follows)
     if (this.pendingMajor) {
       const p = this.pendingMajor;
-      this.clearMajor();
+      this.clearMajor(false);
       this.start(p.text, 'major', p.force);
       return;
     }

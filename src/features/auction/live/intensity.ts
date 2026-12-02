@@ -97,7 +97,15 @@ export interface Cue {
   /** Price on the lot when raised. */
   amount: number;
   data?: CueData;
+  /**
+   * The line was not heard (set by `settleCue`, or by a new bid for a gap line): `dropped` (never
+   * started) gave all of its spend back; `cut` gave back the budget and spacing.
+   */
+  released?: 'cut' | 'dropped';
 }
+
+/** What happened to a cue's line (from the narrator). */
+export type CueOutcome = 'spoken' | 'cut' | 'dropped';
 
 /** A callout close to triggering: its clips should be rendered ahead (plan.ts). */
 export interface ArmedHint {
@@ -214,10 +222,16 @@ export const INTENSITY_DEFAULTS = {
   paceFloor: 1,
   paceSpan: 6,
   /** Distinct bidders in this window are "active". */
-  activeWindowMs: 20000,
+  activeWindowMs: 15000,
   /** contest by active bidders (index = min(n, 4)). */
   contestByBidders: [0, 0, 0.5, 0.8, 1] as readonly number[],
   duelContest: 0.7,
+  /**
+   * Contest counts at (floor + (1 - floor) × pace): three teams trading every 7s are a quiet lot,
+   * not a fight. It also lets contest fade with the pace when the bidding stops. A duel keeps its
+   * own floor (`duelContest`) at any pace.
+   */
+  contestPaceFloor: 0.5,
   duelMinLength: 4,
   /** A third team within this window (of the last bid) breaks a duel. */
   duelThirdTeamMs: 15000,
@@ -226,17 +240,24 @@ export const INTENSITY_DEFAULTS = {
   /** stakes = clamp(log2(priceMultiple) / stakesLog2Span) + bonuses. */
   stakesLog2Span: 2.5,
   /** With no active bidder (nobody bid in `activeWindowMs`), stakes count at this share: a high price alone is not heat. */
-  idleStakesShare: 0.5,
+  idleStakesShare: 0.35,
   tierBonus: { top: 0.15, high: 0.07, rest: 0 } as Record<RatingTier, number>,
   allInWalletShare: ALL_IN_WALLET_SHARE,
   allInMaxShare: 0.9,
   commitBonus: 0.15,
   weights: { pace: 0.45, contest: 0.25, stakes: 0.3 },
   riseTauMs: 1500,
-  fallTauMs: 8000,
+  fallTauMs: 6000,
   kickTauMs: 5000,
   kickCap: 0.35,
   kicks: { jump: 0.12, statement: 0.2, late: 0.15, newEntrant: 0.1, record: 0.15 },
+  /**
+   * Momentum: a run of quick bids (gap <= slowGapMs) sets a heat floor by its length (index = bids
+   * in the run), in full at gaps <= fastGapMs, scaled down to 0 at slowGapMs. It decays like a kick
+   * when the run stops; the smoothed base takes over once it catches up. A 1.1s exchange: building
+   * on the 3rd bid, heated on the 5th; slow lots (gaps over 2.5s) never start a run.
+   */
+  momentum: { fastGapMs: 1500, slowGapMs: 2500, floors: [0, 0, 0.15, 0.33, 0.45, 0.58, 0.62] as readonly number[] },
   jumpIncrements: 3,
   statementIncrements: 5,
   /** Level thresholds: [enter, exit]. */
@@ -244,7 +265,11 @@ export const INTENSITY_DEFAULTS = {
   downgradeDwellMs: 2500,
   /** Frenzy needs pace: `enter` bids in `windowMs` to go up, `hold` bids in `windowMs` to stay. */
   frenzyPace: { enter: 3, hold: 2, windowMs: 4000 },
-  lull: { hotWindowMs: 20000, quietMs: 8000, minLeftMs: 9000 },
+  /**
+   * Lull: after a hot spell (heated within `hotWindowMs`), `quietMs` without a bid and the clock at
+   * `atLeftMs` or less (at least `minLeftMs` left): the beat before "going once" (design 4.3).
+   */
+  lull: { hotWindowMs: 30000, quietMs: 8000, atLeftMs: 11000, minLeftMs: 9000 },
   /** New lot: base restarts at min(max, share * previous peak). */
   carryOver: { max: 0.2, share: 0.15 },
   reentry: { othersBids: 3, awayMs: 10000 },
@@ -377,31 +402,43 @@ export interface DirectorInput {
  * Callout budget (pure): at most `perLot` callouts per lot, `spacingMs` between any two, one per
  * line (highest priority wins, then candidate order), cooldowns and once-rules per id, and the
  * level filter (frenzy: priority-1 tails and suffixes only; heated: tails, gap lines only after
- * 2.5s quiet; hush: the lull line only). A chosen callout is spent even if its line is later cut.
+ * 2.5s quiet, priority-1 suffixes; building: anything; hush: the lull line only).
+ * A chosen callout is spent at once. `release(serial)` gives the spend back when its line was
+ * not heard: dropped (never started) gives back everything, so the storyline can come back; cut
+ * (`partial`) gives back the budget and the spacing but keeps the once-key and the cooldown, so a
+ * half-heard callout is not repeated. Only callouts the room heard hold the budget.
  */
 export class CalloutDirector {
-  private lotCount = 0;
-  private lastAt = -Infinity;
-  private lastById = new Map<CalloutId, number>();
-  private lotById = new Map<CalloutId, number>();
-  private lotKeys = new Set<string>();
-  private sessionKeys = new Set<string>();
+  /** `counted`: holds the budget and the spacing (false once cut). */
+  private spends: Array<{ serial: number; id: CalloutId; key: string; at: number; lot: number; counted: boolean }> = [];
+  private lotNo = 0;
   constructor(private cfg: IntensityConfig = INTENSITY_DEFAULTS) {}
 
   newLot() {
-    this.lotCount = 0;
-    this.lotById.clear();
-    this.lotKeys.clear();
+    this.lotNo++;
+  }
+
+  /** Give a spend back (its line was dropped, or cut when `partial`). Returns false if unknown. */
+  release(serial: number, partial = false): boolean {
+    const i = this.spends.findIndex(x => x.serial === serial);
+    if (i < 0) return false;
+    if (partial) this.spends[i].counted = false;
+    else this.spends.splice(i, 1);
+    return true;
   }
 
   /** Would this candidate pass the once / cooldown rules (budget and level aside)? */
   available(c: CalloutCandidate, now: number): boolean {
     const rule = this.cfg.callouts[c.id];
     const key = c.key ?? c.id;
-    if (rule.once === 'lot' && this.lotKeys.has(key)) return false;
-    if (rule.once === 'session' && this.sessionKeys.has(key)) return false;
-    if (rule.cooldownMs && now - (this.lastById.get(c.id) ?? -Infinity) < rule.cooldownMs) return false;
-    if (rule.perLot != null && (this.lotById.get(c.id) ?? 0) >= rule.perLot) return false;
+    const lot = this.spends.filter(x => x.lot === this.lotNo);
+    if (rule.once === 'lot' && lot.some(x => x.key === key)) return false;
+    if (rule.once === 'session' && this.spends.some(x => x.key === key)) return false;
+    if (rule.cooldownMs) {
+      const last = Math.max(-Infinity, ...this.spends.filter(x => x.id === c.id).map(x => x.at));
+      if (now - last < rule.cooldownMs) return false;
+    }
+    if (rule.perLot != null && lot.filter(x => x.id === c.id).length >= rule.perLot) return false;
     return true;
   }
 
@@ -414,18 +451,17 @@ export class CalloutDirector {
         if (form === 'gap') return inp.quietMs >= this.cfg.director.heatedGapQuietMs;
         if (form === 'suffix') return priority === 1;
         return true;
-      case 'building':
-        return form !== 'suffix' || priority === 1;
       default:
         return true;
     }
   }
 
-  /** Pick at most one candidate and spend it. */
-  choose(cands: CalloutCandidate[], inp: DirectorInput): (CalloutCandidate & { form: CueForm; priority: 1 | 2 | 3 }) | null {
+  /** Pick at most one candidate and spend it (under `serial`, for `release`). */
+  choose(cands: CalloutCandidate[], inp: DirectorInput, serial = 0): (CalloutCandidate & { form: CueForm; priority: 1 | 2 | 3 }) | null {
     if (!cands.length) return null;
-    if (this.lotCount >= this.cfg.director.perLot) return null;
-    if (inp.now - this.lastAt < this.cfg.director.spacingMs) return null;
+    if (this.spends.filter(x => x.counted && x.lot === this.lotNo).length >= this.cfg.director.perLot) return null;
+    const lastAt = Math.max(-Infinity, ...this.spends.filter(x => x.counted).map(x => x.at));
+    if (inp.now - lastAt < this.cfg.director.spacingMs) return null;
     let best: (CalloutCandidate & { form: CueForm; priority: 1 | 2 | 3 }) | null = null;
     for (const c of cands) {
       const rule = this.cfg.callouts[c.id];
@@ -434,14 +470,8 @@ export class CalloutDirector {
       if (!best || rule.priority < best.priority) best = { ...c, form, priority: rule.priority };
     }
     if (!best) return null;
-    const rule = this.cfg.callouts[best.id];
-    const key = best.key ?? best.id;
-    this.lotCount++;
-    this.lastAt = inp.now;
-    this.lastById.set(best.id, inp.now);
-    this.lotById.set(best.id, (this.lotById.get(best.id) ?? 0) + 1);
-    if (rule.once === 'lot') this.lotKeys.add(key);
-    if (rule.once === 'session') this.sessionKeys.add(key);
+    this.spends.push({ serial, id: best.id, key: best.key ?? best.id, at: inp.now, lot: this.lotNo, counted: true });
+    if (this.spends.length > 600) this.spends.splice(0, this.spends.length - 600);
     return best;
   }
 }
@@ -492,6 +522,10 @@ export class IntensityTracker {
   private cAt = 0;
   private base = 0;
   private kick = 0;
+  /** Quick-run floor (see `momentum` in the config) and the run length. */
+  private momentum = 0;
+  private mAt = 0;
+  private streak = 0;
   private heat = 0;
   private level: IntensityLevel = 'calm';
   private belowSince: number | null = null;
@@ -511,6 +545,8 @@ export class IntensityTracker {
   private lastSeq = 0;
   private serial = 0;
   private cues: Cue[] = [];
+  /** Cue lines still in play (not yet heard to the end, not released). */
+  private open = new Set<number>();
   private stateCache: IntensityState | null = null;
 
   constructor(config: Partial<IntensityConfig> = {}) {
@@ -672,6 +708,7 @@ export class IntensityTracker {
         this.vt - this.lastHotAt <= this.cfg.lull.hotWindowMs &&
         quiet >= this.cfg.lull.quietMs &&
         leftMs != null &&
+        leftMs <= this.cfg.lull.atLeftMs &&
         leftMs >= this.cfg.lull.minLeftMs
       ) {
         this.hush = true;
@@ -729,8 +766,16 @@ export class IntensityTracker {
     const tau = target > this.base ? this.cfg.riseTauMs : this.cfg.fallTauMs;
     this.base += (target - this.base) * (1 - Math.exp(-h / tau));
     this.kick *= Math.exp(-h / this.cfg.kickTauMs);
-    this.heat = clamp01(this.base + this.kick);
+    this.heat = this.heatNow();
     this.updateLevel();
+  }
+
+  private momentumNow(): number {
+    return this.momentum * Math.exp(-(this.vt - this.mAt) / this.cfg.kickTauMs);
+  }
+
+  private heatNow(): number {
+    return clamp01(Math.max(this.base, this.momentumNow()) + this.kick);
   }
 
   private newLot(playerId: string | null, startingBid: number, carry: boolean) {
@@ -743,6 +788,9 @@ export class IntensityTracker {
     this.cAt = this.vt;
     this.base = carry ? Math.min(this.cfg.carryOver.max, this.cfg.carryOver.share * prevPeak) : 0;
     this.kick = 0;
+    this.momentum = 0;
+    this.mAt = this.vt;
+    this.streak = 0;
     this.heat = this.base;
     this.level = 'calm';
     this.belowSince = null;
@@ -829,6 +877,8 @@ export class IntensityTracker {
     const pace = clamp01((rate10 - cfg.paceFloor) / cfg.paceSpan);
     const active = this.activeTeams().length;
     let contest = cfg.contestByBidders[Math.min(active, cfg.contestByBidders.length - 1)] ?? 0;
+    contest *= cfg.contestPaceFloor + (1 - cfg.contestPaceFloor) * pace;
+    // A duel holds its floor at any pace: a slow, expensive duel is still a fight (heated, not frenzy).
     const duel = active ? this.duel() : null;
     if (duel) contest = Math.max(contest, cfg.duelContest);
     const amount = this.amount();
@@ -881,6 +931,17 @@ export class IntensityTracker {
     const prev = this.bids[this.bids.length - 1];
     // Bid time on the tracker clock: never after now, never before the previous bid.
     const tv = Math.min(this.vt, Math.max(b.tv, prev ? prev.t : -Infinity));
+    // A bid makes any gap line still in play stale (dropped or cut): it gives its budget back.
+    for (const c of this.cues) if (c.form === 'gap' && this.open.has(c.serial)) this.releaseCue(c);
+
+    // Momentum: a run of quick bids lifts the floor at once (the smoothed base lags a fast start).
+    const mo = cfg.momentum;
+    const gap = prev ? tv - prev.t : Infinity;
+    this.streak = gap <= mo.slowGapMs ? this.streak + 1 : 1;
+    const quick = clamp01((mo.slowGapMs - gap) / (mo.slowGapMs - mo.fastGapMs));
+    const floor = (mo.floors[Math.min(this.streak, mo.floors.length - 1)] ?? 0) * quick;
+    this.momentum = Math.max(this.momentumNow(), floor);
+    this.mAt = this.vt;
     const prevAmount = prev ? prev.amount : this.startingBid;
     const index = this.bids.length + 1;
     const isNew = !this.lotTeams.includes(b.teamId);
@@ -931,7 +992,7 @@ export class IntensityTracker {
     if (this.bids.length > 200) this.bids.splice(0, this.bids.length - 200);
     if (isNew) this.lotTeams.push(b.teamId);
     this.hush = false;
-    this.heat = clamp01(this.base + this.kick);
+    this.heat = this.heatNow();
     this.updateLevel();
     this.dirty();
     if (!live) return [];
@@ -967,12 +1028,16 @@ export class IntensityTracker {
   private direct(cands: CalloutCandidate[], seq: number | null, amount: number): Cue | null {
     if (!cands.length) return null;
     const last = this.bids[this.bids.length - 1];
-    const pick = this.director.choose(cands, {
-      now: this.vt,
-      level: this.level,
-      hush: this.hush,
-      quietMs: last ? this.vt - last.t : Infinity,
-    });
+    const pick = this.director.choose(
+      cands,
+      {
+        now: this.vt,
+        level: this.level,
+        hush: this.hush,
+        quietMs: last ? this.vt - last.t : Infinity,
+      },
+      this.serial + 1
+    );
     if (!pick) return null;
     const rule = this.cfg.callouts[pick.id];
     const at = this.now();
@@ -990,9 +1055,31 @@ export class IntensityTracker {
       ...(pick.data ? { data: pick.data } : {}),
     };
     this.cues.push(cue);
-    if (this.cues.length > MAX_CUE_MEMO) this.cues.splice(0, this.cues.length - MAX_CUE_MEMO);
+    this.open.add(cue.serial);
+    if (this.cues.length > MAX_CUE_MEMO) for (const old of this.cues.splice(0, this.cues.length - MAX_CUE_MEMO)) this.open.delete(old.serial);
     this.dirty();
     return cue;
+  }
+
+  private releaseCue(c: Cue, partial = false) {
+    this.open.delete(c.serial);
+    if (c.released) return;
+    c.released = partial ? 'cut' : 'dropped';
+    this.director.release(c.serial, partial);
+    this.dirty();
+  }
+
+  /**
+   * What happened to a cue's line (the narrator reports it): heard to the end it stays spent;
+   * dropped (replaced, expired, didn't fit, not rendered) gives everything back, so the storyline
+   * can still be told; cut gives back the budget and the spacing (not the once-key: it was half
+   * heard). Unknown serials are ignored.
+   */
+  settleCue(serial: number, outcome: CueOutcome) {
+    const c = this.cues.find(x => x.serial === serial);
+    if (!c || c.released) return;
+    if (outcome === 'spoken') this.open.delete(serial);
+    else this.releaseCue(c, outcome === 'cut');
   }
 
   private armed(t: ReturnType<IntensityTracker['terms']>): ArmedHint[] {

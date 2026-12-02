@@ -247,6 +247,9 @@ export const QUICK_BID_POOLS: Record<BidMoment, (c: BidCtx) => string[]> = {
 /** Level pool for a bid moment, or the quick forms when the exchange is quick and the level still low. */
 function bidPool(m: BidMoment, c: BidCtx): string[] | null {
   if ((c.burst ?? 0) >= 2 && (c.level === 'calm' || c.level === 'building')) return QUICK_BID_POOLS[m](c);
+  // Heated and quick with a two-word price ("A hundred", "Two hundred"): a tail would run past the
+  // next bid (about 1.1s), so the price alone.
+  if ((c.burst ?? 0) >= 2 && c.level === 'heated' && /\s/.test(c.price)) return [`${c.price}!`];
   return poolFor(BID_LEVEL_POOLS[m], c);
 }
 
@@ -302,7 +305,7 @@ export const DEFAULT_CALLOUTS: { [K in CalloutId]: (c: CalloutCtx) => string[] }
   },
   allIn: c => {
     const team = c.team ?? 'They';
-    return bySize(c, [`${team} going all in!`, `${team} are all in!`, `${team} put everything in!`, `${team} commit big!`], [`${team} all in!`, `${team} commit big!`, `${team} dig deep!`], [`All in!`, `Everything in!`, `Fully committed!`]);
+    return bySize(c, [`${team} going all in!`, `${team} are all in!`, `${team} put everything in!`, `${team} are fully committed!`], [`${team} all in!`, `All in, ${team}!`, `Everything in, ${team}!`], [`All in!`, `Everything in!`, `Fully committed!`]);
   },
   statement: c => {
     const team = c.team ?? 'the room';

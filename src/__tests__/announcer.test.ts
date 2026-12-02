@@ -718,6 +718,38 @@ describe('Narrator color lines and bid gap (intensity)', () => {
     expect(texts()).toEqual(['Still no bid at fifty. Anyone?']);
   });
 
+  it('onSettle: spoken, cut, replaced, expired, and a color line made stale before it starts', () => {
+    const out: string[] = [];
+    const rec = (name: string) => (o: string) => out.push(`${name}:${o}`);
+    n.say('Seventy! Blue Thunder take the lead in a long line.', 'bid', { onSettle: rec('b1') }); // 1s
+    clock.advance(100);
+    n.say('Eighty! Red Titans!', 'bid', { onSettle: rec('b2') }); // waits for the throttle
+    n.say('Ninety! Golden Hawks!', 'bid', { onSettle: rec('b3') }); // replaces it
+    clock.advance(800); // b3 starts and cuts b1
+    clock.advance(2000);
+    expect(out).toEqual(['b2:dropped', 'b1:cut', 'b3:spoken']);
+    out.length = 0;
+    let valid = true;
+    n.say('Double the opening price!', 'color', { expiresAt: clock.t + 2500, valid: () => valid, onSettle: rec('c1') });
+    expect(out).toEqual([]);
+    clock.advance(2000);
+    expect(out).toEqual(['c1:spoken']);
+    n.say('Bid line.', 'bid');
+    n.say('Silence in the room…', 'color', { expiresAt: clock.t + 2500, valid: () => valid, onSettle: rec('c2') });
+    valid = false; // a bid landed in the tracker meanwhile
+    clock.advance(2500);
+    expect(out).toEqual(['c1:spoken', 'c2:dropped']);
+    expect(texts()).not.toContain('Silence in the room…');
+  });
+
+  it('onSettle: a line the port skipped (clip not rendered) is dropped, not spoken', () => {
+    const out: string[] = [];
+    const skipper: SpeechPort = { speak: (_t, onEnd) => onEnd(true), cancel: () => {} };
+    const m = new Narrator(skipper, { clock });
+    m.say('One-sixty! Record price!', 'bid', { onSettle: o => out.push(o) });
+    expect(out).toEqual(['dropped']);
+  });
+
   it('setBidGap changes the bid throttle (clamped)', () => {
     n.setBidGap(600);
     n.say('Bid 1', 'bid');

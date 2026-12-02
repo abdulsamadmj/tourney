@@ -172,19 +172,38 @@ describe('heat and levels', () => {
     expect(s.cues).toEqual([]);
   });
 
-  it('a fast exchange rises within a few bids, reaches frenzy with pace, then relaxes', () => {
+  it('a fast exchange rises at once (momentum), reaches frenzy with pace, then relaxes', () => {
     const s = new LotSim();
     s.nominate(0);
-    s.rally(2000, 1200, 16, ['red', 'blue'], 50);
-    // From a cold start (1.5s rise): building by the 5th bid, heated by the 7th.
-    expect(s.levelAt(2000 + 1200 * 4)).toBe('building');
-    expect(s.levelAt(2000 + 1200 * 6)).toBe('heated');
+    s.rally(2000, 1100, 16, ['red', 'blue'], 50);
+    const bidAt = (n: number) => 2000 + 1100 * (n - 1);
+    expect(s.levelAt(bidAt(2))).toBe('calm');
+    expect(s.levelAt(bidAt(3))).toBe('building'); // the 3rd bid of a 1.1s exchange
+    expect(s.levelAt(bidAt(5))).toBe('heated'); // the 5th
     expect(s.maxLevel()).toBe('frenzy');
     s.until(60000);
-    // Silence: frenzy needs pace, so it drops quickly; calm about 30s after the last bid.
-    expect(s.levelAt(26000)).toBe('heated');
-    expect(s.levelAt(55000)).toBe('calm');
+    // Silence: frenzy needs pace, so it drops within seconds; calm about 25s after the last bid.
+    expect(s.levelAt(bidAt(16) + 6000)).toBe('heated');
+    expect(s.levelAt(bidAt(16) + 26000)).toBe('calm');
     expect(s.levelChanges.length).toBeLessThanOrEqual(6);
+  });
+
+  it('a moderate fight is back to calm about 20s after its last bid', () => {
+    const s = new LotSim();
+    s.nominate(0);
+    s.rally(2000, 2000, 6, ['red', 'blue', 'wolves'], 50);
+    s.until(40000);
+    expect(s.maxLevel()).toBe('building');
+    expect(s.levelAt(12000 + 21000)).toBe('calm');
+  });
+
+  it('slow lots never start a run, and contest follows pace: three teams every 7s stay calm', () => {
+    const s = new LotSim();
+    s.nominate(0);
+    s.rally(3000, 7000, 6, ['red', 'blue', 'wolves'], 50);
+    s.until(60000);
+    expect(s.maxLevel()).toBe('calm');
+    expect(s.state.peak).toBeLessThan(INTENSITY_DEFAULTS.levels.building[0]);
   });
 
   it('a slow, expensive duel is heated, never frenzy', () => {
@@ -222,20 +241,29 @@ describe('heat and levels', () => {
     expect(s.state.heat - before).toBeCloseTo(INTENSITY_DEFAULTS.kicks.statement, 2);
   });
 
-  it('lull: after a hot spell, 8s of silence sets hush (lull cue); the next bid clears it', () => {
-    const s = new LotSim();
+  it('lull: after a hot spell, the quiet runs down to 11s left: hush (lull cue), the beat before going once; a bid clears it', () => {
+    const s = new LotSim({ timerSeconds: 30 });
     s.nominate(0);
     const last = s.rally(2000, 1000, 12, ['red', 'blue', 'wolves'], 50);
-    const lastAt = 2000 + 11 * 1000;
-    s.until(lastAt + 7500);
+    const lastAt = 2000 + 11 * 1000; // the clock ends 30s later
+    s.until(lastAt + 18500); // 11.5s left
     expect(s.state.hush).toBe(false);
-    s.until(lastAt + 8500);
+    s.until(lastAt + 19500); // 10.5s left
     expect(s.state.hush).toBe(true);
     const lull = s.cues.find(c => c.id === 'lull');
     expect(lull?.form).toBe('gap');
+    expect(lull!.at - T0).toBeGreaterThanOrEqual(lastAt + 19000);
     expect(lull!.expiresAt - lull!.at).toBe(1500);
-    s.bid(lastAt + 12000, 'red', last + 10);
+    s.bid(lastAt + 20000, 'red', last + 10);
     expect(s.state.hush).toBe(false);
+  });
+
+  it('no lull with a short clock (quiet 8s leaves less than 9s)', () => {
+    const s = new LotSim({ timerSeconds: 15 });
+    s.nominate(0);
+    s.rally(2000, 1000, 12, ['red', 'blue', 'wolves'], 50);
+    s.until(40000);
+    expect(s.cues.some(c => c.id === 'lull')).toBe(false);
   });
 
   it('no lull after a calm lot', () => {
@@ -349,6 +377,51 @@ describe('callout director', () => {
     expect(d().choose([c('statement'), c('lull')], at(0, { hush: true }))?.id).toBe('lull');
     expect(d().choose([c('firstSale')], at(0, { level: 'heated' }))).toBeNull();
     expect(d().choose([{ id: 'record', teams: [], form: 'suffix' }], at(0, { level: 'heated' }))?.form).toBe('suffix');
+  });
+
+  it('release: a dropped line gives everything back; a cut line gives back budget and spacing, not its key', () => {
+    const d = new CalloutDirector();
+    expect(d.choose([c('milestone', 'milestone:2')], at(0), 1)?.id).toBe('milestone');
+    expect(d.choose([c('record')], at(1000), 2)).toBeNull(); // 8s spacing
+    d.release(1); // dropped: never started
+    expect(d.choose([c('record')], at(1000), 2)?.id).toBe('record');
+    d.release(2, true); // cut: half heard
+    expect(d.choose([c('record')], at(2000), 3)).toBeNull(); // once per lot: not repeated
+    expect(d.choose([c('allIn', 'red')], at(2000), 4)?.id).toBe('allIn'); // but no spacing held
+    expect(d.choose([c('milestone', 'milestone:2')], at(10000), 5)?.id).toBe('milestone'); // dropped: can come back
+  });
+
+  it('suffixes: priority 3 allowed at calm and building, not at heated or frenzy', () => {
+    const d = () => new CalloutDirector();
+    for (const level of ['calm', 'building'] as const) expect(d().choose([c('firstSale')], at(0, { level }))?.id, level).toBe('firstSale');
+    for (const level of ['heated', 'frenzy'] as const) expect(d().choose([c('purseLow', 'p')], at(0, { level })), level).toBeNull();
+  });
+
+  it('a gap line still in play when the next bid lands gives its budget back: the record tail is not held by a milestone', () => {
+    const s = new LotSim({ sessionRecord: 110, soldCount: 3 });
+    s.nominate(0);
+    s.bid(1000, 'red', 50);
+    s.bid(3000, 'blue', 60);
+    s.bid(5000, 'wolves', 70);
+    s.bid(7000, 'red', 80);
+    s.bid(9000, 'blue', 100); // double the opening price: milestone (gap)
+    const ms = s.cues.find(x => x.id === 'milestone');
+    expect(ms).toBeTruthy();
+    const rec = s.bid(10800, 'wolves', 120); // past the record, 1.8s later
+    expect(ms!.released).toBe('dropped');
+    expect(rec.map(x => x.id)).toEqual(['record']);
+  });
+
+  it('settleCue: spoken stays spent; cut and dropped release', () => {
+    const s = new LotSim();
+    s.nominate(0);
+    s.rally(1000, 1000, 3, ['red', 'blue'], 50);
+    const [duel] = s.bid(4000, 'blue', 80);
+    expect(duel.id).toBe('duel');
+    s.tr.settleCue(duel.serial, 'cut');
+    expect(duel.released).toBe('cut');
+    s.tr.settleCue(duel.serial, 'spoken'); // late reports are ignored
+    expect(duel.released).toBe('cut');
   });
 
   it('a scripted fight raises at most 3 callouts, 8s apart', () => {

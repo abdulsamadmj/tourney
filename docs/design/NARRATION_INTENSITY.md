@@ -1,6 +1,6 @@
 # Narration intensity: an auctioneer who reads the room
 
-Status: plan (no code yet). Branch `feat/narration-intensity`.
+Status: implemented (phases 1-6). Branch `feat/narration-intensity`.
 Owner brief: "work on intelligent intensifying of narration based on the bidding competition behaviour."
 
 ## 1. Goal and constraints
@@ -59,7 +59,7 @@ passed in). `IntensityTracker.ingest(events, ctx)` is idempotent by `seq`.
 | `lateBid` | bid placed with `<= 5s` left on the previous clock (`<= 3s` is "late, late"), from the previous `timerEndsAt` against `bid.created_at`, both server time | kick, callout |
 | `record` | `amount > max(final_price of sold)`, only once 3 lots have sold | kick, callout |
 | `firstSale` | sold event while `sold.length === 0` | sold suffix |
-| `lull` | heat was `>= heated` in the last 20s, no bid for 8s, at least 9s left | hush mode, callout |
+| `lull` | heat was `>= heated` in the last 30s, no bid for 8s, 11s or less left on the clock (at least 9s): the beat before "going once" (tuned in phase 6; was "8s after the last bid") | hush mode, callout |
 | `unsoldRisk` | no bid on the lot and 40% or less of the clock left | callout |
 
 `LotContext` (built by the hook from `LiveAuctionState`, so the tracker never touches React):
@@ -347,3 +347,29 @@ start as soon as the context types from phase 2 are merged.
 2. `allIn` at 60% of the remaining wallet: right threshold for these budgets?
 3. Is a one-semitone lift at peak acceptable, or should pitch stay fixed (tempo then comes from
    part gaps and words only)?
+
+## 12. Tuning (phase 6)
+
+Changes to the model above, from the replay timelines (all values in `INTENSITY_DEFAULTS`):
+
+- **Momentum.** The smoothed base lagged a fast start (the first 3-5 bids of a duel spoke calm
+  lines that were cut). A run of quick bids now sets a heat floor by its length: gaps of 1.5s or
+  less count in full, scaled to nothing at 2.5s; floors 0.15 / 0.33 / 0.45 / 0.58 / 0.62 for the
+  2nd to 6th bid of the run, decaying like a kick when the run stops. `heat = max(base, momentum) + kick`.
+  A 1.1s exchange is `building` on its 3rd bid and `heated` on its 5th; slow lots never start a run.
+- **Contest follows pace.** `contest × (0.5 + 0.5 × pace)`, so three teams trading every 7s stay
+  calm; a duel keeps its 0.7 floor at any pace (a slow, expensive duel is still `heated`).
+- **Decay.** Active window 20s → 15s, falling time constant 8s → 6s, stakes at 0.35 with nobody
+  active: a moderate fight is calm about 20s after its last bid, a frenzy about 25s.
+- **Lull.** Said at 11s or less left (at least 9s), not 8s after the last bid: the beat before
+  "going once". Hot window 20s → 30s.
+- **Only heard callouts hold the budget.** The narrator reports what became of each line
+  (`onSettle`: spoken, cut, dropped). Dropped (replaced, expired, not rendered, made stale) gives
+  the whole spend back; cut gives back the budget and the spacing but keeps the once-key and the
+  cooldown (half heard, not repeated). A gap line still waiting or speaking when the next bid lands
+  is released at once, before that bid's callouts are chosen, and is checked again right before it
+  starts (`valid`), so a milestone can't hold the record tail behind the 8s spacing.
+- **Sold suffixes** (priority 3: first sale, purse low) are allowed at `building` too; still only
+  priority 1 at `heated` and `frenzy`.
+- **Copy.** Heated and quick with a two-word price ("A hundred", "Two hundred"): the price alone,
+  since a tail would run past a 1.1s exchange.

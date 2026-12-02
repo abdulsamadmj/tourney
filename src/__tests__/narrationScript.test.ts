@@ -186,6 +186,13 @@ describe('quick exchanges at a low level', () => {
       expect(a).toBe(c);
     }
   });
+  it('heated and quick with a two-word price: the price alone (a tail would run past the next bid)', () => {
+    expect(bidLine(sc, new LinePicker(() => 0), { ...b, amount: 100, count: 6, level: 'heated', burst: 2 })!.text).toBe('A hundred!');
+    expect(bidLine(sc, new LinePicker(() => 0), { ...b, amount: 200, count: 6, level: 'heated', burst: 2 })!.text).toBe('Two hundred!');
+    expect(bidLine(sc, new LinePicker(() => 0), { ...b, amount: 110, count: 6, level: 'heated', burst: 2 })!.parts.length).toBe(2); // one-word price keeps its tail
+    expect(bidLine(sc, new LinePicker(() => 0), { ...b, amount: 100, count: 6, level: 'heated', burst: 1 })!.parts.length).toBe(2); // not quick
+  });
+
   it('a quick burst is the price alone', () => {
     expect(bidLine(sc, new LinePicker(() => 0), { ...b, burst: 3, count: 4, level: 'calm' })!.text).toBe('Ninety!');
   });

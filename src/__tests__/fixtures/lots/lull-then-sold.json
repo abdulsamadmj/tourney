@@ -1,6 +1,6 @@
 {
   "name": "lull-then-sold",
-  "description": "A ten-bid fight, then 30s of silence: the lull line 8s after the last bid, a slow hush going once and twice, a hot sold line.",
+  "description": "A ten-bid fight, then 30s of silence: the lull line at about 11s left, a slow hush going once and twice, a hot sold line.",
   "startingBid": 50,
   "timerSeconds": 30,
   "soldCount": 5,

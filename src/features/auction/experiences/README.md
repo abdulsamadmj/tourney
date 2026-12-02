@@ -326,7 +326,7 @@ sold line, gap lines (the `'color'` narrator kind) stand alone.
 | `statement` | a jump of 5+ increments | tail | 2 |
 | `newEntrant` | third (or later) team in, from the 4th bid | tail | 2 |
 | `duel` | two teams alternate 4 bids, then 8 | tail | 2 |
-| `lull` | the fight went quiet for 8s | gap | 2 |
+| `lull` | the fight went quiet; said at about 11s left, the beat before "going once" | gap | 2 |
 | `unsoldRisk` | no bid and 40% of the clock left | gap | 2 |
 | `reentry` | a team returns after 3 bids by others and 10s | tail | 3 |
 | `milestone` | price crosses 2x, then 3x the opening bid | gap | 3 |
