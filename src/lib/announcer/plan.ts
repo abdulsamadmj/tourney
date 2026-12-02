@@ -65,7 +65,7 @@ export interface PlanInput {
   armed?: ArmedHint[];
 }
 
-const WARM_LEVELS: IntensityLevel[] = ['building', 'heated'];
+const WARM_LEVELS: IntensityLevel[] = ['calm', 'building', 'heated'];
 
 /** Every variant of a script moment as clip lines (variants are cheap to render ahead). */
 function variantsOf<K extends keyof AnnouncerScript>(script: AnnouncerScript, moment: K, ctx: Parameters<AnnouncerScript[K]>[0], only: 'all' | 'tail' = 'all'): Line[] {
@@ -204,16 +204,20 @@ export function planLines(p: PlanInput): Line[] {
   const planned = out;
   // Idle warm-up: every team's bid / war phrases (constant across lots, so once rendered they turn price-only calls into full lines).
   if (bids === true) {
-    for (const team of p.teams) {
-      const ctx = { team, amount: 0, price: '', previousTeam: 'x', increments: 1 };
-      for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, ctx, 'tail'));
-    }
+    // With intensity every bid carries a level, so the level pools (calm first) are the lines said;
+    // the no-level lines are warmed only when intensity is off.
+    if (!I)
+      for (const team of p.teams) {
+        const ctx = { team, amount: 0, price: '', previousTeam: 'x', increments: 1 };
+        for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, ctx, 'tail'));
+      }
     if (I) {
       // Level tails for every team, then the generic callout parts (once rendered, kept by the LRU).
       for (const level of WARM_LEVELS)
         for (const team of p.teams)
           for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, { team, amount: 0, price: '', previousTeam: 'x', increments: 1, count: 1, level }, 'tail'));
-      for (const [id, data] of GENERIC_CALLOUTS) planned.push(...variantsOf(p.script, id, calloutCtx([], p.amount, data)));
+      for (const lv of [null, 'building', 'heated'] as const)
+        for (const [id, data] of GENERIC_CALLOUTS) planned.push(...variantsOf(p.script, id, calloutCtx([], p.amount, data, lv)));
     }
   }
   return planned;

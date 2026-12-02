@@ -152,16 +152,16 @@ describe('intensity-aware lines', () => {
   it('no level: exactly today\'s lines; a level picks its pool', () => {
     const b = { ...base, amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10 };
     expect(T(bidLine(sc, new LinePicker(firstRng), b))).toBe('Seventy! Blue Thunder!');
-    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'calm' }))).toBe('Seventy! Blue Thunder!');
-    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'heated' }))).toMatch(/^Seventy! Blue Thunder (hit back|won't blink)!$/);
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'calm' }))).toBe('Seventy! Blue Thunder step up.'); // key 7 % 4 = 3
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'heated' }))).toBe('Seventy! Right back!');
     // frenzy: a price chant, the bare team name every third call
     expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 7 }))).toBe('Seventy!');
     expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 9 }))).toBe('Seventy! Blue Thunder!');
   });
 
   it('a tail cue replaces the team phrase; plain keeps the normal line', () => {
-    const l = bidLine(sc, new LinePicker(firstRng), { ...base, amount: 160, team: 'Golden Hawks', previousTeam: 'Red Titans', delta: 10, level: 'heated' }, cue('lateBid', 'tail', ['Golden Hawks'], { late: 'late' }));
-    expect(l?.parts).toEqual(['One-sixty!', 'Late bid from Golden Hawks!']);
+    const l = bidLine(sc, new LinePicker(firstRng), { ...base, amount: 160, team: 'Golden Hawks', previousTeam: 'Red Titans', delta: 10, level: 'calm' }, cue('lateBid', 'tail', ['Golden Hawks'], { late: 'late' }));
+    expect(l?.parts).toEqual(['One-sixty!', 'A late bid from Golden Hawks!']); // key 16 % 3 = 1
     expect(l?.callout).toBe('lateBid');
     expect(l?.plain?.[0]).toBe('One-sixty!');
     expect(l?.plain?.length).toBe(2);
@@ -170,8 +170,8 @@ describe('intensity-aware lines', () => {
 
   it('sold: hot forms by peak level, one suffix part, plain without it', () => {
     const l = soldLine(sc, new LinePicker(firstRng), { name: 'A', team: 'Golden Hawks', amount: 180, peakLevel: 'frenzy' }, 10, cue('firstSale', 'suffix', ['Golden Hawks']));
-    expect(l?.parts).toEqual(['Sold!', 'Golden Hawks!', 'One-eighty!', 'What a battle!', 'First signing of the night!']);
-    expect(l?.plain).toEqual(['Sold!', 'Golden Hawks!', 'One-eighty!', 'What a battle!']);
+    expect(l?.parts).toEqual(['Sold!', 'Golden Hawks win it!', 'One-eighty!', 'Take a bow!', 'First signing tonight!']); // key 18 % 4 = 2
+    expect(l?.plain).toEqual(['Sold!', 'Golden Hawks win it!', 'One-eighty!', 'Take a bow!']);
     expect(l?.alt).toEqual(['Sold!', 'One-eighty!']);
   });
 
@@ -349,16 +349,16 @@ describe('prefetch planner with intensity', () => {
     });
     const texts = plan.map(l => l.text);
     const nom = plan.findIndex(l => l.moment === 'nominate');
-    const duel = texts.indexOf('Two-horse race! Red Titans! Blue Thunder!');
+    const duel = texts.indexOf('Two-horse race!');
     expect(duel).toBeGreaterThan(nom);
     expect(texts.indexOf('Silence in the room…')).toBeGreaterThan(nom);
-    expect(texts).toContain('Sold! Blue Thunder! One-twenty! What a battle!');
+    expect(texts.some(t => /^Sold! .*Blue Thunder.* One-twenty!/.test(t))).toBe(true);
     const firstTeamCall = texts.findIndex(t => /^One-thirty! .+/.test(t));
     expect(duel).toBeLessThan(firstTeamCall);
     expect(duel).toBeLessThan(texts.indexOf('Two hundred!'));
     // heated tails of the active bidders are ahead of the far ladder
-    expect(texts.indexOf('Blue Thunder hit back!')).toBeGreaterThan(-1);
-    expect(texts.indexOf('Blue Thunder hit back!')).toBeLessThan(texts.indexOf('Two hundred!'));
+    expect(texts.indexOf('Blue Thunder!')).toBeGreaterThan(-1);
+    expect(texts.indexOf('Blue Thunder!')).toBeLessThan(texts.indexOf('Two hundred!'));
     // idle warm-up: generic callout parts
     expect(texts).toContain('A new record for the night!');
   });

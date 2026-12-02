@@ -169,12 +169,17 @@ export type AnnouncerScript = { [K in ScriptMoment]: (c: MomentCtx[K]) => string
 
 /**
  * Variants per intensity level, plus `hush` (the room went quiet after a fight). A missing key
- * falls back to today's lines, so `calm` (and intensity off) sounds exactly like before.
+ * falls back to today's lines, so intensity off (no level on the context) sounds exactly like before.
  *
  * Copy rules (design 4.1): one "!" per part at most, no capitals for emphasis, no repeated
  * letters, no ratings or statistics, no gendered pronouns, every tail price-free (the price is its
- * own part). Words after the price: building up to 4, heated up to 3, frenzy 0 to 2.
- * PLACEHOLDER copy: 1-2 variants per slot so the engine works end to end; the full pools come later.
+ * own part). Escalation is rhythm and word choice, never volume:
+ *  - calm: price + an informative phrase (up to 5 words after the price), full stops
+ *  - building: price + a short phrase (up to 4 words)
+ *  - heated: price + a punchy tail (at most 2 words: the team name alone or a short tag), because a
+ *    fast exchange cuts anything longer
+ *  - frenzy: the price alone, the bare team name on every third call
+ * A team can't outbid itself, so every bid is a lead change and no variant says "again" or "still".
  */
 export type LevelPool<C> = Partial<Record<IntensityLevel | 'hush', (c: C) => string[]>>;
 
@@ -191,70 +196,123 @@ const chant = ({ price, team, count }: BidCtx) => ((count ?? 0) % 3 === 0 ? [`${
 
 export const BID_LEVEL_POOLS: Record<BidMoment, LevelPool<BidCtx>> = {
   firstBid: {
-    building: ({ price, team }) => [`${price}!|${team} open up!`],
+    calm: ({ price, team }) => [`${price}!|${team} get us going!`, `${price}!|${team} open the bidding.`, `${price}!|And ${team} are away.`, `${price}!|${team} open. Who'll follow?`],
+    building: ({ price, team }) => [`${price}!|${team} open up!`, `${price}!|${team} kick off!`, `${price}!|${team} lead off!`],
+    heated: ({ price, team }) => [`${price}!|${team}!`, `${price}!|We're away!`, `${price}!|Straight in!`],
+    frenzy: ({ price, team }) => [`${price}!|${team}!`],
   },
   bid: {
-    building: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Back to ${team}!`],
-    heated: ({ price, team }) => [`${price}!|${team} hit back!`, `${price}!|${team} won't blink!`],
+    calm: ({ price, team }) => [`${price}!|${team} take the lead.`, `${price}!|${team} go in front.`, `${price}!|And ${team} take over.`, `${price}!|${team} step up.`],
+    building: ({ price, team }) => [`${price}!|${team}!`, `${price}!|${team} step up!`, `${price}!|${team} press on!`, `${price}!|Up it goes!`],
+    heated: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Hit back!`, `${price}!|Straight back!`, `${price}!|Right back!`],
     frenzy: chant,
   },
   war: {
-    building: ({ price, team }) => [`${price}!|${team} push on!`, `${price}!|Back to ${team}!`],
-    heated: ({ price, team }) => [`${price}!|${team} hit back!`, `${price}!|${team} won't blink!`],
+    calm: ({ price, team }) => [`${price}!|${team}, the bidding's alive!`, `${price}!|${team} won't back down!`, `${price}!|${team} keep it going!`, `${price}!|${team} stay in it.`],
+    building: ({ price, team }) => [`${price}!|${team} push on!`, `${price}!|${team} dig in!`, `${price}!|Bidding's alive!`, `${price}!|${team} fight on!`],
+    heated: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Game on!`, `${price}!|Fight on!`, `${price}!|Relentless!`],
     frenzy: chant,
   },
   jump: {
-    building: ({ price, team }) => [`${price}!|Big move from ${team}!`],
-    heated: ({ price, team }) => [`${price}!|${team} go big!`],
-    frenzy: ({ price, team }) => [`${price}!|${team}!`],
+    calm: ({ price, team }) => [`${price}!|Big move from ${team}!`, `${price}!|${team} mean business!`, `${price}!|${team} want this one!`, `${price}!|${team} go big.`],
+    building: ({ price, team }) => [`${price}!|${team} go big!`, `${price}!|Big move, ${team}!`, `${price}!|${team} mean it!`],
+    heated: ({ price, team }) => [`${price}!|Big jump!`, `${price}!|${team}!`, `${price}!|Big move!`, `${price}!|Leaps ahead!`],
+    frenzy: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Big jump!`],
   },
   burst: {
-    heated: ({ price, team }) => [`${price}!|${team}!`],
+    calm: ({ price, team }) => [`${price}!|${team}!`, `${price}!|${team} take over.`, `${price}!|${team} now lead.`],
+    building: ({ price, team }) => [`${price}!|${team}!`, `${price}!|${team} take over!`, `${price}!|Quick fire!`],
+    heated: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Quick fire!`, `${price}!|Rapid fire!`],
     frenzy: chant,
   },
 };
 
 /**
- * Countdown forms, by the lot's PEAK level (design 4.3): after a lot that reached heated the once
- * call carries price and team; `hush` (the fight went quiet) wins over the level.
+ * Countdown forms, by the lot's PEAK level (design 4.3): calm lots keep the short forms; after a lot
+ * that reached heated the once call carries price and team; `hush` (the fight went quiet) wins over
+ * the level and slows down: ellipses, a beat between the parts.
  */
-const hotOnce = ({ price, team }: TeamAmountCtx) => [`${price} with ${team}.|Going once…`];
-const hotTwice = () => [`Fair warning…|going twice…`];
+const hotOnce = ({ price, team }: TeamAmountCtx) => [`${price} with ${team}.|Going once…`, `${price} to ${team}…|going once…`, `${team} at ${price}.|Going once…`];
+const hotTwice = () => [`Fair warning…|going twice…`, `Going twice,|last chance…`, `Going twice…|fair warning!`];
+const hushOnce = ({ price, team }: TeamAmountCtx) => [`${price} with ${team}…|going once…`, `${price}…|${team}…|going once…`, `${team} at ${price}…|going once…`];
+const hushTwice = () => [`Fair warning…|going twice…`, `Last chance…|going twice…`, `Going twice…|any advance?`];
 export const COUNTDOWN_POOLS: { goingOnce: LevelPool<TeamAmountCtx>; goingTwice: LevelPool<TeamAmountCtx> } = {
-  goingOnce: {
-    hush: ({ price, team }) => [`${price} with ${team}…|going once…`],
-    heated: hotOnce,
-    frenzy: hotOnce,
-  },
-  goingTwice: {
-    hush: hotTwice,
-    heated: hotTwice,
-    frenzy: hotTwice,
-  },
+  goingOnce: { hush: hushOnce, heated: hotOnce, frenzy: hotOnce },
+  goingTwice: { hush: hushTwice, heated: hotTwice, frenzy: hotTwice },
 };
 
-/** Sold forms by the lot's peak level (calm and building: today's lines). */
+/** Sold forms by the lot's peak level: informative when calm, a closing beat after a fight. */
 export const SOLD_POOLS: LevelPool<SoldCtx> = {
-  heated: ({ team, price }) => (team ? [`Sold!|${team}!|${price}!|What a battle!`] : []),
-  frenzy: ({ team, price }) => (team ? [`Sold!|${team}!|${price}!|What a battle!`] : []),
+  calm: ({ team, price }) => (team ? [`Sold!|To ${team}!|${price}!`, `Sold!|${team} get their player!|${price}!`, `Sold!|${team}!|${price}!|What a signing!`] : []),
+  building: ({ team, price }) => (team ? [`Sold!|${team}!|${price}!`, `Sold!|To ${team}!|${price}!`, `Sold!|${team} take it!|${price}!|Well bought!`] : []),
+  heated: ({ team, price }) =>
+    team ? [`Sold!|${team}!|${price}!|What a battle!`, `Sold!|${team} win it!|${price}!`, `Sold!|To ${team}!|${price}!|What a contest!`, `Sold!|${team} prevail!|${price}!|Hard fought!`] : [],
+  frenzy: ({ team, price }) =>
+    team ? [`Sold!|${team}!|${price}!|What a battle!`, `Sold!|${team}!|${price}!|What a finish!`, `Sold!|${team} win it!|${price}!|Take a bow!`, `Sold!|To ${team}!|${price}!|What a fight!`] : [],
 };
 
 const ORDINAL_WORDS: Record<number, string> = { 3: 'Third', 4: 'Fourth', 5: 'Fifth' };
 
-/** Storyline callouts (PLACEHOLDER copy). Tails and suffixes never contain the price. */
+/** How long a callout may be: full (calm), mid (building) or short (heated, frenzy: fast exchanges cut long lines). */
+const sizeOf = (c: CalloutCtx): 'full' | 'mid' | 'short' => (c.level === 'heated' || c.level === 'frenzy' ? 'short' : c.level === 'building' ? 'mid' : 'full');
+const bySize = (c: CalloutCtx, full: string[], mid: string[], short: string[]) => {
+  const s = sizeOf(c);
+  return s === 'short' ? short : s === 'mid' ? mid : full;
+};
+
+/**
+ * Storyline callouts. Tails replace the team part of a bid line, suffixes follow the sold line,
+ * gap lines stand alone; tails and suffixes never contain the price. Hot lots get short forms (a
+ * heated tail is at most 2 words); calm lots can say more. Never a rating or a statistic.
+ * Gap lines are said in a quiet moment, so they lean on ellipses.
+ */
 export const DEFAULT_CALLOUTS: { [K in CalloutId]: (c: CalloutCtx) => string[] } = {
-  record: () => [`A new record for the night!`],
-  lateBid: ({ team, data }) => (data.late === 'lateLate' ? [`Late, late bid!|${team ?? 'In the room'}!`] : [`Late bid from ${team ?? 'the room'}!`]),
-  allIn: ({ team }) => [`${team ?? 'They'} going all in!`],
-  statement: ({ team }) => [`A statement from ${team ?? 'the room'}!`],
-  newEntrant: ({ team, data }) => [`${ORDINAL_WORDS[data.ordinal ?? 0] ?? 'Another'} team in!|${team ?? 'New bidder'}!`],
-  duel: ({ teams, data }) => ((data.beat ?? 4) >= 8 || teams.length < 2 ? [`Neither side blinks!`] : [`Two-horse race!|${teams[0]}!|${teams[1]}!`]),
-  lull: () => [`Silence in the room…`],
-  unsoldRisk: ({ price }) => [`Still no bid at ${price}.|Anyone?`],
-  reentry: ({ team }) => [`${team ?? 'They'} are back in!`],
-  milestone: ({ data }) => ((data.multiple ?? 2) >= 3 ? [`Triple the opening price!`] : [`Double the opening price!`]),
-  firstSale: () => [`First signing of the night!`],
-  purseLow: ({ team, data }) => (data.purse === 'lastSlot' ? [`One slot left for ${team ?? 'them'}.`] : [`The purse is nearly gone for ${team ?? 'them'}.`]),
+  record: c =>
+    c.form === 'suffix'
+      ? bySize(c, [`A new record for the night!`, `A record price tonight!`, `That's a record for the night!`], [`A new record for the night!`, `A record price tonight!`], [`Record price tonight!`, `A new record!`])
+      : bySize(c, [`A new record for the night!`, `That's a record for the night!`, `A record price tonight!`, `Record territory!`], [`New record tonight!`, `A record for tonight!`, `Record price!`], [`New record!`, `Record price!`, `A record!`]),
+  lateBid: c => {
+    const team = c.team ?? 'the room';
+    if (c.data.late === 'lateLate')
+      return bySize(c, [`Late, late bid!|${team}!`, `Right at the wire!|${team}!`, `With seconds to spare!|${team}!`], [`Late, late bid!`, `Right at the wire!`, `Last gasp!|${team}!`], [`Late, late!`, `Last gasp!`]);
+    return bySize(c, [`Late bid from ${team}!`, `A late bid from ${team}!`, `${team} sneak one in!`], [`Late bid, ${team}!`, `Late bid!|${team}!`, `${team} come late!`], [`Late bid!`, `Late push!`, `Late move!`]);
+  },
+  allIn: c => {
+    const team = c.team ?? 'They';
+    return bySize(c, [`${team} going all in!`, `${team} are all in!`, `${team} put everything in!`, `${team} commit big!`], [`${team} all in!`, `${team} commit big!`, `${team} dig deep!`], [`All in!`, `Everything in!`, `Fully committed!`]);
+  },
+  statement: c => {
+    const team = c.team ?? 'the room';
+    return bySize(c, [`A statement from ${team}!`, `${team} make a statement!`, `${team} send a message!`, `A real statement from ${team}!`], [`Statement from ${team}!`, `${team} go huge!`, `A real statement!`], [`Statement!`, `Big statement!`, `Message sent!`]);
+  },
+  newEntrant: c => {
+    const ord = ORDINAL_WORDS[c.data.ordinal ?? 0] ?? 'Another';
+    const team = c.team ?? 'New bidder';
+    return bySize(c, [`${ord} team in!|${team}!`, `${team} join the bidding.`, `A new bidder!|${team}!`], [`${ord} team in!`, `New bidder!|${team}!`, `${team} join in!`], [`${ord} team!`, `New bidder!`, `Fresh voice!`]);
+  },
+  duel: c => {
+    const [a, b] = c.teams;
+    if ((c.data.beat ?? 4) >= 8 || !a || !b)
+      return bySize(c, [`Neither side blinks!`, `Neither will give way!`, `No one backs down!`, `Neither side gives an inch!`], [`Neither side blinks!`, `Neither gives way!`, `No one backs down!`], [`Neither blinks!`, `No retreat!`, `Locked in!`]);
+    return bySize(c, [`Two-horse race!|${a}!|${b}!`, `A duel!|${a}!|${b}!`, `Just two left!|${a}!|${b}!`], [`Two-horse race!`, `A duel!`, `Just two left!`], [`Two-horse race!`, `A duel!`, `Just two!`]);
+  },
+  lull: () => [`Silence in the room…`, `Not a sound…`, `A hush falls…`, `The room holds its breath…`],
+  unsoldRisk: ({ price }) => [`Still no bid at ${price}.|Anyone?`, `No bid yet at ${price}.|Who'll start us off?`, `Nothing at ${price} so far.|Anyone?`],
+  reentry: c => {
+    const team = c.team ?? 'They';
+    return bySize(c, [`${team} are back in!`, `${team} come back in!`, `And ${team} return!`, `${team} rejoin the bidding!`], [`${team} are back!`, `${team} return!`, `${team} rejoin!`], [`Back in!`, `They're back!`]);
+  },
+  milestone: ({ data }) =>
+    (data.multiple ?? 2) >= 3
+      ? [`Triple the opening price!`, `Three times the opening bid!`, `Three times where we started!`]
+      : [`Double the opening price!`, `That's double the opening bid!`, `Twice where we started!`],
+  firstSale: c => bySize(c, [`First signing of the night!`, `The first signing of the night!`, `That's the first one off the board!`, `And the first player is signed!`], [`First signing of the night!`, `The first one off the board!`], [`First signing tonight!`, `The first signing!`]),
+  purseLow: c => {
+    const team = c.team ?? 'them';
+    return c.data.purse === 'lastSlot'
+      ? bySize(c, [`One slot left for ${team}.`, `${team} have one slot left.`, `Last slot for ${team}.`, `${team} are down to one slot.`], [`One slot left for ${team}.`, `${team} are down to one slot.`], [`One slot left.`, `Down to one slot.`])
+      : bySize(c, [`The purse is nearly gone for ${team}.`, `${team} are running low on funds.`, `Not much purse left for ${team}.`, `${team} are nearly out of purse.`], [`The purse is nearly gone for ${team}.`, `${team} are running low.`], [`Purse nearly gone.`, `Running low on purse.`]);
+  },
 };
 
 export const defaultAnnouncerScript: AnnouncerScript = {
@@ -269,11 +327,7 @@ export const defaultAnnouncerScript: AnnouncerScript = {
   },
   firstBid: c =>
     poolFor(BID_LEVEL_POOLS.firstBid, c) ?? [`${c.price}!|${c.team} get us going!`, `${c.price}!|${c.team}. We're away!`, `${c.price}!|${c.team} open the bidding!`],
-  bid: c =>
-    poolFor(BID_LEVEL_POOLS.bid, c) ??
-    (c.previousTeam === c.team
-      ? [`${c.price}!|${c.team} again!`, `${c.price}!|Still ${c.team}!`]
-      : [`${c.price}!|${c.team} in!`, `${c.price}!|${c.team}!`, `${c.price}!|${c.team} take the lead!`]),
+  bid: c => poolFor(BID_LEVEL_POOLS.bid, c) ?? [`${c.price}!|${c.team} in!`, `${c.price}!|${c.team}!`, `${c.price}!|${c.team} take the lead!`],
   war: c => poolFor(BID_LEVEL_POOLS.war, c) ?? [`${c.price}!|${c.team}, the bidding's alive!`, `${c.price}!|${c.team} won't back down!`, `${c.price}!|${c.team}! Here we go!`],
   jump: c => poolFor(BID_LEVEL_POOLS.jump, c) ?? [`${c.price}!|What a jump from ${c.team}!`, `${c.price}!|${c.team} mean business!`, `${c.price}!|${c.team} want this one!`],
   burst: c => poolFor(BID_LEVEL_POOLS.burst, c) ?? [`${c.price}!|${c.team}!`],
