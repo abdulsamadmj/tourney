@@ -24,6 +24,7 @@
     "db:reset:local": "rm -rf .wrangler/state/v3/d1 && npm run db:migrate:local && npm run db:seed:local",
     "cf:user": "node scripts/cf-create-user.ts",
     "cf:invite": "node scripts/cf-invite.ts",
+    "cf:platform": "node scripts/cf-platform.ts",
     "cf:migrate": "node scripts/migrate-supabase-to-cloudflare.ts"
   },
   "devDependencies": {

@@ -83,20 +83,33 @@ export const AccountPage: React.FC = () => {
   };
 
   return (
-    <NarrowPage testId="account-page" className="flex flex-col gap-5 sm:gap-7 sm:pt-4 lg:pt-8">
+    <NarrowPage testId="account-page" className="flex flex-col gap-4 sm:gap-7 sm:pt-4 lg:pt-8">
       <div>
-        <Link to="/dashboard" className={`${buttonClass('quiet', 'sm')} mb-4`}>
-          <ArrowLeft /> My tournaments
-        </Link>
-        <p className="tf-label mb-3">Account</p>
-        <h1 className="tf-display text-[40px] sm:text-[56px] [overflow-wrap:anywhere]">
+        <div className="flex items-center justify-between gap-3 mb-2 sm:mb-4">
+          <Link to="/dashboard" className={buttonClass('quiet', 'sm')}>
+            <ArrowLeft /> My tournaments
+          </Link>
+          {/* Phones: sign out up here, so the page fits one screen (the row at the bottom is sm+). */}
+          <button
+            type="button"
+            onClick={onSignOut}
+            disabled={signingOut}
+            className={`${buttonClass('quiet', 'sm')} sm:hidden`}
+            data-testid="account-signout-top"
+          >
+            <LogOut /> Sign out
+          </button>
+        </div>
+        <p className="tf-label mb-2 sm:mb-3">Account</p>
+        <h1 className="tf-display text-[36px] sm:text-[56px] [overflow-wrap:anywhere]">
           {profile?.display_name || 'Your account'}
         </h1>
       </div>
 
       <Panel title="Profile">
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="min-w-0">
+          {/* The name is the page heading; phones skip the repeat. */}
+          <div className="min-w-0 hidden sm:block">
             <dt className="tf-label mb-1.5">Name</dt>
             <dd className="text-sm text-ink truncate" data-testid="account-name">
               {profile?.display_name || '-'}
@@ -113,7 +126,7 @@ export const AccountPage: React.FC = () => {
 
       <Panel title="Password" slab={mustChange ? 'var(--warn)' : undefined}>
         {live ? (
-          <form onSubmit={onChangePassword} noValidate className="flex flex-col gap-4" data-testid="account-password-form">
+          <form onSubmit={onChangePassword} noValidate className="flex flex-col gap-3 sm:gap-4" data-testid="account-password-form">
             {mustChange && (
               <p className="text-sm text-ink leading-relaxed" role="status">
                 You signed in with a temporary password. Choose your own now.
@@ -132,7 +145,7 @@ export const AccountPage: React.FC = () => {
                 />
               )}
             </Field>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
               <Field label="New password" error={errors.next} hint={`At least ${MIN_PASSWORD} characters.`}>
                 {a11y => (
                   <PasswordInput
@@ -177,7 +190,7 @@ export const AccountPage: React.FC = () => {
         )}
       </Panel>
 
-      <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+      <div className="hidden sm:flex items-center justify-between gap-3 border-t border-line pt-5">
         <span className="text-sm text-muted">Done here?</span>
         <button
           type="button"

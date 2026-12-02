@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { tPath } from '@/lib/tournament/paths';
 import { dataService } from '@/lib/supabase/dataService';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { useAuth } from '@/features/authentication/AuthContext';
@@ -22,8 +23,9 @@ import { inkOn } from '@/components/ui/Crest';
 
 export const AdminOverview: React.FC = () => {
   const { success, error } = useToast();
-  const { path } = useTournament();
-  const { isDemoMode } = useAuth();
+  const { path, slug } = useTournament();
+  const { isDemoMode, config, refresh } = useAuth();
+  const navigate = useNavigate();
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -70,10 +72,14 @@ export const AdminOverview: React.FC = () => {
   };
 
   const handleResetDemo = () => {
-    if (window.confirm('Reset all demo data back to default tournament state?')) {
+    if (window.confirm('Reset all demo data? The demo tournament goes back to its default state and every tournament you created in the demo is removed.')) {
       dataService.resetDemoData();
-      loadData();
-      success('Reset complete', 'Demo tournament restored to default configuration.');
+      success('Reset complete', 'Demo tournament restored; tournaments created in the demo were removed.');
+      void refresh();
+      // A tournament created in the demo is gone after the reset: go to the restored one.
+      const seed = config.default_tournament_slug;
+      if (seed && seed !== slug) navigate(tPath(seed, '/admin'), { replace: true });
+      else loadData();
     }
   };
 

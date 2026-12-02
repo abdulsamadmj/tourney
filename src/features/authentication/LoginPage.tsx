@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, Shield, Trophy, Eye } from 'lucide-react';
-import { useAuth } from './AuthContext';
+import { ArrowRight, Shield, ShieldHalf, Trophy, Eye } from 'lucide-react';
+import { useAuth, type DemoRole } from './AuthContext';
 import { Panel } from '@/components/ui/Panel';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { Loader } from '@/components/ui/Loader';
@@ -62,13 +62,16 @@ export const LoginPage: React.FC = () => {
 
   // Demo role buttons (only rendered in demo mode). Admin and captain land through the effect
   // above once the profile changes; a spectator has no profile, so go to the tournament here.
-  const handleQuickDemo = (demoRole: 'admin' | 'captain' | 'spectator') => {
+  const handleQuickDemo = (demoRole: DemoRole) => {
     switchDemoRole(demoRole);
     if (demoRole === 'spectator') {
       const slug = config.default_tournament_slug;
       navigate(slug ? tPath(slug) : '/');
     }
   };
+
+  // Four roles in one row, also at 360 px: compact type on phones so the panel stays one row high.
+  const roleBtn = 'tf-btn !h-auto min-w-0 !px-1 py-2.5 sm:py-3 flex-col !gap-1 sm:!gap-1.5 !text-[10.5px] sm:!text-[12.5px] !tracking-[0.04em] sm:!tracking-[0.07em]';
 
   if (isLoading) {
     return (
@@ -86,7 +89,7 @@ export const LoginPage: React.FC = () => {
       <Reveal className="lg:col-span-6 lg:pr-10">
         <p className="tf-label mb-3 sm:mb-4">Organisers</p>
         <h1 className="tf-display text-[44px] sm:text-[72px]">Sign in</h1>
-        <p className="mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed">
+        <p className={`mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed ${isDemoMode ? 'hidden sm:block' : ''}`}>
           Organisers sign in here. Captains use their invite link. Spectators do not need an account.
         </p>
       </Reveal>
@@ -107,24 +110,25 @@ export const LoginPage: React.FC = () => {
         {isDemoMode && (
           <Reveal>
             <Panel slab="var(--warn)" title="Demo mode" actions={<span>Pick a role</span>}>
-              {/* TODO(WP7): after WP3 merges (switchDemoRole accepts 'coadmin'), add a fourth button
-                  "Co-admin" -> handleQuickDemo('coadmin') and widen the grid to 4 columns (2 on phones).
-                  `?as=coadmin` already works. */}
-              <div className="grid grid-cols-3 gap-2">
-                <button type="button" onClick={() => handleQuickDemo('admin')} className="tf-btn !h-auto py-3 flex-col !gap-1.5">
+              <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
+                <button type="button" onClick={() => handleQuickDemo('admin')} className={roleBtn} data-testid="demo-role-admin">
                   <Shield />
                   Admin
                 </button>
-                <button type="button" onClick={() => handleQuickDemo('captain')} className="tf-btn !h-auto py-3 flex-col !gap-1.5">
+                <button type="button" onClick={() => handleQuickDemo('coadmin')} className={roleBtn} data-testid="demo-role-coadmin">
+                  <ShieldHalf />
+                  Co-admin
+                </button>
+                <button type="button" onClick={() => handleQuickDemo('captain')} className={roleBtn} data-testid="demo-role-captain">
                   <Trophy />
                   Captain
                 </button>
-                <button type="button" onClick={() => handleQuickDemo('spectator')} className="tf-btn tf-btn-quiet !h-auto py-3 flex-col !gap-1.5">
+                <button type="button" onClick={() => handleQuickDemo('spectator')} className={`${roleBtn} tf-btn-quiet`} data-testid="demo-role-spectator">
                   <Eye />
                   Spectator
                 </button>
               </div>
-              <p className="mt-3 text-xs text-muted leading-relaxed">
+              <p className="mt-3 text-xs text-muted leading-relaxed hidden sm:block">
                 {PUBLIC_DEMO ? (
                   'This is a demo: everything runs in your browser and resets when you like. Try each role.'
                 ) : (

@@ -492,7 +492,7 @@ export const NewTournamentPage: React.FC = () => {
           {formError && <FormError testId="wizard-error">{formError}</FormError>}
 
           <fieldset className="flex flex-col gap-3">
-            <legend className="tf-label text-ink mb-3">Teams and squads</legend>
+            <legend className="tf-label text-ink mb-2 sm:mb-3">Teams and squads</legend>
             <div className="grid grid-cols-3 gap-3 sm:gap-4">
               {ruleField('teams', 'Teams', { min: 2, max: maxTeams })}
               {ruleField('minSquad', 'Min squad', { min: 5, max: 50 })}
@@ -501,7 +501,7 @@ export const NewTournamentPage: React.FC = () => {
           </fieldset>
 
           <fieldset className="flex flex-col gap-3">
-            <legend className="tf-label text-ink mb-3">Bidding</legend>
+            <legend className="tf-label text-ink mb-2 sm:mb-3">Bidding</legend>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
               {ruleField('budget', 'Budget', { min: 1, hint: 'Tokens per team' })}
               {ruleField('minBid', 'Opening bid', { min: 1, hint: 'Lowest' })}
@@ -511,7 +511,9 @@ export const NewTournamentPage: React.FC = () => {
           </fieldset>
 
           <p className="text-sm text-muted leading-relaxed border-l-2 border-line pl-3">
-            Next, on the setup page: import your teams and players from CSV files, then send each captain their invite link.
+            <span className="hidden sm:inline">
+              Next, on the setup page: import your teams and players from CSV files, then send each captain their invite link.{' '}
+            </span>
             You can change these rules later in Settings.
           </p>
 
