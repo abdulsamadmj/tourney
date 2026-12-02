@@ -1,0 +1,122 @@
+/**
+ * TinkerFootball Worker: JSON API under /api/*, R2 media under /media/*, and the built
+ * SPA for everything else (served by the assets binding before the Worker runs).
+ * Routing is a hand-rolled method + path table, no framework.
+ */
+import { loadSession } from './auth/session';
+import type { Ctx } from './context';
+import { errorResponse, forbidden, json } from './http';
+import * as admin from './routes/admin';
+import * as auction from './routes/auction';
+import * as auth from './routes/auth';
+import * as matches from './routes/matches';
+import * as media from './routes/media';
+import * as t from './routes/tournaments';
+
+export { AuctionRoom } from './auction/room';
+
+type Params = Record<string, string>;
+type Handler = (c: Ctx, p: Params) => Promise<Response>;
+
+const ROUTES: { method: string; pattern: RegExp; handler: Handler }[] = [];
+
+/** Register `METHOD /path/:param` (params match ids: [A-Za-z0-9_-]{1,80}). */
+function route(method: string, path: string, handler: Handler): void {
+  const source = path.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>[A-Za-z0-9_-]{1,80})`);
+  ROUTES.push({ method, pattern: new RegExp(`^${source}$`), handler });
+}
+
+// Auth
+route('GET', '/api/auth/me', auth.me);
+route('POST', '/api/auth/login', auth.login);
+route('POST', '/api/auth/logout', auth.logout);
+route('POST', '/api/auth/password', auth.changePassword);
+
+// Tournament, settings, standings
+route('GET', '/api/tournament', t.getTournament);
+route('PATCH', '/api/tournaments/:id', t.updateTournament);
+route('PATCH', '/api/tournaments/:id/settings', t.updateSettings);
+route('GET', '/api/tournaments/:id/standings', t.standings);
+
+// Teams and captains
+route('GET', '/api/tournaments/:id/teams', t.teams);
+route('GET', '/api/teams/:id', t.team);
+route('POST', '/api/teams', t.createTeam);
+route('PATCH', '/api/teams/:id', t.updateTeam);
+route('DELETE', '/api/teams/:id', t.deleteTeam);
+route('GET', '/api/captains', t.captains);
+route('POST', '/api/admin/captains', admin.provisionCaptain);
+
+// Players and media
+route('GET', '/api/tournaments/:id/players', t.players);
+route('POST', '/api/players', t.createPlayer);
+route('PATCH', '/api/players/:id', t.updatePlayer);
+route('DELETE', '/api/players/:id', t.deletePlayer);
+route('POST', '/api/media/:bucket', media.upload);
+
+// Auction
+route('GET', '/api/tournaments/:id/auction', auction.auction);
+route('GET', '/api/tournaments/:id/auction-players', auction.auctionPlayers);
+route('GET', '/api/auctions/:id/bids', auction.bids);
+route('POST', '/api/tournaments/:id/auction/:op', auction.command);
+route('GET', '/api/realtime/:id', auction.realtime);
+
+// Fixtures and matches
+route('GET', '/api/tournaments/:id/matches', matches.matches);
+route('POST', '/api/matches', matches.createMatch);
+route('POST', '/api/tournaments/:id/fixtures/generate', matches.generate);
+route('PATCH', '/api/matches/:id/status', matches.setStatus);
+route('PATCH', '/api/matches/:id/score', matches.setScore);
+route('POST', '/api/matches/:id/events', matches.addEvent);
+route('POST', '/api/matches/:id/finalize', matches.finalize);
+
+/**
+ * Cookie auth + same-origin app: refuse state-changing requests from other sites.
+ * (SameSite=Strict already keeps the cookie off them; this also covers logged-out
+ * endpoints such as login.)
+ */
+function checkOrigin(request: Request, url: URL): void {
+  if (request.method === 'GET' || request.method === 'HEAD') return;
+  const origin = request.headers.get('origin');
+  if (origin) {
+    if (new URL(origin).host !== url.host) throw forbidden('Cross-origin request refused');
+    return;
+  }
+  if (request.headers.get('sec-fetch-site') === 'cross-site') throw forbidden('Cross-site request refused');
+}
+
+async function handleApi(request: Request, env: Env, exec: ExecutionContext, url: URL): Promise<Response> {
+  const matching = ROUTES.filter(r => r.pattern.test(url.pathname));
+  if (!matching.length) return json({ error: 'Not found', code: 'not_found' }, 404);
+  const hit = matching.find(r => r.method === request.method);
+  if (!hit) {
+    return json({ error: 'Method not allowed', code: 'method_not_allowed' }, 405, {
+      allow: [...new Set(matching.map(r => r.method))].join(', '),
+    });
+  }
+  checkOrigin(request, url);
+  const params = (hit.pattern.exec(url.pathname)?.groups ?? {}) as Params;
+  const session = await loadSession(env, request, exec);
+  return hit.handler({ request, env, url, exec, session }, params);
+}
+
+export default {
+  async fetch(request, env, exec): Promise<Response> {
+    const url = new URL(request.url);
+    const started = Date.now();
+    if (url.pathname.startsWith('/api/')) {
+      let response: Response;
+      try {
+        response = await handleApi(request, env, exec, url);
+      } catch (e) {
+        response = errorResponse(e);
+      }
+      if (response.status >= 500 || url.pathname.includes('/auction/')) {
+        console.log(JSON.stringify({ event: 'api', method: request.method, path: url.pathname, status: response.status, ms: Date.now() - started }));
+      }
+      return response;
+    }
+    if (url.pathname.startsWith('/media/')) return media.serve(request, env, exec);
+    return env.ASSETS.fetch(request);
+  },
+} satisfies ExportedHandler<Env>;

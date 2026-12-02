@@ -28,3 +28,8 @@ dist-ssr
 
 # Raw 3D source downloads (optimised copies live in public/assets/3d)
 assets/3d-source/
+
+# Cloudflare local state, secrets and migration output
+.wrangler/
+.dev.vars
+.migration/
