@@ -419,7 +419,8 @@ describe('platform admin role and self-lockout guards (row 23)', () => {
     expect((await P.post(`/api/platform/users/${q.userId}/platform-admin`, { grant: true })).status).toBe(200);
     expect((await P.post(`/api/platform/users/${q.userId}/platform-admin`, { grant: false })).status).toBe(200);
     expect((await q.post(`/api/platform/users/${fixtures.P.userId}/platform-admin`, { grant: false })).status).toBe(404);
-    const admins = (await P.get<PlatformUsersPage>('/api/platform/users?kind=organiser')).body.items.filter(x => x.platform_role === 'admin');
+    // Search for P: newest-first pages need not reach the oldest account (other files sign up many).
+    const admins = (await P.get<PlatformUsersPage>(`/api/platform/users?kind=organiser&q=${encodeURIComponent(fixtures.P.email)}`)).body.items.filter(x => x.platform_role === 'admin');
     expect(admins.map(x => x.id)).toContain(fixtures.P.userId);
   });
 
