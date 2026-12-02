@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { ArrowLeft } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Match, MatchEventType, Team, TeamMember } from '@/types/database.types';
@@ -50,6 +51,7 @@ const Roster: React.FC<{ team?: Team; members: TeamMember[] }> = ({ team, member
 );
 
 export const MatchDetailsPage: React.FC = () => {
+  const path = useTournamentPath();
   const { matchId } = useParams<{ matchId: string }>();
   const [match, setMatch] = useState<Match | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -90,7 +92,7 @@ export const MatchDetailsPage: React.FC = () => {
     return (
       <div className="py-24 flex flex-col items-center gap-4 text-center">
         <p className="tf-display text-[32px]">Match not found</p>
-        <Link to="/fixtures" className="tf-btn tf-btn-sm">
+        <Link to={path('/fixtures')} className="tf-btn tf-btn-sm">
           <ArrowLeft /> Fixtures
         </Link>
       </div>
@@ -107,7 +109,7 @@ export const MatchDetailsPage: React.FC = () => {
   return (
     <Stagger className="flex flex-col gap-6 lg:gap-8">
       <Reveal className="flex items-center justify-between gap-4 flex-wrap">
-        <Link to="/fixtures" className="tf-btn tf-btn-quiet tf-btn-sm -ml-3">
+        <Link to={path('/fixtures')} className="tf-btn tf-btn-quiet tf-btn-sm -ml-3">
           <ArrowLeft /> Fixtures
         </Link>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tf-label tabular-nums">

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team, Match, Auction } from '@/types/database.types';
@@ -10,6 +11,7 @@ import { inkOn } from '@/components/ui/Crest';
 import { Button } from '@/components/ui/Button';
 
 export const CaptainOverview: React.FC = () => {
+  const path = useTournamentPath();
   const { profile } = useAuth();
   const [team, setTeam] = useState<Team | null>(null);
   const [auction, setAuction] = useState<Auction | null>(null);
@@ -89,21 +91,21 @@ export const CaptainOverview: React.FC = () => {
 
   const shortcuts = [
     {
-      to: '/captain/auction',
+      to: path('/captain/auction'),
       icon: Gavel,
       title: 'Live Auction Bidding',
       text: `Compete for star players within your ${remainingTokens} TKN budget.`,
       cta: 'Open Floor',
     },
     {
-      to: '/captain/squad',
+      to: path('/captain/squad'),
       icon: Users,
       title: 'My Team Squad',
       text: 'Review pre-registered stars and acquired auction players.',
       cta: 'View Squad',
     },
     {
-      to: '/captain/wallet',
+      to: path('/captain/wallet'),
       icon: Coins,
       title: 'Wallet & Token Ledger',
       text: 'Track token allocations, expenditure per player, and balance.',
@@ -131,7 +133,7 @@ export const CaptainOverview: React.FC = () => {
           </div>
         </div>
 
-        <Link to="/captain/auction">
+        <Link to={path('/captain/auction')}>
           <Button variant="primary" className="font-display">
             <Gavel className="w-4 h-4" />
             Live Auction Console

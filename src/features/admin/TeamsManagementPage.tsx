@@ -63,7 +63,7 @@ export const TeamsManagementPage: React.FC = () => {
       const { tournament } = await dataService.getTournament();
       const [teamsData, captainsData] = await Promise.all([
         dataService.getTeams(tournament.id),
-        dataService.getCaptains().catch(() => [] as Profile[]),
+        dataService.getCaptains(tournament.id).catch(() => [] as Profile[]),
       ]);
       setTeams(teamsData);
       setCaptains(captainsData);

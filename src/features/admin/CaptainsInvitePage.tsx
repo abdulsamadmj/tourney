@@ -92,7 +92,7 @@ export const CaptainsInvitePage: React.FC = () => {
     try {
       const { tournament } = await dataService.getTournament();
       setTournamentId(tournament.id);
-      const [list, allTeams] = await Promise.all([captainsApi.list(), dataService.getTeams(tournament.id)]);
+      const [list, allTeams] = await Promise.all([captainsApi.list(tournament.id), dataService.getTeams(tournament.id)]);
       setCaptains(list);
       setTeams(allTeams);
     } catch (e) {

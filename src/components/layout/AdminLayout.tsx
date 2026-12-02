@@ -1,11 +1,14 @@
 import React from 'react';
-import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield } from 'lucide-react';
+import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
+import { useTournament } from '@/features/tournament/TournamentContext';
 import { RailLayout, type RailItem } from './RailLayout';
 
 const ADMIN_ITEMS: RailItem[] = [
   { label: 'Overview', title: 'Overview', path: '/admin', icon: LayoutDashboard, end: true },
+  { label: 'Setup', title: 'Setup checklist', path: '/admin/setup', icon: ListChecks },
   { label: 'Settings', title: 'Tournament settings', path: '/admin/settings', icon: Settings },
+  { label: 'Members', title: 'Tournament members', path: '/admin/members', icon: UserCog },
   { label: 'Teams', title: 'Teams', path: '/admin/teams', icon: Users },
   { label: 'Players', title: 'Players roster', path: '/admin/players', icon: UserPlus },
   { label: 'Auction', title: 'Auction controller', path: '/admin/auction', icon: Gavel, auction: true, fill: true },
@@ -17,11 +20,12 @@ const ADMIN_ITEMS: RailItem[] = [
 
 export const AdminLayout: React.FC = () => {
   const { profile } = useAuth();
+  const { viewer } = useTournament();
   return (
     <RailLayout
       items={ADMIN_ITEMS}
       area="Admin"
-      identity={{ name: profile?.display_name || 'Admin', role: 'Administrator' }}
+      identity={{ name: profile?.display_name || 'Admin', role: viewer.role === 'owner' ? 'Owner' : 'Co-admin' }}
     />
   );
 };

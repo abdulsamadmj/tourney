@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { ArrowRight } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Team, TournamentSettings } from '@/types/database.types';
@@ -12,6 +13,7 @@ import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { walletLeft } from '@/features/auction/live/teamIdentity';
 
 export const PublicTeamsPage: React.FC = () => {
+  const path = useTournamentPath();
   const [teams, setTeams] = useState<Team[]>([]);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,7 +55,7 @@ export const PublicTeamsPage: React.FC = () => {
           return (
             <Reveal key={team.id}>
               <Link
-                to={`/teams/${team.id}`}
+                to={path(`/teams/${team.id}`)}
                 className="tf-panel group flex flex-col h-full transition-colors hover:border-muted"
                 style={{ '--tf-slab': team.primary_color, '--tf-panel-slab': '4px' } as React.CSSProperties}
               >

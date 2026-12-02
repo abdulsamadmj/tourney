@@ -4,6 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LogIn, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
+import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTournamentState } from './useTournamentState';
 
 export const PUBLIC_LINKS = [
@@ -14,15 +15,21 @@ export const PUBLIC_LINKS = [
   { label: 'Teams', path: '/teams' },
 ] as const;
 
-export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <Link to="/" className={`tf-wordmark ${className}`} aria-label="Tourney home">
-    <span>Tourney</span>
-  </Link>
-);
+/** Links to the current tournament's home inside /t/:slug, else to the platform landing page. */
+export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const t = useOptionalTournament();
+  return (
+    <Link to={t ? t.path() : '/'} className={`tf-wordmark ${className}`} aria-label="Tourney home">
+      <span>Tourney</span>
+    </Link>
+  );
+};
 
 /** Public top nav (`tf-nav`, 56px): wordmark, five links, LIVE on Auction, theme switcher, auth. */
 export const Navbar: React.FC = () => {
-  const { profile, isAdmin, isCaptain, signOut } = useAuth();
+  const { profile, isOrganiser, signOut } = useAuth();
+  const tournament = useOptionalTournament();
+  const path = useTournamentPath();
   const location = useLocation();
   const { auctionStatus } = useTournamentState();
   const [open, setOpen] = useState(false);
@@ -31,9 +38,25 @@ export const Navbar: React.FC = () => {
 
   useEffect(() => setOpen(false), [location.pathname]);
 
-  const isActive = (path: string) => (path === '/' ? location.pathname === '/' : location.pathname.startsWith(path));
+  const isActive = (sub: string) => {
+    const to = path(sub);
+    return sub === '/' ? location.pathname.replace(/\/+$/, '') === to : location.pathname.startsWith(to);
+  };
 
-  const portal = isAdmin ? { to: '/admin', label: 'Admin' } : isCaptain ? { to: '/captain', label: 'Captain' } : null;
+  // Outside /t/:slug (landing, dashboard, login) the navbar has no tournament links.
+  const links = tournament ? PUBLIC_LINKS : [];
+  const role = tournament?.viewer.role ?? null;
+  const portal = tournament
+    ? tournament.isManager
+      ? { to: path('/admin'), label: 'Admin' }
+      : role === 'captain'
+        ? { to: path('/captain'), label: 'Captain' }
+        : isOrganiser
+          ? { to: '/dashboard', label: 'Dashboard' }
+          : null
+    : isOrganiser
+      ? { to: '/dashboard', label: 'Dashboard' }
+      : null;
 
   const authControl = (
     <div className="flex items-center gap-2">
@@ -61,10 +84,10 @@ export const Navbar: React.FC = () => {
         <Wordmark />
 
         <nav className="hidden lg:flex items-center gap-1" aria-label="Main">
-          {PUBLIC_LINKS.map(link => (
+          {links.map(link => (
             <Link
               key={link.path}
-              to={link.path}
+              to={path(link.path)}
               className="tf-nav-link"
               aria-current={isActive(link.path) ? 'page' : undefined}
             >
@@ -81,8 +104,8 @@ export const Navbar: React.FC = () => {
         </div>
 
         <div className="ml-auto flex lg:hidden items-center gap-3">
-          {auctionLive && (
-            <Link to="/auction" className="tf-live" aria-label="Auction is live">
+          {tournament && auctionLive && (
+            <Link to={path('/auction')} className="tf-live" aria-label="Auction is live">
               Live
             </Link>
           )}
@@ -110,10 +133,10 @@ export const Navbar: React.FC = () => {
             transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
           >
             <nav className="tf-container py-3 flex flex-col" aria-label="Main">
-              {PUBLIC_LINKS.map(link => (
+              {links.map(link => (
                 <Link
                   key={link.path}
-                  to={link.path}
+                  to={path(link.path)}
                   className="tf-nav-link !h-11 !text-[14px] justify-between"
                   aria-current={isActive(link.path) ? 'page' : undefined}
                 >

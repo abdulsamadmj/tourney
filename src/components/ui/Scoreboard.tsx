@@ -3,6 +3,7 @@ import type { Match, MatchEvent, MatchStage, Team } from '@/types/database.types
 import { MatchStatusBadge } from './Badge';
 import { Crest, useCrestColors } from './Crest';
 import { Link } from 'react-router-dom';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 
 interface ScoreboardProps {
   match: Match;
@@ -109,6 +110,7 @@ const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEven
 };
 
 export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false, showLink = true, size, className = '' }) => {
+  const path = useTournamentPath();
   const variant = size ?? (isCompact ? 'compact' : 'default');
   const home = match.home_team;
   const away = match.away_team;
@@ -221,7 +223,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
 
   if (showLink) {
     return (
-      <Link to={`/matches/${match.id}`} className="block" aria-label={`${teamName(home, 'TBD')} v ${teamName(away, 'TBD')}`}>
+      <Link to={path(`/matches/${match.id}`)} className="block" aria-label={`${teamName(home, 'TBD')} v ${teamName(away, 'TBD')}`}>
         {content}
       </Link>
     );
