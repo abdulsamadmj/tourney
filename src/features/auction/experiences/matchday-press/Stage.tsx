@@ -103,7 +103,7 @@ type View = ReturnType<typeof useView>;
    -------------------------------------------------------------------------- */
 const Masthead: React.FC<{ v: View; showLot: boolean; compact?: boolean }> = ({ v, showLot, compact }) => (
   <header className="mp2-mast">
-    <span className="mp2-wordmark">TinkerFootball</span>
+    <span className="mp2-wordmark">Tourney</span>
     <span className="mp2-flex" />
     {showLot && v.lot != null && v.mode !== 'idle' && (
       <span className="mp2-label">

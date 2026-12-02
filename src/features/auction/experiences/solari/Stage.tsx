@@ -227,7 +227,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <header className="flex items-center justify-between" style={{ minHeight: 5.5 * vh }}>
             {!kiosk ? (
               <span className="sf-plain" style={{ fontWeight: 700, letterSpacing: '0.12em', fontSize: Math.max(13, 2 * vh) }}>
-                Tinkerfootball
+                Tourney
               </span>
             ) : (
               <span />
@@ -277,7 +277,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
         <header className="flex items-center justify-between" style={{ padding: '0 2.2vw', borderBottom: '1px solid var(--line)' }}>
           {!kiosk ? (
             <span className="sf-plain" style={{ fontWeight: 700, letterSpacing: '0.14em', fontSize: l3 * 0.85 }}>
-              Tinkerfootball
+              Tourney
             </span>
           ) : (
             <span />

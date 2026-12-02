@@ -765,7 +765,7 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
   const header = (
     <header className="dd-head">
       <Plate tone="white" className="dd-wordmark">
-        TF
+        T
       </Plate>
       <Plate tone="surface2" className="dd-label dd-livechip">
         <i className={`dd-dot ${status === 'active' && !paused && !reduced ? 'dd-dot--live' : ''}`} />
