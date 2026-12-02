@@ -1,9 +1,9 @@
-// TinkerFootball on Cloudflare: one Worker serves the JSON API (/api/*), media from R2
+// Tourney on Cloudflare: one Worker serves the JSON API (/api/*), media from R2
 // (/media/*) and the built React SPA (everything else, from ./dist).
 // Runbook: docs/cloudflare/DEPLOY.md
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tinkerfootball",
+  "name": "tourney",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
@@ -20,8 +20,8 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "tinkerfootball",
-      // Replace with the id printed by `npx wrangler d1 create tinkerfootball`.
+      "database_name": "tourney",
+      // Replace with the id printed by `npx wrangler d1 create tourney`.
       // Local dev (wrangler dev / --local) works with this placeholder.
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
@@ -31,7 +31,7 @@
   "r2_buckets": [
     {
       "binding": "MEDIA",
-      "bucket_name": "tinkerfootball-media"
+      "bucket_name": "tourney-media"
     }
   ],
 

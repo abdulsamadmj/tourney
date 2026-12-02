@@ -10,7 +10,7 @@
  * a random one is generated and printed once. It is hashed here (PBKDF2, same format as
  * the Worker) and only the hash is sent to D1.
  *
- * Options: --local (default) | --remote, --db <name> (default tinkerfootball),
+ * Options: --local (default) | --remote, --db <name> (default tourney),
  *          --must-change (force a password change flag; default on for captains)
  */
 import { execFileSync } from 'node:child_process';
@@ -34,7 +34,7 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const email = opt('email')?.trim().toLowerCase() ?? fail('--email is required');
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('invalid --email');
 const target = flag('remote') ? '--remote' : '--local';
-const db = opt('db') ?? 'tinkerfootball';
+const db = opt('db') ?? 'tourney';
 const reset = flag('reset-password');
 const role = opt('role') ?? 'admin';
 if (!['admin', 'captain'].includes(role)) fail('--role must be admin or captain');

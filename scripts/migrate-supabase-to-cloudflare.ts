@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Migrate TinkerFootball data from Supabase to Cloudflare (D1 + R2).
+ * Migrate Tourney data from Supabase to Cloudflare (D1 + R2).
  *
  *   node scripts/migrate-supabase-to-cloudflare.ts [options]
  *
@@ -25,8 +25,8 @@
  *   --dry-run            export and transform only: no downloads, nothing applied
  *   --apply              run `wrangler d1 execute` and `wrangler r2 object put` afterwards
  *   --local | --remote   target for --apply (default --local)
- *   --db <name>          D1 database name (default tinkerfootball)
- *   --bucket <name>      R2 bucket name (default tinkerfootball-media)
+ *   --db <name>          D1 database name (default tourney)
+ *   --bucket <name>      R2 bucket name (default tourney-media)
  *   --media-base <url>   prefix for rewritten URLs (default /media; must match MEDIA_PUBLIC_BASE)
  *   --persist-to <dir>   local state directory for --apply --local (rehearsals; default .wrangler/state)
  *   --wipe               delete existing rows of the imported tables first
@@ -59,8 +59,8 @@ const source = opt('source', 'supabase')!;
 const dryRun = flag('dry-run');
 const apply = flag('apply');
 const target = flag('remote') ? '--remote' : '--local';
-const dbName = opt('db', 'tinkerfootball')!;
-const bucketName = opt('bucket', 'tinkerfootball-media')!;
+const dbName = opt('db', 'tourney')!;
+const bucketName = opt('bucket', 'tourney-media')!;
 const mediaBase = opt('media-base', '/media')!;
 const outDir = resolve(opt('out', `.migration/${source}`)!);
 const wipe = flag('wipe');
@@ -253,7 +253,7 @@ for (const o of exp.objects) objectByKey.set(`${o.bucket}/${o.path}`, { ...o, ke
 for (const r of refs as StorageRef[]) if (!objectByKey.has(r.key)) objectByKey.set(r.key, { bucket: r.bucket, path: r.path, key: r.key });
 
 const header = [
-  `TinkerFootball data import (source: ${source}), generated ${new Date().toISOString()}`,
+  `Tourney data import (source: ${source}), generated ${new Date().toISOString()}`,
   'by scripts/migrate-supabase-to-cloudflare.ts. Apply with:',
   `  npx wrangler d1 execute ${dbName} --local --file <this file>   (or --remote)`,
 ].join('\n');

@@ -1,6 +1,6 @@
 # Supabase → Cloudflare migration
 
-TinkerFootball's backend moves from Supabase (Postgres, RPCs, RLS, Realtime, Storage, Auth, an
+Tourney's backend moves from Supabase (Postgres, RPCs, RLS, Realtime, Storage, Auth, an
 edge function) to one Cloudflare Worker with D1, R2 and a Durable Object, following the DOSA
 conventions (hand-rolled routing, raw SQL migrations, strict TypeScript, Durable Objects for
 realtime). The React SPA and its UI are unchanged: only the data, auth and realtime plumbing
@@ -26,10 +26,10 @@ browser (React SPA)
 Worker  worker/index.ts ──────── auth, validation, RLS-equivalent checks
    │  reads/writes                    │ auction commands (RPC)     │ upgrade
    ▼                                  ▼                            ▼
-  D1 (tinkerfootball)  ◄──── AuctionRoom DO, one per tournament: serial command queue,
+  D1 (tourney)  ◄──── AuctionRoom DO, one per tournament: serial command queue,
    ▲                          D1 batch writes, broadcast "auction"/"matches" updates
    │
-  R2 (tinkerfootball-media) ◄── /api/media/:bucket uploads, /media/* reads (immutable, edge cached)
+  R2 (tourney-media) ◄── /api/media/:bucket uploads, /media/* reads (immutable, edge cached)
 Static assets (dist/) served before the Worker runs; index.html is the SPA fallback.
 ```
 
@@ -180,7 +180,7 @@ match_events) only triggered a refetch. The Cloudflare backend keeps that contra
 
 | Supabase Storage | R2 |
 |---|---|
-| buckets `player-photos`, `team-logos`, `tournament-assets` | one bucket `tinkerfootball-media`, keys prefixed `<bucket>/` |
+| buckets `player-photos`, `team-logos`, `tournament-assets` | one bucket `tourney-media`, keys prefixed `<bucket>/` |
 | public read | `GET /media/<key>`: `Cache-Control: public, max-age=31536000, immutable`, ETag/304, edge cache (Cache API, custom domains only), `nosniff`, a sandboxing CSP (so a migrated SVG cannot run script) |
 | admin write, 5 MB, jpeg/png/webp (+svg) | `POST /api/media/:bucket?tournament_id=`: admin only, 5 MB, jpeg/png/webp checked by declared type **and magic bytes**; SVG uploads are no longer accepted |
 | `getPublicUrl()` | returns `${MEDIA_PUBLIC_BASE}/<key>` (default `/media/...`, a same-origin, domain-independent URL) |

@@ -1,11 +1,11 @@
-# Deploying TinkerFootball to Cloudflare
+# Deploying Tourney to Cloudflare
 
 Exact runbook for the Cloudflare backend (design and mapping: [MIGRATION.md](./MIGRATION.md)).
 Nothing below has been run against a Cloudflare account yet: everything remote starts after
 step 1. All commands run from the repository root on the `feat/cloudflare-backend` branch.
 
 Resource names used throughout (change them in `wrangler.jsonc` and the npm scripts together
-if you pick others): Worker `tinkerfootball`, D1 `tinkerfootball`, R2 `tinkerfootball-media`.
+if you pick others): Worker `tourney`, D1 `tourney`, R2 `tourney-media`.
 
 ## 0. Prerequisites
 
@@ -31,8 +31,8 @@ template, plus D1 Edit and R2 Edit) and export `CLOUDFLARE_API_TOKEN` and
 
 ```sh
 # Put the primary near the venue: apac for India, weur for Europe, enam/wnam for North America.
-npx wrangler d1 create tinkerfootball --location apac
-npx wrangler r2 bucket create tinkerfootball-media --location apac
+npx wrangler d1 create tourney --location apac
+npx wrangler r2 bucket create tourney-media --location apac
 ```
 
 Copy the `database_id` printed by `d1 create` into `wrangler.jsonc`
@@ -45,8 +45,8 @@ npm run cf:types        # regenerates worker-configuration.d.ts (commit it)
 ## 3. Apply the schema remotely
 
 ```sh
-npm run db:migrate      # = wrangler d1 migrations apply tinkerfootball --remote
-npx wrangler d1 execute tinkerfootball --remote --command "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name"
+npm run db:migrate      # = wrangler d1 migrations apply tourney --remote
+npx wrangler d1 execute tourney --remote --command "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name"
 ```
 
 Do **not** apply `seed/demo.sql` to production; it wipes and replaces the tournament tables.
@@ -76,13 +76,13 @@ npm run cf:deploy       # = VITE_BACKEND=cloudflare vite build && wrangler deplo
 Always deploy with `cf:deploy`: `wrangler deploy` alone uploads whatever is in `dist/`, and a
 plain `npm run build` there is the Supabase/demo SPA. The first deploy also creates the
 `AuctionRoom` Durable Object class (migration tag `v1`) and the daily cleanup cron. Wrangler
-prints the URL, `https://tinkerfootball.<your-subdomain>.workers.dev`.
+prints the URL, `https://tourney.<your-subdomain>.workers.dev`.
 
 Smoke test (empty database until step 6 or 7):
 
 ```sh
-curl -s https://tinkerfootball.<sub>.workers.dev/api/auth/me      # {"user":null,...}
-curl -s https://tinkerfootball.<sub>.workers.dev/api/tournament    # 404 until data exists
+curl -s https://tourney.<sub>.workers.dev/api/auth/me      # {"user":null,...}
+curl -s https://tourney.<sub>.workers.dev/api/tournament    # 404 until data exists
 ```
 
 ## 6. Migrate the data from Supabase
@@ -129,8 +129,8 @@ step 7's `--reset-password`.
 Verify:
 
 ```sh
-npx wrangler d1 execute tinkerfootball --remote --command "SELECT (SELECT COUNT(*) FROM teams) teams, (SELECT COUNT(*) FROM players) players, (SELECT COUNT(*) FROM matches) matches, (SELECT COUNT(*) FROM auth_users) users"
-npx wrangler r2 object get tinkerfootball-media/<a key from report.json> --remote --file /tmp/check.webp
+npx wrangler d1 execute tourney --remote --command "SELECT (SELECT COUNT(*) FROM teams) teams, (SELECT COUNT(*) FROM players) players, (SELECT COUNT(*) FROM matches) matches, (SELECT COUNT(*) FROM auth_users) users"
+npx wrangler r2 object get tourney-media/<a key from report.json> --remote --file /tmp/check.webp
 ```
 
 Rehearse locally first (no credentials, no account): the mock serves the demo seed through
@@ -138,7 +138,7 @@ the same endpoints.
 
 ```sh
 node scripts/rehearsal/mock-supabase.ts 8799 &
-npx wrangler d1 migrations apply tinkerfootball --local --persist-to .wrangler/rehearsal
+npx wrangler d1 migrations apply tourney --local --persist-to .wrangler/rehearsal
 SUPABASE_URL=http://localhost:8799 SUPABASE_SERVICE_ROLE_KEY=mock \
   npm run cf:migrate -- --out .migration/rehearsal --apply --local --persist-to .wrangler/rehearsal
 npx wrangler dev --port 8788 --persist-to .wrangler/rehearsal   # sign in with a credentials.csv password
@@ -170,11 +170,11 @@ app instead: Admin → Captains (temporary password shown once).
 3. Nominate, bid from two captains, sell: the stage and consoles update without reloads.
 4. Upload a player photo (Admin → Players → Edit): the URL is `/media/player-photos/...`.
 5. `npx wrangler tail` shows structured logs (`auction_command`, errors); the dashboard has the
-   same under Workers → tinkerfootball → Logs (observability is on, 100% sampling).
+   same under Workers → tourney → Logs (observability is on, 100% sampling).
 
 ## 9. Custom domain
 
-Workers → tinkerfootball → Settings → Domains & Routes → Add → Custom domain (the zone must be
+Workers → tourney → Settings → Domains & Routes → Add → Custom domain (the zone must be
 on Cloudflare), or in `wrangler.jsonc`:
 
 ```jsonc
@@ -185,7 +185,7 @@ then `npm run cf:deploy`. Cookies are host-only, so sessions do not carry over b
 workers.dev URL and the custom domain (sign in again). The edge cache for `/media/*` (Cache API)
 only works on a custom domain; on workers.dev every image is read from R2 (still fine).
 
-Optional, media on its own domain: R2 → tinkerfootball-media → Settings → Custom domains →
+Optional, media on its own domain: R2 → tourney-media → Settings → Custom domains →
 `media.example.com`, then set `"MEDIA_PUBLIC_BASE": "https://media.example.com"` and deploy.
 New uploads get absolute URLs on that domain; existing `/media/...` URLs keep working through
 the Worker. (The r2.dev public URL is rate-limited and meant for development only.)
@@ -198,13 +198,13 @@ The Supabase path is untouched and selected at build time.
 - **After cutover**: redeploy the previous frontend (Vercel, `vercel.json` is still there) with
   `VITE_BACKEND=supabase` (or unset) and the old `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.
   Data written in D1 after cutover is not in Supabase: export what matters first, for example
-  `npx wrangler d1 export tinkerfootball --remote --output d1-backup.sql`, and re-enter the
+  `npx wrangler d1 export tourney --remote --output d1-backup.sql`, and re-enter the
   auction results in Supabase. Keep the Supabase project (paused writes, not deleted) for at
   least one tournament after cutover.
 - **Bad Worker deploy**: `npx wrangler rollback` (or Deployments → pick a version → Rollback).
 - **Bad data change**: D1 Time Travel restores to any minute in the last 30 days (7 on Free):
-  `npx wrangler d1 time-travel info tinkerfootball` then
-  `npx wrangler d1 time-travel restore tinkerfootball --timestamp <ISO time>`.
+  `npx wrangler d1 time-travel info tourney` then
+  `npx wrangler d1 time-travel restore tourney --timestamp <ISO time>`.
 - **Pointing a domain back**: remove the Worker custom domain and restore the old DNS record.
 
 ## Limits and things that could bite
@@ -249,7 +249,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck && npm test
-      - run: npx wrangler d1 migrations apply tinkerfootball --remote
+      - run: npx wrangler d1 migrations apply tourney --remote
         env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}', CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}' }
       - run: npm run cf:deploy
         env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}', CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}' }

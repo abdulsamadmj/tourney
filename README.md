@@ -1,4 +1,8 @@
-# ⚽ TinkerFootball — Configurable Sevens Football Tournament & Live Auction Platform
+# Tourney
+
+Tourney is a configurable football tournament and live player auction platform. Set up a tournament, auction players to captains in real time, then run fixtures, live scoring and standings from the same app.
+
+## Overview
 
 A complete, production-ready full-stack web application for organizing and managing single-day, single-turf 7s football tournaments with an interactive live player auction, captain token budgets, atomic bidding validation, real-time match scoring, sequential fixture scheduling, and automated tournament standings and knockout brackets.
 
@@ -101,8 +105,8 @@ A complete, production-ready full-stack web application for organizing and manag
 
 ### 2. Installation
 ```bash
-git clone https://github.com/your-username/tinkerfootball.git
-cd tinkerfootball
+git clone https://github.com/your-username/tourney.git
+cd tourney
 npm install
 ```
 
@@ -194,12 +198,12 @@ In the Supabase **SQL Editor**, run the SQL migration files in sequence:
 5. `supabase/storage_setup.sql`: Creates storage buckets (`tournament-assets`, `team-logos`, `player-photos`) and security policies.
 
 ### Step 3: Setting Up Initial Administrator Account
-1. In the Supabase Dashboard, go to **Authentication** ➔ **Users** and invite or create your administrator email (e.g. `admin@tinkerfootball.com`).
+1. In the Supabase Dashboard, go to **Authentication** ➔ **Users** and invite or create your administrator email (e.g. `admin@example.com`).
 2. In the **SQL Editor**, assign the admin role to your newly created user:
 ```sql
 UPDATE public.profiles
 SET role = 'admin'
-WHERE email = 'admin@tinkerfootball.com';
+WHERE email = 'admin@example.com';
 ```
 
 ---
