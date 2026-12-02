@@ -136,7 +136,9 @@ export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImpo
   };
 
   const columns = PREVIEW[kind];
-  const teamResult = kind === 'teams' ? (result as TeamImportResult | null) : null;
+  // `kind` can change while a result from the other kind is still shown (a parent that reuses one
+  // dialog flips it on close, one render before the reset effect runs): check the shape too.
+  const teamResult = kind === 'teams' && result && 'invites' in result ? (result as TeamImportResult) : null;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={kind === 'teams' ? 'Import teams from CSV' : 'Import players from CSV'} maxWidth="xl">

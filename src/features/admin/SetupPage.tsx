@@ -75,6 +75,9 @@ export const SetupPage: React.FC = () => {
   const { tournament, settings, path } = useTournament();
   const [counts, setCounts] = useState<Counts | null>(null);
   const [importing, setImporting] = useState<ImportKind | null>(null);
+  // The dialog keeps its kind while it closes, so a players result is never shown as teams.
+  const [lastImport, setLastImport] = useState<ImportKind>('teams');
+  if (importing && importing !== lastImport) setLastImport(importing);
   const skipKey = `tf_setup_skip:${tournament.id}`;
   const [skipped, setSkipped] = useState<StepId[]>(() => {
     try {
@@ -232,7 +235,7 @@ export const SetupPage: React.FC = () => {
       </Stagger>
 
       <CsvImportDialog
-        kind={importing ?? 'teams'}
+        kind={importing ?? lastImport}
         isOpen={importing !== null}
         onClose={() => setImporting(null)}
         onImported={() => void load()}
