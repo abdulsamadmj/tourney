@@ -20,6 +20,7 @@ import { StandingsPage } from '@/features/standings/StandingsPage';
 import { PublicTeamsPage } from '@/features/public/PublicTeamsPage';
 import { PublicTeamDetailsPage } from '@/features/public/PublicTeamDetailsPage';
 import { LoginPage } from '@/features/authentication/LoginPage';
+import { InvitePage } from '@/features/authentication/InvitePage';
 
 // Admin Pages
 import { AdminOverview } from '@/features/admin/AdminOverview';
@@ -60,6 +61,8 @@ export const App: React.FC = () => {
             <Routes>
               {/* Full-viewport live auction stage (no site navbar/footer) */}
               <Route path="/auction" element={<LiveAuctionScreen />} />
+              {/* Captain invite link: /invite#<token> */}
+              <Route path="/invite" element={<InvitePage />} />
 
               {/* Public Visitor Routes */}
               <Route element={<PublicLayout />}>

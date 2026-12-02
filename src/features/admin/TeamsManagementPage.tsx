@@ -354,7 +354,7 @@ export const TeamsManagementPage: React.FC = () => {
                 const assignedTo = teams.find((t) => t.captain_user_id === cap.id);
                 return (
                   <option key={cap.id} value={cap.id} disabled={Boolean(assignedTo)}>
-                    {cap.display_name} ({cap.email}){assignedTo ? ` — ${assignedTo.name}` : ''}
+                    {cap.display_name}{cap.email ? ` (${cap.email})` : ''}{assignedTo ? ` — ${assignedTo.name}` : ''}
                   </option>
                 );
               })}
@@ -409,7 +409,7 @@ export const TeamsManagementPage: React.FC = () => {
                 );
                 return (
                   <option key={cap.id} value={cap.id} disabled={Boolean(assignedToOther)}>
-                    {cap.display_name} ({cap.email}){assignedToOther ? ` — ${assignedToOther.name}` : ''}
+                    {cap.display_name}{cap.email ? ` (${cap.email})` : ''}{assignedToOther ? ` — ${assignedToOther.name}` : ''}
                   </option>
                 );
               })}

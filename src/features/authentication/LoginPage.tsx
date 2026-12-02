@@ -5,6 +5,7 @@ import { useAuth } from './AuthContext';
 import { Panel } from '@/components/ui/Panel';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { Loader } from '@/components/ui/Loader';
+import { BACKEND } from '@/lib/backend';
 
 export const LoginPage: React.FC = () => {
   const { signIn, profile, role, isLoading, isConfigured, isDemoMode, authError, switchDemoRole } = useAuth();
@@ -152,7 +153,11 @@ export const LoginPage: React.FC = () => {
                   </>
                 )}
               </button>
-              <p className="text-xs text-muted text-center">Need an account? Ask your tournament admin.</p>
+              <p className="text-xs text-muted text-center">
+                {BACKEND === 'cloudflare'
+                  ? 'Captains: open the private invite link the organiser sent you (no password needed).'
+                  : 'Need an account? Ask your tournament admin.'}
+              </p>
             </form>
           </Panel>
         </Reveal>
