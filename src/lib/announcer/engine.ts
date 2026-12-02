@@ -25,6 +25,7 @@ import { Narrator, type LineKind, type SayOptions } from './narrator';
 import {
   ANNOUNCER_STORAGE_KEY,
   DEFAULT_ANNOUNCER_PREF,
+  fallbackUrlOverride,
   narrateUrlOverride,
   narratorOn,
   parseAnnouncerPref,
@@ -33,6 +34,7 @@ import {
   type AnnouncerPref,
 } from './prefs';
 import { pickVoice, rankVoices } from './voices';
+import { narratorStatusLabel, onClipFailed, onClipLate, routeLine, type NeuralState } from './policy';
 import type { Line } from './script';
 import { DEFAULT_KOKORO_VOICE } from './neural/protocol';
 import type { KokoroClient, NeuralStatus } from './neural/client';
@@ -70,7 +72,13 @@ export interface AnnouncerSnapshot {
   /** Neural model status (null = not loaded / not requested). */
   neuralStatus: NeuralStatus | null;
   /** What the next line will use. */
-  provider: NarratorProvider;
+  provider: NarratorProvider | 'silent';
+  /** Browser fallback voice allowed (pref or `?narrator-fallback`). */
+  fallback: boolean;
+  /** `?narrator-fallback=` forced it for this page load. */
+  fallbackForced: boolean;
+  /** Human status for the popover / tooltip (also says why the narrator is silent). */
+  status: string;
 }
 
 export interface NarrationLogEntry {
@@ -96,6 +104,8 @@ export interface NarrationLogEntry {
   fallback?: string;
   /** Slow device: only the price part was called. */
   partial?: boolean;
+  /** Fallback off: not spoken, and why (loading, error, neural-off, neural-slow, audio-locked…). */
+  silent?: string;
 }
 
 const DUCK = 0.45;
@@ -133,6 +143,7 @@ const canNeural = () =>
 class AnnouncerEngine {
   private pref: AnnouncerPref = { ...DEFAULT_ANNOUNCER_PREF };
   private forcedOn: boolean | null = null;
+  private forcedFallback: boolean | null = null;
   private context: AnnouncerContext = 'screen';
   private mounts = 0;
   private voices: SpeechSynthesisVoice[] = [];
@@ -189,6 +200,7 @@ class AnnouncerEngine {
     }
     this.pref = readPref();
     this.forcedOn = narrateUrlOverride(window.location?.search);
+    this.forcedFallback = fallbackUrlOverride(window.location?.search);
     if (debugHooks()) {
       this.log = [];
       this.logStart = Date.now();
@@ -407,6 +419,15 @@ class AnnouncerEngine {
     return null;
   }
 
+  private cancelBrowserSpeech() {
+    const s = synth();
+    try {
+      if (s && (s.speaking || s.pending)) s.cancel();
+    } catch {
+      /* ignore */
+    }
+  }
+
   private cancelAudio() {
     this.speakToken++;
     // A line cut while its clip was still rendering: drop the render.
@@ -440,13 +461,8 @@ class AnnouncerEngine {
     }
     const audioOk = !!ctx && ctx.state === 'running';
     const e = this.entry(text);
-    if (!c || !audioOk) {
-      if (e) {
-        e.provider = 'browser';
-        e.fallback = !this.pref.neural ? 'neural-off' : !c ? (this.neuralStatus?.state ?? 'not-loaded') : 'audio-locked';
-      }
-      return this.speakBrowser(text, onEnd, speed);
-    }
+    const route = routeLine({ neural: this.neuralState(), audioOk, fallback: this.fallbackOn() });
+    if (route.route !== 'neural' || !c) return this.fallbackSpeak(text, onEnd, speed, e, route.reason ?? 'not-loaded');
     const cachedAll = parts.map(p => c.get(p, speed));
     if (kind === 'bid') cachedAll.every(Boolean) ? c.stats.hits++ : c.stats.misses++;
     // A bid whose team part isn't rendered yet is called by its price alone ("Seventy!"): instant,
@@ -465,10 +481,8 @@ class AnnouncerEngine {
         if (this.stopClip === stop) this.stopClip = null;
         onEnd();
       }, this.pref.volume);
-      if (!stop) {
-        if (e) Object.assign(e, { provider: 'browser' as const, fallback: 'audio-locked' });
-        this.speakBrowser(text, onEnd, speed);
-      } else this.stopClip = stop;
+      if (!stop) this.fallbackSpeak(text, onEnd, speed, e, 'audio-locked');
+      else this.stopClip = stop;
     };
     if (cachedParts.every(Boolean)) return play(cachedParts as AudioBuffer[], true, 0);
     const t0 = performance.now();
@@ -479,21 +493,21 @@ class AnnouncerEngine {
       if (settled) return;
       settled = true;
       if (token !== this.speakToken) return dropMissing();
-      if (kind === 'bid') {
-        if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: NEURAL_WAIT_MS.bid });
-        dropMissing(); // never render or speak a stale bid
-        onEnd();
+      // Bids are skipped (never stale); others use a rendered short form (e.g. "Sold! One-ten!"),
+      // else the browser voice, or are skipped when the fallback is off.
+      const alt = meta?.alt?.map(p => c.get(p, speed));
+      const altReady = !!alt?.length && alt.every(Boolean);
+      const next = onClipLate(kind, { altReady, fallback: this.fallbackOn() });
+      dropMissing();
+      if (next === 'alt') {
+        if (e) Object.assign(e, { partial: true });
+        play(alt as AudioBuffer[], true, NEURAL_WAIT_MS[kind]);
+      } else if (next === 'browser') {
+        if (e) e.waitMs = NEURAL_WAIT_MS[kind];
+        this.fallbackSpeak(text, onEnd, speed, e, 'neural-slow');
       } else {
-        // A rendered short form (e.g. "Sold! One-ten!") keeps the same voice; else the browser voice.
-        const alt = meta?.alt?.map(p => c.get(p, speed));
-        if (alt?.length && alt.every(Boolean)) {
-          missing.forEach(p => c.drop(p, speed));
-          if (e) Object.assign(e, { partial: true });
-          play(alt as AudioBuffer[], true, NEURAL_WAIT_MS[kind]);
-          return;
-        }
-        if (e) Object.assign(e, { provider: 'browser' as const, fallback: 'neural-slow', waitMs: NEURAL_WAIT_MS[kind] });
-        this.speakBrowser(text, onEnd, speed);
+        if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: NEURAL_WAIT_MS[kind] });
+        onEnd();
       }
     }, NEURAL_WAIT_MS[kind]);
     this.pendingDrop = () => {
@@ -515,10 +529,35 @@ class AnnouncerEngine {
         settled = true;
         window.clearTimeout(timer);
         if (token !== this.speakToken) return;
-        if (e) Object.assign(e, { provider: 'browser' as const, fallback: 'neural-failed' });
-        this.speakBrowser(text, onEnd, speed);
+        if (onClipFailed({ fallback: this.fallbackOn() }) === 'browser') this.fallbackSpeak(text, onEnd, speed, e, 'neural-failed');
+        else {
+          if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, silent: 'neural-failed' });
+          onEnd();
+        }
       }
     );
+  }
+
+  /** Browser fallback voice, or silence (skip) when the fallback is off. */
+  private fallbackSpeak(text: string, onEnd: () => void, speed: number, e: NarrationLogEntry | undefined, reason: string) {
+    if (!this.fallbackOn()) {
+      if (e) Object.assign(e, { skipped: true, silent: reason });
+      onEnd();
+      return;
+    }
+    if (e) Object.assign(e, { provider: 'browser' as const, fallback: reason });
+    this.speakBrowser(text, onEnd, speed);
+  }
+
+  private fallbackOn(): boolean {
+    return this.forcedFallback ?? this.pref.fallback;
+  }
+
+  private neuralState(): NeuralState {
+    if (!this.pref.neural) return 'off';
+    if (!canNeural()) return 'unsupported';
+    const st = this.neuralStatus?.state;
+    return st === 'ready' && this.neuralClient ? 'ready' : st === 'loading' ? 'loading' : st === 'error' ? 'error' : 'not-loaded';
   }
 
   private speakBrowser(text: string, onEnd: () => void, speed = 1) {
@@ -610,6 +649,10 @@ class AnnouncerEngine {
 
   setPref(patch: Partial<AnnouncerPref>) {
     this.pref = { ...this.pref, ...patch };
+    if ('fallback' in patch) {
+      this.forcedFallback = null;
+      if (!patch.fallback) this.cancelBrowserSpeech();
+    }
     try {
       window.localStorage.setItem(ANNOUNCER_STORAGE_KEY, serializeAnnouncerPref(this.pref));
     } catch {
@@ -648,7 +691,16 @@ class AnnouncerEngine {
       neural: this.pref.neural,
       neuralVoice: this.neuralVoiceId(),
       neuralStatus: ns ? { ...ns } : null,
-      provider: this.pref.neural && ns?.state === 'ready' ? 'neural' : 'browser',
+      provider: this.pref.neural && ns?.state === 'ready' ? 'neural' : this.fallbackOn() ? 'browser' : 'silent',
+      fallback: this.fallbackOn(),
+      fallbackForced: this.forcedFallback !== null,
+      status: narratorStatusLabel({
+        neural: this.pref.neural,
+        on: this.isOn(),
+        fallback: this.fallbackOn(),
+        status: ns,
+        neuralSupported: canNeural(),
+      }),
     };
   }
 

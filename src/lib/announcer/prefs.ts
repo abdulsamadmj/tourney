@@ -23,9 +23,11 @@ export interface AnnouncerPref {
   neural: boolean;
   /** Kokoro voice id (null = default). */
   neuralVoice: string | null;
+  /** Browser (Web Speech) fallback voice allowed. Default true; false = neural voice or silence. */
+  fallback: boolean;
 }
 
-export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1, neural: true, neuralVoice: null };
+export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1, neural: true, neuralVoice: null, fallback: true };
 
 /** Default on/off per context: ON for the projector screen, OFF in consoles. */
 export const defaultNarratorOn = (ctx: AnnouncerContext) => ctx === 'screen';
@@ -48,6 +50,7 @@ export function parseAnnouncerPref(raw: string | null | undefined): AnnouncerPre
       volume: num(v.volume, DEFAULT_ANNOUNCER_PREF.volume, 0, 1),
       neural: typeof v.neural === 'boolean' ? v.neural : DEFAULT_ANNOUNCER_PREF.neural,
       neuralVoice: typeof v.neuralVoice === 'string' && /^[a-z]{2}_[a-z]+$/.test(v.neuralVoice) ? v.neuralVoice : null,
+      fallback: typeof v.fallback === 'boolean' ? v.fallback : DEFAULT_ANNOUNCER_PREF.fallback,
     };
   } catch {
     return { ...DEFAULT_ANNOUNCER_PREF };
@@ -78,4 +81,24 @@ export function narrateUrlOverride(search: string | null | undefined): boolean |
   if (s === '0' || s === 'off' || s === 'false' || s === 'no') return false;
   if (s === '1' || s === 'on' || s === 'true' || s === 'yes') return true;
   return null;
+}
+
+function boolParam(search: string | null | undefined, name: string): boolean | null {
+  if (!search) return null;
+  let v: string | null = null;
+  try {
+    v = new URLSearchParams(search).get(name);
+  } catch {
+    return null;
+  }
+  if (v == null) return null;
+  const s = v.trim().toLowerCase();
+  if (s === '0' || s === 'off' || s === 'false' || s === 'no') return false;
+  if (s === '1' || s === 'on' || s === 'true' || s === 'yes') return true;
+  return null;
+}
+
+/** `?narrator-fallback=0|1` forces the browser fallback voice off/on for this page load. null when absent. */
+export function fallbackUrlOverride(search: string | null | undefined): boolean | null {
+  return boolParam(search, 'narrator-fallback');
 }

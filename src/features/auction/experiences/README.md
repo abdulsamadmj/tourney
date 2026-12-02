@@ -193,7 +193,11 @@ so it works on the static Cloudflare Pages deploy. The worker and model are lazy
 only while the narrator is on in a visible tab (not in hidden tabs, not in the admin console).
 The model (~90MB q8 / ~330MB fp32) comes from the Hugging Face CDN once; the browser's Cache API
 keeps it (later loads ~1.3s). Until it is ready, and if it fails, the browser voice (Web Speech,
-best male English voice) speaks.
+best male English voice) speaks, unless the **Fallback voice** switch is off: then
+`speechSynthesis` is never used, the narrator stays silent while the model loads (the button
+shows the loading ring, the tooltip says "Waiting for neural voice") and if the neural voice is
+off, unsupported or failed (the popover says why), and nominate / sold lines that aren't
+rendered within 1.5s are skipped (a rendered short form like "Sold! One-ten!" still plays).
 
 Lines are built from **clip parts** (`|` in the script): the price ("Seventy!") and price-free
 team phrases ("Blue Thunder in!", "To Red Titans!") are rendered once and reused every lot. In idle
@@ -230,13 +234,14 @@ Don't speak from your components.
 Controls: the mic button next to the speaker (`<NarratorToggle />`, same size as the
 SoundToggle, on the `/auction` chrome, the DemoDock and the captain console). Click toggles the
 narrator (persisted; off stops speech and pre-rendering at once); a ring shows the model download;
-hover / long-press opens the popover: provider status ("Neural · Kokoro · WebGPU",
-"Narrator voice loading… 42%", browser fallback), neural voice picker, neural on/off, fallback
-browser voice, "Test voice". Prefs persist in localStorage `tinker_announcer`
-(`{ screen, console, neural, neuralVoice, voice, rate, pitch, volume }`); `?narrate=0|1` forces it
-for a page load. Audio starts after the first click / key on the page. Debug (dev, or `?narrlog=1`):
+hover / long-press opens the popover: status ("Neural · Kokoro · WebGPU", "Narrator voice
+loading… 42%", browser fallback, or why it is silent), neural voice picker, neural on/off,
+Fallback voice on/off (default on) with the browser voice picker, "Test voice". Prefs persist in
+localStorage `tinker_announcer` (`{ screen, console, neural, neuralVoice, fallback, voice, rate,
+pitch, volume }`); `?narrate=0|1` forces the narrator and `?narrator-fallback=0|1` the fallback
+voice for a page load. Audio starts after the first click / key on the page. Debug (dev, or `?narrlog=1`):
 `window.__tinkerNarration` logs every line (provider, cached, waitMs, cut / skipped / partial /
-dropped), `window.__tinkerKokoro.stats` has the model load time and per-clip synthesis times.
+silent / dropped), `window.__tinkerKokoro.stats` has the model load time and per-clip synthesis times.
 
 **Flavour per track** (optional): add `announcer` to your export. Override any moment (each
 returns an array of variants; every context carries the number and its spoken words as `price`),

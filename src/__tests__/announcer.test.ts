@@ -20,9 +20,10 @@ import {
   type Line,
 } from '../lib/announcer/script';
 import { planLines } from '../lib/announcer/plan';
+import { narratorStatusLabel, onClipFailed, onClipLate, routeLine } from '../lib/announcer/policy';
 import { Narrator, type NarratorClock, type SpeechPort } from '../lib/announcer/narrator';
 import { pickVoice, rankVoices, type VoiceLike } from '../lib/announcer/voices';
-import { narrateUrlOverride, narratorOn, parseAnnouncerPref, serializeAnnouncerPref, DEFAULT_ANNOUNCER_PREF } from '../lib/announcer/prefs';
+import { fallbackUrlOverride, narrateUrlOverride, narratorOn, parseAnnouncerPref, serializeAnnouncerPref, DEFAULT_ANNOUNCER_PREF } from '../lib/announcer/prefs';
 
 /* ------------------------------------------------------------------ numbers & words */
 
@@ -503,5 +504,62 @@ describe('Narrator queue / throttle', () => {
     expect(g.speaking).toBeNull();
     expect(g.waiting).toEqual({ bid: null, major: null });
     expect(idle).toBeGreaterThan(0);
+  });
+});
+
+describe('fallback voice off (neural or silence)', () => {
+  it('defaults to on; persists; ?narrator-fallback=0|1 overrides', () => {
+    expect(parseAnnouncerPref(null).fallback).toBe(true);
+    expect(parseAnnouncerPref(serializeAnnouncerPref({ ...DEFAULT_ANNOUNCER_PREF, fallback: false })).fallback).toBe(false);
+    expect(fallbackUrlOverride('?narrator-fallback=0')).toBe(false);
+    expect(fallbackUrlOverride('?theme=x&narrator-fallback=1')).toBe(true);
+    expect(fallbackUrlOverride('?narrate=0')).toBeNull();
+  });
+
+  it('never routes to the browser voice: silent while loading, failed, off or locked', () => {
+    for (const neural of ['loading', 'not-loaded', 'error', 'off', 'unsupported'] as const) {
+      expect(routeLine({ neural, audioOk: true, fallback: false }).route).toBe('silent');
+      expect(routeLine({ neural, audioOk: true, fallback: true }).route).toBe('browser');
+    }
+    expect(routeLine({ neural: 'ready', audioOk: false, fallback: false })).toEqual({ route: 'silent', reason: 'audio-locked' });
+    expect(routeLine({ neural: 'ready', audioOk: true, fallback: false })).toEqual({ route: 'neural', reason: null });
+    expect(routeLine({ neural: 'loading', audioOk: true, fallback: false }).reason).toBe('loading');
+  });
+
+  it('late clips: bids skip; nominate / sold use a rendered short form, else skip (no browser voice)', () => {
+    expect(onClipLate('bid', { altReady: true, fallback: true })).toBe('skip');
+    expect(onClipLate('major', { altReady: true, fallback: false })).toBe('alt');
+    expect(onClipLate('major', { altReady: false, fallback: false })).toBe('skip');
+    expect(onClipLate('timer', { altReady: false, fallback: false })).toBe('skip');
+    expect(onClipLate('major', { altReady: false, fallback: true })).toBe('browser');
+    expect(onClipFailed({ fallback: false })).toBe('skip');
+    expect(onClipFailed({ fallback: true })).toBe('browser');
+  });
+
+  it('a skipped line (port ends it at once) never blocks the queue', () => {
+    const clock = new FakeClock();
+    const started: string[] = [];
+    const silentPort: SpeechPort = { speak: (_t, onEnd) => onEnd(), cancel: () => undefined };
+    const n = new Narrator(silentPort, { clock, onStart: t => started.push(t) });
+    n.say('Lot one. A. We start at fifty.', 'major');
+    n.say('Fifty! Red Titans get us going!', 'bid');
+    clock.advance(1000);
+    n.say('Sold! Red Titans! Fifty!', 'major', { delayMs: 450 });
+    clock.advance(500);
+    expect(started).toEqual(['Lot one. A. We start at fifty.', 'Fifty! Red Titans get us going!', 'Sold! Red Titans! Fifty!']);
+    expect(n.speaking).toBeNull();
+    expect(n.waiting).toEqual({ bid: null, major: null });
+  });
+
+  it('the popover says why the narrator is silent', () => {
+    const base = { neural: true, on: true, fallback: false, neuralSupported: true };
+    const st = (state: 'loading' | 'ready' | 'error', extra = {}) => ({ state, progress: 0.42, device: 'webgpu' as const, weak: false, error: null, ...extra });
+    expect(narratorStatusLabel({ ...base, status: st('loading') })).toBe('Waiting for neural voice… 42%');
+    expect(narratorStatusLabel({ ...base, status: null })).toBe('Waiting for neural voice');
+    expect(narratorStatusLabel({ ...base, status: st('error', { error: 'no model' }) })).toBe('Silent: neural voice failed (no model)');
+    expect(narratorStatusLabel({ ...base, neural: false, status: null })).toBe('Silent: neural voice off and fallback off');
+    expect(narratorStatusLabel({ ...base, neuralSupported: false, status: null })).toMatch(/^Silent: this browser/);
+    expect(narratorStatusLabel({ ...base, status: st('ready') })).toBe('Neural · Kokoro · WebGPU');
+    expect(narratorStatusLabel({ ...base, fallback: true, status: st('loading') })).toBe('Narrator voice loading… 42% (browser voice meanwhile)');
   });
 });

@@ -4,7 +4,6 @@ import { haptic } from '@/lib/haptics';
 import { announcerEngine } from './engine';
 import { useAnnouncerState } from './useAnnouncer';
 import { KOKORO_VOICES } from './neural/protocol';
-import type { AnnouncerSnapshot } from './engine';
 
 export interface NarratorToggleProps {
   className?: string;
@@ -64,7 +63,7 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
   const loading = st.neural && st.neuralStatus?.state === 'loading';
   const pct = Math.round((st.neuralStatus?.progress ?? 0) * 100);
   const Icon = on ? Mic : MicOff;
-  const title = `Narrator on/off (${on ? 'on' : 'off'}: ${providerLabel(st)})`;
+  const title = `Narrator on/off (${on ? 'on' : 'off'}: ${st.status})`;
 
   const toggle = () => {
     engine.setOn(!on);
@@ -152,7 +151,7 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
               <span className={on ? 'text-ink' : ''}>{on ? 'On' : 'Off'}</span>
             </button>
             <p className="font-mono text-[10px] uppercase tracking-widest text-muted" aria-live="polite" data-narrator-status="">
-              {providerLabel(st)}
+              {st.status}
             </p>
             {loading && (
               <div className="h-1 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden>
@@ -182,9 +181,20 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
               <span>Neural voice</span>
               <span className={st.neural ? 'text-ink' : ''}>{st.neural ? 'On' : 'Off'}</span>
             </button>
+            <button
+              type="button"
+              aria-pressed={st.fallback}
+              onClick={() => engine.setPref({ fallback: !st.fallback })}
+              className={row}
+              title="Browser voice while the neural voice loads or if it fails"
+            >
+              <span>Fallback voice</span>
+              <span className={st.fallback ? 'text-ink' : ''}>{st.fallback ? 'On' : 'Off'}</span>
+            </button>
+            {st.fallback && (
             <div className="flex flex-col gap-1">
               <label htmlFor={selectId} className="font-mono text-[10px] uppercase tracking-widest text-muted">
-                {st.neural ? 'Fallback voice' : 'Voice'}
+                {st.neural ? 'Fallback browser voice' : 'Browser voice'}
               </label>
               <select
                 id={selectId}
@@ -200,6 +210,7 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
                 ))}
               </select>
             </div>
+            )}
             <button
               type="button"
               onClick={() => engine.test(TEST_LINE)}
@@ -207,7 +218,8 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
             >
               Test voice
             </button>
-            {st.forced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">Set by ?narrate for this page</p>}
+            {st.forced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">On/off set by ?narrate for this page</p>}
+            {st.fallbackForced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">Fallback set by ?narrator-fallback</p>}
           </div>
         </div>
       )}
@@ -226,17 +238,6 @@ const ProgressRing: React.FC<{ size: number; pct: number }> = ({ size, pct }) =>
     </svg>
   );
 };
-
-/** "Neural · Kokoro · WebGPU", "Narrator voice loading… 42%", "Browser voice (fallback)". */
-function providerLabel(st: AnnouncerSnapshot): string {
-  const ns = st.neuralStatus;
-  if (!st.neural) return 'Browser voice';
-  if (!ns) return st.on ? 'Browser voice (neural starts when on)' : 'Browser voice';
-  if (ns.state === 'loading') return `Narrator voice loading… ${Math.round(ns.progress * 100)}%`;
-  if (ns.state === 'error') return 'Browser voice (fallback: neural failed)';
-  const dev = ns.device === 'webgpu' ? 'WebGPU' : 'WASM';
-  return ns.weak ? `Neural · Kokoro · ${dev} (slow device: bids by price)` : `Neural · Kokoro · ${dev}`;
-}
 
 /** "Daniel (English (UK))" → "Daniel". */
 function shortName(name: string): string {
