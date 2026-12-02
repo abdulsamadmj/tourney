@@ -123,6 +123,9 @@ function readPref(): AnnouncerPref {
 
 function synth(): SpeechSynthesis | null {
   if (typeof window === 'undefined') return null;
+  // Automated/headless browsers (tests, screenshot tools) must never talk out loud: on macOS the
+  // browser voice goes through the system speech service, which ignores the browser's audio mute.
+  if ((navigator as unknown as { webdriver?: boolean }).webdriver) return null;
   const s = (window as unknown as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
   return s && typeof (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance === 'function' ? s : null;
 }

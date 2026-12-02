@@ -8,12 +8,51 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ease, sample } from '../choreo';
 import { BALL_R } from '../rig';
 import { footballMaterial } from './geo';
 
 export type PropKind = 'gk' | 'def' | 'mid' | 'fwd' | 'all';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** Downloaded models (see public/assets/3d/CREDITS.md). */
+const MODEL = {
+  /** "Sneakers" by Teh_Bucket (OpenGameArt, CC0): a pair; studs are added in code. */
+  boots: `${BASE}assets/3d/hammer/props/boot.glb`,
+  /** "Glove" by Quaternius (Poly Pizza, CC0): recoloured as a keeper glove. */
+  glove: `${BASE}assets/3d/hammer/props/glove.glb`,
+};
+
+/** Smooth a low-poly mesh: weld by position and recompute normals (UVs dropped). */
+function smoothed(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = geo.clone();
+  g.deleteAttribute('uv');
+  g.deleteAttribute('uv1');
+  g.deleteAttribute('normal');
+  const w = mergeVertices(g, 1e-4);
+  w.computeVertexNormals();
+  return w;
+}
+
+/**
+ * Clone a loaded model, centre it on x/z, stand it on y = 0 and scale it so its longest
+ * horizontal side is `len` metres. Returns the wrapper and the scaled bounding box.
+ */
+function fitModel(src: THREE.Object3D, len: number): { group: THREE.Group; box: THREE.Box3 } {
+  const obj = src.clone(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.getSize(new THREE.Vector3());
+  const k = len / Math.max(size.x, size.z);
+  const c = box.getCenter(new THREE.Vector3());
+  obj.position.set(-c.x * k, -box.min.y * k, -c.z * k);
+  obj.scale.setScalar(k);
+  const group = new THREE.Group();
+  group.add(obj);
+  return { group, box: new THREE.Box3().setFromObject(group) };
+}
 
 export function propKindOf(position: string | null | undefined): PropKind {
   switch ((position ?? '').toUpperCase()) {
@@ -250,16 +289,48 @@ function buildBoot(m: Mats): THREE.Group {
 export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boolean; paused: boolean }> = ({ kind, x, reduced, paused }) => {
   const m = useMaterials();
   const { invalidate } = useThree();
+  const bootsSrc = useGLTF(MODEL.boots);
+  const gloveSrc = useGLTF(MODEL.glove);
   const sets = useMemo(() => {
+    // Goalkeeper gloves: the downloaded glove, stood up (fingers up, backhand to camera) as a
+    // mirrored pair, re-skinned in keeper colours.
+    const mkGlove = (mirror: boolean) => {
+      const raw = gloveSrc.scene.clone(true);
+      raw.traverse(o => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry = smoothed(mesh.geometry);
+          mesh.material = m.ivory;
+          mesh.castShadow = true;
+        }
+      });
+      // Padded keeper look: thicker than the source glove (thickness is its y before standing up).
+      raw.scale.set(1.12, 2.1, 1);
+      const holder = new THREE.Group();
+      holder.add(raw);
+      holder.rotation.x = -Math.PI / 2;
+      const { group, box } = fitModel(holder, 0.165);
+      // Keeper detail: a wide charcoal wrist cuff with a crimson strap over the glove's wrist.
+      const size = box.getSize(new THREE.Vector3());
+      const cuffW = size.x * 0.62;
+      const cuff = new THREE.Mesh(new RoundedBoxGeometry(cuffW, 0.04, 0.05, 3, 0.012), m.latex);
+      cuff.position.set(box.getCenter(new THREE.Vector3()).x * 0.4, 0.024, 0);
+      const strap = new THREE.Mesh(new RoundedBoxGeometry(cuffW * 1.04, 0.016, 0.054, 2, 0.006), m.accent);
+      strap.position.set(cuff.position.x, 0.03, 0);
+      cuff.castShadow = strap.castShadow = true;
+      group.add(cuff, strap);
+      if (mirror) group.scale.x *= -1;
+      return group;
+    };
     const gloves = new THREE.Group();
-    const l = buildGlove(m, false);
-    l.position.set(-0.052, 0, 0);
-    l.rotation.set(-12 * D2R, 14 * D2R, 6 * D2R);
-    const r = buildGlove(m, true);
-    r.position.set(0.056, 0, -0.02);
-    r.rotation.set(-14 * D2R, -12 * D2R, -7 * D2R);
+    const l = mkGlove(false);
+    l.position.set(-0.055, 0, 0);
+    l.rotation.set(-10 * D2R, 14 * D2R, 4 * D2R);
+    const r = mkGlove(true);
+    r.position.set(0.06, 0, -0.02);
+    r.rotation.set(-12 * D2R, -12 * D2R, -5 * D2R);
     gloves.add(l, r);
-    gloves.position.y = 0.024;
+    void buildGlove;
 
     const pads = new THREE.Group();
     const p1 = buildShinPad(m);
@@ -281,19 +352,67 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
     const ball = new THREE.Group();
     ball.add(mkBall());
 
+    // Football boots: the downloaded pair with leather-ish material tweaks and brass studs.
+    const mkBoots = (len: number) => {
+      const raw = bootsSrc.scene.clone(true);
+      raw.traverse(o => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) {
+          const src = mesh.material as THREE.MeshStandardMaterial;
+          const mat = new THREE.MeshPhysicalMaterial({ map: src.map, roughness: 0.48, metalness: 0, clearcoat: 0.3, clearcoatRoughness: 0.35 });
+          mesh.material = mat;
+          mesh.castShadow = true;
+        }
+      });
+      const fit = fitModel(raw, len);
+      // Studs: find each shoe of the pair (left / right of centre) and put brass studs under it.
+      fit.group.updateMatrixWorld(true);
+      const sides = [new THREE.Box3(), new THREE.Box3()];
+      const v = new THREE.Vector3();
+      fit.group.traverse(o => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        const p = mesh.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < p.count; i++) {
+          v.fromBufferAttribute(p, i).applyMatrix4(mesh.matrixWorld);
+          sides[v.x < 0 ? 0 : 1].expandByPoint(v);
+        }
+      });
+      const studH = 0.011;
+      const studGeo = new THREE.CylinderGeometry(0.0055, 0.0068, studH, 14);
+      sides.forEach(sb => {
+        if (sb.isEmpty()) return;
+        const cx = (sb.min.x + sb.max.x) / 2;
+        const half = (sb.max.x - sb.min.x) * 0.28;
+        const L = sb.max.z - sb.min.z;
+        [0.12, 0.24, 0.62, 0.74, 0.86].forEach((f, k) => {
+          for (const s of k === 4 ? [0] : [-1, 1]) {
+            const st = new THREE.Mesh(studGeo, m.stud);
+            st.position.set(cx + s * half, -studH / 2, sb.min.z + f * L);
+            st.castShadow = true;
+            fit.group.add(st);
+          }
+        });
+      });
+      const lifted = new THREE.Group();
+      fit.group.position.y = studH;
+      lifted.add(fit.group);
+      return { group: lifted };
+    };
+    // Side-on (profile) so the studs and the sole read; the pair overlaps a little.
     const boot = new THREE.Group();
-    const b1 = buildBoot(m);
-    b1.rotation.y = -24 * D2R;
-    b1.position.y = 0.01;
-    boot.add(b1);
+    const b1 = mkBoots(0.27);
+    b1.group.rotation.y = -62 * D2R;
+    boot.add(b1.group);
 
     const all = new THREE.Group();
-    const b2 = buildBoot(m);
-    b2.rotation.y = -18 * D2R;
-    b2.position.set(-0.03, 0.01, -0.02);
+    const b2 = mkBoots(0.22);
+    b2.group.rotation.y = -58 * D2R;
+    b2.group.position.set(-0.04, 0, -0.02);
     const bb = mkBall(0.78);
-    bb.position.set(0.1, BALL_R * 0.78, 0.05);
-    all.add(b2, bb);
+    bb.position.set(0.11, BALL_R * 0.78, 0.06);
+    all.add(b2.group, bb);
+    void buildBoot;
 
     const byKind: Record<PropKind, THREE.Group> = { gk: gloves, def: pads, mid: ball, fwd: boot, all };
     Object.values(byKind).forEach(gr => {
@@ -303,7 +422,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
       });
     });
     return byKind;
-  }, [m]);
+  }, [m, bootsSrc, gloveSrc]);
 
   const root = useRef<THREE.Group>(null);
   const S = useRef({ shown: kind, out: null as PropKind | null, t0: -1e12 });
