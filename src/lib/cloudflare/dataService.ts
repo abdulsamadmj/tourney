@@ -23,8 +23,14 @@ import type { CsvRecord } from '@/lib/import/csv';
 import type { RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
+import { anyLiveSnapshot, getLiveSnapshot } from './liveCache';
 
 const enc = encodeURIComponent;
+
+function anySnapshotForAuction(auctionId: string) {
+  const snap = anyLiveSnapshot();
+  return snap?.auction?.id === auctionId ? snap : null;
+}
 
 async function importCall<T>(path: string, tournamentId: string, headers: string[], records: CsvRecord[]): Promise<T> {
   try {
@@ -41,7 +47,11 @@ async function importCall<T>(path: string, tournamentId: string, headers: string
 export function createCloudflareDataService(resetLocalDemo: () => void): DataService {
   return {
     // 1. TOURNAMENT & SETTINGS
+    // Auction reads are answered from the pushed live snapshot when this tab has a fresh one
+    // (see liveCache.ts); otherwise they go to the API.
     async getTournament(slug?: string) {
+      const snap = anyLiveSnapshot(slug);
+      if (snap) return { tournament: snap.tournament, settings: snap.settings };
       return get<{ tournament: Tournament; settings: TournamentSettings }>(`/api/tournament${slug ? `?slug=${enc(slug)}` : ''}`);
     },
     async updateTournament(id: string, updates: Partial<Tournament>) {
@@ -53,6 +63,8 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
 
     // 2. TEAMS
     async getTeams(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.teams;
       return get<Team[]>(`/api/tournaments/${enc(tournamentId)}/teams`);
     },
     async getTeam(teamId: string) {
@@ -102,12 +114,18 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
 
     // 4. AUCTION
     async getAuctionSession(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.auction;
       return get<Auction | null>(`/api/tournaments/${enc(tournamentId)}/auction`);
     },
     async getAuctionPlayers(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.auctionPlayers;
       return get<AuctionPlayer[]>(`/api/tournaments/${enc(tournamentId)}/auction-players`);
     },
     async getBids(auctionId: string, limit = 20) {
+      const snap = anySnapshotForAuction(auctionId);
+      if (snap && limit <= snap.bidLimit) return snap.bids.slice(0, limit);
       return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
     },
     async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number) {

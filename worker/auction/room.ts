@@ -11,6 +11,7 @@
  *    so read authorisation stays in one place (the Worker routes).
  */
 import { DurableObject } from 'cloudflare:workers';
+import { buildLiveSnapshot } from './snapshot';
 import type { Actor } from '../auth/session';
 import {
   checkBid,
@@ -43,6 +44,10 @@ const AUCTION_COLS = 'id, tournament_id, status, current_player_id, current_bid,
 
 export class AuctionRoom extends DurableObject<Env> {
   private queue: Promise<unknown> = Promise.resolve();
+  /** Snapshot ordering: clients drop a snapshot older than one they already have. */
+  private readonly epoch = crypto.randomUUID().slice(0, 8);
+  private snapSeq = 0;
+  private sentSeq = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -87,8 +92,29 @@ export class AuctionRoom extends DurableObject<Env> {
   }
 
   /** Called by the Worker after non-auction writes (matches, players, teams). */
-  async notify(topic: Topic, reason: string): Promise<number> {
+  async notify(topic: Topic, reason: string, tournamentId?: string): Promise<number> {
+    if (topic === 'auction' && tournamentId) return this.pushAuction(tournamentId, reason);
     return this.broadcast(topic, reason);
+  }
+
+  /**
+   * Auction changed: build the live snapshot once and send it to every auction socket, so
+   * viewers do not each refetch it (see snapshot.ts). Falls back to a plain notification
+   * if the snapshot cannot be built (private tournament, D1 error).
+   */
+  private async pushAuction(tournamentId: string, reason: string): Promise<number> {
+    if (!this.ctx.getWebSockets('auction').length) return 0;
+    const seq = ++this.snapSeq;
+    let snapshot = null;
+    try {
+      snapshot = await buildLiveSnapshot(this.env.DB, tournamentId);
+    } catch (e) {
+      console.error(JSON.stringify({ event: 'snapshot_failed', tournamentId, message: String(e) }));
+    }
+    if (seq < this.sentSeq) return 0; // a newer snapshot already went out
+    this.sentSeq = seq;
+    if (!snapshot) return this.broadcast('auction', reason);
+    return this.broadcast('auction', reason, { epoch: this.epoch, seq, snapshot });
   }
 
   /** Run one auction command, strictly one at a time per tournament. */
@@ -98,8 +124,8 @@ export class AuctionRoom extends DurableObject<Env> {
     return run;
   }
 
-  private broadcast(topic: Topic, reason: string): number {
-    const payload = JSON.stringify({ type: 'update', topic, reason, at: new Date().toISOString() });
+  private broadcast(topic: Topic, reason: string, extra: Record<string, unknown> = {}): number {
+    const payload = JSON.stringify({ type: 'update', topic, reason, at: new Date().toISOString(), ...extra });
     let sent = 0;
     for (const ws of this.ctx.getWebSockets(topic)) {
       try {
@@ -151,7 +177,14 @@ export class AuctionRoom extends DurableObject<Env> {
         ms: Date.now() - started,
       }),
     );
-    if (result.ok) this.broadcast('auction', cmd.op);
+    // Push the new state without delaying the caller's response.
+    if (result.ok) {
+      this.ctx.waitUntil(
+        this.pushAuction(tournamentId, cmd.op).catch(e =>
+          console.error(JSON.stringify({ event: 'push_failed', tournamentId, message: String(e) })),
+        ),
+      );
+    }
     return result;
   }
 

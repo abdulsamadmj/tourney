@@ -10,7 +10,7 @@
  * a random one is generated and printed once. It is hashed here (PBKDF2, same format as
  * the Worker) and only the hash is sent to D1.
  *
- * Options: --local (default) | --remote, --db <name> (default tourney),
+ * Options: --local (default) | --remote, --db <name> (default tourney), --persist-to <dir> (local state),
  *          --must-change (force a password change flag; default on for captains)
  */
 import { execFileSync } from 'node:child_process';
@@ -35,6 +35,8 @@ const email = opt('email')?.trim().toLowerCase() ?? fail('--email is required');
 if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('invalid --email');
 const target = flag('remote') ? '--remote' : '--local';
 const db = opt('db') ?? 'tourney';
+const persistTo = opt('persist-to');
+const localState = target === '--local' && persistTo ? ['--persist-to', persistTo] : [];
 const reset = flag('reset-password');
 const role = opt('role') ?? 'admin';
 if (!['admin', 'captain'].includes(role)) fail('--role must be admin or captain');
@@ -67,7 +69,7 @@ const dir = mkdtempSync(join(tmpdir(), 'tf-user-'));
 const file = join(dir, 'user.sql');
 writeFileSync(file, sql + '\n', { mode: 0o600 });
 try {
-  execFileSync('npx', ['wrangler', 'd1', 'execute', db, target, '--yes', '--file', file], { stdio: ['ignore', 'ignore', 'inherit'] });
+  execFileSync('npx', ['wrangler', 'd1', 'execute', db, target, ...localState, '--yes', '--file', file], { stdio: ['ignore', 'ignore', 'inherit'] });
 } catch {
   fail(`wrangler d1 execute failed (does ${email} already exist? use --reset-password)`);
 } finally {
@@ -77,7 +79,7 @@ try {
 // Confirm the account exists with the new hash (an UPDATE on an unknown email is silent).
 const check = execFileSync(
   'npx',
-  ['wrangler', 'd1', 'execute', db, target, '--json', '--command', `SELECT COUNT(*) AS n FROM auth_users WHERE email = ${q(email)} AND password_hash = ${q(hash)}`],
+  ['wrangler', 'd1', 'execute', db, target, ...localState, '--json', '--command', `SELECT COUNT(*) AS n FROM auth_users WHERE email = ${q(email)} AND password_hash = ${q(hash)}`],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] },
 );
 const n = (JSON.parse(check) as { results: { n: number }[] }[])[0]?.results[0]?.n ?? 0;

@@ -48,7 +48,7 @@ export function room(env: Env, tournamentId: string) {
 export function notify(c: Ctx, tournamentId: string, topic: Topic, reason: string): void {
   c.exec.waitUntil(
     room(c.env, tournamentId)
-      .notify(topic, reason)
+      .notify(topic, reason, tournamentId)
       .catch(e => console.error(JSON.stringify({ event: 'notify_failed', tournamentId, topic, message: String(e) }))),
   );
 }

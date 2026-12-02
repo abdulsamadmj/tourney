@@ -3,6 +3,8 @@
  * serves the SPA); VITE_API_BASE points elsewhere only for unusual setups. The session
  * lives in an HttpOnly cookie, so requests just carry credentials.
  */
+import { invalidateLiveSnapshots } from './liveCache';
+
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
 
 export class ApiError extends Error {
@@ -21,6 +23,7 @@ export class ApiError extends Error {
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export async function api<T>(method: Method, path: string, body?: unknown, init: RequestInit = {}): Promise<T> {
+  if (method !== 'GET') invalidateLiveSnapshots();
   const headers = new Headers(init.headers);
   let payload: BodyInit | undefined;
   if (body instanceof Blob) {
