@@ -63,7 +63,11 @@ export class FakeS3 {
   readonly buckets = new Map<string, Map<string, Obj>>();
   readonly requests: RecordedRequest[] = [];
 
-  constructor(readonly opts: FakeS3Options) {
+  readonly opts: FakeS3Options;
+
+  // A plain field, not a parameter property: the e2e suite runs this file under erasable-only TS.
+  constructor(opts: FakeS3Options) {
+    this.opts = opts;
     for (const b of opts.buckets) this.buckets.set(b, new Map());
   }
 

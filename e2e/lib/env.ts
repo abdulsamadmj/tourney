@@ -1,7 +1,8 @@
 /**
  * Shared e2e settings: repo paths, ports and the values the runner hands to the specs.
- * Ports default to 4871 (Worker: SPA + API), 4873 (demo build) and 9371 (Worker inspector);
- * override with E2E_WORKER_PORT, E2E_DEMO_PORT, E2E_INSPECTOR_PORT.
+ * Ports default to 4871 (Worker: SPA + API), 4873 (demo build), 9371 (Worker inspector), 4875
+ * (fake Google) and 4876 (fake S3); override with E2E_WORKER_PORT, E2E_DEMO_PORT,
+ * E2E_INSPECTOR_PORT, E2E_GOOGLE_PORT, E2E_S3_PORT.
  */
 import { join, resolve } from 'node:path';
 
@@ -13,6 +14,8 @@ export const PORTS = {
   worker: Number(process.env.E2E_WORKER_PORT) || 4871,
   inspector: Number(process.env.E2E_INSPECTOR_PORT) || 9371,
   demo: Number(process.env.E2E_DEMO_PORT) || 4873,
+  google: Number(process.env.E2E_GOOGLE_PORT) || 4875,
+  s3: Number(process.env.E2E_S3_PORT) || 4876,
 };
 
 /** Never bound by the e2e suite (reserved on the shared machine). */
@@ -35,6 +38,10 @@ export interface E2EContext {
   /** Scratch directory for this run (screenshots, downloads, generated CSVs). */
   out: string;
   prod: ProdSeed;
+  /** Fake Google origin (lib/fakes.ts); the Worker runs with GOOGLE_OAUTH_MOCK pointing here. */
+  google: string;
+  /** Fake S3 origin (the tenant bucket) and the port the storage loopback host names. */
+  s3: { base: string; port: number };
 }
 
 export function e2eContext(): E2EContext {

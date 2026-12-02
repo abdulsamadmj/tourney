@@ -1,7 +1,9 @@
 /**
- * Migration chain 0001 -> 0005 on local D1 (docs/design/MULTI_TENANT.md sections 2.2 and 9.2):
- * a fresh database, and one seeded like production (0001-0004 applied by hand, one tournament,
- * one admin, Sim teams with captains) that then gets 0005 through `wrangler d1 migrations apply`.
+ * Migration chain 0001 -> 0007 on local D1 (docs/design/MULTI_TENANT.md 2.2 and 9.2,
+ * AUTH_PLATFORM_PLAN.md 9): a fresh database, and one seeded like production today (0001-0004
+ * applied by hand, "Tourney Cup 2026", admin@tourney.app, Sim teams with captains, a few media
+ * URLs) that then gets 0005, 0006 and 0007 through `wrangler d1 migrations apply`, with the
+ * backfill checks of both plans.
  */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -20,10 +22,14 @@ const fresh = () => {
 };
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })));
 
-const NEW_TABLES = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens'];
+const NEW_TABLES = [
+  'tournament_members', 'member_invites', 'rate_events', 'email_tokens', // 0005
+  'auth_sessions', 'auth_accounts', 'auth_verifications', 'platform_audit', 'platform_settings', // 0006
+  'storage_backends', 'media_objects', 'storage_audit', // 0007
+];
 
 describe('migration chain', () => {
-  it('applies 0001-0005 to a fresh local D1', () => {
+  it('applies 0001-0007 to a fresh local D1', () => {
     const dir = fresh();
     const persist = join(dir, 'state');
     const output = migrate(persist);
@@ -39,6 +45,8 @@ describe('migration chain', () => {
     assert.ok(cols('profiles').includes('tournament_id'));
     assert.ok(cols('tournaments').includes('media_bytes'));
     assert.ok(cols('tournaments').includes('media_count'));
+    for (const c of ['name', 'email_verified', 'image', 'platform_role', 'disabled_reason', 'disabled_until']) assert.ok(cols('auth_users').includes(c), `auth_users.${c}`);
+    assert.ok(cols('tournaments').includes('disabled_at'));
 
     // 0004 seeds the one empty tournament; with no admin yet there is nobody to own it.
     assert.deepEqual(query(persist, 'SELECT slug FROM tournaments'), [{ slug: 'tourney-cup-2026' }]);
@@ -46,13 +54,21 @@ describe('migration chain', () => {
     assert.match(migrate(persist), /No migrations to apply/i, 'a second apply is a no-op');
   });
 
-  it('applies 0005 to a D1 seeded like production, with the section 9.2 backfill checks', async () => {
+  it('applies 0005-0007 to a D1 seeded like production, with the backfill checks of both plans', async () => {
     const dir = fresh();
     const persist = join(dir, 'state');
     applyByHand(persist, dir, '0004_fresh_start.sql');
     const { sql, seed } = await prodSeedSql();
+    // Media uploaded to platform R2 before 0007 (pre-0005 columns only), and one Supabase-era URL.
+    const T = `(SELECT id FROM tournaments WHERE slug = '${seed.slug}')`;
+    const media = `
+      UPDATE players SET photo_url = '/media/player-photos/' || ${T} || '/1700000000000-aa.webp' WHERE full_name = 'Sim Keeper';
+      UPDATE players SET photo_url = 'https://abc.supabase.co/storage/v1/object/public/player-photos/x.jpg' WHERE full_name = 'Sim Striker';
+      UPDATE teams SET logo_url = '/media/team-logos/' || ${T} || '/1700000000001-bb.png' WHERE slug = 'sim-united';
+      UPDATE tournaments SET logo_url = '/media/tournament-assets/' || id || '/1700000000002-cc.png' WHERE slug = '${seed.slug}';
+    `;
     const file = join(dir, 'seed.sql');
-    writeFileSync(file, sql);
+    writeFileSync(file, sql + media);
     execFile(persist, file);
 
     const counts = `SELECT (SELECT COUNT(*) FROM tournaments) t, (SELECT COUNT(*) FROM profiles WHERE role = 'admin') a,
@@ -62,7 +78,7 @@ describe('migration chain', () => {
     assert.deepEqual(before, [{ t: 1, a: 1, c: 2, tm: 2, p: 8, b: 0 }]);
 
     const output = migrate(persist);
-    assert.match(output, /0005_multi_tenant\.sql/);
+    for (const m of ['0005_multi_tenant', '0006_auth_platform', '0007_byo_storage']) assert.match(output, new RegExp(`${m}\\.sql`));
     assert.doesNotMatch(output, /0001_schema\.sql/, '0001-0004 were recorded, so only 0005 runs');
     assert.deepEqual(query(persist, counts), before, 'row counts unchanged');
 
@@ -83,6 +99,44 @@ describe('migration chain', () => {
         { email: 'captain2@sim.tourney.app', slug: seed.slug },
       ],
     );
+
+    // 0006 (AUTH_PLATFORM_PLAN.md 9, "D1 checks after step 5"), expected values for production.
+    const one = (q: string) => Object.values(query(persist, q)[0] ?? {})[0];
+    assert.equal(
+      one(`SELECT COUNT(*) FROM auth_users u WHERE u.password_hash LIKE 'pbkdf2_sha256$%'
+             AND (SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential' AND a.password = u.password_hash) <> 1`),
+      0,
+      'every password account has exactly one credential row with the same hash',
+    );
+    assert.equal(one(`SELECT COUNT(*) FROM auth_accounts WHERE provider_id = 'credential'`), 1, 'only the admin has a password');
+    assert.equal(one(`SELECT COUNT(*) FROM auth_accounts a JOIN profiles p ON p.id = a.user_id WHERE p.role = 'captain'`), 0, 'no captain got a credential row');
+    assert.deepEqual(query(persist, `SELECT email, platform_role, is_platform_admin FROM auth_users WHERE platform_role = 'admin' OR is_platform_admin = 1`), [
+      { email: seed.admin.email, platform_role: 'admin', is_platform_admin: 1 },
+    ]);
+    assert.equal(one(`SELECT COUNT(*) FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.name <> p.display_name`), 0, 'names filled');
+    assert.deepEqual(query(persist, `SELECT SUM(email_verified) AS verified, SUM(disabled) AS disabled FROM auth_users`), [{ verified: 0, disabled: 0 }]);
+    assert.deepEqual(query(persist, `SELECT COUNT(*) AS n FROM tournaments WHERE disabled_at IS NOT NULL`), [{ n: 0 }]);
+
+    // 0007: every /media/ URL has a platform-r2 media_objects row with the same key; other URLs none.
+    const objects = query<{ key: string; backend_id: string; status: string }>(persist, 'SELECT key, backend_id, status FROM media_objects ORDER BY key');
+    const tid = String(one(`SELECT id FROM tournaments WHERE slug = '${seed.slug}'`));
+    assert.deepEqual(objects, [
+      { key: `player-photos/${tid}/1700000000000-aa.webp`, backend_id: 'platform-r2', status: 'active' },
+      { key: `team-logos/${tid}/1700000000001-bb.png`, backend_id: 'platform-r2', status: 'active' },
+      { key: `tournament-assets/${tid}/1700000000002-cc.png`, backend_id: 'platform-r2', status: 'active' },
+    ]);
+    assert.deepEqual(query(persist, 'SELECT COUNT(*) AS n FROM storage_backends'), [{ n: 0 }]);
+    assert.deepEqual(query(persist, 'SELECT COUNT(*) AS n FROM media_objects WHERE tournament_id IS NULL OR tournament_id <> (SELECT id FROM tournaments LIMIT 1)'), [{ n: 0 }]);
+    // Statement 2 of 0006 is repeatable (the post-rollback repair): running it again adds nothing.
+    const repair = join(dir, 'repair.sql');
+    writeFileSync(
+      repair,
+      `INSERT INTO auth_accounts (id, account_id, provider_id, user_id, password, created_at, updated_at)
+       SELECT 'cred_' || u.id, u.id, 'credential', u.id, u.password_hash, u.created_at, u.updated_at FROM auth_users u
+        WHERE u.password_hash LIKE 'pbkdf2_sha256$%' AND NOT EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential');`,
+    );
+    execFile(persist, repair);
+    assert.equal(one(`SELECT COUNT(*) FROM auth_accounts`), 1);
     assert.match(migrate(persist), /No migrations to apply/i);
   });
 });

@@ -7,13 +7,15 @@
  *
  * 1. Builds the SPA twice (Cloudflare backend into dist/, public demo into dist-demo/).
  * 2. Creates a local D1 in a temp dir the way production got there: 0001-0004 by hand, a
- *    production-like seed (lib/db.ts), then `wrangler d1 migrations apply` (0005 + backfill).
- * 3. Starts `wrangler dev` (SPA + API, RATE_LIMITS off) and `vite preview` of the demo build.
+ *    production-like seed (lib/db.ts), then `wrangler d1 migrations apply`: every later migration
+ *    (0005 multi-tenant, 0006 auth platform, 0007 bring-your-own storage) with their backfills.
+ * 3. Starts the fake Google and the fake S3 (lib/fakes.ts), `wrangler dev` (SPA + API, RATE_LIMITS
+ *    off, Google pointed at the fake, the storage test loopback on) and `vite preview` of the demo build.
  * 4. Runs e2e/specs/*.e2e.ts (not *.spec.ts, so vitest never picks them up) with `node --test`, one file at a time.
- * 5. Stops both servers (their process groups, by PID) and removes the temp dir
+ * 5. Stops every server (their process groups, by PID) and removes the temp dir
  *    (kept on failure or with E2E_KEEP=1; screenshots are under <tmp>/out).
  *
- * Ports: 4871 Worker, 9371 inspector, 4873 demo (see lib/env.ts). Needs Chrome and
+ * Ports: 4871 Worker, 9371 inspector, 4873 demo, 4875 fake Google, 4876 fake S3 (see lib/env.ts). Needs Chrome and
  * playwright-core outside the repo (lib/browser.ts).
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -21,6 +23,8 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyByHand, execFile, migrate, prodSeedSql } from './lib/db.ts';
+import { startFakeGoogle, startFakeS3 } from './lib/fakes.ts';
+import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET } from '../worker/__tests__/http/fakeGoogle.ts';
 import { PORTS, RESERVED_PORTS, ROOT, VITE, WRANGLER, type E2EContext } from './lib/env.ts';
 
 const t0 = Date.now();
@@ -48,6 +52,7 @@ const persist = join(tmp, 'state');
 mkdirSync(out, { recursive: true });
 
 const children: { name: string; child: ChildProcess; log: () => string }[] = [];
+let closeGoogle: (() => Promise<void>) | null = null;
 function start(name: string, cmd: string, args: string[], env: NodeJS.ProcessEnv = ENV): void {
   let output = '';
   const child = spawn(cmd, args, { cwd: ROOT, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -60,6 +65,7 @@ function start(name: string, cmd: string, args: string[], env: NodeJS.ProcessEnv
 }
 
 async function stopAll(): Promise<void> {
+  await closeGoogle?.().catch(() => undefined);
   for (const { child } of children) {
     if (child.pid && child.exitCode === null) {
       try {
@@ -116,19 +122,32 @@ try {
     });
   }
 
-  log('local D1: 0001-0004 by hand, production-like seed, then wrangler d1 migrations apply (0005)');
+  log('local D1: 0001-0004 by hand, production-like seed, then wrangler d1 migrations apply (0005-)');
   applyByHand(persist, tmp, '0004_fresh_start.sql');
   const { sql, seed } = await prodSeedSql();
   const seedFile = join(tmp, 'prod-seed.sql');
   writeFileSync(seedFile, sql);
   execFile(persist, seedFile);
   const applied = migrate(persist);
-  if (!/0005_multi_tenant/.test(applied)) throw new Error(`0005 was not applied:\n${applied}`);
+  for (const m of ['0005_multi_tenant', '0006_auth_platform', '0007_byo_storage']) {
+    if (!applied.includes(m)) throw new Error(`${m} was not applied:\n${applied}`);
+  }
+
+  log(`starting the fake Google on ${PORTS.google} and the fake S3 on ${PORTS.s3}`);
+  const google = await startFakeGoogle(PORTS.google);
+  closeGoogle = async () => {
+    google.server.closeAllConnections(); // the browser keeps connections alive
+    await google.close();
+  };
+  const s3 = await startFakeS3(tmp, PORTS.s3);
+  children.push({ name: 'fake-s3', child: s3.child, log: s3.log });
 
   log(`starting wrangler dev on ${PORTS.worker} and the demo preview on ${PORTS.demo}`);
   start('wrangler', WRANGLER, [
     'dev', '--local', '--ip', '127.0.0.1', '--port', String(PORTS.worker), '--inspector-port', String(PORTS.inspector),
-    '--persist-to', persist, '--var', 'RATE_LIMITS:off', '--show-interactive-dev-session=false',
+    '--persist-to', persist, '--var', 'RATE_LIMITS:off', '--var', `BETTER_AUTH_SECRET:e2e-${crypto.randomUUID()}`,
+    '--var', `GOOGLE_CLIENT_ID:${FAKE_CLIENT_ID}`, '--var', `GOOGLE_CLIENT_SECRET:${FAKE_CLIENT_SECRET}`,
+    '--var', `GOOGLE_OAUTH_MOCK:${google.base}`, '--var', 'STORAGE_TEST_LOOPBACK:on', '--show-interactive-dev-session=false',
   ]);
   start('demo', VITE, ['preview', '--outDir', 'dist-demo', '--host', '127.0.0.1', '--port', String(PORTS.demo), '--strictPort']);
   const web = `http://127.0.0.1:${PORTS.worker}`;
@@ -143,7 +162,7 @@ try {
     .map(f => join('e2e/specs', f));
   if (!specs.length) throw new Error(`no spec matches ${filters.join(', ')}`);
 
-  const ctx: E2EContext = { web, demo, out, prod: seed };
+  const ctx: E2EContext = { web, demo, out, prod: seed, google: google.base, s3: { base: s3.base, port: PORTS.s3 } };
   const code = await new Promise<number>(resolve => {
     const child = spawn(process.execPath, ['--test', '--test-concurrency=1', '--test-reporter=spec', ...specs], {
       cwd: ROOT,
