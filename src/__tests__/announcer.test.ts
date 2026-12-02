@@ -21,6 +21,7 @@ import {
 } from '../lib/announcer/script';
 import { planLines } from '../lib/announcer/plan';
 import { calloutLine } from '../lib/announcer/script';
+import { browserVoiceFor, deliveryFor, NEUTRAL_DELIVERY } from '../lib/announcer/delivery';
 import { CALLOUT_IDS, type Cue } from '../features/auction/live/intensity';
 import { narratorStatusLabel, onClipFailed, onClipLate, routeLine } from '../lib/announcer/policy';
 import { Narrator, type NarratorClock, type SpeechPort } from '../lib/announcer/narrator';
@@ -189,6 +190,40 @@ describe('intensity-aware lines', () => {
         expect(p, p).not.toMatch(/rating|rated|\d/i);
       }
     }
+  });
+});
+
+describe('intensity delivery', () => {
+  it('off: today\'s delivery exactly', () => {
+    expect(deliveryFor(null)).toBe(NEUTRAL_DELIVERY);
+    expect(NEUTRAL_DELIVERY).toMatchObject({ rate: 1, partGapMs: 60, presenceDb: 3.5, wet: 0.16, duck: 0.45, bidGapMs: 900 });
+    expect(deliveryFor({ heat: 0.1, level: 'calm', hush: false })).toMatchObject({ rate: 1, partGapMs: 60, presenceDb: 3.5, wet: 0.16, duck: 0.45, bidGapMs: 900 });
+  });
+  it('rises with heat up to the one-semitone cap; bid gap per level; hush relaxes', () => {
+    const f = deliveryFor({ heat: 0.97, level: 'frenzy', hush: false });
+    expect(f).toMatchObject({ rate: 1.06, partGapMs: 25, presenceDb: 5.5, wet: 0.09, duck: 0.35, bidGapMs: 600 });
+    let prev = 0;
+    for (let h = 0; h <= 1; h += 0.05) {
+      const d = deliveryFor({ heat: h, level: 'heated', hush: false });
+      expect(d.rate).toBeGreaterThanOrEqual(prev);
+      expect(d.rate).toBeLessThanOrEqual(1.06);
+      prev = d.rate;
+    }
+    expect(deliveryFor({ heat: 0.5, level: 'heated', hush: true })).toMatchObject({ rate: 0.97, partGapMs: 140, wet: 0.2, bidGapMs: 900 });
+    expect(deliveryFor({ heat: 0.97, level: 'frenzy', hush: false }, { pitchLift: false }).rate).toBe(1);
+  });
+  it('browser voice: rate x (1 + 0.08 heat), pitch + 0.06 heat', () => {
+    const d = deliveryFor({ heat: 1, level: 'frenzy', hush: false });
+    expect(browserVoiceFor(d, 1.1, 0.85)).toEqual({ rate: 1.1 * 1.08, pitch: 0.85 + 0.06 });
+    expect(browserVoiceFor(d, 1.1, 0.85, { pitchLift: false }).pitch).toBe(0.85);
+    expect(browserVoiceFor(NEUTRAL_DELIVERY, 1.1, 0.85)).toEqual({ rate: 1.1, pitch: 0.85 });
+  });
+  it('prefs: intensity and pitch lift default on, persist; ?intensity=0 overrides', () => {
+    expect(DEFAULT_ANNOUNCER_PREF.intensity).toBe(true);
+    expect(DEFAULT_ANNOUNCER_PREF.pitchLift).toBe(true);
+    const p = parseAnnouncerPref(serializeAnnouncerPref({ ...DEFAULT_ANNOUNCER_PREF, intensity: false, pitchLift: false }));
+    expect([p.intensity, p.pitchLift]).toEqual([false, false]);
+    expect(parseAnnouncerPref('{"screen":true}').intensity).toBe(true);
   });
 });
 

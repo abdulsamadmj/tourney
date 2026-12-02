@@ -1,4 +1,5 @@
 /** Narrator preference (localStorage `tinker_announcer`). Pure helpers so they can be unit-tested. */
+export { intensityUrlOverride } from '@/features/auction/live/intensity';
 
 export const ANNOUNCER_STORAGE_KEY = 'tinker_announcer';
 export const ANNOUNCER_URL_PARAM = 'narrate';
@@ -25,9 +26,25 @@ export interface AnnouncerPref {
   neuralVoice: string | null;
   /** Browser (Web Speech) fallback voice allowed. Default true; false = neural voice or silence. */
   fallback: boolean;
+  /** "Read the room": narration follows the bidding's intensity. Default true; `?intensity=0|1` overrides. */
+  intensity: boolean;
+  /** Lift the voice up to about one semitone at peak intensity (playback rate up to 1.06). Default true. */
+  pitchLift: boolean;
 }
 
-export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1, neural: true, neuralVoice: null, fallback: true };
+export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = {
+  screen: null,
+  console: null,
+  voice: null,
+  rate: 1,
+  pitch: 0.85,
+  volume: 1,
+  neural: true,
+  neuralVoice: null,
+  fallback: true,
+  intensity: true,
+  pitchLift: true,
+};
 
 /** Default on/off per context: ON for the projector screen, OFF in consoles. */
 export const defaultNarratorOn = (ctx: AnnouncerContext) => ctx === 'screen';
@@ -51,6 +68,8 @@ export function parseAnnouncerPref(raw: string | null | undefined): AnnouncerPre
       neural: typeof v.neural === 'boolean' ? v.neural : DEFAULT_ANNOUNCER_PREF.neural,
       neuralVoice: typeof v.neuralVoice === 'string' && /^[a-z]{2}_[a-z]+$/.test(v.neuralVoice) ? v.neuralVoice : null,
       fallback: typeof v.fallback === 'boolean' ? v.fallback : DEFAULT_ANNOUNCER_PREF.fallback,
+      intensity: typeof v.intensity === 'boolean' ? v.intensity : DEFAULT_ANNOUNCER_PREF.intensity,
+      pitchLift: typeof v.pitchLift === 'boolean' ? v.pitchLift : DEFAULT_ANNOUNCER_PREF.pitchLift,
     };
   } catch {
     return { ...DEFAULT_ANNOUNCER_PREF };
