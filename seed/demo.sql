@@ -1,4 +1,4 @@
--- TinkerFootball data import (source: demo), generated 2026-12-02T05:03:46.620Z
+-- Tourney data import (source: demo), generated 2026-12-02T05:03:46.620Z
 -- by scripts/migrate-supabase-to-cloudflare.ts. Apply with:
 --   npx wrangler d1 execute tourney --local --file <this file>   (or --remote)
 

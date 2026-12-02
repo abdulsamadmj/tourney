@@ -1,6 +1,6 @@
 # Supabase → Cloudflare migration
 
-TinkerFootball's backend moves from Supabase (Postgres, RPCs, RLS, Realtime, Storage, Auth, an
+Tourney's backend moves from Supabase (Postgres, RPCs, RLS, Realtime, Storage, Auth, an
 edge function) to one Cloudflare Worker with D1, R2 and a Durable Object, following the DOSA
 conventions (hand-rolled routing, raw SQL migrations, strict TypeScript, Durable Objects for
 realtime). The React SPA and its UI are unchanged: only the data, auth and realtime plumbing

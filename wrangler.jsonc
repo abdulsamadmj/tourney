@@ -1,4 +1,4 @@
-// TinkerFootball on Cloudflare: one Worker serves the JSON API (/api/*), media from R2
+// Tourney on Cloudflare: one Worker serves the JSON API (/api/*), media from R2
 // (/media/*) and the built React SPA (everything else, from ./dist).
 // Runbook: docs/cloudflare/DEPLOY.md
 {

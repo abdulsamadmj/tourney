@@ -482,7 +482,7 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
   const lotText = v.lot != null && showLot ? `Lot ${pad2(v.lot)}/${pad2(v.total)}` : null;
   const head = (
     <header className="hc-head">
-      {!kiosk && <span className="hc-wordmark">TF</span>}
+      {!kiosk && <span className="hc-wordmark">T</span>}
       {!kiosk && (
         <span className="hc-label hc-live">
           <i className={status === 'active' && !paused && !reduced ? 'hc-dot hc-dot--on' : 'hc-dot'} data-off={status !== 'active' ? '' : undefined} />

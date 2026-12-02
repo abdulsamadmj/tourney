@@ -21,7 +21,7 @@ const CLOUDFLARE = BACKEND === 'cloudflare';
 const DEMO_ADMIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000099',
   display_name: 'Demo Admin',
-  email: 'demo-admin@tinkerfootball.dev',
+  email: 'demo-admin@tourney.dev',
   avatar_url: null,
   role: 'admin',
   phone: null,
@@ -32,7 +32,7 @@ const DEMO_ADMIN_PROFILE: Profile = {
 const DEMO_CAPTAIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000001',
   display_name: 'Demo Captain',
-  email: 'demo-captain@tinkerfootball.dev',
+  email: 'demo-captain@tourney.dev',
   avatar_url: null,
   role: 'captain',
   phone: null,

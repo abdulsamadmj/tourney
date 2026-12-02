@@ -22,7 +22,7 @@ export const Footer: React.FC = () => {
     <footer className="mt-auto border-t border-line">
       <div className="tf-container py-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <Link to="/" className="tf-wordmark !text-[15px]">
-          <span>TinkerFootball</span>
+          <span>Tourney</span>
         </Link>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 tf-label !text-[10.5px]">
           {tournament && <span className="text-ink">{tournament.name}</span>}

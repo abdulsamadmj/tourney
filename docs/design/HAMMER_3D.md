@@ -1,4 +1,4 @@
-# TinkerFootball 3D track: `hammer` (Hammer Price)
+# Tourney 3D track: `hammer` (Hammer Price)
 
 Build brief for one WebGL auction experience. Read with `DIRECTIONS.md` section 0 (global rules), `DIRECTIONS_V2.md` sections 0, 1 and 7 (taste, comprehension contract, critic gates), `WORKER_BRIEF.md` and `src/features/auction/experiences/README.md` (plumbing). Folder: `src/features/auction/experiences/hammer/`. No schema changes, nothing here needs a new field.
 
@@ -126,7 +126,7 @@ Type sits on three static scrims, not on boxes: `--hm-scrim` from the left edge 
 
 ```
 +------------------------------------------------------------------------------------+
-| TF  ● LIVE   LOT 07/42                         Next up: L. Silva        |  00:19  |  |  7%
+| T   ● LIVE   LOT 07/42                         Next up: L. Silva        |  00:19  |  |  7%
 +---------------------------+----------------------------+---------------------------+
 | LATEST BIDS           33% |                        34% |                       33% |
 |                           |      +----------------+    |      +---------------+    |
@@ -150,7 +150,7 @@ Type sits on three static scrims, not on boxes: `--hm-scrim` from the left edge 
 - **Right:** the 3D card; under it on the dark fascia the position tag, first name and surname.
 - **Timer:** mono digits in an ivory box, top right, rAF-driven (`useCountdown`). Last 10s: box turns `--accent-2` with ivory digits. Last 5s: the caption under the box reads `Going once` (5 to 4) then `Going twice` (3 to 1), and the gavel hovers (section 6). This caption is the timer's escalation, not a new element; cut it if the critic counts it against the whitelist.
 - **Purses:** six cells: crest, tokens left (mono), squad `4/10`. The leader's cell sits on an ivory plate. `Outbid` tag for 600ms on the previous leader.
-- **Kiosk:** drop the `TF ● LIVE` items; lot, next-up and timer stay.
+- **Kiosk:** drop the `T ● LIVE` items; lot, next-up and timer stay.
 - **1440x900 and 1280x720:** same grid, `clamp()` sizes; the rig keeps 3D objects under their columns.
 
 **Phone portrait (390x844)** in the section 0.4 order: status strip; photo as a DOM `<img>` (38%) with the name over a bottom scrim; brass plaque and leader; timer; 3 bids; purses as a swipe row. 3D is reduced to a **mini canvas** (100vw x 18vh, behind the plaque's lower edge): gavel and block only, static camera at (0, 0.25, 1.5), DPR 1, no shadows, no HDRI (drei `<Environment>` with three `<Lightformer>` strips, no download), `frameloop="demand"` so it renders only while the gavel moves.

@@ -560,7 +560,7 @@ export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedM
   const header = kiosk ? null : (
     <header className="pw-head pw-cell pw-roll-out" style={{ ['--i' as string]: 0 }}>
       <div className="pw-in">
-        <span className="pw-wordmark">{tall && (box.tight || size.width < 500) ? 'TF' : 'TinkerFootball'}</span>
+        <span className="pw-wordmark">{tall && (box.tight || size.width < 500) ? 'T' : 'Tourney'}</span>
         <span className="pw-live pw-label" style={{ color: 'var(--ink)' }}>
           <i
             className="pw-live-dot"

@@ -1,5 +1,5 @@
 /**
- * TinkerFootball Worker: JSON API under /api/*, R2 media under /media/*, and the built
+ * Tourney Worker: JSON API under /api/*, R2 media under /media/*, and the built
  * SPA for everything else (served by the assets binding before the Worker runs).
  * Routing is a hand-rolled method + path table, no framework.
  */

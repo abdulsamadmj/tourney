@@ -1049,10 +1049,9 @@
   [data-theme="tinker"] .tf-wordmark::before {
     display: none;
   }
+  /* The product is Tourney; the theme's TinkerHub lockup stays on the auction stage only. */
   [data-theme="tinker"] .tf-wordmark::after {
-    content: 'by TinkerHub';
-    font-weight: 500;
-    color: var(--muted);
+    content: none;
   }
   [data-theme="tinker"] .tf-rail .tf-wordmark::after,
   [data-theme="tinker"] .tf-rail[data-collapsed] .tf-wordmark::after {

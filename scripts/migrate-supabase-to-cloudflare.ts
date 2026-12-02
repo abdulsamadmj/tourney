@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Migrate TinkerFootball data from Supabase to Cloudflare (D1 + R2).
+ * Migrate Tourney data from Supabase to Cloudflare (D1 + R2).
  *
  *   node scripts/migrate-supabase-to-cloudflare.ts [options]
  *
@@ -253,7 +253,7 @@ for (const o of exp.objects) objectByKey.set(`${o.bucket}/${o.path}`, { ...o, ke
 for (const r of refs as StorageRef[]) if (!objectByKey.has(r.key)) objectByKey.set(r.key, { bucket: r.bucket, path: r.path, key: r.key });
 
 const header = [
-  `TinkerFootball data import (source: ${source}), generated ${new Date().toISOString()}`,
+  `Tourney data import (source: ${source}), generated ${new Date().toISOString()}`,
   'by scripts/migrate-supabase-to-cloudflare.ts. Apply with:',
   `  npx wrangler d1 execute ${dbName} --local --file <this file>   (or --remote)`,
 ].join('\n');
