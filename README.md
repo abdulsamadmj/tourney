@@ -166,6 +166,19 @@ Design spec: `docs/design/DIRECTIONS.md`. Experience plug-in contract: `src/feat
 
 ---
 
+## ☁️ Cloudflare Backend (Worker + D1 + R2 + Durable Objects)
+
+The app can also run on a single Cloudflare Worker: JSON API, D1 database, R2 media,
+an `AuctionRoom` Durable Object per tournament for atomic bidding and realtime, and the
+built SPA as static assets. Build with `VITE_BACKEND=cloudflare` (`npm run cf:build`);
+the Supabase path below stays available for rollback.
+
+- Local: `npm run db:migrate:local && npm run db:seed:local`, create an admin with
+  `TF_PASSWORD=... npm run cf:user -- --email you@example.com --name You`, then
+  `npm run cf:build && npm run cf:dev` (http://localhost:8787).
+- Design and Supabase mapping: [docs/cloudflare/MIGRATION.md](docs/cloudflare/MIGRATION.md)
+- Deploy runbook, data migration, rollback: [docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md)
+
 ## 🗄️ Supabase Setup & Database Deployment
 
 ### Step 1: Create a Supabase Project
