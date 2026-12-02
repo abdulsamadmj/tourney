@@ -1,17 +1,18 @@
 /**
  * R2 media (replaces Supabase Storage buckets player-photos, team-logos, tournament-assets).
  *
- * Upload: POST /api/media/:bucket?tournament_id=<id>, raw image body (admin only).
- *   The browser already resized and re-encoded the image to WebP/JPEG; the Worker
- *   re-checks the type (declared and by magic bytes) and size, then stores it under
+ * Upload: POST /api/media/:bucket?tournament_id=<id>, raw image body (the tournament's
+ *   owner or a co-admin). The browser already resized and re-encoded the image to WebP/JPEG;
+ *   the Worker re-checks the type (declared and by magic bytes) and size, reserves the bytes
+ *   against the tournament's and the platform's media quota (tournaments.media_bytes /
+ *   media_count, 403 `quota_media` when full), then stores it under
  *   <bucket>/<tournament_id>/<timestamp>-<random>.<ext>. Keys are never reused, so the
  *   returned URL is stable and safe to cache forever.
  * Serve:  GET /media/<key>, public, immutable cache headers, edge-cached.
  */
-import type { Ctx } from '../context';
-// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
-import { requireAdmin } from '../legacyAuth';
-import { HttpError, badRequest, json } from '../http';
+import { requireTournamentRole, requireUser, type Ctx } from '../context';
+import { HttpError, badRequest, json, notFound } from '../http';
+import { GLOBAL_MEDIA_CAP_BYTES, MAX_MEDIA_BYTES_PER_TOURNAMENT, MAX_MEDIA_OBJECTS_PER_TOURNAMENT } from '../limits';
 import { MEDIA_BUCKETS } from '../schema';
 
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // same as the Supabase bucket limit
@@ -47,11 +48,42 @@ export function mediaUrl(env: Env, key: string): string {
   return `${base}/${key}`;
 }
 
+/**
+ * Count `bytes` against the tournament's and the platform's media caps in one conditional
+ * UPDATE (so concurrent uploads cannot overshoot). 403 `quota_media` when a cap would be passed.
+ */
+async function reserveMedia(db: D1Database, tournamentId: string, bytes: number): Promise<void> {
+  const res = await db
+    .prepare(
+      `UPDATE tournaments SET media_bytes = media_bytes + ?1, media_count = media_count + 1
+        WHERE id = ?2 AND media_bytes + ?1 <= ?3 AND media_count < ?4
+          AND (SELECT COALESCE(SUM(media_bytes), 0) FROM tournaments) + ?1 <= ?5`,
+    )
+    .bind(bytes, tournamentId, MAX_MEDIA_BYTES_PER_TOURNAMENT, MAX_MEDIA_OBJECTS_PER_TOURNAMENT, GLOBAL_MEDIA_CAP_BYTES)
+    .run();
+  if (res.meta.changes === 1) return;
+  const t = await db.prepare('SELECT 1 FROM tournaments WHERE id = ?').bind(tournamentId).first();
+  if (!t) throw notFound('Tournament not found');
+  throw new HttpError(403, 'The media storage for this tournament is full. Remove unused images or ask the platform owner.', 'quota_media', {
+    max_bytes: MAX_MEDIA_BYTES_PER_TOURNAMENT,
+    max_objects: MAX_MEDIA_OBJECTS_PER_TOURNAMENT,
+  });
+}
+
+/** Give back a reservation whose R2 put failed. */
+async function releaseMedia(db: D1Database, tournamentId: string, bytes: number): Promise<void> {
+  await db
+    .prepare('UPDATE tournaments SET media_bytes = MAX(media_bytes - ?1, 0), media_count = MAX(media_count - 1, 0) WHERE id = ?2')
+    .bind(bytes, tournamentId)
+    .run();
+}
+
 export async function upload(c: Ctx, p: Record<string, string>): Promise<Response> {
-  const actor = requireAdmin(c);
-  if (!(MEDIA_BUCKETS as readonly string[]).includes(p.bucket)) throw badRequest(`bucket must be one of ${MEDIA_BUCKETS.join(', ')}`);
+  requireUser(c);
   const tournamentId = c.url.searchParams.get('tournament_id') ?? '';
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(tournamentId)) throw badRequest('tournament_id is required');
+  const actor = requireTournamentRole(c, tournamentId, 'admin');
+  if (!(MEDIA_BUCKETS as readonly string[]).includes(p.bucket)) throw badRequest(`bucket must be one of ${MEDIA_BUCKETS.join(', ')}`);
   const declared = Number(c.request.headers.get('content-length') ?? '0');
   if (declared > MAX_UPLOAD_BYTES) throw new HttpError(413, 'Image must be 5 MB or smaller.', 'too_large');
   const contentType = (c.request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
@@ -62,10 +94,16 @@ export async function upload(c: Ctx, p: Record<string, string>): Promise<Respons
   const rand = crypto.getRandomValues(new Uint8Array(4));
   const suffix = [...rand].map(b => b.toString(16).padStart(2, '0')).join('');
   const key = `${p.bucket}/${tournamentId}/${Date.now()}-${suffix}.${check.ext}`;
-  await c.env.MEDIA.put(key, bytes, {
-    httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
-    customMetadata: { uploadedBy: actor.userId },
-  });
+  await reserveMedia(c.env.DB, tournamentId, bytes.byteLength);
+  try {
+    await c.env.MEDIA.put(key, bytes, {
+      httpMetadata: { contentType, cacheControl: 'public, max-age=31536000, immutable' },
+      customMetadata: { uploadedBy: actor.userId },
+    });
+  } catch (e) {
+    await releaseMedia(c.env.DB, tournamentId, bytes.byteLength);
+    throw e;
+  }
   return json({ key, url: mediaUrl(c.env, key) }, 201);
 }
 

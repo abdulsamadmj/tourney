@@ -14,11 +14,10 @@
  */
 import { INSERT_INVITES_SQL, inviteJson, inviteUrl, makeInvite, placeholderEmail } from '../auth/invite';
 import { NO_PASSWORD } from '../auth/password';
-import { notify, type Ctx } from '../context';
-// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
-import { requireAdmin } from '../legacyAuth';
+import { notify, requireTournamentRole, requireUser, type Ctx } from '../context';
 import { findSettings } from '../db/queries';
 import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../http';
+import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT } from '../limits';
 import type { CsvRecord } from '../../src/lib/import/csv';
 import { MAX_IMPORT_ROWS, checkPlayers, checkTeams, type ImportCheck } from '../../src/lib/import/rules';
 
@@ -30,9 +29,12 @@ function bulkInsert(db: D1Database, table: string, columns: string[], rows: Reco
   return db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) SELECT ${select} FROM json_each(?)`).bind(JSON.stringify(rows));
 }
 
+/** Signed-in owner / co-admin of the body's tournament_id (401 before 403), then the parsed import. */
 async function readImport(c: Ctx): Promise<{ tournamentId: string; headers: string[]; records: CsvRecord[] }> {
+  requireUser(c);
   const body = await readJson(c.request, MAX_BODY);
   const tournamentId = id(body, 'tournament_id')!;
+  requireTournamentRole(c, tournamentId, 'admin');
   const { headers, records } = body as { headers?: unknown; records?: unknown };
   if (!Array.isArray(headers) || headers.length > 50 || !headers.every(h => typeof h === 'string' && h.length <= 60)) {
     throw badRequest('headers must be an array of column names');
@@ -69,7 +71,6 @@ function rejectIfInvalid<T>(check: ImportCheck<T>): void {
  * an invite link for every row with captain_name. The links are only in this response.
  */
 export async function teams(c: Ctx): Promise<Response> {
-  requireAdmin(c);
   const { tournamentId, headers, records } = await readImport(c);
   const db = c.env.DB;
   const settings = await findSettings(db, tournamentId);
@@ -85,6 +86,14 @@ export async function teams(c: Ctx): Promise<Response> {
     maxTeams: settings.max_teams,
   });
   rejectIfInvalid(check);
+  const existingTeams = existing.results.length;
+  if (existingTeams + check.rows.length > MAX_TEAMS_PER_TOURNAMENT) {
+    throw new HttpError(
+      403,
+      `A tournament can have at most ${MAX_TEAMS_PER_TOURNAMENT} teams (${existingTeams} already, ${check.rows.length} in the file).`,
+      'quota_teams',
+    );
+  }
 
   const now = new Date();
   const at = now.toISOString();
@@ -163,7 +172,6 @@ export async function teams(c: Ctx): Promise<Response> {
  * after the existing ones, in CSV order; pre-registered players with a team join its squad.
  */
 export async function players(c: Ctx): Promise<Response> {
-  requireAdmin(c);
   const { tournamentId, headers, records } = await readImport(c);
   const db = c.env.DB;
   const settings = await findSettings(db, tournamentId);
@@ -182,6 +190,14 @@ export async function players(c: Ctx): Promise<Response> {
     maxSquadSize: settings.max_squad_size,
   });
   rejectIfInvalid(check);
+  const existingPlayers = namesRes.results.length;
+  if (existingPlayers + check.rows.length > MAX_PLAYERS_PER_TOURNAMENT) {
+    throw new HttpError(
+      403,
+      `A tournament can have at most ${MAX_PLAYERS_PER_TOURNAMENT} players (${existingPlayers} already, ${check.rows.length} in the file).`,
+      'quota_players',
+    );
+  }
 
   const at = nowIso();
   let order = (orderRes.results[0] as { n: number } | undefined)?.n ?? 0;

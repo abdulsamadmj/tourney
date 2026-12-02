@@ -1,11 +1,15 @@
 /**
- * Captains and their invite links (admin only).
+ * Captains and their invite links (the tournament's owner and co-admins only).
  *
- *   GET    /api/admin/captains                    captains with team and link status
+ *   GET    /api/admin/captains?tournament_id=     that tournament's captains with team and link status
  *   POST   /api/admin/captains                    {team_id, display_name, email?} -> captain + invite link
  *   POST   /api/admin/captains/:id/invite         regenerate: revokes the old link(s), returns a new one
  *   DELETE /api/admin/captains/:id/invite         revoke (the link stops working, its sessions end)
  *   POST   /api/admin/invites/regenerate          {tournament_id} new links for every captain (CSV export)
+ *
+ * A captain belongs to the tournament in profiles.tournament_id. Routes on one captain answer
+ * 404 when the caller does not manage that tournament, so captain ids of other tournaments
+ * cannot be probed.
  *
  * Links are shown once: only their SHA-256 is stored, so a lost link is regenerated, not
  * looked up. Captains created here have no password (NO_PASSWORD); an email is optional and
@@ -23,11 +27,10 @@ import {
   type InviteRow,
   type NewInvite,
 } from '../auth/invite';
-import { notify, type Ctx } from '../context';
-// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
-import { requireAdmin } from '../legacyAuth';
+import { notify, requireTournamentRole, requireUser, roleAtLeast, tournamentRole, type Ctx } from '../context';
 import { badRequest, conflict, id, json, notFound, nowIso, readJson, str } from '../http';
 import { EMAIL_RE } from './auth';
+import { queryTournamentId } from './tournaments';
 
 export interface InviteLink {
   captain_user_id: string;
@@ -59,23 +62,34 @@ interface CaptainRow {
   team_slug: string | null;
 }
 
-/** GET /api/admin/captains: every captain profile, its team, latest link and active sessions. */
+/** GET /api/admin/captains?tournament_id=: the tournament's captains, their team, latest link and active sessions. */
 export async function list(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
+  const tournamentId = queryTournamentId(c);
+  requireTournamentRole(c, tournamentId, 'admin');
   const db = c.env.DB;
   const now = nowIso();
   const [captains, invites, sessions] = await db.batch([
-    db.prepare(
-      `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
-         FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
-        WHERE p.role = 'captain' ORDER BY t.name IS NULL, t.name, p.display_name`,
-    ),
-    db.prepare(
-      `SELECT i.id, i.user_id, i.created_at, i.expires_at, i.revoked_at, i.last_used_at, i.use_count
-         FROM invites i JOIN profiles p ON p.id = i.user_id AND p.role = 'captain'
-        ORDER BY i.created_at DESC`,
-    ),
-    db.prepare(`SELECT user_id, COUNT(*) AS n FROM sessions WHERE expires_at > ? GROUP BY user_id`).bind(now),
+    db
+      .prepare(
+        `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+           FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
+          WHERE p.role = 'captain' AND p.tournament_id = ?1 ORDER BY t.name IS NULL, t.name, p.display_name`,
+      )
+      .bind(tournamentId),
+    db
+      .prepare(
+        `SELECT i.id, i.user_id, i.created_at, i.expires_at, i.revoked_at, i.last_used_at, i.use_count
+           FROM invites i JOIN profiles p ON p.id = i.user_id AND p.role = 'captain' AND p.tournament_id = ?1
+          ORDER BY i.created_at DESC`,
+      )
+      .bind(tournamentId),
+    db
+      .prepare(
+        `SELECT s.user_id, COUNT(*) AS n FROM sessions s JOIN profiles p ON p.id = s.user_id AND p.role = 'captain' AND p.tournament_id = ?1
+          WHERE s.expires_at > ?2 GROUP BY s.user_id`,
+      )
+      .bind(tournamentId, now),
   ]);
   const latest = new Map<string, InviteRow>();
   for (const i of invites.results as unknown as InviteRow[]) if (!latest.has(i.user_id)) latest.set(i.user_id, i);
@@ -106,7 +120,7 @@ export async function list(c: Ctx): Promise<Response> {
 
 /** POST /api/admin/captains {team_id, display_name, email?}: captain account + team + invite link. */
 export async function create(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
   const body = await readJson(c.request, 4096);
   const teamId = id(body, 'team_id')!;
   const displayName = (str(body, 'display_name', { required: true, max: 120 }) ?? '').trim();
@@ -120,6 +134,7 @@ export async function create(c: Ctx): Promise<Response> {
     .bind(teamId)
     .first<{ id: string; name: string; tournament_id: string; captain_user_id: string | null }>();
   if (!team) throw notFound('Team not found');
+  requireTournamentRole(c, team.tournament_id, 'admin');
   if (team.captain_user_id) throw conflict(`Team "${team.name}" already has a captain.`);
   if (rawEmail && (await db.prepare('SELECT 1 FROM auth_users WHERE email = ?').bind(rawEmail).first())) {
     throw conflict(`An account for ${rawEmail} already exists.`);
@@ -156,22 +171,29 @@ export async function create(c: Ctx): Promise<Response> {
   return json(link, 201);
 }
 
-async function captainOr404(c: Ctx, userId: string): Promise<CaptainRow> {
+/**
+ * A captain of a tournament the caller manages (owner / co-admin). 401 when signed out;
+ * 404 when the captain does not exist or belongs to another tournament. Captains created
+ * before profiles.tournament_id fall back to their team's tournament.
+ */
+async function managedCaptain(c: Ctx, userId: string): Promise<CaptainRow> {
+  requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+    `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug,
+            COALESCE(p.tournament_id, t.tournament_id) AS tournament_id
        FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
       WHERE p.id = ? AND p.role = 'captain'`,
   )
     .bind(userId)
-    .first<CaptainRow>();
-  if (!row) throw notFound('Captain not found');
-  return row;
+    .first<CaptainRow & { tournament_id: string | null }>();
+  if (!row || !row.tournament_id || !roleAtLeast(tournamentRole(c, row.tournament_id), 'admin')) throw notFound('Captain not found');
+  const { tournament_id: _, ...captain } = row;
+  return captain;
 }
 
 /** POST /api/admin/captains/:id/invite: new link; the previous one stops working. */
 export async function regenerate(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
-  const captain = await captainOr404(c, p.id);
+  const captain = await managedCaptain(c, p.id);
   const db = c.env.DB;
   const invite = await makeInvite(captain.id);
   await db.batch([...revokeStatements(db, [captain.id], invite.createdAt), insertInvites(db, [invite])]);
@@ -189,8 +211,7 @@ export async function regenerate(c: Ctx, p: Record<string, string>): Promise<Res
 
 /** DELETE /api/admin/captains/:id/invite: the link stops working and its sessions end. */
 export async function revoke(c: Ctx, p: Record<string, string>): Promise<Response> {
-  requireAdmin(c);
-  const captain = await captainOr404(c, p.id);
+  const captain = await managedCaptain(c, p.id);
   const db = c.env.DB;
   const [revoked, ended] = await db.batch(revokeStatements(db, [captain.id], nowIso()));
   return json({ success: true, revoked: revoked.meta.changes, sessions_ended: ended.meta.changes });
@@ -201,9 +222,10 @@ export async function revoke(c: Ctx, p: Record<string, string>): Promise<Respons
  * tournament's teams (old links stop working), for the "Export invite links CSV" button.
  */
 export async function regenerateAll(c: Ctx): Promise<Response> {
-  requireAdmin(c);
+  requireUser(c);
   const body = await readJson(c.request, 1024);
   const tournamentId = id(body, 'tournament_id')!;
+  requireTournamentRole(c, tournamentId, 'admin');
   const db = c.env.DB;
   const { results } = await db
     .prepare(
