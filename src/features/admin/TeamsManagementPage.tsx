@@ -7,6 +7,8 @@ import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { Plus, Edit2, Trash2, Eye, AlertTriangle } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
+import { FileSpreadsheet } from 'lucide-react';
+import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
@@ -44,6 +46,7 @@ export const TeamsManagementPage: React.FC = () => {
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   const [selectedTeam, setSelectedTeam] = useState<Team | null>(null);
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
   // Form states
   const [teamName, setTeamName] = useState('');
@@ -53,9 +56,10 @@ export const TeamsManagementPage: React.FC = () => {
   const [captainUserId, setCaptainUserId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadTeams = async () => {
+  /** quiet: refresh without the full-page loader (keeps open dialogs mounted). */
+  const loadTeams = async (quiet = false) => {
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       const { tournament } = await dataService.getTournament();
       const [teamsData, captainsData] = await Promise.all([
         dataService.getTeams(tournament.id),
@@ -185,11 +189,19 @@ export const TeamsManagementPage: React.FC = () => {
           </p>
         </div>
 
-        <Button variant="primary" onClick={handleOpenAdd}>
-          <Plus className="w-4 h-4" />
-          Register Team
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setIsImportOpen(true)}>
+            <FileSpreadsheet className="w-4 h-4" />
+            Import CSV
+          </Button>
+          <Button variant="primary" onClick={handleOpenAdd}>
+            <Plus className="w-4 h-4" />
+            Register Team
+          </Button>
+        </div>
       </div>
+
+      <CsvImportDialog kind="teams" isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} onImported={() => loadTeams(true)} />
 
       {/* Teams table */}
       <section className="tf-panel">
@@ -342,7 +354,7 @@ export const TeamsManagementPage: React.FC = () => {
                 const assignedTo = teams.find((t) => t.captain_user_id === cap.id);
                 return (
                   <option key={cap.id} value={cap.id} disabled={Boolean(assignedTo)}>
-                    {cap.display_name} ({cap.email}){assignedTo ? ` — ${assignedTo.name}` : ''}
+                    {cap.display_name}{cap.email ? ` (${cap.email})` : ''}{assignedTo ? ` — ${assignedTo.name}` : ''}
                   </option>
                 );
               })}
@@ -397,7 +409,7 @@ export const TeamsManagementPage: React.FC = () => {
                 );
                 return (
                   <option key={cap.id} value={cap.id} disabled={Boolean(assignedToOther)}>
-                    {cap.display_name} ({cap.email}){assignedToOther ? ` — ${assignedToOther.name}` : ''}
+                    {cap.display_name}{cap.email ? ` (${cap.email})` : ''}{assignedToOther ? ` — ${assignedToOther.name}` : ''}
                   </option>
                 );
               })}

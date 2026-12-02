@@ -1,0 +1,16 @@
+// Public demo: a static-assets-only Worker (no code, no bindings, no secrets).
+// The SPA runs on the offline demo store in each visitor's browser
+// (VITE_BACKEND=demo, VITE_PUBLIC_DEMO=true). Deploy: npm run demo:deploy
+// (= npm run build:demo && wrangler deploy -c wrangler.demo.jsonc).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tourney-demo",
+  "account_id": "41a4ec479abec7959c5e7004ef851e5e",
+  "compatibility_date": "2026-11-29",
+  "assets": {
+    "directory": "./dist-demo",
+    "not_found_handling": "single-page-application"
+  },
+  "workers_dev": true,
+  "observability": { "enabled": false }
+}

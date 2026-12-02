@@ -19,14 +19,39 @@ import type {
 import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult } from '@/lib/supabase/dataService';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { ApiError, api, del, get, patch, post } from './api';
+import type { CsvRecord } from '@/lib/import/csv';
+import type { RowIssue } from '@/lib/import/rules';
+import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
+import { anyLiveSnapshot, getLiveSnapshot } from './liveCache';
 
 const enc = encodeURIComponent;
+
+function anySnapshotForAuction(auctionId: string) {
+  const snap = anyLiveSnapshot();
+  return snap?.auction?.id === auctionId ? snap : null;
+}
+
+async function importCall<T>(path: string, tournamentId: string, headers: string[], records: CsvRecord[]): Promise<T> {
+  try {
+    return await post<T>(path, { tournament_id: tournamentId, headers, records });
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'invalid_import') {
+      const d = (e.details ?? {}) as { errors?: RowIssue[]; warnings?: RowIssue[] };
+      throw new ImportRejected(e.message, d.errors ?? [], d.warnings ?? []);
+    }
+    throw e;
+  }
+}
 
 export function createCloudflareDataService(resetLocalDemo: () => void): DataService {
   return {
     // 1. TOURNAMENT & SETTINGS
+    // Auction reads are answered from the pushed live snapshot when this tab has a fresh one
+    // (see liveCache.ts); otherwise they go to the API.
     async getTournament(slug?: string) {
+      const snap = anyLiveSnapshot(slug);
+      if (snap) return { tournament: snap.tournament, settings: snap.settings };
       return get<{ tournament: Tournament; settings: TournamentSettings }>(`/api/tournament${slug ? `?slug=${enc(slug)}` : ''}`);
     },
     async updateTournament(id: string, updates: Partial<Tournament>) {
@@ -38,6 +63,8 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
 
     // 2. TEAMS
     async getTeams(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.teams;
       return get<Team[]>(`/api/tournaments/${enc(tournamentId)}/teams`);
     },
     async getTeam(teamId: string) {
@@ -87,12 +114,18 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
 
     // 4. AUCTION
     async getAuctionSession(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.auction;
       return get<Auction | null>(`/api/tournaments/${enc(tournamentId)}/auction`);
     },
     async getAuctionPlayers(tournamentId: string) {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap) return snap.auctionPlayers;
       return get<AuctionPlayer[]>(`/api/tournaments/${enc(tournamentId)}/auction-players`);
     },
     async getBids(auctionId: string, limit = 20) {
+      const snap = anySnapshotForAuction(auctionId);
+      if (snap && limit <= snap.bidLimit) return snap.bids.slice(0, limit);
       return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
     },
     async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number) {
@@ -173,8 +206,28 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
     },
 
     // 8. ACCOUNTS
-    async provisionCaptain(input: ProvisionCaptainInput) {
-      return post<ProvisionCaptainResult>('/api/admin/captains', input);
+    // Cloudflare captains sign in with an invite link (no password): see CaptainsInvitePage.
+    async provisionCaptain(input: ProvisionCaptainInput): Promise<ProvisionCaptainResult> {
+      const link = await post<{ captain_user_id: string; team_name: string; url: string }>('/api/admin/captains', {
+        team_id: input.team_id,
+        display_name: input.display_name || input.email,
+        email: input.email,
+      });
+      return {
+        success: true,
+        captain_user_id: link.captain_user_id,
+        email: input.email,
+        team_name: link.team_name,
+        message: `Invite link: ${link.url}`,
+      };
+    },
+
+    // 9. CSV IMPORT: one request, one D1 batch (all-or-nothing). 422 -> ImportRejected.
+    async importTeams(tournamentId: string, headers: string[], records: CsvRecord[]) {
+      return importCall<TeamImportResult>('/api/admin/import/teams', tournamentId, headers, records);
+    },
+    async importPlayers(tournamentId: string, headers: string[], records: CsvRecord[]) {
+      return importCall<PlayerImportResult>('/api/admin/import/players', tournamentId, headers, records);
     },
 
     // Only touches the browser's offline demo store; server data is never reset from the UI.

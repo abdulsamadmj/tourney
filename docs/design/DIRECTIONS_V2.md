@@ -1,4 +1,4 @@
-# TinkerFootball redesign, round 2: four new directions
+# Tourney redesign, round 2: four new directions
 
 Round 1 (`DIRECTIONS.md`) shipped five experiences. The owner kept one, `deadline-day`, and asked for it to be less packed. This file adds four new directions built on what that reaction tells us. `DIRECTIONS.md` section 0 (theme architecture, team identity, stage contract, event rules, no-scroll rules, captain and admin consoles) still applies in full, except where section 1 below is stricter. Code lives in `src/features/auction/experiences/<id>/` as described in `WORKER_BRIEF.md`.
 
@@ -129,7 +129,7 @@ Atoms: the **beam** (a tall, narrow triangle, `clip-path: polygon`, filled `--be
 
 ```
 +----------------------------------------------------------------------------------+
-| TINKERFOOTBALL   · LIVE                 LOT 07/42                         00:19  |  9%  timer top-right, no box
+| TOURNEY          · LIVE                 LOT 07/42                         00:19  |  9%  timer top-right, no box
 +-----------------------------+----------------------------------------------------+
 | LATEST BIDS             36% |        \   beam   /        \   beam   /            |
 | ----------------------------|         \        /   photo, full-bleed right 64%,  |
@@ -249,7 +249,7 @@ Atoms: the **cell** (flat `--surface` rectangle, 4px radius, 2px gaps between ce
 
 ```
 +----------------------------------------------------------------------------------+
-| TINKERFOOTBALL  ● LIVE                                  LOT 07/42    NEXT L. SILVA|  6%
+| TOURNEY         ● LIVE                                  LOT 07/42    NEXT L. SILVA|  6%
 +--------------------------+-------------------------------------------------------+
 || BIDS                30% |                                                       |
 ||-------------------------|              photo, full-bleed in this cell,          |
@@ -368,7 +368,7 @@ Atoms: the **block** (a flat rectangle of ink, ultramarine, white or a team colo
 
 ```
 +--------------------------------------------+-------------------------------------+
-| TinkerFootball   Live          Lot 07/42   |                                     |  6%
+| Tourney          Live          Lot 07/42   |                                     |  6%
 |                                            |                                     |
 | 180 TKN                                54% |     photo block 46%, full height,   |
 | (34vh ultramarine numerals)                |     bleeds off top, right and       |  36%
@@ -493,7 +493,7 @@ Three full-width bands. The hero band is one sentence: bid, who, time.
 
 ```
 +----------------------------------------------------------------------------------+
-| TINKERFOOTBALL ● LIVE   LOT 07/42 |                                               |
+| TOURNEY        ● LIVE   LOT 07/42 |                                               |
 | LATEST BIDS                   38% |          photo, full-bleed in the right 62%   |
 | (NS) NEON STRIKERS           180  |          of this band, face upper-right,      |
 | (RT) RED TITANS              170  |          left edge fades into --bg            |

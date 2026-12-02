@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
@@ -46,9 +47,9 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const intensity = useAuctionIntensity(live);
   useAnnouncer(live, experience, { context: 'console', intensity });
 
-  // Dev demo only: ?team=<slug|id|monogram> lets several devices bid as different clubs.
+  // Demo only (dev demo or public demo build): ?team=<slug|id|monogram> lets several devices bid as different clubs.
   const demoTeamParam =
-    import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true'
+    DEMO_SWITCHING
       ? new URLSearchParams(window.location.search).get('team')?.toLowerCase() ?? null
       : null;
   const demoTeam = demoTeamParam

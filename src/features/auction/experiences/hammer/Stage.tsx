@@ -529,7 +529,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     return (
       <div className="hm-stage" data-layout="portrait" data-kiosk={kiosk ? '' : undefined}>
         <div className="hm-p-top">
-          {!kiosk && <span className="hm-wordmark">TF</span>}
+          {!kiosk && <span className="hm-wordmark">T</span>}
           {!kiosk && liveChip}
           {lotText && <span className="hm-label hm-lot hm-num">{lotText}</span>}
         </div>
@@ -592,7 +592,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     return (
       <div className="hm-stage" data-layout="short" data-kiosk={kiosk ? '' : undefined}>
         <div className="hm-s-top">
-          {!kiosk && <span className="hm-wordmark">TF</span>}
+          {!kiosk && <span className="hm-wordmark">T</span>}
           {!kiosk && liveChip}
           {lotText && <span className="hm-label hm-lot hm-num">{lotText}</span>}
           <span style={{ marginLeft: 'auto' }}>{clock}</span>
@@ -683,7 +683,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
 
       <div className="hm-ui">
         <div className="hm-top hm-fade" data-out={chromeOut ? '' : undefined}>
-          {!kiosk && <span className="hm-wordmark">TF</span>}
+          {!kiosk && <span className="hm-wordmark">T</span>}
           {!kiosk && liveChip}
           {lotText && <span className="hm-label hm-lot hm-num">{lotText}</span>}
           {next && mode !== 'idle' ? (

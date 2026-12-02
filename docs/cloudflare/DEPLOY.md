@@ -1,239 +1,203 @@
-# Deploying TinkerFootball to Cloudflare
+# Deploying to Cloudflare (fresh start, free plan)
 
-Exact runbook for the Cloudflare backend (design and mapping: [MIGRATION.md](./MIGRATION.md)).
-Nothing below has been run against a Cloudflare account yet: everything remote starts after
-step 1. All commands run from the repository root on the `feat/cloudflare-backend` branch.
+Exact runbook for a **fresh** production launch: an empty tournament, no data copied from
+Supabase. Design: [MIGRATION.md](./MIGRATION.md). Free-plan limits and expected usage:
+[FREE_TIER.md](./FREE_TIER.md). CSV column rules: [BULK_IMPORT.md](./BULK_IMPORT.md).
 
-Resource names used throughout (change them in `wrangler.jsonc` and the npm scripts together
-if you pick others): Worker `tinkerfootball`, D1 `tinkerfootball`, R2 `tinkerfootball-media`.
+| Resource | Name | Notes |
+|---|---|---|
+| Worker (app + API) | `tourney` | `wrangler.jsonc` → https://tourney.samadmj4.workers.dev |
+| D1 database | `tourney` | id `aff6a331-9515-423e-803f-fc2e2d332c77`, APAC (already created) |
+| R2 bucket | `tourney-media` | APAC (already created) |
+| Durable Object | `AuctionRoom` | SQLite-backed (`new_sqlite_classes`), created by the first deploy |
+| Worker (public demo) | `tourney-demo` | `wrangler.demo.jsonc`, static assets only → https://tourney-demo.samadmj4.workers.dev |
 
-## 0. Prerequisites
+Account id `41a4ec479abec7959c5e7004ef851e5e` is set in both wrangler configs. Everything runs
+from the repository root.
+
+## 0. Prerequisites and local check
 
 ```sh
 node --version          # 22.18+ (scripts are TypeScript run directly by Node; 24 tested)
 npm ci
-cp .dev.vars.example .dev.vars   # local Worker vars; also stops wrangler reading .env.local
-npm run cf:check        # types, typecheck, tests, Cloudflare build, wrangler deploy --dry-run
+cp .dev.vars.example .dev.vars   # stops wrangler reading the Vite .env.local into the Worker
+npm run cf:check        # types, typecheck, tests, both builds, both `wrangler deploy --dry-run`
 ```
 
 ## 1. Log in
 
 ```sh
-npx wrangler login      # opens the browser; pick the account that will own the app
-npx wrangler whoami     # note the account id
+npx wrangler login
+npx wrangler whoami     # must show account 41a4ec479abec7959c5e7004ef851e5e
 ```
 
-For CI instead: create an API token (My Profile → API Tokens → "Edit Cloudflare Workers"
-template, plus D1 Edit and R2 Edit) and export `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID`. (The Cloudflare API MCP can create the same resources if you prefer.)
+(CI: an API token with Workers Scripts Edit, D1 Edit and R2 Edit, exported as
+`CLOUDFLARE_API_TOKEN`; the account id comes from the config.)
 
-## 2. Create D1 and R2
+## 2. D1 and R2 (already done)
+
+The database and bucket exist. For the record, they were created with:
 
 ```sh
-# Put the primary near the venue: apac for India, weur for Europe, enam/wnam for North America.
-npx wrangler d1 create tinkerfootball --location apac
-npx wrangler r2 bucket create tinkerfootball-media --location apac
+npx wrangler d1 create tourney --location apac
+npx wrangler r2 bucket create tourney-media --location apac
 ```
 
-Copy the `database_id` printed by `d1 create` into `wrangler.jsonc`
-(`d1_databases[0].database_id`, replacing `00000000-0000-0000-0000-000000000000`), then:
+and the database id is in `wrangler.jsonc`. Check:
 
 ```sh
-npm run cf:types        # regenerates worker-configuration.d.ts (commit it)
+npx wrangler d1 info tourney
+npx wrangler r2 bucket info tourney-media
 ```
 
-## 3. Apply the schema remotely
+## 3. Apply the schema (creates the empty tournament)
 
 ```sh
-npm run db:migrate      # = wrangler d1 migrations apply tinkerfootball --remote
-npx wrangler d1 execute tinkerfootball --remote --command "SELECT name FROM sqlite_master WHERE type IN ('table','view') ORDER BY name"
+npm run db:migrate      # = wrangler d1 migrations apply tourney --remote
 ```
 
-Do **not** apply `seed/demo.sql` to production; it wipes and replaces the tournament tables.
+Applies, in order: `0001_schema.sql` (tables), `0002_sessions.sql` (sessions, sign-in
+throttle), `0003_invites.sql` (captain invite links), `0004_fresh_start.sql` (one tournament
+"Tourney Cup 2026", default settings, a pending auction; no teams, players or matches).
+Verify:
 
-## 4. Secrets and settings
+```sh
+npx wrangler d1 execute tourney --remote --command "SELECT t.name, t.slug, t.status, s.token_budget_per_team, a.status AS auction FROM tournaments t JOIN tournament_settings s ON s.tournament_id = t.id JOIN auctions a ON a.tournament_id = t.id"
+```
 
-The Worker needs **no secrets**: sessions are random tokens stored hashed in D1 and passwords
-are PBKDF2 hashes. Non-secret settings are `vars` in `wrangler.jsonc`:
+One row: `Tourney Cup 2026 | tourney-cup-2026 | registration | 1000 | pending`.
+**Never** apply `seed/demo.sql` remotely: it replaces the tournament with demo data.
 
-| var | default | meaning |
-|---|---|---|
-| `MEDIA_PUBLIC_BASE` | `/media` | prefix for new media URLs (step 9) |
-| `SESSION_TTL_DAYS` | `14` | session lifetime |
-| `PASSWORD_HASH_ITERATIONS` | `100000` | PBKDF2 cost for new passwords (see Limits) |
-
-The migration credentials (`SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL`) are only exported in
-your shell for step 6; never `wrangler secret put` them and never commit them. If a secret is
-ever added later: `npx wrangler secret put NAME`, and add it to `.dev.vars` (gitignored) for
-local dev (`.dev.vars.example` lists the names).
-
-## 5. Build and deploy
+## 4. Deploy the app Worker
 
 ```sh
 npm run cf:deploy       # = VITE_BACKEND=cloudflare vite build && wrangler deploy
 ```
 
-Always deploy with `cf:deploy`: `wrangler deploy` alone uploads whatever is in `dist/`, and a
-plain `npm run build` there is the Supabase/demo SPA. The first deploy also creates the
-`AuctionRoom` Durable Object class (migration tag `v1`) and the daily cleanup cron. Wrangler
-prints the URL, `https://tinkerfootball.<your-subdomain>.workers.dev`.
+Always use `cf:deploy` (a plain `npm run build` produces the offline demo SPA). The first
+deploy creates the `AuctionRoom` class (migration tag `v1`) and the daily cleanup cron.
+No secrets are needed: sessions and invite links are random tokens stored as SHA-256 hashes,
+passwords are PBKDF2 hashes. Settings are `vars` in `wrangler.jsonc`:
 
-Smoke test (empty database until step 6 or 7):
+| var | value | meaning |
+|---|---|---|
+| `MEDIA_PUBLIC_BASE` | `/media` | prefix for new media URLs |
+| `SESSION_TTL_DAYS` | `14` | admin session lifetime (invite-link sessions: 30 days) |
+| `PASSWORD_HASH_ITERATIONS` | `20000` | PBKDF2 cost for admin passwords, ~4 ms CPU (Free plan limit is 10 ms). Stored in each hash; a changed value re-hashes on the next sign-in |
 
-```sh
-curl -s https://tinkerfootball.<sub>.workers.dev/api/auth/me      # {"user":null,...}
-curl -s https://tinkerfootball.<sub>.workers.dev/api/tournament    # 404 until data exists
-```
-
-## 6. Migrate the data from Supabase
-
-Freeze writes first: no auction, scoring or admin edits in the Supabase app from now until the
-Cloudflare app is live (anything written to Supabase after the export is not copied).
-
-Option A, Supabase API (recommended):
+Smoke test:
 
 ```sh
-export SUPABASE_URL=https://<project-ref>.supabase.co
-export SUPABASE_SERVICE_ROLE_KEY=<service_role key: Project Settings → API>   # secret
-
-npm run cf:migrate -- --dry-run          # export + transform only
-# read .migration/supabase/report.json (counts, rewritten URLs, warnings)
-# and skim .migration/supabase/data.sql
-
-npm run cf:migrate -- --apply --remote   # downloads storage, writes D1, uploads to R2
+curl -s https://tourney.samadmj4.workers.dev/api/auth/me        # {"user":null,"profile":null,"captainTeam":null}
+curl -s https://tourney.samadmj4.workers.dev/api/tournament     # {"tournament":{"name":"Tourney Cup 2026",...},"settings":{...}}
+curl -sI https://tourney.samadmj4.workers.dev/samples/teams.csv # 200
 ```
 
-Option B, Postgres connection string (needs `psql`; Storage objects are still downloaded over
-`SUPABASE_URL`):
-
-```sh
-export DATABASE_URL='postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres'
-export SUPABASE_URL=https://<project-ref>.supabase.co
-npm run cf:migrate -- --source psql --dry-run
-npm run cf:migrate -- --source psql --apply --remote
-```
-
-What it does: every table, Auth users with a profile, all objects in `player-photos`,
-`team-logos` and `tournament-assets`; Supabase Storage URLs become `/media/<bucket>/<path>`
-(`--media-base` to choose another prefix). Re-running into a non-empty database fails on
-duplicate ids; add `--wipe` to replace the imported tables (it deletes them first).
-
-Passwords: Supabase does not export password hashes through its API, so **every migrated
-account gets a new temporary password**, listed in `.migration/supabase/credentials.csv`
-(email, role, password; file mode 600, gitignored). Hand each captain and admin their password
-privately, then delete the file. Accounts are flagged `must_change_password`; the API to change
-it exists (`POST /api/auth/password`) but there is no screen for it yet, so captains keep the
-temporary password until one is added (open decision 4). A forgotten password is reset with
-step 7's `--reset-password`.
-
-Verify:
-
-```sh
-npx wrangler d1 execute tinkerfootball --remote --command "SELECT (SELECT COUNT(*) FROM teams) teams, (SELECT COUNT(*) FROM players) players, (SELECT COUNT(*) FROM matches) matches, (SELECT COUNT(*) FROM auth_users) users"
-npx wrangler r2 object get tinkerfootball-media/<a key from report.json> --remote --file /tmp/check.webp
-```
-
-Rehearse locally first (no credentials, no account): the mock serves the demo seed through
-the same endpoints.
-
-```sh
-node scripts/rehearsal/mock-supabase.ts 8799 &
-npx wrangler d1 migrations apply tinkerfootball --local --persist-to .wrangler/rehearsal
-SUPABASE_URL=http://localhost:8799 SUPABASE_SERVICE_ROLE_KEY=mock \
-  npm run cf:migrate -- --out .migration/rehearsal --apply --local --persist-to .wrangler/rehearsal
-npx wrangler dev --port 8788 --persist-to .wrangler/rehearsal   # sign in with a credentials.csv password
-```
-
-## 7. First admin (and other accounts)
-
-Migrated admins are in `credentials.csv`. To create the first admin on a fresh database, or an
-extra one:
+## 5. First admin
 
 ```sh
 TF_PASSWORD='choose-a-long-password' npm run cf:user -- --email you@example.com --name "Your Name" --role admin --remote
 ```
 
-Without `TF_PASSWORD` a random password is generated and printed once. Other uses:
+The password is hashed locally (20,000 PBKDF2 iterations) and only the hash goes to D1.
+Without `TF_PASSWORD` a random password is generated and printed once. Forgotten password:
+`TF_PASSWORD='new-one' npm run cf:user -- --email you@example.com --reset-password --remote`.
+
+## 6. Set up the tournament (in the app)
+
+1. https://tourney.samadmj4.workers.dev/login → sign in → `/admin`.
+2. **Settings**: name, venue, date, budget, squad sizes, bid increment.
+3. **Teams → Import CSV** with `teams.csv` (sample: "Download sample CSV"). Rows with
+   `captain_name` create the captain and an invite link: press **Download invite links CSV**
+   right after the import (links are shown once).
+4. **Players → Import CSV** with `players.csv`; then **Upload photos** (files named after the
+   player or their number).
+5. **Captains**: create captains one by one instead (name, optional email, team) with Copy /
+   Share / QR code; Regenerate or Revoke a link; Export invite links CSV.
+6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`. It signs
+   them in for 30 days on each device they open it on and lands on `/captain/auction`.
+
+From a terminal instead of the app:
 
 ```sh
-npm run cf:user -- --email cap@example.com --name "Cap" --role captain --team <team-id> --remote
-TF_PASSWORD='new-password' npm run cf:user -- --email you@example.com --reset-password --remote
+npm run cf:invite -- --team <short-code-or-id> --name "Captain Name" [--email cap@example.com] --remote
+npm run cf:invite -- --team <short-code-or-id> --regenerate --remote   # new link, old one stops working
+npm run cf:invite -- --team <short-code-or-id> --revoke --remote
 ```
 
-The script hashes locally and sends only the hash to D1. Captains are normally created from the
-app instead: Admin → Captains (temporary password shown once).
+## 7. Deploy the public demo
+
+```sh
+npm run demo:deploy     # = npm run build:demo && wrangler deploy -c wrangler.demo.jsonc
+```
+
+`build:demo` builds with `VITE_BACKEND=demo VITE_PUBLIC_DEMO=true` into `dist-demo/`. The demo
+has no backend and no bindings: every visitor gets their own simulated tournament in their
+browser. Role switching works there (`/login` role buttons, `?as=admin|captain|spectator`,
+`/captain/auction?as=captain&team=<slug>`), `/auction` starts the autopilot by itself (until
+someone switches it off in the dock, or `?autopilot=0`) and shows a small "Demo" badge.
+Share https://tourney-demo.samadmj4.workers.dev/auction.
 
 ## 8. Check the live app
 
-1. Open `/login`, sign in as admin, open `/admin`.
-2. Open `/auction` in another window, `/captain/auction` as a captain on a phone.
-3. Nominate, bid from two captains, sell: the stage and consoles update without reloads.
-4. Upload a player photo (Admin → Players → Edit): the URL is `/media/player-photos/...`.
-5. `npx wrangler tail` shows structured logs (`auction_command`, errors); the dashboard has the
-   same under Workers → tinkerfootball → Logs (observability is on, 100% sampling).
+1. Sign in as admin, open `/admin/auction`; `/auction` on a big screen; a captain opens their
+   invite link on a phone.
+2. Nominate, bid from two captains, sell: stage and consoles update without reloads (the room
+   pushes a snapshot to every screen).
+3. Revoke a test captain's link on Captains: their phone is signed out and the link shows
+   "This invite link was turned off".
+4. `npx wrangler tail tourney` shows structured logs (`auction_command`, `cleanup`, errors);
+   the dashboard has them under Workers → tourney → Logs.
 
-## 9. Custom domain
+## 9. Custom domain (optional)
 
-Workers → tinkerfootball → Settings → Domains & Routes → Add → Custom domain (the zone must be
-on Cloudflare), or in `wrangler.jsonc`:
-
-```jsonc
-"routes": [{ "pattern": "auction.example.com", "custom_domain": true }]
-```
-
-then `npm run cf:deploy`. Cookies are host-only, so sessions do not carry over between the
-workers.dev URL and the custom domain (sign in again). The edge cache for `/media/*` (Cache API)
-only works on a custom domain; on workers.dev every image is read from R2 (still fine).
-
-Optional, media on its own domain: R2 → tinkerfootball-media → Settings → Custom domains →
-`media.example.com`, then set `"MEDIA_PUBLIC_BASE": "https://media.example.com"` and deploy.
-New uploads get absolute URLs on that domain; existing `/media/...` URLs keep working through
-the Worker. (The r2.dev public URL is rate-limited and meant for development only.)
+Workers → tourney → Settings → Domains & Routes → Add → Custom domain (zone on Cloudflare), or
+in `wrangler.jsonc`: `"routes": [{ "pattern": "auction.example.com", "custom_domain": true }]`,
+then `npm run cf:deploy`. Invite links use the host the admin creates them on, so create (or
+regenerate) them on the final domain; sessions do not carry over between hosts. On a custom
+domain the edge cache also serves repeat `/media/*` requests.
 
 ## 10. Rollback
 
-The Supabase path is untouched and selected at build time.
+- **Bad Worker deploy**: `npx wrangler rollback` (or Deployments → pick a version → Rollback);
+  the same for the demo with `-c wrangler.demo.jsonc`.
+- **Bad data change**: D1 Time Travel (7 days on Free):
+  `npx wrangler d1 time-travel info tourney`, then
+  `npx wrangler d1 time-travel restore tourney --timestamp <ISO time>`.
+- **Backup before the auction**: `npx wrangler d1 export tourney --remote --output tourney-backup.sql`.
+- The Supabase app (Vercel, `vercel.json`) is untouched and can be redeployed with
+  `VITE_BACKEND=supabase` if needed; it does not have the Cloudflare data.
 
-- **Before cutover / during the freeze**: nothing to undo; keep using the Supabase app.
-- **After cutover**: redeploy the previous frontend (Vercel, `vercel.json` is still there) with
-  `VITE_BACKEND=supabase` (or unset) and the old `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`.
-  Data written in D1 after cutover is not in Supabase: export what matters first, for example
-  `npx wrangler d1 export tinkerfootball --remote --output d1-backup.sql`, and re-enter the
-  auction results in Supabase. Keep the Supabase project (paused writes, not deleted) for at
-  least one tournament after cutover.
-- **Bad Worker deploy**: `npx wrangler rollback` (or Deployments → pick a version → Rollback).
-- **Bad data change**: D1 Time Travel restores to any minute in the last 30 days (7 on Free):
-  `npx wrangler d1 time-travel info tinkerfootball` then
-  `npx wrangler d1 time-travel restore tinkerfootball --timestamp <ISO time>`.
-- **Pointing a domain back**: remove the Worker custom domain and restore the old DNS record.
+## Limits
 
-## Limits and things that could bite
-
-| Limit | Status here |
-|---|---|
-| **Static asset size: 25 MiB per file** | largest is the narrator's `ort-wasm-simd-threaded.jsep-*.wasm` at 21.6 MB: fits with 3.4 MB to spare. A bigger onnxruntime build would not; then host it in R2 and point onnxruntime's `wasmPaths` at it. |
-| Static asset count: 20,000 (Free) / 100,000 (Paid) per version | 68 files |
-| Worker bundle: 3 MB (Free) / 10 MB (Paid) gzipped | ~22 KB gzipped |
-| **CPU per request: 10 ms on Workers Free** | PBKDF2 at 100k iterations costs ~15–20 ms, so sign-in and password changes can fail on Free (error 1102). Use Workers Paid ($5/month, 30 s CPU), or set `PASSWORD_HASH_ITERATIONS` lower (min 10000; weaker hashes, only for new passwords). Everything else is well under 10 ms. |
-| Requests: 100,000/day on Free | a full auction day is far below this; each WebSocket message counts at a 20:1 discount on DOs |
-| Durable Objects on Free | SQLite-backed classes only: this app uses `new_sqlite_classes` |
-| D1: 500 MB/database and 5M reads/day (Free); 10 GB (Paid) | tiny dataset |
-| D1 / DO placement | one D1 primary; create it near the venue (step 2). The AuctionRoom is placed near its first user. |
-| R2 Free: 10 GB, 1M writes / 10M reads per month | photos are ~50 KB WebP |
-| Upload size | 5 MB per image (the browser compresses to ~600 px first) |
-| WebSockets | blocked by some corporate proxies; the app still works, it just stops updating live until reload |
-| Narrator model | the voice model itself is downloaded by the browser from Hugging Face at runtime, not from Cloudflare |
+See [FREE_TIER.md](./FREE_TIER.md). Short version: one auction with 9 captains and ~100
+spectators uses ~13% of the daily Workers Free requests and ~6% of the D1 read allowance;
+the largest static file is 2.2 MB (the narrator's 21.6 MB onnxruntime wasm loads from
+jsDelivr, pinned to the installed `@huggingface/transformers` version); admin sign-in is the
+only PBKDF2 (~4 ms CPU).
 
 ## Local development
 
 ```sh
-npm run db:migrate:local && npm run db:seed:local          # local D1 with the demo tournament
-TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin   # local admin
-npm run cf:build && npm run cf:dev                          # http://localhost:8787 (API + SPA)
-# or, for hot reload: npm run cf:dev in one terminal and
-VITE_BACKEND=cloudflare npm run dev                         # Vite proxies /api and /media to :8787
-npm run db:reset:local                                      # back to a clean seed
+npm run db:migrate:local                                    # empty "Tourney Cup 2026"
+npm run db:seed:local                                       # optional: demo tournament instead
+TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin
+npm run cf:build && npm run cf:dev                          # http://localhost:8787
+npm run cf:invite -- --team <slug> --name "Cap"             # prints http://localhost:8787/invite#...
+VITE_BACKEND=cloudflare npm run dev                         # hot reload; proxies /api and /media to :8787
+npm run build:demo && npx wrangler dev -c wrangler.demo.jsonc   # the public demo locally
+npm run db:reset:local                                      # back to migrations + demo seed
 ```
+
+`--persist-to <dir>` works on `wrangler dev`, `d1 migrations apply`, `cf:user` and `cf:invite`
+for an isolated local state.
+
+## Not part of this launch: copying Supabase data
+
+`npm run cf:migrate` (`scripts/migrate-supabase-to-cloudflare.ts`) still exports a Supabase
+project into D1/R2 (see MIGRATION.md "Data migration"); it is not used for the fresh start.
+If ever used, run it before inviting captains, with `--wipe`, and note that migrated accounts
+get temporary passwords rather than invite links.
 
 ## Optional: deploy from GitHub Actions
 
@@ -243,31 +207,24 @@ on: { push: { branches: [main] }, workflow_dispatch: {} }
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck && npm test
-      - run: npx wrangler d1 migrations apply tinkerfootball --remote
-        env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}', CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}' }
+      - run: npx wrangler d1 migrations apply tourney --remote
       - run: npm run cf:deploy
-        env: { CLOUDFLARE_API_TOKEN: '${{ secrets.CLOUDFLARE_API_TOKEN }}', CLOUDFLARE_ACCOUNT_ID: '${{ secrets.CLOUDFLARE_ACCOUNT_ID }}' }
+      - run: npm run demo:deploy
 ```
 
 ## Open decisions for the owner
 
-1. **Auth approach**: hand-rolled email + password with cookie sessions (built), or better-auth
-   (DOSA's "full accounts" tier: adds email verification and resets via the Send Email
-   binding). The built one has no self sign-up, no email reset and no change-password screen.
-2. **Domain**: workers.dev to start, or a custom domain now (step 9); media through the Worker
-   (default) or an R2 custom domain.
-3. **Migration credentials**: service-role key (option A) or a database connection string
-   (option B). With option B the bcrypt hashes in `auth.users` are readable, so a later change
-   could keep everyone's existing password (verify bcrypt on first sign-in, then rehash with
-   PBKDF2) instead of issuing temporary passwords. Not built: bcrypt is slow on Workers.
-4. **Password change screen** for captains with temporary passwords (API exists).
-5. **Visibility**: wallets and live bids are public (the stage shows them); restore the
-   hardened RLS behaviour (own captain + admin only) if purses should be private.
-6. **Admin proxy bids**: allowed (the admin console has the panel); the hardened RPC refused them.
-7. **Plan**: Workers Paid is recommended because of the PBKDF2 CPU cost.
+1. **Domain**: workers.dev to start, or a custom domain before sending invite links (links
+   carry the host they were created on).
+2. **Visibility**: wallets and live bids are public (the stage shows them; snapshots are pushed
+   to every viewer). Restricting them would also mean dropping the snapshot push.
+3. **Admin proxy bids**: allowed (the admin console has the panel).
+4. **Plan**: Free is enough for one auction day (FREE_TIER.md). Workers Paid ($5/month) adds
+   head room and allows `PASSWORD_HASH_ITERATIONS=100000`.

@@ -1,4 +1,4 @@
-# TinkerFootball redesign: four directions
+# Tourney redesign: four directions
 
 Design spec for the full reskin and the live auction experience. Four implementers build one direction each, in parallel, from this file. Data schemas do not change. Nothing here requires a new field.
 
@@ -197,7 +197,7 @@ Shell texture: flat `--bg` with a 3px-pitch horizontal line pattern at 2.5% opac
 
 ```
 +----------------------------------------------------------------------------------+
-| TINKERFOOTBALL · AUCTION            LOT 07 / 42                    LIVE  20:41:07 |  5%
+| TOURNEY        · AUCTION            LOT 07 / 42                    LIVE  20:41:07 |  5%
 +==================================================================================+  double hairline
 | BIDS                    36% |  PLAYER                                       64%   |
 | TIME   TEAM           TKN   | +-----------------+  M A R C U S                    |
@@ -322,7 +322,7 @@ Off-centre spread. The gutter sits at 33%, and the bid value deliberately crosse
 
 ```
 +----------------------------------------------------------------------------------+
-| TINKERFOOTBALL — OFFICIAL AUCTION PROGRAMME   No. 07 of 42    PRICE: 10 TKN A BID |  5%
+| TOURNEY        — OFFICIAL AUCTION PROGRAMME   No. 07 of 42    PRICE: 10 TKN A BID |  5%
 +---------------------------+-+----------------------------------------------------+
 | THE LEDGER            33% |S|                                   +---------------+ |
 | ------------------------- |P|  MARCUS                           |   (vermilion  | |
@@ -447,7 +447,7 @@ The photo is full-bleed on the right; graphics sit over it like a broadcast.
 
 ```
 +----------------------------------------------------------------------------------+
-| [TF] AUCTION LIVE /// LOT 07 OF 42 /// 6 SOLD /// 35 REMAINING       | 00:19 |    |  7%  volt clock box top-right
+| [T] AUCTION LIVE /// LOT 07 OF 42 /// 6 SOLD /// 35 REMAINING       | 00:19 |    |  7%  volt clock box top-right
 +-------------------------------+--------------------------------------------------+
 | LATEST BIDS               39% |                                                  |
 | /NS NEON STRIKERS      180/   |                  full-bleed photo, right 61%,    |

@@ -501,7 +501,7 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
 
   const head = !kiosk && (
     <header className="kl-head">
-      {!portrait && <span className="kl-wordmark">TinkerFootball</span>}
+      {!portrait && <span className="kl-wordmark">Tourney</span>}
       <span className="kl-label kl-live" data-on={status === 'active' && !paused ? '' : undefined}>
         {paused ? 'Paused' : status === 'active' ? 'Live' : status === 'completed' ? 'Closed' : 'Off air'}
       </span>

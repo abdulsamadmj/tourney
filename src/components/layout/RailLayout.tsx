@@ -93,13 +93,13 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
       {/* Head: aligned with the top bar */}
       <div className="h-[var(--tf-topbar-h)] shrink-0 flex items-center border-b border-line px-[22px] gap-2">
         {isCollapsed ? (
-          <Link to="/" className="tf-wordmark !text-[16px] -ml-1" aria-label="TinkerFootball public site" title="TinkerFootball">
-            <span>TF</span>
+          <Link to="/" className="tf-wordmark !text-[16px] -ml-1" aria-label="Tourney public site" title="Tourney">
+            <span>T</span>
           </Link>
         ) : (
           <Link to="/" className="flex flex-col gap-1 min-w-0" title="View public site">
             <span className="tf-wordmark !text-[16px] [[data-theme=matchday-press]_&]:!text-[13px] [[data-theme=tinker]_&]:!text-[12px]">
-              <span>TinkerFootball</span>
+              <span>Tourney</span>
             </span>
             <span className="tf-label !text-[9.5px] pl-[18px]">{area}</span>
           </Link>

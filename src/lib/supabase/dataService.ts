@@ -32,6 +32,9 @@ import {
 } from '@/lib/demo/seed';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { BACKEND } from '@/lib/backend';
+import type { CsvRecord } from '@/lib/import/csv';
+import { checkPlayers, checkTeams } from '@/lib/import/rules';
+import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
 
 // ============================================================================
@@ -1331,6 +1334,103 @@ const legacyDataService = {
     const { data, error } = await supabase.functions.invoke('provision-captain', { body: input });
     if (error) throw error;
     return data as ProvisionCaptainResult;
+  },
+
+  // 9. CSV IMPORT (offline demo store; the Cloudflare backend does this in one D1 batch).
+  // Validated with the same rules as the Worker, then applied all at once.
+  async importTeams(tournamentId: string, headers: string[], records: CsvRecord[]): Promise<TeamImportResult> {
+    if (isSupabaseConfigured()) throw new Error('CSV import is available on the Cloudflare backend and in the offline demo.');
+    const check = checkTeams(headers, records, { existing: localStore.teams, maxTeams: localStore.settings.max_teams });
+    if (check.errors.length) throw new ImportRejected(`${check.errors.length} problem(s) in the file; nothing was imported.`, check.errors, check.warnings);
+    const now = new Date().toISOString();
+    const warnings = [...check.warnings];
+    const created = check.rows.map((row, i) => {
+      if (row.captain_name) warnings.push({ line: row.line, field: 'captain_name', message: 'Captain accounts and invite links need the live server; ignored in the demo.' });
+      const team: Team = {
+        id: `team-${Date.now()}-${i}`,
+        tournament_id: tournamentId,
+        name: row.name,
+        slug: row.slug,
+        logo_url: null,
+        primary_color: row.primary_color,
+        secondary_color: row.secondary_color,
+        captain_user_id: null,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      };
+      localStore.wallets[team.id] = {
+        id: `w-${team.id}`,
+        tournament_id: tournamentId,
+        team_id: team.id,
+        allocated_tokens: localStore.settings.token_budget_per_team,
+        spent_tokens: 0,
+        updated_at: now,
+      };
+      return team;
+    });
+    localStore.teams.push(...created);
+    localStore.saveToStorage();
+    return { created: created.length, captains: 0, teams: created.map(t => ({ id: t.id, name: t.name, slug: t.slug })), invites: [], warnings };
+  },
+
+  async importPlayers(tournamentId: string, headers: string[], records: CsvRecord[]): Promise<PlayerImportResult> {
+    if (isSupabaseConfigured()) throw new Error('CSV import is available on the Cloudflare backend and in the offline demo.');
+    const check = checkPlayers(headers, records, {
+      teams: localStore.teams.map(t => ({ id: t.id, name: t.name, slug: t.slug, members: localStore.teamMembers.filter(m => m.team_id === t.id).length })),
+      existingNames: localStore.players.map(p => p.full_name),
+      maxSquadSize: localStore.settings.max_squad_size,
+    });
+    if (check.errors.length) throw new ImportRejected(`${check.errors.length} problem(s) in the file; nothing was imported.`, check.errors, check.warnings);
+    const now = new Date().toISOString();
+    let order = localStore.auctionPlayers.reduce((m, ap) => Math.max(m, ap.order_index), 0);
+    let pool = 0;
+    check.rows.forEach((row, i) => {
+      const player: Player = {
+        id: `p-${Date.now()}-${i}`,
+        tournament_id: tournamentId,
+        full_name: row.full_name,
+        nickname: row.nickname,
+        photo_url: row.photo_url,
+        position: row.position,
+        player_number: row.player_number,
+        rating: row.rating,
+        stats: { pace: 70, shooting: 70, passing: 70, defense: 70, physical: 70 },
+        notes: row.notes,
+        registration_status: row.registration_status,
+        created_at: now,
+        updated_at: now,
+      };
+      localStore.players.push(player);
+      if (row.registration_status === 'auction_pool') {
+        pool++;
+        localStore.auctionPlayers.push({
+          id: `ap-${player.id}`,
+          tournament_id: tournamentId,
+          player_id: player.id,
+          order_index: ++order,
+          status: 'upcoming',
+          starting_bid: row.starting_bid ?? localStore.settings.min_starting_bid,
+          final_price: null,
+          winning_team_id: null,
+          auctioned_at: null,
+          player,
+        });
+      } else if (row.team_id) {
+        localStore.teamMembers.push({
+          id: `tm-${player.id}`,
+          tournament_id: tournamentId,
+          team_id: row.team_id,
+          player_id: player.id,
+          assignment_type: 'pre_registered',
+          acquisition_price: 0,
+          jersey_number: row.player_number,
+          assigned_at: now,
+        });
+      }
+    });
+    localStore.saveToStorage();
+    return { created: check.rows.length, auction_pool: pool, pre_registered: check.rows.length - pool, warnings: check.warnings };
   },
 
   // Reset demo state helper

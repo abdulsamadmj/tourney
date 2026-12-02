@@ -3,22 +3,27 @@
  * serves the SPA); VITE_API_BASE points elsewhere only for unusual setups. The session
  * lives in an HttpOnly cookie, so requests just carry credentials.
  */
+import { invalidateLiveSnapshots } from './liveCache';
+
 export const API_BASE = (import.meta.env.VITE_API_BASE ?? '').replace(/\/+$/, '');
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, message: string, code = 'error') {
+  readonly details?: unknown;
+  constructor(status: number, message: string, code = 'error', details?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 export async function api<T>(method: Method, path: string, body?: unknown, init: RequestInit = {}): Promise<T> {
+  if (method !== 'GET') invalidateLiveSnapshots();
   const headers = new Headers(init.headers);
   let payload: BodyInit | undefined;
   if (body instanceof Blob) {
@@ -44,8 +49,8 @@ export async function api<T>(method: Method, path: string, body?: unknown, init:
     }
   }
   if (!res.ok) {
-    const err = (data ?? {}) as { error?: string; code?: string };
-    throw new ApiError(res.status, err.error || `Request failed (${res.status})`, err.code);
+    const err = (data ?? {}) as { error?: string; code?: string; details?: unknown };
+    throw new ApiError(res.status, err.error || `Request failed (${res.status})`, err.code, err.details);
   }
   return data as T;
 }

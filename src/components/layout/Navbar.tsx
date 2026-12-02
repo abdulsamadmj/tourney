@@ -15,8 +15,8 @@ export const PUBLIC_LINKS = [
 ] as const;
 
 export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) => (
-  <Link to="/" className={`tf-wordmark ${className}`} aria-label="TinkerFootball home">
-    <span>TinkerFootball</span>
+  <Link to="/" className={`tf-wordmark ${className}`} aria-label="Tourney home">
+    <span>Tourney</span>
   </Link>
 );
 

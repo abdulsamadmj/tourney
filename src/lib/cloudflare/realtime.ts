@@ -1,13 +1,15 @@
 /**
  * Realtime for the Cloudflare backend: one WebSocket per tournament to its AuctionRoom
- * Durable Object, shared by every subscriber in the tab. The server only says "topic X
- * changed"; subscribers refetch over REST (same contract as the Supabase
- * postgres_changes callbacks, which also just triggered a reload).
+ * Durable Object, shared by every subscriber in the tab. The server says "topic X
+ * changed" and subscribers reload (same contract as the Supabase postgres_changes
+ * callbacks). For the auction topic the message also carries the new live snapshot,
+ * stored in liveCache, so that reload is answered locally without any request.
  *
  * Reconnects with exponential backoff (1s -> 30s, jittered), sends a heartbeat every
  * 25s, and after a reconnect notifies every subscriber once so missed updates resync.
  */
 import { wsUrl } from './api';
+import { dropLiveSnapshot, putLiveSnapshot, type LiveSnapshot } from './liveCache';
 
 export type Topic = 'auction' | 'matches';
 
@@ -85,13 +87,18 @@ class TournamentChannel {
     ws.onmessage = ev => {
       if (typeof ev.data !== 'string' || ev.data === 'pong') return;
       try {
-        const msg = JSON.parse(ev.data) as { type?: string; topic?: Topic };
-        if (msg.type === 'update' && msg.topic) this.queue(msg.topic);
+        const msg = JSON.parse(ev.data) as { type?: string; topic?: Topic; epoch?: string; seq?: number; snapshot?: LiveSnapshot };
+        if (msg.type !== 'update' || !msg.topic) return;
+        if (msg.topic === 'auction' && msg.snapshot && msg.epoch && typeof msg.seq === 'number') {
+          putLiveSnapshot(this.tournamentId, msg.epoch, msg.seq, msg.snapshot);
+        }
+        this.queue(msg.topic);
       } catch {
         // ignore malformed frames
       }
     };
     ws.onclose = () => {
+      dropLiveSnapshot(this.tournamentId); // updates may be missed until we reconnect
       if (this.heartbeat) clearInterval(this.heartbeat);
       this.heartbeat = null;
       if (this.ws !== ws) return; // replaced or closed on purpose
@@ -134,6 +141,7 @@ class TournamentChannel {
     const ws = this.ws;
     this.ws = null;
     this.everOpened = false;
+    dropLiveSnapshot(this.tournamentId);
     ws?.close(1000, 'idle');
   }
 }

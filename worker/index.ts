@@ -1,14 +1,15 @@
 /**
- * TinkerFootball Worker: JSON API under /api/*, R2 media under /media/*, and the built
+ * Tourney Worker: JSON API under /api/*, R2 media under /media/*, and the built
  * SPA for everything else (served by the assets binding before the Worker runs).
  * Routing is a hand-rolled method + path table, no framework.
  */
 import { loadSession } from './auth/session';
 import type { Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
-import * as admin from './routes/admin';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
+import * as captains from './routes/captains';
+import * as imports from './routes/imports';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as t from './routes/tournaments';
@@ -31,6 +32,7 @@ route('GET', '/api/auth/me', auth.me);
 route('POST', '/api/auth/login', auth.login);
 route('POST', '/api/auth/logout', auth.logout);
 route('POST', '/api/auth/password', auth.changePassword);
+route('POST', '/api/auth/invite', auth.invite);
 
 // Tournament, settings, standings
 route('GET', '/api/tournament', t.getTournament);
@@ -45,7 +47,11 @@ route('POST', '/api/teams', t.createTeam);
 route('PATCH', '/api/teams/:id', t.updateTeam);
 route('DELETE', '/api/teams/:id', t.deleteTeam);
 route('GET', '/api/captains', t.captains);
-route('POST', '/api/admin/captains', admin.provisionCaptain);
+route('GET', '/api/admin/captains', captains.list);
+route('POST', '/api/admin/captains', captains.create);
+route('POST', '/api/admin/captains/:id/invite', captains.regenerate);
+route('DELETE', '/api/admin/captains/:id/invite', captains.revoke);
+route('POST', '/api/admin/invites/regenerate', captains.regenerateAll);
 
 // Players and media
 route('GET', '/api/tournaments/:id/players', t.players);
@@ -53,6 +59,10 @@ route('POST', '/api/players', t.createPlayer);
 route('PATCH', '/api/players/:id', t.updatePlayer);
 route('DELETE', '/api/players/:id', t.deletePlayer);
 route('POST', '/api/media/:bucket', media.upload);
+
+// CSV bulk import (admin, all-or-nothing)
+route('POST', '/api/admin/import/teams', imports.teams);
+route('POST', '/api/admin/import/players', imports.players);
 
 // Auction
 route('GET', '/api/tournaments/:id/auction', auction.auction);
@@ -126,14 +136,19 @@ export default {
     return env.ASSETS.fetch(request);
   },
 
-  /** Daily cron: drop expired sessions and sign-in attempts older than a day. */
+  /**
+   * Daily cron: drop expired sessions, sign-in attempts older than a day, and invite links
+   * that expired or were revoked more than 90 days ago (newer ones stay for the status list).
+   */
   async scheduled(_controller, env): Promise<void> {
     const now = new Date();
     const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-    const [sessions, attempts] = await env.DB.batch([
+    const quarterAgo = new Date(now.getTime() - 90 * 86_400_000).toISOString();
+    const [sessions, attempts, invites] = await env.DB.batch([
       env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
       env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(dayAgo),
+      env.DB.prepare('DELETE FROM invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(quarterAgo),
     ]);
-    console.log(JSON.stringify({ event: 'cleanup', sessions: sessions.meta.changes, attempts: attempts.meta.changes }));
+    console.log(JSON.stringify({ event: 'cleanup', sessions: sessions.meta.changes, attempts: attempts.meta.changes, invites: invites.meta.changes }));
   },
 } satisfies ExportedHandler<Env>;
