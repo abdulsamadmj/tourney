@@ -368,6 +368,19 @@ describe('prefetch planner with intensity', () => {
     const texts = planLines({ ...base, picker, intensity: I }).map(l => l.text);
     const said = bidLine(defaultAnnouncerScript, picker, { amount: 130, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 9, level: 'heated' });
     expect(texts).toContain(said!.text);
+    // at every level the plan predicts the line that is then said (a slow exchange: burst 1)
+    for (const level of ['calm', 'building', 'heated', 'frenzy'] as const) {
+      const pk = new LinePicker(firstRng);
+      const plan = planLines({ ...base, picker: pk, intensity: { ...I, level, peakLevel: level } }).map(l => l.text);
+      for (const [team, amount] of [['Blue Thunder', 130], ['Shadow Wolves', 130]] as const) {
+        const line = bidLine(defaultAnnouncerScript, pk.clone(), { amount, team, previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 9, level });
+        expect(plan, `${level}: ${line!.text}`).toContain(line!.text);
+      }
+    }
+    // idle warm-up: with intensity the calm tails of every team are rendered ahead (the lines a quiet lot says)
+    const warm = planLines({ ...base, picker: new LinePicker(firstRng), bids: true, intensity: { ...I, level: 'calm', peakLevel: 'calm' } }).map(l => l.text);
+    for (const team of teams) expect(warm).toContain(`${team} take the lead.`);
+    expect(warm).toContain('Big move!'); // the short jump tail
     const f = planLines({ ...base, picker: new LinePicker(firstRng), intensity: { ...I, level: 'frenzy' } }).map(l => l.text);
     expect(f.slice(0, 3)).toEqual(['One-thirty!', 'One-forty!', 'One-fifty!']);
   });

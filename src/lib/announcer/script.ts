@@ -96,6 +96,8 @@ export interface BidCtx extends TeamAmountCtx {
   increments: number;
   /** Bids on this lot including this one (the frenzy chant names the team every third call). */
   count?: number;
+  /** Bids in the last 2s including this one (2+: a quick exchange, see `QUICK_BID_POOLS`). */
+  burst?: number;
 }
 
 export interface SoldCtx extends IntensityCtx {
@@ -178,7 +180,8 @@ export type AnnouncerScript = { [K in ScriptMoment]: (c: MomentCtx[K]) => string
  *  - building: price + a short phrase (up to 4 words)
  *  - heated: price + a punchy tail (at most 2 words: the team name alone or a short tag), because a
  *    fast exchange cuts anything longer
- *  - frenzy: the price alone, the bare team name on every third call
+ *  - frenzy: the price alone, the bare team name on every third call (a burst, 3+ bids in 2s, is the
+ *    price alone at heated and frenzy: the next bid would cut anything longer)
  * A team can't outbid itself, so every bid is a lead change and no variant says "again" or "still".
  */
 export type LevelPool<C> = Partial<Record<IntensityLevel | 'hush', (c: C) => string[]>>;
@@ -222,10 +225,30 @@ export const BID_LEVEL_POOLS: Record<BidMoment, LevelPool<BidCtx>> = {
   burst: {
     calm: ({ price, team }) => [`${price}!|${team}!`, `${price}!|${team} take over.`, `${price}!|${team} now lead.`],
     building: ({ price, team }) => [`${price}!|${team}!`, `${price}!|${team} take over!`, `${price}!|Quick fire!`],
-    heated: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Quick fire!`, `${price}!|Rapid fire!`],
-    frenzy: chant,
+    // 3+ bids in 2s: a line longer than the price is cut by the next bid, so hot bursts are the price alone.
+    heated: ({ price }) => [`${price}!`],
+    frenzy: ({ price }) => [`${price}!`],
   },
 };
+
+/**
+ * A quick exchange (another bid within the last 2s) at calm or building: the level hasn't caught up
+ * yet (heat ramps over a few bids), but a long line would be cut by the next bid, so these are the
+ * short forms whatever the level: the price plus the team, or the price alone.
+ */
+export const QUICK_BID_POOLS: Record<BidMoment, (c: BidCtx) => string[]> = {
+  firstBid: ({ price, team }) => [`${price}!|${team}!`],
+  bid: ({ price, team }) => [`${price}!|${team}!`, `${price}!`],
+  war: ({ price, team }) => [`${price}!|${team}!`, `${price}!`],
+  jump: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Big move!`],
+  burst: ({ price }) => [`${price}!`],
+};
+
+/** Level pool for a bid moment, or the quick forms when the exchange is quick and the level still low. */
+function bidPool(m: BidMoment, c: BidCtx): string[] | null {
+  if ((c.burst ?? 0) >= 2 && (c.level === 'calm' || c.level === 'building')) return QUICK_BID_POOLS[m](c);
+  return poolFor(BID_LEVEL_POOLS[m], c);
+}
 
 /**
  * Countdown forms, by the lot's PEAK level (design 4.3): calm lots keep the short forms; after a lot
@@ -288,14 +311,13 @@ export const DEFAULT_CALLOUTS: { [K in CalloutId]: (c: CalloutCtx) => string[] }
   newEntrant: c => {
     const ord = ORDINAL_WORDS[c.data.ordinal ?? 0] ?? 'Another';
     const team = c.team ?? 'New bidder';
-    return bySize(c, [`${ord} team in!|${team}!`, `${team} join the bidding.`, `A new bidder!|${team}!`], [`${ord} team in!`, `New bidder!|${team}!`, `${team} join in!`], [`${ord} team!`, `New bidder!`, `Fresh voice!`]);
+    return bySize(c, [`${ord} team in!`, `New bidder!|${team}!`, `${team} join the bidding.`], [`${ord} team in!`, `New bidder!|${team}!`, `${team} join in!`], [`${ord} team!`, `New bidder!`, `Fresh voice!`]);
   },
-  duel: c => {
-    const [a, b] = c.teams;
-    if ((c.data.beat ?? 4) >= 8 || !a || !b)
-      return bySize(c, [`Neither side blinks!`, `Neither will give way!`, `No one backs down!`, `Neither side gives an inch!`], [`Neither side blinks!`, `Neither gives way!`, `No one backs down!`], [`Neither blinks!`, `No retreat!`, `Locked in!`]);
-    return bySize(c, [`Two-horse race!|${a}!|${b}!`, `A duel!|${a}!|${b}!`, `Just two left!|${a}!|${b}!`], [`Two-horse race!`, `A duel!`, `Just two left!`], [`Two-horse race!`, `A duel!`, `Just two!`]);
-  },
+  // A duel is a fast exchange: short at every size, and no team names (both sides are on screen).
+  duel: c =>
+    (c.data.beat ?? 4) >= 8
+      ? bySize(c, [`Neither side blinks!`, `Neither will give way!`, `No one backs down!`, `Neither gives an inch!`], [`Neither side blinks!`, `Neither gives way!`, `No one backs down!`], [`Neither blinks!`, `No retreat!`, `Locked in!`])
+      : bySize(c, [`Two-horse race!`, `A duel!`, `Just two left!`, `A two-team race!`], [`Two-horse race!`, `A duel!`, `Just two left!`], [`Two-horse race!`, `A duel!`, `Just two!`]),
   lull: () => [`Silence in the room…`, `Not a sound…`, `A hush falls…`, `The room holds its breath…`],
   unsoldRisk: ({ price }) => [`Still no bid at ${price}.|Anyone?`, `No bid yet at ${price}.|Who'll start us off?`, `Nothing at ${price} so far.|Anyone?`],
   reentry: c => {
@@ -326,11 +348,11 @@ export const defaultAnnouncerScript: AnnouncerScript = {
     ];
   },
   firstBid: c =>
-    poolFor(BID_LEVEL_POOLS.firstBid, c) ?? [`${c.price}!|${c.team} get us going!`, `${c.price}!|${c.team}. We're away!`, `${c.price}!|${c.team} open the bidding!`],
-  bid: c => poolFor(BID_LEVEL_POOLS.bid, c) ?? [`${c.price}!|${c.team} in!`, `${c.price}!|${c.team}!`, `${c.price}!|${c.team} take the lead!`],
-  war: c => poolFor(BID_LEVEL_POOLS.war, c) ?? [`${c.price}!|${c.team}, the bidding's alive!`, `${c.price}!|${c.team} won't back down!`, `${c.price}!|${c.team}! Here we go!`],
-  jump: c => poolFor(BID_LEVEL_POOLS.jump, c) ?? [`${c.price}!|What a jump from ${c.team}!`, `${c.price}!|${c.team} mean business!`, `${c.price}!|${c.team} want this one!`],
-  burst: c => poolFor(BID_LEVEL_POOLS.burst, c) ?? [`${c.price}!|${c.team}!`],
+    bidPool('firstBid', c) ?? [`${c.price}!|${c.team} get us going!`, `${c.price}!|${c.team}. We're away!`, `${c.price}!|${c.team} open the bidding!`],
+  bid: c => bidPool('bid', c) ?? [`${c.price}!|${c.team} in!`, `${c.price}!|${c.team}!`, `${c.price}!|${c.team} take the lead!`],
+  war: c => bidPool('war', c) ?? [`${c.price}!|${c.team}, the bidding's alive!`, `${c.price}!|${c.team} won't back down!`, `${c.price}!|${c.team}! Here we go!`],
+  jump: c => bidPool('jump', c) ?? [`${c.price}!|What a jump from ${c.team}!`, `${c.price}!|${c.team} mean business!`, `${c.price}!|${c.team} want this one!`],
+  burst: c => bidPool('burst', c) ?? [`${c.price}!|${c.team}!`],
   goingOnce: c => poolFor(COUNTDOWN_POOLS.goingOnce, c, 'peakLevel') ?? [`Going once…`, `${c.price},|going once…`, `Going once,|at ${c.price}…`],
   goingTwice: c => poolFor(COUNTDOWN_POOLS.goingTwice, c, 'peakLevel') ?? [`Going twice…`, `Going twice!|Last chance!`, `Fair warning…|going twice…`],
   lastCall: ({ price }) => [`Any bid at ${price}?|Last call!`, `${price} to start.|Anyone?`],
@@ -573,6 +595,7 @@ export function bidLine(script: AnnouncerScript, picker: LinePicker, b: BidInfo,
   if (b.level) {
     ctx.level = b.level;
     ctx.count = b.count ?? 1;
+    ctx.burst = b.burst;
     if (b.hush) ctx.hush = true;
   }
   const line = scriptLine(script, picker, bidMoment(b), ctx, priceKey(b.amount, inc));

@@ -79,9 +79,10 @@ describe('bid pools: every moment, every level', () => {
       }
   });
 
-  it('calm and building offer 3-4 variants, heated 3-4, so nothing repeats on a run of bids', () => {
+  it('calm, building and heated offer 3-4 variants, so nothing repeats on a run of bids', () => {
     for (const m of MOMENTS)
       for (const level of ['calm', 'building', 'heated'] as const) {
+        if (m === 'burst' && level === 'heated') continue; // a hot burst is the price alone
         const n = BID_LEVEL_POOLS[m][level]!(bidCtx('Blue Thunder', 150, level)).length;
         expect(n, `${m}/${level}`).toBeGreaterThanOrEqual(3);
         expect(n, `${m}/${level}`).toBeLessThanOrEqual(4);
@@ -110,7 +111,10 @@ describe('bid pools: every moment, every level', () => {
   });
 
   it('frenzy is a chant: the price alone, the bare team name on every third call', () => {
-    for (const m of ['bid', 'war', 'burst'] as const) {
+    // a burst (3+ bids in 2s) is the price alone at heated and frenzy: the next bid would cut anything longer
+    for (const level of ['heated', 'frenzy'] as const)
+      for (const count of [1, 3, 6]) expect(BID_LEVEL_POOLS.burst[level]!(bidCtx('Blue Thunder', 160, level, count))).toEqual(['one-sixty!']);
+    for (const m of ['bid', 'war'] as const) {
       for (const count of [1, 2, 4, 5, 7, 8]) expect(BID_LEVEL_POOLS[m].frenzy!(bidCtx('Blue Thunder', 160, 'frenzy', count))).toEqual(['one-sixty!']);
       for (const count of [3, 6, 9]) expect(BID_LEVEL_POOLS[m].frenzy!(bidCtx('Blue Thunder', 160, 'frenzy', count))).toEqual(['one-sixty!|Blue Thunder!']);
     }
@@ -157,6 +161,33 @@ describe('script entry points pick the level pool', () => {
     expect(poolFor(pools, { level: 'heated' })).toEqual(['heated']);
     expect(poolFor(pools, { level: 'calm' })).toBeNull();
     expect(poolFor(pools, {})).toBeNull();
+  });
+});
+
+describe('quick exchanges at a low level', () => {
+  const sc = defaultAnnouncerScript;
+  const b = { amount: 90, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10 };
+  it('another bid within 2s at calm or building: the price plus the team, or the price alone', () => {
+    for (const level of ['calm', 'building'] as const)
+      for (const count of [2, 3, 5]) {
+        const picker = new LinePicker(() => 0.3);
+        for (let amount = 60; amount <= 130; amount += 10) {
+          const l = bidLine(sc, picker, { ...b, amount, count, level, burst: 2 })!;
+          expect(l.parts.slice(1).flatMap(words).length, l.text).toBeLessThanOrEqual(2);
+        }
+      }
+  });
+  it('a slow exchange keeps the fuller calm lines; heated is unchanged', () => {
+    const slow = bidLine(sc, new LinePicker(() => 0), { ...b, count: 2, level: 'calm', burst: 1 })!;
+    expect(slow.parts.slice(1).flatMap(words).length).toBeGreaterThan(2);
+    for (const level of ['heated', 'frenzy'] as const) {
+      const a = bidLine(sc, new LinePicker(() => 0), { ...b, count: 3, level, burst: 2 })!.text;
+      const c = bidLine(sc, new LinePicker(() => 0), { ...b, count: 3, level, burst: 1 })!.text;
+      expect(a).toBe(c);
+    }
+  });
+  it('a quick burst is the price alone', () => {
+    expect(bidLine(sc, new LinePicker(() => 0), { ...b, burst: 3, count: 4, level: 'calm' })!.text).toBe('Ninety!');
   });
 });
 
@@ -335,14 +366,10 @@ describe('callouts: copy for every id, form and level', () => {
     }
   });
 
-  it('duel names both sides on the first beat when calm, and the second beat needs no names', () => {
-    const calm1 = DEFAULT_CALLOUTS.duel(cctx('duel', 'tail', 'calm', { beat: 4 }));
-    expect(calm1.every(r => r.includes('Golden Hawks!') && r.includes('Red Titans!'))).toBe(true);
-    const beat2 = DEFAULT_CALLOUTS.duel(cctx('duel', 'tail', 'calm', { beat: 8 }));
-    expect(beat2.some(r => r.includes('Golden Hawks'))).toBe(false);
-    // no teams: a duel line still reads
-    const solo = DEFAULT_CALLOUTS.duel({ ...cctx('duel', 'tail', 'calm', { beat: 4 }), teams: [] });
-    expect(solo.length).toBeGreaterThanOrEqual(2);
+  it('duel is short at every size and names no team (a duel is a fast exchange)', () => {
+    for (const beat of [4, 8])
+      for (const level of LEVELS) for (const raw of DEFAULT_CALLOUTS.duel(cctx('duel', 'tail', level, { beat }))) expect(tailWords(`x!|${raw}`), raw).toBeLessThanOrEqual(4), expect(raw).not.toContain('Golden Hawks');
+    expect(DEFAULT_CALLOUTS.duel({ ...cctx('duel', 'tail', 'calm', { beat: 4 }), teams: [] }).length).toBeGreaterThanOrEqual(2);
   });
 
   it('calloutLine builds every id into non-empty parts with the callout id and the tail speed', () => {

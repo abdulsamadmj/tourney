@@ -5,6 +5,7 @@
 import { dataService } from '@/lib/supabase/dataService';
 import { BACKEND } from '@/lib/backend';
 import type { Team } from '@/types/database.types';
+import { buildScenario, type NarrationScenarioId } from './narrationScenarios';
 
 export const isDemoMode = () => BACKEND === 'demo';
 
@@ -121,6 +122,141 @@ export function resetDemo(): SimResult {
   if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
   dataService.resetDemoData(); // autopilot (if running) just carries on with the fresh seed
   return { ok: true, message: 'Demo data reset' };
+}
+
+// ---------------------------------------------------------------------------
+// Narration scenarios (DemoDock: Duel, Frenzy, Lull, Record)
+// ---------------------------------------------------------------------------
+let scenarioToken = 0;
+let scenarioRunning: NarrationScenarioId | null = null;
+const scenarioListeners = new Set<(running: NarrationScenarioId | null) => void>();
+
+function setScenarioRunning(v: NarrationScenarioId | null) {
+  if (scenarioRunning === v) return;
+  scenarioRunning = v;
+  scenarioListeners.forEach(l => l(v));
+}
+
+export const runningScenario = () => scenarioRunning;
+
+export function onScenarioChange(cb: (running: NarrationScenarioId | null) => void): () => void {
+  scenarioListeners.add(cb);
+  return () => scenarioListeners.delete(cb);
+}
+
+/** Stop the running scenario after its current step (the lot stays in the ring as it is). */
+export function stopScenario() {
+  scenarioToken++;
+  setScenarioRunning(null);
+}
+
+/** Sleep in short slices so a stop takes effect quickly. */
+async function scenarioSleep(ms: number, token: number) {
+  const end = Date.now() + ms;
+  while (token === scenarioToken && Date.now() < end) await new Promise(r => setTimeout(r, Math.min(100, Math.max(0, end - Date.now()))));
+}
+
+/** One quick sale (opening bid, then the hammer) to build up the session history. */
+async function quickSale(token: number): Promise<boolean> {
+  const { tournament, auction } = await context();
+  if (token !== scenarioToken || !auction?.current_player_id) return false;
+  const teams = await dataService.getTeams(tournament.id);
+  const sold = (await dataService.getAuctionPlayers(tournament.id)).filter(ap => ap.status === 'sold').length;
+  if (!auction.current_bidder_team_id) {
+    const team = teams[sold % teams.length];
+    try {
+      await dataService.placeBid(tournament.id, auction.current_player_id, team.id, auction.current_bid);
+    } catch {
+      return false;
+    }
+    await scenarioSleep(1200, token);
+  }
+  if (token !== scenarioToken) return false;
+  return (await simulateSell()).ok;
+}
+
+/**
+ * Play one scripted lot in real time so the owner can hear the narrator read it (demo mode only).
+ * Autopilot is switched off first. A fresh lot comes into the ring (a lot still in the ring with no
+ * bids is used as it is); the record scenario first sells quick lots until three have sold.
+ * `onStatus` gets progress text.
+ */
+export async function runNarrationScenario(id: NarrationScenarioId, onStatus: (msg: string) => void = () => {}): Promise<SimResult> {
+  if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
+  if (scenarioRunning) return { ok: false, message: `${scenarioRunning} is still running` };
+  setAutopilotEnabled(false);
+  const token = ++scenarioToken;
+  setScenarioRunning(id);
+  const alive = () => token === scenarioToken;
+  try {
+    let { tournament, settings, auction } = await context();
+    if (!auction) return { ok: false, message: 'No auction session' };
+    if (auction.status !== 'active') await dataService.updateAuctionStatus(tournament.id, 'active');
+    const inc = settings.bid_increment || 10;
+
+    const soldCount = async () => (await dataService.getAuctionPlayers(tournament.id)).filter(ap => ap.status === 'sold').length;
+    const need = buildScenario(id, { startingBid: 0, increment: inc, record: null }).needsSold;
+    for (let guard = 0; need > 0 && (await soldCount()) < need && guard < need + 1 && alive(); guard++) {
+      onStatus(`Warm-up: quick sale ${(await soldCount()) + 1} of ${need}`);
+      if (!(await context()).auction?.current_player_id) await nominateNext();
+      await scenarioSleep(3500, token);
+      if (!(await quickSale(token))) break;
+      await scenarioSleep(5500, token);
+    }
+    if (!alive()) return { ok: false, message: 'Stopped' };
+
+    // A fresh lot: use the one in the ring if nobody has bid, else sell it and nominate the next.
+    ({ auction } = await context());
+    let waitMs = 3500; // the nomination line
+    if (!auction?.current_player_id || auction.current_bidder_team_id) {
+      const hadBids = Boolean(auction?.current_bidder_team_id);
+      onStatus('Next lot…');
+      if (!(await nominateNext()).ok) resetDemo(); // out of players: reseed, player 1 is back in the ring
+      waitMs = hadBids ? 8000 : 3500;
+    } else waitMs = 800;
+    await scenarioSleep(waitMs, token);
+    if (!alive()) return { ok: false, message: 'Stopped' };
+
+    ({ tournament, auction } = await context());
+    if (!auction?.current_player_id) return { ok: false, message: 'No player in the ring' };
+    const teams = await dataService.getTeams(tournament.id);
+    const sold = (await dataService.getAuctionPlayers(tournament.id)).filter(ap => ap.status === 'sold');
+    const record = sold.reduce<number | null>((m, ap) => (ap.final_price != null ? Math.max(m ?? 0, ap.final_price) : m), null);
+    const start = auction.current_bid;
+    const sc = buildScenario(id, { startingBid: start, increment: inc, record });
+    const t0 = Date.now();
+    let placed = 0;
+    let price = start;
+    let last = '';
+    for (let k = 0; k < sc.bids.length && alive(); k++) {
+      const b = sc.bids[k];
+      await scenarioSleep(t0 + b.at - Date.now(), token);
+      if (!alive()) break;
+      price = k === 0 ? start : price + Math.max(1, b.raise) * inc;
+      // First choice by the script; if that team can't bid (squad full, purse) the next one does.
+      for (let j = 0; j < teams.length; j++) {
+        const team = teams[(b.team + j) % teams.length];
+        try {
+          await dataService.placeBid(tournament.id, auction.current_player_id, team.id, price);
+          placed++;
+          last = team.name;
+          break;
+        } catch {
+          // try the next team
+        }
+      }
+      onStatus(`${sc.label}: bid ${k + 1}/${sc.bids.length} at ${price}`);
+    }
+    if (!alive()) return { ok: false, message: 'Stopped' };
+    await scenarioSleep(sc.sellAfterMs, token);
+    if (!alive()) return { ok: false, message: 'Stopped' };
+    const sale = await simulateSell();
+    return { ok: placed > 0, message: `${sc.label}: ${placed} bids${last ? `, last ${last}` : ''}. ${sale.message}` };
+  } catch (e) {
+    return { ok: false, message: (e as Error).message };
+  } finally {
+    if (token === scenarioToken) setScenarioRunning(null);
+  }
 }
 
 // ---------------------------------------------------------------------------

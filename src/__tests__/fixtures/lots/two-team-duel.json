@@ -1,0 +1,29 @@
+{
+  "name": "two-team-duel",
+  "description": "Two teams alternate a bid every 1.1s (14 bids, 50 to 180). Heated, the duel callout on the 4th and 8th alternation, a hot sold line.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 26300,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"red","amount":50},
+    {"t":5600,"do":"bid","team":"blue","amount":60},
+    {"t":6700,"do":"bid","team":"red","amount":70},
+    {"t":7800,"do":"bid","team":"blue","amount":80},
+    {"t":8900,"do":"bid","team":"red","amount":90},
+    {"t":10000,"do":"bid","team":"blue","amount":100},
+    {"t":11100,"do":"bid","team":"red","amount":110},
+    {"t":12200,"do":"bid","team":"blue","amount":120},
+    {"t":13300,"do":"bid","team":"red","amount":130},
+    {"t":14400,"do":"bid","team":"blue","amount":140},
+    {"t":15500,"do":"bid","team":"red","amount":150},
+    {"t":16600,"do":"bid","team":"blue","amount":160},
+    {"t":17700,"do":"bid","team":"red","amount":170},
+    {"t":18800,"do":"bid","team":"blue","amount":180},
+    {"t":21800,"do":"sold","team":"blue","price":180}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "name": "lull-then-sold",
+  "description": "A ten-bid fight, then 30s of silence: the lull line 8s after the last bid, a slow hush going once and twice, a hot sold line.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 48500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"hawks","amount":50},
+    {"t":5500,"do":"bid","team":"wolves","amount":60},
+    {"t":6500,"do":"bid","team":"hawks","amount":70},
+    {"t":7500,"do":"bid","team":"wolves","amount":80},
+    {"t":8500,"do":"bid","team":"hawks","amount":90},
+    {"t":9500,"do":"bid","team":"wolves","amount":100},
+    {"t":10500,"do":"bid","team":"hawks","amount":110},
+    {"t":11500,"do":"bid","team":"wolves","amount":120},
+    {"t":12500,"do":"bid","team":"hawks","amount":130},
+    {"t":13500,"do":"bid","team":"wolves","amount":140},
+    {"t":44000,"do":"sold","team":"wolves","price":140}
+  ]
+}

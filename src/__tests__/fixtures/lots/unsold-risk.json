@@ -1,0 +1,15 @@
+{
+  "name": "unsold-risk",
+  "description": "Nobody bids: \"still no bid\" with 40% of the clock left, a last call at 6s, then unsold.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 38500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":34000,"do":"unsold"}
+  ]
+}

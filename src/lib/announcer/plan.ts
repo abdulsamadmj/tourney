@@ -216,6 +216,8 @@ export function planLines(p: PlanInput): Line[] {
       for (const level of WARM_LEVELS)
         for (const team of p.teams)
           for (const m of ['bid', 'war'] as const) planned.push(...variantsOf(p.script, m, { team, amount: 0, price: '', previousTeam: 'x', increments: 1, count: 1, level }, 'tail'));
+      // Jumps are unpredictable: the short (heated) forms, which are what a fast fight says.
+      for (const team of p.teams) planned.push(...variantsOf(p.script, 'jump', { team, amount: 0, price: '', previousTeam: 'x', increments: 3, count: 1, level: 'heated' }, 'tail'));
       for (const lv of [null, 'building', 'heated'] as const)
         for (const [id, data] of GENERIC_CALLOUTS) planned.push(...variantsOf(p.script, id, calloutCtx([], p.amount, data, lv)));
     }

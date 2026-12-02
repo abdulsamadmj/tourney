@@ -1,0 +1,224 @@
+# all-in: Apex Predators have 110 tokens left and bid 100 (91% of their purse): the all-in callout, then 30s of silence (a lull) and the purse-low note on the sold line.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  4.5         bid    Red Titans 50
+  4.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.
+  7.5         bid    Blue Thunder 60
+  7.5  [calm 0.02]    bid    Sixty! And Blue Thunder take over.
+ 10.5         bid    Golden Hawks 70
+ 10.5  [calm 0.20]    bid    Seventy! Golden Hawks step up.
+ 13.5         bid    Red Titans 80
+ 13.5  [building 0.34] bid    Eighty! Red Titans push on!
+ 16.0         bid    Blue Thunder 90
+ 16.0  [building 0.40] bid    Ninety! Blue Thunder dig in!
+ 18.5         cue    allIn (tail, priority 1)
+ 18.5         bid    Apex Predators 100
+ 18.5  [heated 0.55]  bid    A hundred! Everything in!  {allIn}
+ 26.5         cue    lull (gap, priority 2)
+ 26.5  [hush 0.54]    color  A hush falls…  {lull}
+ 42.5  [hush 0.25]    timer  A hundred… Apex Predators… Going once…
+ 45.5  [hush 0.20]    timer  Last chance… Going twice…
+ 49.0         cue    purseLow (suffix, priority 3)
+ 49.5  [calm 0.15]    major  Sold! To Apex Predators! A hundred! What a contest! Purse nearly gone.  {purseLow}
+
+# late-bid: Golden Hawks bid with 4s left, Blue Thunder with 2.5s left on the next clock: "late bid" then "late, late", each said with the bid. The first sale of the night.
+  0.0  [calm 0.00]    major  Next up, lot one! Lucas Silva, midfielder. Opening at fifty.
+  4.5         bid    Red Titans 50
+  4.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.
+ 11.5         bid    Blue Thunder 60
+ 11.5  [calm 0.01]    bid    Sixty! And Blue Thunder take over.
+ 19.5         bid    Red Titans 70
+ 19.5  [calm 0.17]    bid    Seventy! Red Titans step up.
+ 43.5  [calm 0.08]    timer  Seventy, Going once…
+ 45.5         cue    lateBid (tail, priority 1)
+ 45.5         bid    Golden Hawks 80
+ 45.5  [building 0.32] bid    Eighty! Golden Hawks come late!  {lateBid}
+ 69.5  [calm 0.07]    timer  Going once, At eighty…
+ 72.5  [calm 0.06]    timer  Fair warning… Going twice…  (cut at 73.0)
+ 73.0         cue    lateBid (tail, priority 1)
+ 73.0         bid    Blue Thunder 90
+ 73.0  [calm 0.21]    bid    Ninety! Late, late bid! Blue Thunder!  {lateBid}
+ 97.0  [calm 0.09]    timer  Going once…
+100.0  [calm 0.07]    timer  Going twice…
+104.0         cue    firstSale (suffix, priority 3)
+104.5  [calm 0.06]    major  Sold! Blue Thunder! Ninety! The first one off the board!  {firstSale}
+
+# lull-then-sold: A ten-bid fight, then 30s of silence: the lull line 8s after the last bid, a slow hush going once and twice, a hot sold line.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  4.5         bid    Golden Hawks 50
+  4.5  [calm 0.00]    bid    Fifty! Golden Hawks open the bidding.  (cut at 5.5)
+  5.5         bid    Shadow Wolves 60
+  5.5  [calm 0.02]    bid    Sixty! Shadow Wolves!  (cut at 6.5)
+  6.5         bid    Golden Hawks 70
+  6.5  [calm 0.15]    bid    Seventy!
+  7.5         cue    duel (tail, priority 2)
+  7.5         bid    Shadow Wolves 80
+  7.5  [calm 0.27]    bid    Eighty! Two-horse race!  {duel}  (cut at 8.5)
+  8.5         bid    Golden Hawks 90
+  8.5  [building 0.40] bid    Ninety!
+  9.5         bid    Shadow Wolves 100
+  9.5  [building 0.50] bid    A hundred!
+ 10.5         bid    Golden Hawks 110
+ 10.5  [heated 0.59]  bid    One-ten!
+ 11.5         bid    Shadow Wolves 120
+ 11.5  [heated 0.66]  bid    One-twenty!
+ 12.5         bid    Golden Hawks 130
+ 12.5  [heated 0.71]  bid    One-thirty!
+ 13.5         bid    Shadow Wolves 140
+ 13.5  [heated 0.75]  bid    One-forty!
+ 21.5         cue    lull (gap, priority 2)
+ 21.5  [hush 0.66]    color  A hush falls…  {lull}
+ 37.5  [hush 0.31]    timer  Shadow Wolves at one-forty… Going once…
+ 40.5  [hush 0.24]    timer  Going twice… Any advance?
+ 44.5  [calm 0.18]    major  Sold! To Shadow Wolves! One-forty! What a contest!
+
+# record-price: Four lots sold, the record is 150. This lot climbs from 80 to 190: the record callout on the first bid past 150 and again on the sold line.
+  0.0  [calm 0.00]    major  Lot five. Lucas Silva, a midfielder. Who'll give me eighty?
+  4.5         bid    Red Titans 80
+  4.5  [calm 0.00]    bid    Eighty! Red Titans get us going!  (cut at 6.3)
+  6.3         bid    Blue Thunder 90
+  6.3  [calm 0.02]    bid    Ninety!
+  8.1         bid    Golden Hawks 100
+  8.1  [calm 0.18]    bid    A hundred! Golden Hawks!
+  9.9         bid    Red Titans 110
+  9.9  [building 0.33] bid    One-ten!
+ 11.7         bid    Blue Thunder 120
+ 11.7  [building 0.42] bid    One-twenty! Blue Thunder!
+ 13.5         bid    Golden Hawks 130
+ 13.5  [building 0.48] bid    One-thirty!
+ 15.3         bid    Red Titans 140
+ 15.3  [building 0.52] bid    One-forty! Red Titans!
+ 17.1         bid    Blue Thunder 150
+ 17.1  [heated 0.56]  bid    One-fifty! Relentless!
+ 18.9         cue    record (tail, priority 1)
+ 18.9         bid    Golden Hawks 160
+ 18.9  [heated 0.74]  bid    One-sixty! Record price!  {record}
+ 20.7         bid    Red Titans 170
+ 20.7  [heated 0.72]  bid    One-seventy! Game on!
+ 22.5         bid    Blue Thunder 180
+ 22.5  [heated 0.71]  bid    One-eighty! Fight on!
+ 24.3         bid    Golden Hawks 190
+ 24.3  [heated 0.71]  bid    One-ninety! Relentless!
+ 27.8         cue    record (suffix, priority 1)
+ 28.3  [heated 0.68]  major  Sold! Blue Thunder prevail! One-ninety! Hard fought! Record price tonight!  {record}
+
+# slow-lot: A quiet lot: three bids 8-10s apart, going once and twice, sold on the clock. Sounds like the old narrator: full lines, no callouts.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  5.5         bid    Red Titans 50
+  5.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.
+ 14.5         bid    Blue Thunder 60
+ 14.5  [calm 0.01]    bid    Sixty! And Blue Thunder take over.
+ 24.5         bid    Red Titans 70
+ 24.5  [calm 0.16]    bid    Seventy! Red Titans step up.
+ 48.5  [calm 0.07]    timer  Seventy, Going once…
+ 51.5  [calm 0.06]    timer  Going twice! Last chance!
+ 55.5  [calm 0.05]    major  Sold! Red Titans get their player! Seventy!
+
+# statement-jump: A steady lot, then Shadow Wolves jump six increments (80 to 140): the statement callout, a kick in heat, a quick answer, then silence.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  4.5         bid    Red Titans 50
+  4.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.
+  8.5         bid    Blue Thunder 60
+  8.5  [calm 0.02]    bid    Sixty! And Blue Thunder take over.
+ 12.5         bid    Golden Hawks 70
+ 12.5  [calm 0.19]    bid    Seventy! Golden Hawks step up.
+ 16.5         bid    Blue Thunder 80
+ 16.5  [building 0.32] bid    Eighty! Blue Thunder push on!
+ 19.5         cue    statement (tail, priority 2)
+ 19.5         bid    Shadow Wolves 140
+ 19.5  [heated 0.68]  bid    One-forty! Message sent!  {statement}
+ 22.0         bid    Red Titans 150
+ 22.0  [heated 0.71]  bid    One-fifty! Relentless!
+ 30.0         cue    lull (gap, priority 2)
+ 30.0  [hush 0.57]    color  The room holds its breath…  {lull}
+ 46.0  [hush 0.27]    timer  One-fifty with Red Titans… Going once…
+ 49.0  [hush 0.21]    timer  Fair warning… Going twice…
+ 53.0  [calm 0.17]    major  Sold! Red Titans prevail! One-fifty! Hard fought!
+
+# three-team-scrum: Three teams, then a fourth, a bid every 0.7-0.8s (21 bids, 50 to 260). Building to heated to frenzy: the price chant, the bare team name every third call.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  4.5         bid    Red Titans 50
+  4.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.  (cut at 5.4)
+  5.3         bid    Blue Thunder 60
+  5.4  [calm 0.02]    bid    Sixty! Blue Thunder!  (cut at 6.3)
+  6.1         bid    Shadow Wolves 70
+  6.3  [calm 0.13]    bid    Seventy!
+  6.9         bid    Red Titans 80
+  7.2  [calm 0.30]    bid    Eighty!
+  7.7         bid    Blue Thunder 90
+  8.1  [building 0.46] bid    Ninety!
+  8.5         cue    milestone (gap, priority 3)
+  8.5         bid    Shadow Wolves 100
+  8.5         -      color  That's double the opening bid!  (not spoken: replaced or expired)
+  8.9  [building 0.52] bid    A hundred!
+  9.3         bid    Red Titans 110
+  9.7  [heated 0.63]  bid    One-ten!
+ 10.1         bid    Blue Thunder 120
+ 10.4  [heated 0.68]  bid    One-twenty!
+ 10.9         bid    Shadow Wolves 130
+ 11.2  [heated 0.74]  bid    One-thirty!
+ 11.7         bid    Golden Hawks 140
+ 11.8  [frenzy 0.87]  bid    One-forty!
+ 12.4         bid    Red Titans 150
+ 12.4  [frenzy 0.90]  bid    One-fifty!
+ 13.1         bid    Blue Thunder 160
+ 13.1  [frenzy 0.91]  bid    One-sixty!
+ 13.8         bid    Shadow Wolves 170
+ 13.8  [frenzy 0.93]  bid    One-seventy!
+ 14.5         bid    Golden Hawks 180
+ 14.5  [frenzy 0.94]  bid    One-eighty!
+ 15.2         bid    Red Titans 190
+ 15.2  [frenzy 0.95]  bid    One-ninety!
+ 15.9         bid    Blue Thunder 200
+ 15.9  [frenzy 0.95]  bid    Two hundred!
+ 16.6         bid    Shadow Wolves 210
+ 16.6  [frenzy 0.96]  bid    Two-ten!
+ 17.3         bid    Golden Hawks 220
+ 17.3  [frenzy 0.96]  bid    Two-twenty!
+ 18.0         bid    Red Titans 230
+ 18.0  [frenzy 0.97]  bid    Two-thirty!
+ 18.7         bid    Blue Thunder 240
+ 18.7  [frenzy 0.97]  bid    Two-forty!
+ 19.4         bid    Shadow Wolves 250
+ 19.4  [frenzy 0.98]  bid    Two-fifty!
+ 23.4  [frenzy 0.99]  major  Sold! Shadow Wolves! Two-fifty! What a finish!
+
+# two-team-duel: Two teams alternate a bid every 1.1s (14 bids, 50 to 180). Heated, the duel callout on the 4th and 8th alternation, a hot sold line.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+  4.5         bid    Red Titans 50
+  4.5  [calm 0.00]    bid    Fifty! Red Titans open the bidding.  (cut at 5.6)
+  5.6         bid    Blue Thunder 60
+  5.6  [calm 0.02]    bid    Sixty! Blue Thunder!
+  6.7         bid    Red Titans 70
+  6.7  [calm 0.16]    bid    Seventy!
+  7.8         cue    duel (tail, priority 2)
+  7.8         bid    Blue Thunder 80
+  7.8  [calm 0.28]    bid    Eighty! Two-horse race!  {duel}
+  8.9         bid    Red Titans 90
+  8.9  [building 0.41] bid    Ninety!
+ 10.0         bid    Blue Thunder 100
+ 10.0  [building 0.51] bid    A hundred! Blue Thunder!  (cut at 11.1)
+ 11.1         bid    Red Titans 110
+ 11.1  [heated 0.59]  bid    One-ten! Relentless!
+ 12.2         bid    Blue Thunder 120
+ 12.2  [heated 0.65]  bid    One-twenty! Blue Thunder!
+ 13.3         bid    Red Titans 130
+ 13.3  [heated 0.71]  bid    One-thirty! Game on!
+ 14.4         bid    Blue Thunder 140
+ 14.4  [heated 0.75]  bid    One-forty! Fight on!
+ 15.5         bid    Red Titans 150
+ 15.5  [heated 0.78]  bid    One-fifty! Relentless!
+ 16.6         cue    duel (tail, priority 2)
+ 16.6         bid    Blue Thunder 160
+ 16.6  [heated 0.80]  bid    One-sixty! No retreat!  {duel}
+ 17.7         bid    Red Titans 170
+ 17.7  [frenzy 0.81]  bid    One-seventy!
+ 18.8         bid    Blue Thunder 180
+ 18.8  [frenzy 0.82]  bid    One-eighty!
+ 22.3  [frenzy 0.83]  major  Sold! Blue Thunder win it! One-eighty! Take a bow!
+
+# unsold-risk: Nobody bids: "still no bid" with 40% of the clock left, a last call at 6s, then unsold.
+  0.0  [calm 0.00]    major  Lot six. Lucas Silva, midfielder. We start at fifty.
+ 18.0         cue    unsoldRisk (gap, priority 2)
+ 18.0  [calm 0.00]    color  Nothing at fifty so far. Anyone?  {unsoldRisk}
+ 24.0  [calm 0.00]    timer  Fifty to start. Anyone?
+ 34.3  [calm 0.00]    major  No takers! Lucas Silva passes.
