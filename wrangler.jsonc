@@ -3,7 +3,8 @@
 // Runbook: docs/cloudflare/DEPLOY.md
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tinkerfootball",
+  "name": "tourney",
+  "account_id": "41a4ec479abec7959c5e7004ef851e5e",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
@@ -20,10 +21,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "tinkerfootball",
-      // Replace with the id printed by `npx wrangler d1 create tinkerfootball`.
-      // Local dev (wrangler dev / --local) works with this placeholder.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "tourney",
+      // Created with `npx wrangler d1 create tourney --location apac`.
+      "database_id": "aff6a331-9515-423e-803f-fc2e2d332c77",
       "migrations_dir": "migrations"
     }
   ],
@@ -31,7 +31,7 @@
   "r2_buckets": [
     {
       "binding": "MEDIA",
-      "bucket_name": "tinkerfootball-media"
+      "bucket_name": "tourney-media"
     }
   ],
 
