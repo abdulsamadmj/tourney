@@ -1,10 +1,34 @@
 /**
  * Home Colours sound pack: a stadium anthem. Every bid is one big tom-drum hit whose pitch climbs
- * with the price; a lead change draws a crowd "ohh"; a sale is a stadium horn over a drum roll
- * that resolves on a final hit. Synthesised with the shared toolkit (no audio files).
+ * with the price; a lead change draws a crowd "ohh"; a sale is a goal celebration: drum hit, arena
+ * horn and a stadium roar (CC0 recordings, see public/assets/sfx/home-colours/CREDITS.md).
  */
-import { chord, mtof, noise, semi, tone } from '@/lib/sfx';
+import { mtof, noise, preloadSamples, sample, tone } from '@/lib/sfx';
 import type { BidSfxCtx, SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/home-colours/CREDITS.md). */
+export const HOME_SAMPLES = {
+  /** Big drum hit (robertmcdonald, Freesound 139507, CC0). */
+  drum: `${BASE}assets/sfx/home-colours/drum.mp3`,
+  /** Arena goal horn with the crowd (SEF7, Freesound 702099, CC0). */
+  horn: `${BASE}assets/sfx/home-colours/horn.mp3`,
+  /** Stadium goal roar (freesound, Freesound 25304, CC0). */
+  roar: `${BASE}assets/sfx/home-colours/roar.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadHomeSamples(): () => void {
+  const urls = Object.values(HOME_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /** Tom pitch: ~5 semitones per doubling of the price from 50 tokens (≈ 80Hz → 210Hz). */
 function tomNote(amount: number): number {
@@ -26,24 +50,6 @@ function ohh(at = 0, gain = 1) {
   noise({ at, gain: 0.2 * gain, a: 0.12, d: 0.25, s: 0.6, hold: 0.25, r: 0.55, rate: 0.85, filter: { type: 'bandpass', f: 420, to: 560, q: 2.2 }, verb: 0.55, pan: -0.35 });
   noise({ at: at + 0.04, gain: 0.14 * gain, a: 0.14, d: 0.25, s: 0.55, hold: 0.22, r: 0.5, filter: { type: 'bandpass', f: 820, to: 700, q: 2.6 }, verb: 0.55, pan: 0.35 });
   noise({ at: at + 0.02, gain: 0.06 * gain, a: 0.1, d: 0.2, s: 0.5, hold: 0.2, r: 0.45, filter: { type: 'bandpass', f: 2400, q: 3 }, verb: 0.5 });
-}
-
-/** Stadium air horn: three detuned saws through a closing low-pass. */
-function horn(midi: number, at: number, len: number, gain = 1) {
-  const f = mtof(midi);
-  for (const [d, p] of [[-9, -0.3], [0, 0], [8, 0.3]] as const) {
-    tone({ at, f, type: 'sawtooth', detune: d, gain: 0.07 * gain, a: 0.025, d: 0.08, s: 0.85, hold: len, r: 0.18, filter: { type: 'lowpass', f: 2600, to: 1400 }, pan: p, verb: 0.45 });
-  }
-  tone({ at, f: f / 2, type: 'square', gain: 0.04 * gain, a: 0.03, d: 0.1, s: 0.8, hold: len, r: 0.15, filter: { type: 'lowpass', f: 600 } });
-}
-
-/** Snare-ish roll: fast noise strokes, swelling. */
-function roll(at: number, len: number, gain = 1) {
-  const n = Math.round(len / 0.045);
-  for (let i = 0; i < n; i++) {
-    const k = i / n;
-    noise({ at: at + i * 0.045, gain: (0.05 + 0.12 * k) * gain, a: 0.001, d: 0.05, r: 0.02, filter: { type: 'bandpass', f: 1900, q: 0.9 }, pan: i % 2 ? 0.15 : -0.15 });
-  }
 }
 
 export const homeColoursSfx: Partial<SfxPack> = {
@@ -69,16 +75,16 @@ export const homeColoursSfx: Partial<SfxPack> = {
     ohh(0.05, 0.7);
   },
 
-  sold({ price }) {
-    const root = 55 + Math.max(0, Math.min(7, Math.round(Math.log2(Math.max(1, price) / 50) * 2)));
-    roll(0, 0.6, 1);
-    tom(40, 0.6, 1.1);
-    noise({ at: 0.6, gain: 0.16, a: 0.002, d: 0.5, r: 0.6, filter: { type: 'highpass', f: 5000 }, verb: 0.5 }); // crash
-    horn(root, 0.62, 0.42, 1);
-    horn(root + 5, 1.1, 0.7, 1);
-    chord([0, 4, 7].map(s => semi(mtof(root + 5), s)), { at: 1.1, type: 'triangle', gain: 0.06, a: 0.02, d: 0.3, s: 0.6, hold: 0.5, r: 0.5, verb: 0.6 });
-    noise({ at: 0.65, gain: 0.16, a: 0.4, d: 0.4, s: 0.7, hold: 0.9, r: 1.1, rate: 0.8, filter: { type: 'bandpass', f: 600, to: 950, q: 0.5 }, verb: 0.6, pan: -0.25 });
-    noise({ at: 0.7, gain: 0.1, a: 0.45, d: 0.4, s: 0.65, hold: 0.85, r: 1.0, filter: { type: 'bandpass', f: 1600, to: 2100, q: 0.6 }, verb: 0.6, pan: 0.25 });
+  sold() {
+    // Goal! As the band rises: a big drum hit, the arena goal horn with the crowd behind it, a
+    // stadium roar, and a crash; a second drum hit as the team lands (1.0s). Ends by ~2.7s.
+    sample(HOME_SAMPLES.drum, { at: 0, gain: 0.9, verb: 0.2 });
+    tom(38, 0, 0.7);
+    noise({ gain: 0.12, a: 0.002, d: 0.35, r: 0.3, filter: { type: 'highpass', f: 5000 }, verb: 0.4 }); // crash
+    sample(HOME_SAMPLES.horn, { at: 0.02, gain: 0.55 });
+    sample(HOME_SAMPLES.roar, { at: 0.08, gain: 0.5 });
+    sample(HOME_SAMPLES.drum, { at: 1.0, gain: 0.6, rate: 1.12, verb: 0.2 });
+    tom(43, 1.0, 0.5);
   },
 
   unsold() {

@@ -1,10 +1,32 @@
 /**
  * Deadline Day sound: a sports-news broadcast package. Whoosh-hits for bids (pitch rises with the
- * price), a tight version for bursts, a deep news-sting on DONE DEAL timed to the ceremony frames,
- * a ticking clock with a sub pulse in the last 5s, and a soft down-sweep for no deal.
+ * price), a tight version for bursts, a recorded sports-TV hit and crowd roar on DONE DEAL timed
+ * to the ceremony frames, a ticking clock with a sub pulse in the last 5s, and a soft down-sweep for no deal.
  * Everything else (nominate, pause, resume, ui taps) uses the default pack.
  */
-import { chord, mtof, noise, semi, tone, type BidSfxCtx, type SfxPack } from '@/lib/sfx';
+import { chord, mtof, noise, preloadSamples, sample, semi, tone, type BidSfxCtx, type SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/deadline-day/CREDITS.md). */
+export const DEADLINE_SAMPLES = {
+  /** Cinematic hit with horns: the DONE DEAL slam (DeVern, Freesound 427803, CC0). */
+  sting: `${BASE}assets/sfx/deadline-day/sting.mp3`,
+  /** Roaring crowd (benfree, Freesound 130568, CC0). */
+  roar: `${BASE}assets/sfx/deadline-day/roar.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadDeadlineSamples(): () => void {
+  const urls = Object.values(DEADLINE_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /** ~5 semitones per doubling from 50 tokens, capped two octaves up. */
 function priceNote(amount: number, base = 62): number {
@@ -49,27 +71,25 @@ export const deadlineSfx: Partial<SfxPack> = {
   },
 
   sold({ price }) {
+    // DONE DEAL, timed to the ceremony: short air for the three wipes, then at 380ms the slam:
+    // a recorded sports-TV hit (brass + boom) with a sub thump and a bright synth stab on top, and
+    // the studio crowd roars under it. The fee landing at 2.72s gets one tight tick. Ends by ~3s.
     const root = mtof(priceNote(price, 50) - 12);
-    // 0: three sheared wipes
-    whoosh(0, 0.34, 300, 5200, 0.26, -0.4);
-    // 380: DONE DEAL slams in
-    tone({ at: 0.38, f: 90, to: 38, glide: 0.25, type: 'sine', gain: 0.7, a: 0.001, d: 0.35, r: 0.1 });
-    noise({ at: 0.38, gain: 0.34, a: 0.001, d: 0.06, r: 0.04, filter: { type: 'bandpass', f: 2600, q: 0.9 } });
-    chord([0, 7, 12, 15].map(n => semi(root, n + 12)), { at: 0.39, type: 'sawtooth', gain: 0.2, a: 0.004, d: 0.4, s: 0.05, r: 0.3, filter: { type: 'lowpass', f: 3600, to: 900 }, verb: 0.4, strum: 0.004 });
+    whoosh(0, 0.3, 300, 5200, 0.18, -0.4);
+    const slam = 0.38;
+    // The recording's transient sits ~40ms in, so it starts a touch early to hit the frame.
+    sample(DEADLINE_SAMPLES.sting, { at: slam - 0.04, gain: 0.8, verb: 0.12 });
+    tone({ at: slam, f: 90, to: 38, glide: 0.25, type: 'sine', gain: 0.6, a: 0.001, d: 0.3, r: 0.08 });
+    noise({ at: slam, gain: 0.3, a: 0.001, d: 0.05, r: 0.03, filter: { type: 'bandpass', f: 2600, q: 0.9 } });
+    chord([0, 7, 12, 15].map(n => semi(root, n + 12)), { at: slam + 0.01, type: 'sawtooth', gain: 0.16, a: 0.004, d: 0.3, s: 0.05, r: 0.2, filter: { type: 'lowpass', f: 3600, to: 900 }, verb: 0.3, strum: 0.004 });
+    sample(DEADLINE_SAMPLES.roar, { at: slam + 0.04, gain: 0.55 });
     // 700: the team floods in
-    whoosh(0.66, 0.2, 400, 3000, 0.14, 0.4);
-    // 2.1 to 2.72: rising synth under the fee count
-    tone({ at: 2.1, f: semi(root, 12), to: semi(root, 24), glide: 0.6, type: 'sawtooth', gain: 0.07, a: 0.08, d: 0.5, s: 0.6, hold: 0.05, r: 0.05, filter: { type: 'lowpass', f: 900, to: 5000, q: 2 }, verb: 0.2 });
-    noise({ at: 2.12, gain: 0.08, a: 0.55, d: 0.05, r: 0.04, filter: { type: 'highpass', f: 1500, to: 7000 } });
-    // 2.72: the fee lands: deep news-sting impact + bright stab
-    tone({ at: 2.72, f: 70, to: 30, glide: 0.4, type: 'sine', gain: 0.85, a: 0.001, d: 0.55, r: 0.2 });
-    noise({ at: 2.72, gain: 0.45, a: 0.001, d: 0.14, r: 0.1, filter: { type: 'lowpass', f: 900, to: 150 }, rate: 0.6 });
-    chord([0, 7, 12, 16, 19].map(n => semi(root, n + 12)), { at: 2.73, type: 'sawtooth', gain: 0.26, a: 0.004, d: 0.7, s: 0.1, hold: 0.05, r: 0.7, filter: { type: 'lowpass', f: 5200, to: 1200, q: 0.6 }, verb: 0.5, strum: 0.006 });
-    // crowd swell through the hold
-    noise({ at: 2.75, gain: 0.18, a: 0.35, d: 0.3, s: 0.6, hold: 0.5, r: 0.9, filter: { type: 'bandpass', f: 650, to: 1200, q: 0.5 }, verb: 0.55, pan: -0.3 });
-    noise({ at: 2.8, gain: 0.11, a: 0.4, d: 0.3, s: 0.5, hold: 0.45, r: 0.8, filter: { type: 'bandpass', f: 1800, to: 2600, q: 0.7 }, verb: 0.55, pan: 0.3 });
-    // 4.0: reverse wipes
-    whoosh(4.0, 0.3, 4800, 400, 0.18, 0.4);
+    whoosh(0.66, 0.18, 400, 3000, 0.1, 0.4);
+    // 2.72: the fee lands: a tight broadcast tick, no tail
+    const fee = 2.72;
+    tone({ at: fee, f: 80, to: 44, glide: 0.12, type: 'sine', gain: 0.45, a: 0.001, d: 0.16, r: 0.05 });
+    noise({ at: fee, gain: 0.2, a: 0.0008, d: 0.025, r: 0.015, filter: { type: 'highpass', f: 2400 } });
+    chord([0, 7, 12, 16].map(n => semi(root, n + 12)), { at: fee + 0.004, type: 'sawtooth', gain: 0.1, a: 0.002, d: 0.12, r: 0.08, filter: { type: 'lowpass', f: 4200, to: 1400 }, verb: 0.15, strum: 0.003 });
   },
 
   unsold() {

@@ -23,6 +23,7 @@ import {
   useElapsed,
   useUntil,
 } from './shared';
+import { preloadPitSamples } from './sfx';
 
 /* ==========================================================================
    PIT WALL stage (DIRECTIONS_V2.md §4)
@@ -501,6 +502,7 @@ const Purses: React.FC<{ live: LiveAuctionState; leaderId: string | null; outbid
    -------------------------------------------------------------------------- */
 
 export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
+  useEffect(preloadPitSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const rootRef = useRef<HTMLDivElement>(null);
   const size = useStageSize(rootRef);
   const box = classify(size.width, size.height);

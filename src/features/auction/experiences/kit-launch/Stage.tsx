@@ -21,6 +21,7 @@ import {
   useElapsed,
   useUntil,
 } from './shared';
+import { preloadKitSamples } from './sfx';
 
 /* --------------------------------------------------------------------------
    Timing
@@ -409,6 +410,7 @@ const PhotoBlock: React.FC<{ content: PhotoContent; reduced: boolean; showNext: 
    -------------------------------------------------------------------------- */
 
 export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
+  useEffect(preloadKitSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const ss = useStageSize();
   const portrait = ss.orientation === 'portrait';
   const v = useView(live, activeEvent);

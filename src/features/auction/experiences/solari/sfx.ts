@@ -1,9 +1,33 @@
-import { fm, mtof, noise, semi, tone, type SfxPack } from '@/lib/sfx';
+import { fm, mtof, noise, preloadSamples, sample, semi, tone, type SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/solari/CREDITS.md). */
+export const SOLARI_SAMPLES = {
+  /** A real split-flap board updating (ngruber, Freesound 261244, CC0). */
+  flaps: `${BASE}assets/sfx/solari/flaps.mp3`,
+  /** UK station information chime, the bright ding-dong (Liam125, Freesound 442556, CC0). */
+  chime: `${BASE}assets/sfx/solari/chime.mp3`,
+  /** Short applause burst (soundmary, Freesound 117592, CC0). */
+  applause: `${BASE}assets/sfx/solari/applause.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadSolariSamples(): () => void {
+  const urls = Object.values(SOLARI_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /**
  * Solari sound pack: the board's own mechanics. Flaps are short, bright, slightly hollow clacks
  * (bandpassed noise + a tiny pitched body), never 8-bit. A departure-board chime announces a lot;
- * a sale is a cascade of flaps landing, then a bright three-note chime.
+ * a sale is a real flap-board cascade landing into a station ding-dong and a burst of applause.
  */
 
 /** One flap landing. Varied a little per call so a run never sounds like a loop. */
@@ -48,13 +72,16 @@ export const solariSfx: Partial<SfxPack> = {
     boardChime(0, 72, 1);
   },
 
-  sold({ price }) {
-    // the whole board turns over: a long dense cascade, then a bright chime on the landing
-    clatter(26, 0.62, 1);
-    noise({ gain: 0.18, a: 0.002, d: 0.08, r: 0.06, filter: { type: 'lowpass', f: 700, to: 220 } });
-    const base = 79 + Math.min(5, Math.round(Math.log2(Math.max(50, price) / 50) * 2));
-    boardChime(0.62, base, 1.5);
-    fm({ at: 0.94, f: semi(mtof(base), 12), ratio: 3.5, index: 2.2, gain: 0.07, a: 0.003, d: 1.1, r: 0.5, verb: 0.6 });
+  sold() {
+    // The whole board turns over: a real split-flap clatter (its last flaps land at ~0.88s, with the
+    // price) thickened by a few synth flaps, a low thump as the drum starts, then the station
+    // ding-dong as the price lands and a short burst of applause. Ends by ~2.8s.
+    sample(SOLARI_SAMPLES.flaps, { at: 0, gain: 0.75, pan: -0.1 });
+    clatter(14, 0.8, 0.5);
+    noise({ gain: 0.16, a: 0.002, d: 0.08, r: 0.06, filter: { type: 'lowpass', f: 700, to: 220 } });
+    const land = 0.88;
+    sample(SOLARI_SAMPLES.chime, { at: land, gain: 0.62, verb: 0.3 });
+    sample(SOLARI_SAMPLES.applause, { at: land + 0.04, gain: 0.85 });
   },
 
   unsold() {

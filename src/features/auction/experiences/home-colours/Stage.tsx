@@ -20,6 +20,7 @@ import {
   useLagged,
   useUntil,
 } from './shared';
+import { preloadHomeSamples } from './sfx';
 
 /* --------------------------------------------------------------------------
    Events
@@ -409,6 +410,7 @@ const Purses: React.FC<{
    -------------------------------------------------------------------------- */
 
 export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
+  useEffect(preloadHomeSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const ss = useStageSize();
   const port = ss.orientation === 'portrait' && ss.width / Math.max(1, ss.height) < 0.9;
   const v = useView(live, activeEvent);

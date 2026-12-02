@@ -1,8 +1,34 @@
 /**
  * Kit Launch sound pack: clean, modern, product-film. Soft sub-drops, glassy ticks, a camera
- * shutter on nominate, a bass hit and an airy riser into the price on sold. No crowd, no wood.
+ * shutter on nominate; on sold a clean riser into a bass hit, a bright shimmer and a short airy cheer.
  */
-import { fm, mtof, noise, semi, tone, type BidSfxCtx, type SfxPack } from '@/lib/sfx';
+import { fm, mtof, noise, preloadSamples, sample, tone, type BidSfxCtx, type SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/kit-launch/CREDITS.md). */
+export const KIT_SAMPLES = {
+  /** Short riser with a hard stop (syntheffects, Freesound 685256, CC0). */
+  riser: `${BASE}assets/sfx/kit-launch/riser.mp3`,
+  /** Synth bass drop impact (AlexLane, Freesound 475005, CC0). */
+  bass: `${BASE}assets/sfx/kit-launch/bass.mp3`,
+  /** Shimmering success chime (Philip_Berger, Freesound 648212, CC0). */
+  shimmer: `${BASE}assets/sfx/kit-launch/shimmer.mp3`,
+  /** Small crowd "yay" and applause (jessepash, Freesound 139972, CC0). */
+  cheer: `${BASE}assets/sfx/kit-launch/cheer.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadKitSamples(): () => void {
+  const urls = Object.values(KIT_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /** Price → MIDI note: about 4 semitones per doubling from 50 tokens, capped. */
 function priceNote(amount: number, base = 88): number {
@@ -55,23 +81,24 @@ export const kitLaunchSfx: Partial<SfxPack> = {
     glass(96, 0.5, 0.16, 0.45);
   },
 
-  sold({ price }) {
+  sold() {
     // The shutter closes: a soft hit.
-    subDrop(0.7, 0, 70, 38, 0.24);
-    noise({ gain: 0.18, a: 0.001, d: 0.06, r: 0.03, filter: { type: 'lowpass', f: 600 }, rate: 0.6 });
-    // Airy riser into the price (lands at 1.5s, when the white block cuts in).
-    noise({ at: 0.35, gain: 0.12, a: 1.1, d: 0.05, s: 0.6, r: 0.12, filter: { type: 'bandpass', f: 1600, to: 8800, q: 0.7 }, verb: 0.4, pan: -0.15 });
-    noise({ at: 0.45, gain: 0.07, a: 1.0, d: 0.05, s: 0.5, r: 0.1, filter: { type: 'highpass', f: 3000, to: 10000 }, verb: 0.35, pan: 0.15 });
-    tone({ at: 0.6, f: mtof(64), to: mtof(76), glide: 0.9, type: 'sine', gain: 0.035, a: 0.8, d: 0.05, r: 0.1, verb: 0.4 });
-    // Bass hit on the price, with a clean major shimmer on top.
+    subDrop(0.6, 0, 70, 38, 0.2);
+    noise({ gain: 0.14, a: 0.001, d: 0.05, r: 0.03, filter: { type: 'lowpass', f: 600 }, rate: 0.6 });
+    // A clean riser into the price; the recording stops dead on the cut at 1.5s.
+    sample(KIT_SAMPLES.riser, { at: 0.3, gain: 0.32, verb: 0.2 });
+    // 1.5: the white block cuts in: a deep bass hit with a crisp transient, a bright E-flat
+    // shimmer (the recording's key) and a short, airy cheer. Ends by ~2.9s.
     const at = 1.5;
-    tone({ at, f: 64, to: 36, glide: 0.3, type: 'sine', gain: 0.95, a: 0.002, d: 0.45, r: 0.2 });
-    noise({ at, gain: 0.4, a: 0.001, d: 0.09, r: 0.05, filter: { type: 'lowpass', f: 420, to: 120 }, rate: 0.6 });
-    noise({ at, gain: 0.12, a: 0.0006, d: 0.02, r: 0.01, filter: { type: 'highpass', f: 6000 } });
-    const root = mtof(priceNote(price, 72));
-    [0, 7, 12, 16].forEach((n, i) =>
-      fm({ at: at + 0.01 + i * 0.012, f: semi(root, n), ratio: 2.01, index: 0.9, indexTo: 0.05, type: 'sine', gain: 0.045, a: 0.004, d: 1.0, r: 0.6, verb: 0.55, pan: (i - 1.5) * 0.2 })
+    sample(KIT_SAMPLES.bass, { at, gain: 0.6, duration: 0.8 });
+    tone({ at, f: 64, to: 36, glide: 0.25, type: 'sine', gain: 0.8, a: 0.002, d: 0.35, r: 0.12 });
+    noise({ at, gain: 0.3, a: 0.001, d: 0.07, r: 0.04, filter: { type: 'lowpass', f: 420, to: 120 }, rate: 0.6 });
+    noise({ at, gain: 0.14, a: 0.0006, d: 0.02, r: 0.01, filter: { type: 'highpass', f: 6000 } });
+    sample(KIT_SAMPLES.shimmer, { at: at + 0.01, gain: 0.32, verb: 0.35 });
+    [75, 79, 82, 87].forEach((m, i) =>
+      fm({ at: at + 0.01 + i * 0.012, f: mtof(m), ratio: 2.01, index: 0.9, indexTo: 0.05, type: 'sine', gain: 0.035, a: 0.004, d: 0.6, r: 0.3, verb: 0.45, pan: (i - 1.5) * 0.2 })
     );
+    sample(KIT_SAMPLES.cheer, { at: at + 0.1, gain: 0.3 });
   },
 
   unsold() {

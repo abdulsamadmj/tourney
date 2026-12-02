@@ -20,6 +20,7 @@ import {
   useElapsed,
   useIsPhone,
 } from './shared';
+import { preloadDeadlineSamples } from './sfx';
 
 const DESK_ROWS = 5;
 const PHONE_ROWS = 3;
@@ -692,6 +693,7 @@ const Budgets: React.FC<{
    -------------------------------------------------------------------------- */
 
 export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
+  useEffect(preloadDeadlineSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const phone = useIsPhone();
   // Responsive priority: bid > leader > timer > name/photo > last bids > purses > next-up > lot.
   const { size, short } = useStageSize();

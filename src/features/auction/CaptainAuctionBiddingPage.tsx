@@ -43,7 +43,22 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   // Auctioneer narrator: default OFF in the console (toggle in the team strip).
   useAnnouncer(live, experience, { context: 'console' });
 
+  // Dev demo only: ?team=<slug|id|monogram> lets several devices bid as different clubs.
+  const demoTeamParam =
+    import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true'
+      ? new URLSearchParams(window.location.search).get('team')?.toLowerCase() ?? null
+      : null;
+  const demoTeam = demoTeamParam
+    ? live.teams.find(
+        t =>
+          t.slug === demoTeamParam ||
+          t.id === demoTeamParam ||
+          t.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') === demoTeamParam
+      ) ?? null
+    : null;
+
   const myTeam: Team | null =
+    demoTeam ??
     live.teams.find(t => t.captain_user_id === profile?.id) ??
     (captainTeam ? live.teamsById[captainTeam.id] ?? null : null);
 

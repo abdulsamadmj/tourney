@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Bid, Player, Team } from '@/types/database.types';
 import type { StageProps } from '../types';
 import { atLeast, memberCount, useStageSize, walletLeft } from '../../live';
 import { FlapRow, ReducedCtx, Silk, boardName, tilesEm, useBox, useVh } from './Flap';
 import { AMBER, ClockTiles, Crest, Photo, posLabel, shortName, splitName, two } from './parts';
+import { preloadSolariSamples } from './sfx';
 
 /*
  * Solari, minimal: a departures board that shows only what you need to bid.
@@ -127,6 +128,7 @@ const Purse: React.FC<{ team: Team; max: number; lead: boolean; size: number; co
 
 // ------------------------------------------------------------------ the stage
 export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion, kiosk }) => {
+  useEffect(preloadSolariSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const { size, short } = useStageSize();
   const vh = useVh();
   const { auction, settings, teams } = live;

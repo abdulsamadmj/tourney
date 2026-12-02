@@ -1,4 +1,26 @@
-import { chord, fm, mtof, noise, semi, tone, type SfxPack } from '@/lib/sfx';
+import { chord, fm, mtof, noise, preloadSamples, sample, semi, tone, type SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/pit-wall/CREDITS.md). */
+export const PIT_SAMPLES = {
+  /** A race car flying past on track (richwise, Goodwood trackday flybys, Freesound 444879, CC0). */
+  flyby: `${BASE}assets/sfx/pit-wall/flyby.mp3`,
+  /** Grandstand crowd cheering (craigsmith, Freesound 486202, CC0). */
+  crowd: `${BASE}assets/sfx/pit-wall/crowd.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadPitSamples(): () => void {
+  const urls = Object.values(PIT_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /**
  * Pit Wall sound pack: clean telemetry, not engines everywhere.
@@ -6,7 +28,7 @@ import { chord, fm, mtof, noise, semi, tone, type SfxPack } from '@/lib/sfx';
  * big jump a two-note "fastest lap" chime on top (raise of 3+ increments)
  * nominate a pit-radio click: squelch in, short carrier, squelch out
  * tick     the five lights: one clean pip per second, the last two higher
- * sold     an engine rev that climbs and cuts, a flag-wave whoosh, and a bright chord
+ * sold     a recorded race-car pass, a victory synth stab, a grandstand roar and a lock pip
  */
 
 /** ~4 semitones per doubling from 50 tokens, capped. */
@@ -59,18 +81,20 @@ export const pitWallSfx: Partial<SfxPack> = {
   },
 
   sold({ price }) {
-    // Engine rev: two detuned saws climbing through a low-pass, then a hard cut.
-    tone({ f: 70, to: 210, glide: 0.42, type: 'sawtooth', gain: 0.13, a: 0.03, d: 0.4, s: 0.9, hold: 0.06, r: 0.05, filter: { type: 'lowpass', f: 380, to: 1500, q: 2 } });
-    tone({ f: 71.5, to: 214, glide: 0.42, type: 'sawtooth', gain: 0.1, a: 0.03, d: 0.4, s: 0.9, hold: 0.06, r: 0.05, filter: { type: 'lowpass', f: 360, to: 1400, q: 2 }, pan: 0.2 });
-    tone({ f: 140, to: 420, glide: 0.42, type: 'square', gain: 0.03, a: 0.03, d: 0.4, s: 0.8, hold: 0.06, r: 0.05, filter: { type: 'lowpass', f: 900, to: 2600 } });
-    // Flag-wave whoosh: three overlapping noise sweeps with a flutter.
-    [0, 0.09, 0.18].forEach((at, i) =>
-      noise({ at: 0.36 + at, gain: 0.12 - i * 0.025, a: 0.08, d: 0.18, r: 0.22, filter: { type: 'bandpass', f: 600 + i * 300, to: 3200 + i * 600, q: 0.9 }, pan: i === 1 ? -0.3 : 0.3, verb: 0.3 })
-    );
-    // Lock: a bright chord as the price lands, root rising a little with the price.
+    // Chequered flag: a real race car screams past (the pass peaks at ~0.35s as the panel opens),
+    // a bright victory synth stab locks on, the grandstand roars, and the price locks at 1.9s with a
+    // clean telemetry pip. Ends by ~2.6s.
+    sample(PIT_SAMPLES.flyby, { at: 0, gain: 0.75 });
+    noise({ at: 0.2, gain: 0.08, a: 0.14, d: 0.12, r: 0.1, filter: { type: 'bandpass', f: 900, to: 4200, q: 0.9 }, pan: 0.3 });
+    const stab = 0.4;
     const root = mtof(priceNote(price, 60));
-    chord([0, 7, 12, 16].map(n => semi(root, n)), { at: 0.52, type: 'triangle', gain: 0.16, a: 0.004, d: 0.45, s: 0.1, hold: 0.05, r: 0.4, filter: { type: 'lowpass', f: 5200, to: 1600 }, verb: 0.4, strum: 0.004 });
-    fm({ at: 0.52, f: semi(root, 24), ratio: 3.5, index: 1.4, gain: 0.05, a: 0.002, d: 0.7, r: 0.3, verb: 0.5 });
+    chord([0, 7, 12, 16].map(n => semi(root, n)), { at: stab, type: 'sawtooth', gain: 0.17, a: 0.003, d: 0.3, s: 0.12, hold: 0.06, r: 0.2, filter: { type: 'lowpass', f: 5200, to: 1500 }, verb: 0.3, strum: 0.004 });
+    tone({ at: stab, f: root / 2, type: 'square', gain: 0.05, a: 0.003, d: 0.25, r: 0.1, filter: { type: 'lowpass', f: 900 } });
+    fm({ at: stab + 0.01, f: semi(root, 24), ratio: 3.5, index: 1.4, gain: 0.045, a: 0.002, d: 0.5, r: 0.2, verb: 0.4 });
+    sample(PIT_SAMPLES.crowd, { at: 0.32, gain: 0.55 });
+    const lock = 1.9;
+    tone({ at: lock, f: 1320, type: 'sine', gain: 0.08, a: 0.001, d: 0.06, s: 0.3, hold: 0.03, r: 0.04 });
+    tone({ at: lock, f: 2640, type: 'triangle', gain: 0.02, a: 0.001, d: 0.03, r: 0.02 });
   },
 
   unsold() {

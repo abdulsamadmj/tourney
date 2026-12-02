@@ -20,6 +20,7 @@ import {
   useElapsed,
   useFitWidth,
 } from './shared';
+import { preloadTinkerSamples } from './sfx';
 
 /* ==========================================================================
    TINKER v2 stage: one sheet, three islands (bid, player, purses).
@@ -360,6 +361,7 @@ const Purses: React.FC<{
    -------------------------------------------------------------------------- */
 
 export const TinkerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced }) => {
+  useEffect(preloadTinkerSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const { size, height: h, width: w } = useStageSize();
   const mode: TkMode = modeFor(w, h);
   const view = useView(live, activeEvent);

@@ -1,9 +1,35 @@
-import { mtof, noise, semi, tone, type SfxPack } from '@/lib/sfx';
+import { mtof, noise, preloadSamples, sample, semi, tone, type SfxPack } from '@/lib/sfx';
+
+const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+/** CC0 recordings for the sale (public/assets/sfx/tinker/CREDITS.md). */
+export const TINKER_SAMPLES = {
+  /** Xylophone glissando (HappyPizzaBread, Freesound 823182, CC0). */
+  gliss: `${BASE}assets/sfx/tinker/gliss.mp3`,
+  /** Glockenspiel success arpeggio (FunWithSound, Freesound 456965, CC0). */
+  glock: `${BASE}assets/sfx/tinker/glock.mp3`,
+  /** Confetti cannon / party popper (Breviceps, Freesound 458398, CC0). */
+  popper: `${BASE}assets/sfx/tinker/popper.mp3`,
+  /** Small group "yay" (Stevedrums, Freesound 393402, CC0). */
+  cheer: `${BASE}assets/sfx/tinker/cheer.mp3`,
+};
+
+/** Fetch the sale recordings now and decode them once a gesture unlocks audio. Returns a cleanup (useEffect). */
+export function preloadTinkerSamples(): () => void {
+  const urls = Object.values(TINKER_SAMPLES);
+  preloadSamples(urls);
+  const again = () => preloadSamples(urls);
+  window.addEventListener('pointerdown', again, { once: true });
+  window.addEventListener('keydown', again, { once: true });
+  return () => {
+    window.removeEventListener('pointerdown', again);
+    window.removeEventListener('keydown', again);
+  };
+}
 
 /* ==========================================================================
    TINKER sound: warm, playful, classy. A maker's desk, not a stadium.
-   Wooden "tok" for a bid, pencil ticks for the clock, a two-chord marimba
-   with a paper flutter on sold, a soft descending pluck on unsold, a page
+   Wooden "tok" for a bid, pencil ticks for the clock, a xylophone run into
+   a marimba ta-da, a friendly yay and a party popper on sold, a soft descending pluck on unsold, a page
    slide on nominate. Everything is short and quiet; nothing is a siren.
    ========================================================================== */
 
@@ -66,16 +92,22 @@ export const tinkerSfx: Partial<SfxPack> = {
     if (secondsLeft <= 3) mallet(mtof(81 - (3 - secondsLeft) * 2), 0.004, 0.06, 0.12);
   },
 
-  sold({ price }) {
-    // Hammer: a deeper wooden block.
-    tok(1.1, 0, 0.62);
-    tone({ f: 150, to: 70, glide: 0.12, type: 'sine', gain: 0.35, a: 0.001, d: 0.16, r: 0.06 });
-    // Two cheerful chords on marimba: IV, then I (the root lifts a little with the price).
-    const root = mtof(60 + Math.min(5, Math.max(0, Math.round(Math.log2(Math.max(1, price) / 60) * 2))));
-    [5, 9, 12].forEach((n, i) => mallet(semi(root, n), 0.09 + i * 0.035, 0.11, 0.4, -0.2 + i * 0.2));
-    [0, 4, 7, 12].forEach((n, i) => mallet(semi(root, n + 12), 0.4 + i * 0.04, 0.12, 0.6, -0.25 + i * 0.17));
-    tone({ at: 0.4, f: root / 2, type: 'sine', gain: 0.12, a: 0.004, d: 0.5, r: 0.2 });
-    flutter(0.52);
+  sold() {
+    // A wooden block as the paper clears, a real xylophone run up into SOLD (450ms), where a warm
+    // marimba "ta-DA" lands in B-flat with a glockenspiel sparkle and a small friendly "yay"; the
+    // party popper fires with the confetti at 1.8s, with a paper flutter. Ends by ~2.4s.
+    tok(0.8, 0, 0.62);
+    sample(TINKER_SAMPLES.gliss, { offset: 0.2, duration: 0.47, gain: 0.3, pan: -0.15, verb: 0.15 });
+    const sold = 0.45;
+    const root = mtof(58); // B-flat: the glockenspiel recording's key
+    [0, 4, 7].forEach((n, i) => mallet(semi(root, n + 12), sold + i * 0.012, 0.15, 0.12, -0.2 + i * 0.2));
+    [0, 4, 7, 12].forEach((n, i) => mallet(semi(root, n + 12), sold + 0.15 + i * 0.03, 0.17, 0.55, -0.25 + i * 0.17));
+    tone({ at: sold + 0.15, f: root / 2, type: 'sine', gain: 0.2, a: 0.004, d: 0.45, r: 0.15 });
+    sample(TINKER_SAMPLES.glock, { at: sold + 0.02, gain: 0.6, pan: 0.2, verb: 0.2 });
+    sample(TINKER_SAMPLES.cheer, { at: sold + 0.1, gain: 0.55 });
+    const pop = 1.8;
+    sample(TINKER_SAMPLES.popper, { at: pop, gain: 0.7, verb: 0.15 });
+    flutter(pop + 0.05, 7, 0.06);
   },
 
   unsold() {
