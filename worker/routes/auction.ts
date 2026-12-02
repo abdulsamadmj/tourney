@@ -3,7 +3,7 @@ import type { AuctionCommand, CommandResult } from '../auction/room';
 import { ownerTournament, requireUser, room, scopedActor, visibleTournament, type Ctx } from '../context';
 import { getAuction, listAuctionPlayers, listBids } from '../db/queries';
 import { HttpError, badRequest, id, int, json, readJson, str } from '../http';
-import { LIVE_AUCTION_WINDOW_HOURS, MAX_LIVE_AUCTIONS } from '../limits';
+import { LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
 
 /** GET /api/tournaments/:id/auction -> auction with current_player and current_bidder_team, or null */
 export async function auction(c: Ctx, p: Record<string, string>): Promise<Response> {
@@ -26,22 +26,27 @@ export async function bids(c: Ctx, p: Record<string, string>): Promise<Response>
 }
 
 /**
- * 409 `platform_busy` when making this tournament's auction live would pass MAX_LIVE_AUCTIONS:
+ * 409 `platform_busy` when making this tournament's auction live would pass the live-auction cap:
+ * the platform setting max_live_auctions (effectiveLimits; default MAX_LIVE_AUCTIONS). Counts
  * auctions `active` and updated within LIVE_AUCTION_WINDOW_HOURS, other tournaments only (an
  * auction that is already live never counts against itself).
  */
 async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> {
   const since = new Date(Date.now() - LIVE_AUCTION_WINDOW_HOURS * 3600_000).toISOString();
-  const row = await c.env.DB
-    .prepare(
-      `SELECT EXISTS(SELECT 1 FROM auctions WHERE tournament_id = ?1 AND status = 'active') AS live,
-              (SELECT COUNT(*) FROM auctions WHERE status = 'active' AND updated_at > ?2 AND tournament_id <> ?1) AS others`,
-    )
-    .bind(tournamentId, since)
-    .first<{ live: number; others: number }>();
-  if (row && !row.live && row.others >= MAX_LIVE_AUCTIONS) {
+  const [row, limits] = await Promise.all([
+    c.env.DB
+      .prepare(
+        `SELECT EXISTS(SELECT 1 FROM auctions WHERE tournament_id = ?1 AND status = 'active') AS live,
+                (SELECT COUNT(*) FROM auctions WHERE status = 'active' AND updated_at > ?2 AND tournament_id <> ?1) AS others`,
+      )
+      .bind(tournamentId, since)
+      .first<{ live: number; others: number }>(),
+    effectiveLimits(c),
+  ]);
+  const max = limits.max_live_auctions;
+  if (row && !row.live && row.others >= max) {
     throw new HttpError(409, 'Too many auctions are live on the platform right now. Try again in a little while.', 'platform_busy', {
-      max_live_auctions: MAX_LIVE_AUCTIONS,
+      max_live_auctions: max,
     });
   }
 }
