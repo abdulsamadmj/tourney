@@ -21,6 +21,24 @@ const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 // per-file limit. transformers.js picks the same URL by default; this keeps it explicit.
 env.wasmPaths = __ORT_WASM_BASE__;
 
+// Hugging Face answers model requests whose Referer is a *.workers.dev page with a 404 and no
+// CORS headers, which the browser reports as "Failed to fetch" (the deployed site broke while
+// localhost worked). Model files need no referrer, so send none to Hugging Face hosts; every
+// other request is untouched. Redirect hops inherit the policy.
+const HF_HOST = /(^|\.)(huggingface\.co|hf\.co)$/i;
+const baseFetch: typeof fetch = self.fetch.bind(self);
+self.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  let host = '';
+  try {
+    host = new URL(input instanceof Request ? input.url : String(input), self.location.href).hostname;
+  } catch {
+    // not a URL we can parse: leave it alone
+  }
+  if (!HF_HOST.test(host)) return baseFetch(input, init);
+  if (input instanceof Request) return baseFetch(new Request(input, { ...init, referrerPolicy: 'no-referrer' }));
+  return baseFetch(input, { ...init, referrerPolicy: 'no-referrer' });
+}) as typeof fetch;
+
 type Tts = {
   generate(text: string, o: { voice: string; speed: number }): Promise<{ audio: Float32Array; sampling_rate: number }>;
 };
