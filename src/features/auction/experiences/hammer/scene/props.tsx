@@ -521,6 +521,12 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
       const g = new THREE.Group();
       gloveParts[side].forEach(mesh => {
         const c = mesh.clone();
+        // Lift the exposure a touch so the black latex palm and the strap read in the dim room.
+        const mat = (mesh.material as THREE.MeshStandardMaterial).clone();
+        mat.color = new THREE.Color(1.45, 1.45, 1.45);
+        mat.envMapIntensity = 1.4;
+        mat.roughness = Math.min(1, (mat.roughness ?? 1) * 1.1);
+        c.material = mat;
         c.castShadow = true;
         c.receiveShadow = true;
         g.add(c);
@@ -529,12 +535,14 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
       const holder = new THREE.Group();
       holder.add(g);
       holder.rotation.x = -Math.PI / 2;
-      return fitModel(holder, 0.23).group;
+      return fitModel(holder, 0.36).group;
     };
     // Fingers out to the sides (a V with the wrists together) so the long side faces the low
     // camera; each glove rolled a little toward the lens. One shows its backhand, one its palm.
     const gloves = new THREE.Group();
-    gloves.add(lay(mkGlove(0), 72, -0.075, 0.0, [0, 0], 0), lay(mkGlove(1), -70, 0.08, -0.01, [0, 0], 0));
+    // Fingers angled away from the lens in a loose V: about the boot pair's visual weight,
+    // without spreading into the gavel or the photo card.
+    gloves.add(lay(mkGlove(0), 58, -0.085, 0.02, [0, 0], 0), lay(mkGlove(1), -112, 0.055, 0.06, [0, 0], 0));
     gloves.children.forEach((g, i) => {
       // Roll about the glove's own length (its local z after laying down).
       const tilt = g.children[0] as THREE.Group;
