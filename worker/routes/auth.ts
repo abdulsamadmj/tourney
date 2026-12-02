@@ -3,8 +3,8 @@
  * (worker/auth/engine.ts; PBKDF2 is the only expensive step; organiser sessions in auth_sessions);
  * captains with an invite link (own `sessions` table, no engine). docs/design/AUTH_PLATFORM_PLAN.md 3.2.
  *
- * WP-A wired the engine into login, signup, logout, password and /me (minimal); WP-B owns this
- * file and completes section 3.2 (async appConfig with the google flag, password/set, google.ts).
+ * Google sign-in: routes/google.ts. AppConfig.google and the effective sign-up mode come from the
+ * platform settings (read in the same batch as the rest of the session payload).
  */
 import { getEngine, withCookies } from '../auth/engine';
 import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
@@ -19,13 +19,15 @@ import {
   sessionCookie,
   ttlDays,
 } from '../auth/session';
-import { signupModeVar } from '../platform/settings';
+import { SETTINGS_SQL, getSettings, parseSettingRows, signupModeVar, stricterMode } from '../platform/settings';
 import { turnstileMode } from '../auth/turnstile';
+import type { PlatformSettings } from '../../src/types/platform';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
-import { HttpError, badRequest, json, notImplemented, readJson, str } from '../http';
+import { HttpError, badRequest, json, readJson, str } from '../http';
 import { APP_LIMITS } from '../limits';
+import { googleEnabledWith } from './google';
 
 const WINDOW_MINUTES = 15;
 const MAX_FAILS_PER_EMAIL = 8;
@@ -38,27 +40,32 @@ export function signupMode(env: Env): AppConfig['signup'] {
 }
 
 /**
- * Platform configuration for the SPA (inside every SessionPayload). Sign-up is reported `closed`
- * when the mode is closed, or when no Turnstile secret is set outside localhost (sign-up would 503).
- * On localhost without a secret Turnstile is skipped, so sign-up follows the mode.
+ * Platform configuration for the SPA, from already loaded settings (pure). Sign-up is the stricter of
+ * the SIGNUP_MODE var (kill switch) and the signup_mode setting, and is reported `closed` when no
+ * Turnstile secret is set outside localhost (password sign-up would 503). On localhost without a
+ * secret Turnstile is skipped, so sign-up follows the mode. `google`: both Google secrets are set and
+ * the setting google_signin is on.
  */
-export function appConfig(c: Pick<Ctx, 'env' | 'url'>): AppConfig {
-  const mode = signupMode(c.env);
+export function buildAppConfig(c: Pick<Ctx, 'env' | 'url'>, settings: PlatformSettings): AppConfig {
+  const mode = stricterMode(signupMode(c.env), settings.signup_mode);
   return {
     signup: turnstileMode(c) === 'unavailable' ? 'closed' : mode,
     turnstile_site_key: c.env.TURNSTILE_SITE_KEY?.trim() || null,
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
     limits: { ...APP_LIMITS },
-    // WP-B: googleConfigured(env) && setting google_signin === 'on' (appConfig becomes async and
-    // reads platform_settings; signup becomes the stricter of the var and the signup_mode setting).
-    google: false,
+    google: googleEnabledWith(c.env, settings),
   };
 }
 
-/** Payload for a signed-out browser. */
-export function signedOutPayload(c: Ctx): SessionPayload {
-  return { user: null, impersonation: null, profile: null, captainTeam: null, captainTournament: null, memberships: [], config: appConfig(c) };
+/** Platform configuration for the SPA (inside every SessionPayload). One settings query per request. */
+export async function appConfig(c: Pick<Ctx, 'env' | 'url'>): Promise<AppConfig> {
+  return buildAppConfig(c, await getSettings(c));
+}
+
+/** Payload for a signed-out browser (one query: the platform settings). */
+export async function signedOutPayload(c: Ctx): Promise<SessionPayload> {
+  return { user: null, impersonation: null, profile: null, captainTeam: null, captainTournament: null, memberships: [], config: await appConfig(c) };
 }
 
 /**
@@ -93,8 +100,10 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
             ORDER BY m.role = 'owner' DESC, t.created_at DESC`,
         )
         .bind(userId),
+      db.prepare(SETTINGS_SQL),
     ]),
   ]);
+  const settings = parseSettingRows((extra[3].results ?? []) as { key: string; value: string }[]);
   const user = (extra[0].results[0] ?? null) as { email_verified: number; platform_role: string; has_password: number; google_linked: number } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
@@ -116,13 +125,13 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
     captainTeam: isCaptain ? captainTeam : null,
     captainTournament: isCaptain ? captainTournament : null,
     memberships: isCaptain ? [] : (extra[2].results as unknown as Membership[]),
-    config: appConfig(c),
+    config: buildAppConfig(c, settings),
   };
 }
 
 /** GET /api/auth/me: current session (200 with nulls when signed out, so no console noise). */
 export async function me(c: Ctx): Promise<Response> {
-  if (!c.session) return json(signedOutPayload(c));
+  if (!c.session) return json(await signedOutPayload(c));
   const { actor, mustChangePassword } = c.session;
   // Sliding expiry for organiser sessions happens here only, and loads the engine only when due.
   const refreshed = sessionDueForRefresh(c) ? await (await getEngine(c)).refresh(c) : { setCookies: [] };
@@ -309,7 +318,16 @@ export async function changePassword(c: Ctx): Promise<Response> {
   return json({ success: true });
 }
 
-/** POST /api/auth/password/set {new_password}: first password of a Google-only account. */
-export async function setPassword(_c: Ctx): Promise<Response> {
-  throw notImplemented('Setting a first password'); // WP-B: engine.setOwnPassword(c, next) after passwordProblem; 400 password_already_set.
+/**
+ * POST /api/auth/password/set {new_password}: first password of an account that has none (signed up
+ * with Google). 400 password_already_set when it has one (use POST /api/auth/password instead).
+ */
+export async function setPassword(c: Ctx): Promise<Response> {
+  const actor = requireUser(c);
+  if (actor.role !== 'admin') throw new HttpError(403, 'This needs an organiser account.', 'forbidden');
+  const body = await readJson(c.request, 4096);
+  const problem = passwordProblem(body.new_password);
+  if (problem) throw badRequest(problem, { field: 'new_password' });
+  await (await getEngine(c)).setOwnPassword(c, body.new_password as string);
+  return json({ success: true });
 }
