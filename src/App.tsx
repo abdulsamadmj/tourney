@@ -52,6 +52,7 @@ import { PublicTeamDetailsPage } from '@/features/public/PublicTeamDetailsPage';
 import { AdminOverview } from '@/features/admin/AdminOverview';
 import { SetupPage } from '@/features/admin/SetupPage';
 import { MembersPage } from '@/features/admin/MembersPage';
+import { StoragePage } from '@/features/admin/StoragePage';
 import { TournamentSettingsPage } from '@/features/admin/TournamentSettingsPage';
 import { TeamsManagementPage } from '@/features/admin/TeamsManagementPage';
 import { PlayersManagementPage } from '@/features/admin/PlayersManagementPage';
@@ -167,6 +168,7 @@ export const App: React.FC = () => {
                   <Route path="standings" element={<StandingsPage />} />
                   <Route path="captains" element={<CaptainProvisioningPage />} />
                   <Route path="members" element={<MembersPage />} />
+                  <Route path="storage" element={<StoragePage />} />
                 </Route>
 
                 {/* Captains of this tournament */}
