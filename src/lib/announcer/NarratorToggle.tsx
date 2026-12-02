@@ -21,7 +21,8 @@ export const TEST_LINE = 'Lot one, Marcus Vance. We open at fifty.';
 /**
  * Auctioneer narrator toggle (sits next to the SoundToggle): click turns the narrator on / off
  * for this screen; hover (mouse), focus or long-press (touch) opens a popover with the on/off
- * switch, a voice picker (English voices, best male first) and a "Test voice" button.
+ * switch, a voice picker (English voices, best male first), the "Read the room" and "Pitch lift"
+ * switches (narration follows the bidding's intensity) and a "Test voice" button.
  * Semantic tokens only. Renders nothing when the browser has no speech synthesis.
  */
 export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', placement = 'down', size = 28, label = false }) => {
@@ -34,6 +35,8 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
   const closeTimer = useRef<number | null>(null);
   const selectId = useId();
   const neuralId = useId();
+  const roomId = useId();
+  const liftId = useId();
 
   useEffect(() => {
     if (!open) return;
@@ -211,6 +214,41 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
               </select>
             </div>
             )}
+            <div className="flex flex-col gap-1" data-narrator-intensity="">
+              <button
+                type="button"
+                aria-pressed={st.intensity}
+                aria-describedby={roomId}
+                disabled={st.intensityForced}
+                onClick={() => engine.setPref({ intensity: !st.intensity })}
+                className={`${row} ${st.intensityForced ? 'cursor-not-allowed opacity-60' : ''}`}
+              >
+                <span>Read the room</span>
+                <span className={st.intensity ? 'text-ink' : ''}>{st.intensity ? 'On' : 'Off'}</span>
+              </button>
+              <p id={roomId} className="font-body text-[11px] leading-snug text-muted">
+                {st.intensity
+                  ? 'The voice follows the bidding: calls get shorter and sharper in a fight, and relax when the room goes quiet.'
+                  : 'One steady delivery for every bid, whatever the competition.'}
+              </p>
+              <button
+                type="button"
+                aria-pressed={st.pitchLift}
+                aria-describedby={liftId}
+                disabled={!st.intensity}
+                onClick={() => engine.setPref({ pitchLift: !st.pitchLift })}
+                className={`${row} ${st.intensity ? '' : 'cursor-not-allowed opacity-60'}`}
+              >
+                <span>Pitch lift</span>
+                <span className={st.pitchLift && st.intensity ? 'text-ink' : ''}>{st.pitchLift ? 'On' : 'Off'}</span>
+              </button>
+              <p id={liftId} className="font-body text-[11px] leading-snug text-muted">
+                {st.pitchLift
+                  ? 'The voice rises up to a semitone at the peak of a fight. Switch off to keep the pitch fixed.'
+                  : 'The pitch stays fixed; only the pace and the words change.'}
+                {!st.intensity && ' (Needs Read the room.)'}
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => engine.test(TEST_LINE)}
@@ -220,6 +258,7 @@ export const NarratorToggle: React.FC<NarratorToggleProps> = ({ className = '', 
             </button>
             {st.forced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">On/off set by ?narrate for this page</p>}
             {st.fallbackForced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">Fallback set by ?narrator-fallback</p>}
+            {st.intensityForced && <p className="font-mono text-[9px] uppercase tracking-widest text-muted">Read the room set by ?intensity for this page</p>}
           </div>
         </div>
       )}
