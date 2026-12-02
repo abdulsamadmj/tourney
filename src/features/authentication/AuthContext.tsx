@@ -74,6 +74,8 @@ const FALLBACK_CONFIG: AppConfig = {
   email: false,
   default_tournament_slug: null,
   limits: { ...APP_LIMITS },
+  // Google sign-in: only the Cloudflare backend can offer it (config from /api/auth/me).
+  google: false,
 };
 
 /** Demo backend (section 5): no sign-up; old links go to the seeded tournament. */

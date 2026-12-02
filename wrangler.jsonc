@@ -64,8 +64,18 @@
     "TURNSTILE_SITE_KEY": "",
     // D1 rate limits for sign-up, tournament creation and invites. "off" is honoured only on
     // localhost (API tests).
-    "RATE_LIMITS": "on"
+    "RATE_LIMITS": "on",
+    // Public origin of the app, used by better-auth for organiser cookies and the Google
+    // redirect URI (<origin>/api/auth/callback/google). On localhost the request origin is used
+    // instead, so dev and tests need no override. docs/design/AUTH_PLATFORM_PLAN.md 3.4.
+    "BETTER_AUTH_URL": "https://tourney.samadmj4.workers.dev"
   },
+
+  // Organiser sessions are signed with this secret (32 random bytes, base64). `wrangler deploy`
+  // refuses to deploy while it is missing; locally wrangler dev only warns and the Worker uses a
+  // fixed dev secret on localhost. GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are optional secrets
+  // (Google sign-in stays off without them).
+  "secrets": { "required": ["BETTER_AUTH_SECRET"] },
 
   // Daily cleanup of expired sessions, old sign-in attempts, rate events and invites.
   "triggers": { "crons": ["17 3 * * *"] },

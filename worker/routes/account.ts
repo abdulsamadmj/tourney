@@ -4,16 +4,20 @@
  * Contract: docs/design/MULTI_TENANT.md section 3.1. Order (cheap checks first, so a refused
  * request never pays for PBKDF2):
  *   mode check -> field validation -> enforceRate (signupRateRules) -> Turnstile -> invite token
- *   (invite mode only) -> email exists -> hashPassword (the only PBKDF2) -> batch insert
- *   auth_users + profiles (role admin) -> createSession -> SessionPayload.
+ *   (invite mode only) -> email exists -> engine.signUpEmail (auth_users, credential account with
+ *   the PBKDF2 hash, profile, audit row, then the organiser session) -> SessionPayload.
+ * Phase 2 (AUTH_PLATFORM_PLAN.md 3.2): the mode is the stricter of SIGNUP_MODE and the platform
+ * setting; the global daily cap comes from the settings too.
  */
-import { hashPassword, iterationsFrom, passwordProblem } from '../auth/password';
-import { clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
+import { getEngine, withCookies } from '../auth/engine';
+import { passwordProblem } from '../auth/password';
+import { clearSessionCookie, clientIp, destroyOrganiserSession, destroySession } from '../auth/session';
+import { effectiveSignupMode } from '../platform/settings';
 import { MAX_TURNSTILE_TOKEN, turnstileMode, verifyTurnstile } from '../auth/turnstile';
 import type { Ctx } from '../context';
 import { HttpError, badRequest, json, readJson } from '../http';
-import { enforceRate, signupRateRules } from '../limits';
-import { EMAIL_RE, sessionPayload, signupMode } from './auth';
+import { effectiveLimits, enforceRate, signupRateRules } from '../limits';
+import { EMAIL_RE, sessionPayload } from './auth';
 import { findActiveMemberInvite } from './members';
 
 type Params = Record<string, string>;
@@ -55,7 +59,7 @@ export function parseSignup(body: Record<string, unknown>): ParsedSignup {
 
 /** POST /api/auth/signup {email, password, display_name, turnstile_token?, invite_token?} -> 201 SessionPayload */
 export async function signup(c: Ctx, _p: Params): Promise<Response> {
-  const mode = signupMode(c.env);
+  const mode = await effectiveSignupMode(c);
   if (mode === 'closed') throw new HttpError(403, 'Sign-up is closed right now.', 'signup_closed');
   const turnstile = turnstileMode(c);
   if (turnstile === 'unavailable') {
@@ -65,7 +69,7 @@ export async function signup(c: Ctx, _p: Params): Promise<Response> {
 
   const input = parseSignup(await readJson(c.request, 8192));
   const ip = clientIp(c.request);
-  await enforceRate(c, signupRateRules(ip));
+  await enforceRate(c, signupRateRules(ip, (await effectiveLimits(c)).signups_global_day));
 
   if (turnstile === 'required' && !(await verifyTurnstile(c.env, input.turnstile_token, ip))) {
     throw new HttpError(400, 'The anti-bot check failed. Reload the page and try again.', 'turnstile_failed');
@@ -81,29 +85,16 @@ export async function signup(c: Ctx, _p: Params): Promise<Response> {
   const existing = await db.prepare('SELECT 1 AS hit FROM auth_users WHERE email = ?').bind(input.email).first();
   if (existing) throw emailTaken();
 
-  const hash = await hashPassword(input.password, iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS));
-  const userId = crypto.randomUUID();
-  const now = new Date().toISOString();
-  try {
-    await db.batch([
-      db
-        .prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at, last_sign_in_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .bind(userId, input.email, hash, now, now, now),
-      db
-        .prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'admin', ?, ?)`)
-        .bind(userId, input.display_name, input.email, now, now),
-    ]);
-  } catch (e) {
-    // Two sign-ups for one address at the same moment.
-    if (/UNIQUE constraint failed:\s*auth_users\.email/i.test(String(e))) throw emailTaken();
-    throw e;
-  }
+  // The hand-rolled engine writes user, credential, profile and audit in one batch; the dormant
+  // better-auth engine writes them one by one (no D1 transactions) and loadSession heals a missing
+  // profile.
+  const created = await (await getEngine(c)).signUpEmail(c, { email: input.email, password: input.password, name: input.display_name });
 
   // Replace whatever session this browser had (a captain link, another account).
-  if (c.session) await destroySession(c.env, c.request);
-  const { token, maxAge } = await createSession(c.env, userId, c.request);
-  const payload = await sessionPayload(c, userId, input.email, false);
-  return json(payload, 201, { 'set-cookie': sessionCookie(c.request, token, maxAge) });
+  if (c.session?.kind === 'legacy') await destroySession(c.env, c.request);
+  else if (c.session?.kind === 'organiser') await destroyOrganiserSession(c.env, c.request);
+  const payload = await sessionPayload({ ...c, session: null }, created.userId, input.email, false);
+  return json(payload, 201, withCookies({ 'set-cookie': clearSessionCookie(c.request) }, created.setCookies));
 }
 
 const emailTaken = () => new HttpError(409, 'An account with this email already exists. Sign in instead.', 'email_taken', { field: 'email' });

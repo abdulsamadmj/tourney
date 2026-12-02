@@ -5,6 +5,7 @@ import type { UserRole } from '@/types/database.types';
 import { Loader } from '@/components/ui/Loader';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { tPath } from '@/lib/tournament/paths';
+import { NotFoundPage } from '@/features/public/NotFoundPage';
 
 /**
  * Guard by global account kind. Kept for compatibility; the route tree uses RequireOrganiser and
@@ -81,4 +82,20 @@ export const RequireTournamentRole: React.FC<{ need: 'manager' | 'captain'; chil
   const signedIn = isDemoMode ? !!profile : !!user && !!profile;
   if (!signedIn) return <Navigate to="/login" state={{ from: location }} replace />;
   return <Navigate to={path()} replace />;
+};
+
+/**
+ * /platform console (AUTH_PLATFORM_PLAN.md 4.2): platform admins only. Signed out -> /login with
+ * state.from; anyone else (including while viewing as another user) gets the not-found page, so the
+ * console is invisible. The demo backend has no console.
+ */
+export const RequirePlatformAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, profile, isLoading, isDemoMode } = useAuth();
+  const location = useLocation();
+  if (isLoading) return <SessionLoader />;
+  if (isDemoMode) return <NotFoundPage />;
+  if (!user || !profile) return <Navigate to="/login" state={{ from: location }} replace />;
+  const s = user as { is_platform_admin?: boolean };
+  if (s.is_platform_admin !== true) return <NotFoundPage />;
+  return <>{children}</>;
 };

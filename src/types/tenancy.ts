@@ -59,6 +59,19 @@ export interface AppConfig {
   /** Target of old links and of GET /api/tournament without a slug. */
   default_tournament_slug: string | null;
   limits: AppLimits;
+  /**
+   * "Continue with Google" is offered: both Google secrets are set and the platform setting
+   * `google_signin` is `on` (docs/design/AUTH_PLATFORM_PLAN.md section 3.2). Always false on the
+   * demo and Supabase backends.
+   */
+  google: boolean;
+}
+
+/** Set while a platform admin views the app as another user (read-only, 30 minutes). */
+export interface ImpersonationInfo {
+  /** The platform admin's email. */
+  by_email: string;
+  expires_at: string;
 }
 
 /** GET /api/auth/me, POST /api/auth/login, /signup, /invite. */
@@ -67,9 +80,16 @@ export interface SessionPayload {
     id: string;
     email: string | null;
     must_change_password: boolean;
+    /** auth_users.email_verified (0006): set by a Google sign-in with the same address. */
     email_verified: boolean;
     is_platform_admin: boolean;
+    /** The account has a password ('credential' sign-in method). */
+    has_password: boolean;
+    /** A Google account is connected. */
+    google_linked: boolean;
   } | null;
+  /** Non-null while a platform admin is viewing as this user (every write is refused). */
+  impersonation: ImpersonationInfo | null;
   profile: Profile | null;
   captainTeam: Team | null;
   captainTournament: { id: string; slug: string; name: string } | null;
@@ -156,4 +176,28 @@ export interface MembersList {
 export interface AcceptedInvite {
   tournament: { id: string; slug: string; name: string };
   role: 'admin';
+}
+
+// ---------------------------------------------------------------- phase 2 auth (AUTH_PLATFORM_PLAN.md 3.2)
+
+/** Error codes of GET /api/auth/callback/google, passed to the SPA as `?error=` on /login or /account. */
+export type GoogleCallbackError = 'account_not_linked' | 'signup_disabled' | 'banned' | 'state_mismatch' | 'access_denied' | 'google_failed';
+
+/** POST /api/auth/google/start body. */
+export interface GoogleStartInput {
+  intent: 'continue' | 'link';
+  /** Same-site path to land on after a successful sign-in (default /dashboard; /account for link). */
+  next?: string;
+  /** Pending co-admin invite token (sign-up mode `invite`). */
+  invite_token?: string;
+}
+
+/** POST /api/auth/google/start response; the state cookie is set on the same response. */
+export interface GoogleStartResult {
+  url: string;
+}
+
+/** POST /api/auth/password/set body (first password of a Google-only account). */
+export interface SetPasswordInput {
+  new_password: string;
 }

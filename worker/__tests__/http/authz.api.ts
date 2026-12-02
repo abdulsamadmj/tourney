@@ -34,7 +34,7 @@ const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0
 /** POST /api/media/:bucket with a raw image body (Client only sends JSON). */
 async function upload(c: Client, tournamentId: string, bucket = 'player-photos'): Promise<ApiResult<{ key?: string; code?: string }>> {
   const headers: Record<string, string> = { 'content-type': 'image/png' };
-  if (c.cookie) headers.cookie = `tf_session=${c.cookie}`;
+  if (c.cookie) headers.cookie = c.cookie;
   const res = await fetch(`${BASE}/api/media/${bucket}?tournament_id=${tournamentId}`, { method: 'POST', headers, body: PNG });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
@@ -54,7 +54,7 @@ function wsStatus(c: Client, path: string): Promise<number> {
         upgrade: 'websocket',
         'sec-websocket-key': key,
         'sec-websocket-version': '13',
-        ...(c.cookie ? { cookie: `tf_session=${c.cookie}` } : {}),
+        ...(c.cookie ? { cookie: c.cookie } : {}),
       },
     });
     req.on('upgrade', (_res, socket) => {

@@ -67,6 +67,11 @@ function sqliteD1() {
   return {
     raw: db,
     prepare: (sql: string) => new Stmt(sql),
+    // better-auth detects D1 by prepare + batch + exec (phase 2 sign-up runs through it).
+    exec: async (sql: string) => {
+      db.exec(sql);
+      return { count: 0, duration: 0 };
+    },
     async batch(stmts: Stmt[]) {
       db.exec('BEGIN');
       try {
@@ -109,6 +114,8 @@ function makeCtx(opts: {
       SESSION_TTL_DAYS: '14',
       DEFAULT_TOURNAMENT_SLUG: 'tourney-cup-2026',
       TURNSTILE_SITE_KEY: '',
+      BETTER_AUTH_SECRET: 'unit-test-better-auth-secret-0123456789',
+      BETTER_AUTH_URL: 'https://tourney.example',
       ...opts.env,
     } as unknown as Env,
     exec: { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext,
@@ -366,13 +373,15 @@ describe('POST /api/auth/signup (handler on the real schema)', () => {
     const body = person({ email: 'New@Example.com' });
     const res = await signup(makeCtx({ db, host: 'localhost', body }), {});
     expect(res.status).toBe(201);
-    expect(res.headers.get('set-cookie')).toMatch(/^tf_session=[A-Za-z0-9_-]{43};.*HttpOnly/);
+    // Organiser sessions are better-auth's (phase 2): signed cookie, row in auth_sessions; tf_session is cleared.
+    expect(res.headers.getSetCookie().find(c => c.startsWith('tf.session_token='))).toMatch(/HttpOnly/);
     const payload = (await res.json()) as SessionPayload;
     expect(payload.user).toMatchObject({ email: 'new@example.com', must_change_password: false, email_verified: false, is_platform_admin: false });
     expect(payload.profile).toMatchObject({ role: 'admin', display_name: body.display_name });
     expect(payload.memberships).toEqual([]);
     expect(payload.config.signup).toBe('open');
-    expect(db.count(`SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?`, payload.user!.id)).toBe(1);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?`, payload.user!.id)).toBe(1);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ? AND provider_id = 'credential'`, payload.user!.id)).toBe(1);
     // Duplicate (any case) -> 409.
     const dup = await errorOf(signup(makeCtx({ db, host: 'localhost', body: person({ email: 'NEW@example.com' }) }), {}));
     expect([dup.status, dup.code]).toEqual([409, 'email_taken']);
@@ -400,8 +409,8 @@ describe('POST /api/auth/signup (handler on the real schema)', () => {
     expect(db.count('SELECT COUNT(*) AS n FROM auth_users')).toBe(0);
     const res = await signup(makeCtx({ db, body: person({ turnstile_token: 'ok-token' }), env, ip: '198.51.100.22' }), {});
     expect(res.status).toBe(201);
-    // Verified on a non-local host, so the cookie is Secure.
-    expect(res.headers.get('set-cookie')).toContain('Secure');
+    // Verified on a non-local host, so the cookie is Secure (and __Secure- prefixed).
+    expect(res.headers.getSetCookie().find(c => c.startsWith('__Secure-tf.session_token='))).toContain('Secure');
     expect(fetcher).toHaveBeenCalledTimes(2); // the missing token never reached siteverify
   });
 

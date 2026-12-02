@@ -1,15 +1,26 @@
 /**
- * Cookie sessions stored in D1 (table `sessions`). The browser holds a random 256-bit
- * token in an HttpOnly, Secure, SameSite=Strict cookie; D1 stores only its SHA-256.
+ * Sessions: two kinds, one Actor (docs/design/AUTH_PLATFORM_PLAN.md section 2.5).
+ *
+ *   organiser  created by better-auth (password or Google); row in `auth_sessions` (raw 32-char
+ *              token); cookie `tf.session_token` (`__Secure-` on https) = token + '.' +
+ *              base64(HMAC-SHA256(BETTER_AUTH_SECRET, token)), SameSite=Lax.
+ *   legacy     captains (invite links) and organiser sessions opened before phase 2; row in
+ *              `sessions` (SHA-256 of the token); cookie `tf_session`, SameSite=Strict.
+ *
+ * loadSession reads either with ONE SQL query of our own: better-auth code never runs on a normal
+ * API request. The better-auth cookie is checked first.
  */
 import type { UserRole } from '../../src/types/database.types';
 import type { TournamentRole } from '../../src/types/tenancy';
-import { randomToken, sha256Hex } from './invite';
+import { isPlaceholderEmail, randomToken, sha256Hex } from './invite';
 
 export { sha256Hex };
 export type { TournamentRole };
 
 export const SESSION_COOKIE = 'tf_session';
+/** better-auth session cookie (advanced.cookiePrefix 'tf'); `__Secure-` prefixed when baseURL is https. */
+export const BA_COOKIE = 'tf.session_token';
+export const BA_COOKIE_SECURE = `__Secure-${BA_COOKIE}`;
 
 export interface Actor {
   userId: string;
@@ -17,18 +28,33 @@ export interface Actor {
   /** Account kind (profiles.role). NOT an authorisation decision outside scopedActor(). */
   role: UserRole;
   displayName: string;
-  /** auth_users.is_platform_admin: acts as owner of every tournament. */
+  /** auth_users.platform_role === 'admin': acts as owner of every tournament, opens /platform. */
   isPlatformAdmin: boolean;
   /** tournament id -> role, from tournament_members. Empty for captains. */
   memberships: Record<string, TournamentRole>;
   /** profiles.tournament_id; set for captain accounts only. */
   captainTournamentId: string | null;
+  /**
+   * Tournaments among the actor's memberships / captain tournament that the platform disabled
+   * (tournaments.disabled_at). context.ts answers 403 tournament_disabled for them.
+   */
+  disabledTournaments?: string[];
 }
 
 export interface SessionInfo {
+  /** auth_sessions.id (organiser) or sessions.id = SHA-256 of the token (legacy). */
   sessionId: string;
   actor: Actor;
   mustChangePassword: boolean;
+  /** Which table the session lives in. */
+  kind: 'organiser' | 'legacy';
+  /** The platform admin's user id while they view the app as this user (read-only). */
+  impersonatedBy: string | null;
+  /** The platform admin's email (impersonation banner). */
+  impersonatorEmail?: string | null;
+  expiresAt: string;
+  /** auth_sessions.updated_at (organiser): when better-auth last extended the session. */
+  updatedAt?: string;
 }
 
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
@@ -40,6 +66,25 @@ export function ttlDays(env: Env): number {
 
 export function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
+}
+
+/** localhost / 127.0.0.1 / ::1 (wrangler dev, tests). Same rule as limits.ts isLocalRequest. */
+export function isLocalUrl(url: URL): boolean {
+  const host = url.hostname;
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+}
+
+/**
+ * Fixed secret for wrangler dev and the tests on localhost when BETTER_AUTH_SECRET is not set.
+ * Never used off localhost (getEngine answers 503 auth_unavailable there instead).
+ */
+export const DEV_AUTH_SECRET = 'tourney-local-dev-only-secret-0123456789abcdef';
+
+/** The better-auth signing secret for this request, or null (off localhost without the secret). */
+export function authSecret(env: Pick<Env, 'BETTER_AUTH_SECRET'>, url: URL): string | null {
+  const s = (env.BETTER_AUTH_SECRET ?? '').trim();
+  if (s) return s;
+  return isLocalUrl(url) ? DEV_AUTH_SECRET : null;
 }
 
 export async function createSession(
@@ -69,7 +114,7 @@ export async function createSession(
   return { token, maxAge };
 }
 
-function readCookie(request: Request, name: string): string | null {
+export function readCookie(request: Request, name: string): string | null {
   const header = request.headers.get('cookie');
   if (!header) return null;
   for (const part of header.split(';')) {
@@ -80,20 +125,79 @@ function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-interface SessionRow {
-  id: string;
-  expires_at: string;
-  last_seen_at: string;
-  user_id: string;
-  email: string;
-  disabled: number;
-  must_change_password: number;
-  role: UserRole;
-  display_name: string;
-  is_platform_admin: number;
-  captain_tournament_id: string | null;
-  /** JSON object tournament id -> role (json_group_object). */
-  memberships: string | null;
+/** Raw value of the better-auth session cookie (`__Secure-` name first), or null. */
+export function organiserCookie(request: Request): string | null {
+  return readCookie(request, BA_COOKIE_SECURE) ?? readCookie(request, BA_COOKIE);
+}
+
+// ---------------------------------------------------------------- signed cookie (better-call format)
+
+const keys = new Map<string, Promise<CryptoKey>>();
+
+function hmacKey(secret: string): Promise<CryptoKey> {
+  let key = keys.get(secret);
+  if (!key) {
+    key = crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+    keys.set(secret, key);
+  }
+  return key;
+}
+
+/**
+ * Splits a signed cookie value into token and signature: URL-decoded, split at the last '.',
+ * signature = 44-char base64 of an HMAC-SHA256 (better-call's format). Null when malformed.
+ */
+export function parseSignedCookie(raw: string | null | undefined): { token: string; signature: string } | null {
+  if (!raw || raw.length > 300) return null;
+  let value: string;
+  try {
+    value = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  const dot = value.lastIndexOf('.');
+  if (dot < 1) return null;
+  const token = value.slice(0, dot);
+  const signature = value.slice(dot + 1);
+  if (signature.length !== 44 || !signature.endsWith('=') || token.length > 200) return null;
+  return { token, signature };
+}
+
+/** The session token of a signed better-auth cookie when its HMAC matches `secret`, else null. */
+export async function verifySignedCookie(raw: string | null | undefined, secret: string): Promise<string | null> {
+  const parsed = parseSignedCookie(raw);
+  if (!parsed) return null;
+  let sig: Uint8Array<ArrayBuffer>;
+  try {
+    const bin = atob(parsed.signature);
+    sig = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) sig[i] = bin.charCodeAt(i);
+  } catch {
+    return null;
+  }
+  const ok = await crypto.subtle.verify('HMAC', await hmacKey(secret), sig, new TextEncoder().encode(parsed.token));
+  return ok ? parsed.token : null;
+}
+
+/** Signs a token the way better-auth does (tests, and the contract test of plan 1.3). */
+export async function signCookieValue(token: string, secret: string): Promise<string> {
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode(token)));
+  let s = '';
+  for (const b of sig) s += String.fromCharCode(b);
+  return encodeURIComponent(`${token}.${btoa(s)}`);
+}
+
+// ---------------------------------------------------------------- account state
+
+/**
+ * auth_users.disabled with the admin plugin's expiry (disabled_until, better-auth's banExpires):
+ * disabled when the flag is set and there is no expiry or it is still in the future.
+ */
+export function isDisabled(disabled: number | boolean | null | undefined, disabledUntil: string | null | undefined, now = Date.now()): boolean {
+  if (!(disabled === 1 || disabled === true)) return false;
+  if (!disabledUntil) return true;
+  const until = Date.parse(disabledUntil);
+  return Number.isNaN(until) || until > now;
 }
 
 /** Parse the memberships column; ignores anything that is not a known role. */
@@ -113,28 +217,161 @@ export function parseMemberships(raw: string | null | undefined): Record<string,
   return out;
 }
 
+/** Display name for an organiser profile created from an auth_users row (self-heal, Google sign-up). */
+export function organiserDisplayName(name: string | null | undefined, email: string): string {
+  const n = (name ?? '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  return n || email.split('@')[0].slice(0, 80) || 'Organiser';
+}
+
+// ---------------------------------------------------------------- loadSession
+
+interface ActorRow {
+  user_id: string;
+  email: string;
+  disabled: number;
+  disabled_until: string | null;
+  must_change_password: number;
+  name: string;
+  platform_role: string;
+  /** Null when the profile row is missing (better-auth sign-up without D1 transactions). */
+  role: UserRole | null;
+  display_name: string | null;
+  captain_tournament_id: string | null;
+  /** JSON object tournament id -> role (json_group_object). */
+  memberships: string | null;
+  /** JSON array of disabled tournament ids. */
+  disabled_tournaments: string | null;
+}
+
+/** Parse the disabled_tournaments column (JSON array of ids). */
+export function parseIdList(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+interface OrganiserRow extends ActorRow {
+  id: string;
+  expires_at: string;
+  updated_at: string;
+  impersonated_by: string | null;
+  impersonator_email: string | null;
+}
+
+interface LegacyRow extends ActorRow {
+  id: string;
+  expires_at: string;
+  last_seen_at: string;
+}
+
+const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u.must_change_password, u.name, u.platform_role,
+            p.role, p.display_name, p.tournament_id AS captain_tournament_id,
+            (SELECT json_group_object(m.tournament_id, m.role) FROM tournament_members m WHERE m.user_id = u.id) AS memberships,
+            (SELECT json_group_array(t.id) FROM tournaments t
+              WHERE t.disabled_at IS NOT NULL
+                AND (t.id = p.tournament_id OR t.id IN (SELECT m2.tournament_id FROM tournament_members m2 WHERE m2.user_id = u.id))) AS disabled_tournaments`;
+
+function toActor(row: ActorRow, role: UserRole, displayName: string): Actor {
+  return {
+    userId: row.user_id,
+    email: row.email,
+    role,
+    displayName,
+    isPlatformAdmin: row.platform_role === 'admin',
+    memberships: role === 'admin' ? parseMemberships(row.memberships) : {},
+    captainTournamentId: role === 'captain' ? (row.captain_tournament_id ?? null) : null,
+    disabledTournaments: parseIdList(row.disabled_tournaments),
+  };
+}
+
+function later(ctx: ExecutionContext | undefined, p: Promise<unknown>): Promise<unknown> | undefined {
+  if (ctx) {
+    ctx.waitUntil(p.catch(e => console.error(JSON.stringify({ event: 'session_cleanup_failed', message: String(e) }))));
+    return undefined;
+  }
+  return p;
+}
+
 export async function loadSession(env: Env, request: Request, ctx?: ExecutionContext): Promise<SessionInfo | null> {
+  const raw = organiserCookie(request);
+  if (raw) {
+    const info = await loadOrganiserSession(env, request, raw, ctx);
+    if (info) return info;
+  }
+  return loadLegacySession(env, request, ctx);
+}
+
+/** Branch 1: better-auth cookie -> auth_sessions. Null (signed out) on a bad signature, expiry or a disabled account. */
+async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx?: ExecutionContext): Promise<SessionInfo | null> {
+  const secret = authSecret(env, new URL(request.url));
+  if (!secret) return null;
+  const token = await verifySignedCookie(raw, secret);
+  if (!token) return null;
+  const row = await env.DB.prepare(
+    `SELECT s.id, s.expires_at, s.updated_at, s.impersonated_by,
+            (SELECT a.email FROM auth_users a WHERE a.id = s.impersonated_by) AS impersonator_email,
+            ${ACTOR_COLUMNS}
+       FROM auth_sessions s
+       JOIN auth_users u ON u.id = s.user_id
+       LEFT JOIN profiles p ON p.id = u.id
+      WHERE s.token = ?`,
+  )
+    .bind(token)
+    .first<OrganiserRow>();
+  if (!row) return null;
+  const now = Date.now();
+  // Captains never hold a better-auth session (session.create.before refuses them); drop any.
+  const captainOrOrphan = row.role === 'captain' || (row.role === null && isPlaceholderEmail(row.email));
+  if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now) || captainOrOrphan) {
+    await later(ctx, env.DB.prepare('DELETE FROM auth_sessions WHERE id = ?').bind(row.id).run());
+    return null;
+  }
+  let displayName = row.display_name ?? '';
+  if (row.role === null) {
+    // better-auth wrote auth_users but the profile insert (user.create.after) did not land: no
+    // transactions on D1. Self-heal: an organiser profile from auth_users.
+    displayName = organiserDisplayName(row.name, row.email);
+    const at = new Date(now).toISOString();
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'admin', ?, ?)`,
+    )
+      .bind(row.user_id, displayName, row.email, at, at)
+      .run();
+  }
+  return {
+    sessionId: row.id,
+    kind: 'organiser',
+    mustChangePassword: row.must_change_password === 1,
+    impersonatedBy: row.impersonated_by ?? null,
+    impersonatorEmail: row.impersonator_email ?? null,
+    expiresAt: row.expires_at,
+    updatedAt: row.updated_at,
+    actor: toActor(row, 'admin', displayName),
+  };
+}
+
+/** Branch 2: tf_session -> sessions (captains, organiser sessions from before phase 2). */
+async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionContext): Promise<SessionInfo | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
   const sessionId = await sha256Hex(token);
   const row = await env.DB.prepare(
-    `SELECT s.id, s.expires_at, s.last_seen_at, u.id AS user_id, u.email, u.disabled, u.must_change_password,
-            p.role, p.display_name, u.is_platform_admin,
-            p.tournament_id AS captain_tournament_id,
-            (SELECT json_group_object(m.tournament_id, m.role) FROM tournament_members m WHERE m.user_id = u.id) AS memberships
+    `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS}
        FROM sessions s
        JOIN auth_users u ON u.id = s.user_id
        JOIN profiles p ON p.id = u.id
       WHERE s.id = ?`,
   )
     .bind(sessionId)
-    .first<SessionRow>();
-  if (!row) return null;
+    .first<LegacyRow>();
+  if (!row || !row.role) return null;
   const now = Date.now();
-  if (Date.parse(row.expires_at) <= now || row.disabled === 1) {
-    const del = env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run();
-    if (ctx) ctx.waitUntil(del);
-    else await del;
+  if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now)) {
+    await later(ctx, env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run());
     return null;
   }
   if (now - Date.parse(row.last_seen_at) > TOUCH_INTERVAL_MS) {
@@ -143,16 +380,11 @@ export async function loadSession(env: Env, request: Request, ctx?: ExecutionCon
   }
   return {
     sessionId,
+    kind: 'legacy',
     mustChangePassword: row.must_change_password === 1,
-    actor: {
-      userId: row.user_id,
-      email: row.email,
-      role: row.role,
-      displayName: row.display_name,
-      isPlatformAdmin: row.is_platform_admin === 1,
-      memberships: parseMemberships(row.memberships),
-      captainTournamentId: row.role === 'captain' ? (row.captain_tournament_id ?? null) : null,
-    },
+    impersonatedBy: null,
+    expiresAt: row.expires_at,
+    actor: toActor(row, row.role, row.display_name ?? ''),
   };
 }
 
@@ -175,4 +407,27 @@ export function sessionCookie(request: Request, token: string, maxAge: number): 
 
 export function clearSessionCookie(request: Request): string {
   return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secureAttr(request)}`;
+}
+
+/**
+ * Expires every better-auth cookie this app uses (session token, admin session stash of
+ * impersonation, OAuth state), under both the plain and the `__Secure-` names.
+ */
+export function clearOrganiserCookies(request: Request): string[] {
+  const names = ['session_token', 'session_data', 'dont_remember', 'admin_session', 'state', 'oauth_state'];
+  const out: string[] = [];
+  const secure = secureAttr(request);
+  for (const n of names) {
+    out.push(`tf.${n}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`);
+    if (secure) out.push(`__Secure-tf.${n}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`);
+  }
+  return out;
+}
+
+/** Ends this browser's better-auth session row (no better-auth code; used by invite sign-in and logout). */
+export async function destroyOrganiserSession(env: Env, request: Request): Promise<void> {
+  const raw = organiserCookie(request);
+  const secret = raw ? authSecret(env, new URL(request.url)) : null;
+  const token = raw && secret ? await verifySignedCookie(raw, secret) : null;
+  if (token) await env.DB.prepare('DELETE FROM auth_sessions WHERE token = ?').bind(token).run();
 }

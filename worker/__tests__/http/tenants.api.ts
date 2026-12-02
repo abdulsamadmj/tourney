@@ -184,7 +184,7 @@ describe('DELETE /api/tournaments/:id', () => {
     webp.set(new TextEncoder().encode('WEBP'), 8);
     const up = await fetch(`${BASE}/api/media/player-photos?tournament_id=${id}`, {
       method: 'POST',
-      headers: { cookie: `tf_session=${u.cookie}`, 'content-type': 'image/webp' },
+      headers: { cookie: u.cookie ?? '', 'content-type': 'image/webp' },
       body: webp,
     });
     expect(up.status).toBe(201);

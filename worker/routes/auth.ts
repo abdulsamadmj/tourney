@@ -1,15 +1,30 @@
 /**
- * /api/auth/*: cookie sessions (replaces Supabase Auth). Admins sign in with email +
- * password (PBKDF2, the only PBKDF2 on any request); captains with an invite link.
+ * /api/auth/*: cookie sessions. Organisers sign in with email + password through the auth engine
+ * (worker/auth/engine.ts; PBKDF2 is the only expensive step; organiser sessions in auth_sessions);
+ * captains with an invite link (own `sessions` table, no engine). docs/design/AUTH_PLATFORM_PLAN.md 3.2.
+ *
+ * WP-A wired the engine into login, signup, logout, password and /me (minimal); WP-B owns this
+ * file and completes section 3.2 (async appConfig with the google flag, password/set, google.ts).
  */
+import { getEngine, withCookies } from '../auth/engine';
 import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
-import { dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, passwordProblem, verifyPassword } from '../auth/password';
-import { clearSessionCookie, clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
+import { passwordProblem } from '../auth/password';
+import {
+  clearOrganiserCookies,
+  clearSessionCookie,
+  clientIp,
+  createSession,
+  destroyOrganiserSession,
+  destroySession,
+  sessionCookie,
+  ttlDays,
+} from '../auth/session';
+import { signupModeVar } from '../platform/settings';
 import { turnstileMode } from '../auth/turnstile';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
-import { HttpError, badRequest, json, readJson, str } from '../http';
+import { HttpError, badRequest, json, notImplemented, readJson, str } from '../http';
 import { APP_LIMITS } from '../limits';
 
 const WINDOW_MINUTES = 15;
@@ -17,10 +32,9 @@ const MAX_FAILS_PER_EMAIL = 8;
 const MAX_FAILS_PER_IP = 30;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** SIGNUP_MODE var: open | invite | closed (anything else: closed). */
+/** SIGNUP_MODE var: open | invite | closed (anything else: closed). The setting can only make it stricter. */
 export function signupMode(env: Env): AppConfig['signup'] {
-  const v = (env.SIGNUP_MODE ?? '').trim().toLowerCase();
-  return v === 'open' || v === 'invite' ? v : 'closed';
+  return signupModeVar(env);
 }
 
 /**
@@ -36,12 +50,15 @@ export function appConfig(c: Pick<Ctx, 'env' | 'url'>): AppConfig {
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
     limits: { ...APP_LIMITS },
+    // WP-B: googleConfigured(env) && setting google_signin === 'on' (appConfig becomes async and
+    // reads platform_settings; signup becomes the stricter of the var and the signup_mode setting).
+    google: false,
   };
 }
 
 /** Payload for a signed-out browser. */
 export function signedOutPayload(c: Ctx): SessionPayload {
-  return { user: null, profile: null, captainTeam: null, captainTournament: null, memberships: [], config: appConfig(c) };
+  return { user: null, impersonation: null, profile: null, captainTeam: null, captainTournament: null, memberships: [], config: appConfig(c) };
 }
 
 /**
@@ -54,7 +71,14 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
     getProfile(db, userId),
     findCaptainTeam(db, userId),
     db.batch([
-      db.prepare('SELECT email_verified_at, is_platform_admin FROM auth_users WHERE id = ?').bind(userId),
+      db
+        .prepare(
+          `SELECT u.email_verified, u.platform_role,
+                  EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential' AND a.password IS NOT NULL) AS has_password,
+                  EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'google') AS google_linked
+             FROM auth_users u WHERE u.id = ?`,
+        )
+        .bind(userId),
       db
         .prepare(
           `SELECT t.id, t.slug, t.name FROM profiles p JOIN tournaments t ON t.id = p.tournament_id
@@ -71,7 +95,7 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
         .bind(userId),
     ]),
   ]);
-  const user = (extra[0].results[0] ?? null) as { email_verified_at: string | null; is_platform_admin: number } | null;
+  const user = (extra[0].results[0] ?? null) as { email_verified: number; platform_role: string; has_password: number; google_linked: number } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
   return {
@@ -79,9 +103,15 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
       id: userId,
       email: isPlaceholderEmail(email) ? null : email,
       must_change_password: mustChangePassword,
-      email_verified: Boolean(user?.email_verified_at),
-      is_platform_admin: user?.is_platform_admin === 1,
+      email_verified: user?.email_verified === 1,
+      is_platform_admin: user?.platform_role === 'admin',
+      has_password: user?.has_password === 1,
+      google_linked: user?.google_linked === 1,
     },
+    impersonation:
+      c.session?.impersonatedBy && c.session.actor.userId === userId
+        ? { by_email: c.session.impersonatorEmail ?? '', expires_at: c.session.expiresAt }
+        : null,
     profile,
     captainTeam: isCaptain ? captainTeam : null,
     captainTournament: isCaptain ? captainTournament : null,
@@ -94,7 +124,17 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
 export async function me(c: Ctx): Promise<Response> {
   if (!c.session) return json(signedOutPayload(c));
   const { actor, mustChangePassword } = c.session;
-  return json(await sessionPayload(c, actor.userId, actor.email, mustChangePassword));
+  // Sliding expiry for organiser sessions happens here only, and loads the engine only when due.
+  const refreshed = sessionDueForRefresh(c) ? await (await getEngine(c)).refresh(c) : { setCookies: [] };
+  return json(await sessionPayload(c, actor.userId, actor.email, mustChangePassword), 200, withCookies(undefined, refreshed.setCookies));
+}
+
+/** Organiser sessions are extended once older than a day (better-auth's updateAge); skip the engine otherwise. */
+export function sessionDueForRefresh(c: Pick<Ctx, 'session' | 'env'>, now = Date.now()): boolean {
+  const s = c.session;
+  if (!s || s.kind !== 'organiser' || s.impersonatedBy) return false;
+  const ttlMs = ttlDays(c.env) * 86_400_000;
+  return Date.parse(s.expiresAt) - ttlMs + 86_400_000 <= now;
 }
 
 /** POST /api/auth/login {email, password} */
@@ -115,40 +155,37 @@ export async function login(c: Ctx): Promise<Response> {
     throw new HttpError(429, `Too many failed sign-in attempts. Try again in ${WINDOW_MINUTES} minutes.`, 'rate_limited');
   }
 
-  const user = await db
-    .prepare('SELECT id, email, password_hash, disabled, must_change_password FROM auth_users WHERE email = ?')
-    .bind(email)
-    .first<{ id: string; email: string; password_hash: string; disabled: number; must_change_password: number }>();
-  // Always run one PBKDF2 at the configured cost, so unknown emails and password-less
-  // (invite-only) accounts take as long as wrong passwords.
-  const iterations = iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS);
-  const stored = user && hashIterations(user.password_hash) !== null ? user.password_hash : null;
-  const valid = (await verifyPassword(password, stored ?? dummyHash(iterations))) && stored !== null;
-  const profile = user && valid ? await getProfile(db, user.id) : null;
-  if (!user || !valid || user.disabled === 1 || !profile) {
+  // One PBKDF2 either way (unknown email, password-less account, wrong password); a disabled
+  // account gets the same 401 as a wrong password.
+  const engine = await getEngine(c);
+  let signedIn: Awaited<ReturnType<typeof engine.signInEmail>> = null;
+  try {
+    signedIn = await engine.signInEmail(c, email, password);
+  } catch (e) {
+    if (!(e instanceof HttpError && e.code === 'account_disabled')) throw e;
+  }
+  if (!signedIn) {
     await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(email, ip, new Date().toISOString()).run();
     // Opportunistic cleanup of old attempts.
     c.exec.waitUntil(db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(since).run());
     throw new HttpError(401, 'Invalid email or password.', 'invalid_credentials');
   }
 
+  const user = await db
+    .prepare('SELECT id, email, must_change_password FROM auth_users WHERE id = ?')
+    .bind(signedIn.userId)
+    .first<{ id: string; email: string; must_change_password: number }>();
   const now = new Date().toISOString();
-  const statements = [
-    db.prepare('UPDATE auth_users SET last_sign_in_at = ? WHERE id = ?').bind(now, user.id),
+  await db.batch([
     db.prepare('DELETE FROM login_attempts WHERE email = ?').bind(email),
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(user.id, now),
-  ];
-  // Cost changed since this hash was made (PASSWORD_HASH_ITERATIONS raised or lowered):
-  // re-hash now. This costs a second PBKDF2 on this one sign-in only.
-  if (needsRehash(user.password_hash, iterations)) {
-    statements.push(
-      db.prepare('UPDATE auth_users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(password, iterations), now, user.id),
-    );
-  }
-  await db.batch(statements);
-  const { token, maxAge } = await createSession(c.env, user.id, c.request);
-  const payload = await sessionPayload(c, user.id, user.email, user.must_change_password === 1);
-  return json(payload, 200, { 'set-cookie': sessionCookie(c.request, token, maxAge) });
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(signedIn.userId, now),
+  ]);
+  // One identity per browser: an organiser sign-in ends the tf_session one (and a previous
+  // organiser session of this browser, which the new cookie replaces).
+  if (c.session?.kind === 'legacy') await destroySession(c.env, c.request);
+  else if (c.session?.kind === 'organiser') await destroyOrganiserSession(c.env, c.request);
+  const payload = await sessionPayload(c, signedIn.userId, user?.email ?? email, user?.must_change_password === 1);
+  return json(payload, 200, withCookies({ 'set-cookie': clearSessionCookie(c.request) }, signedIn.setCookies));
 }
 
 const INVITE_FAIL_KEY = '#invite';
@@ -227,8 +264,8 @@ export async function invite(c: Ctx): Promise<Response> {
     throw new HttpError(401, INVITE_ERRORS[state === 'active' ? 'invalid' : state], `invite_${state === 'active' ? 'invalid' : state}`);
   }
 
-  // Replace whatever session this browser had (another captain, an old link).
-  if (c.session) await destroySession(c.env, c.request);
+  // Replace whatever session this browser had (another captain, an old link, an organiser).
+  if (c.session) await Promise.all([destroySession(c.env, c.request), destroyOrganiserSession(c.env, c.request)]);
   const now = new Date().toISOString();
   await db.batch([
     db.prepare('UPDATE invites SET use_count = use_count + 1, last_used_at = ? WHERE id = ?').bind(now, row.id),
@@ -237,18 +274,24 @@ export async function invite(c: Ctx): Promise<Response> {
   ]);
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
+  const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
   const redirect = inviteLanding(row.role, row.tournament_slug);
   if (isForm) {
-    return new Response(null, { status: 303, headers: { location: redirect, 'set-cookie': cookie, 'cache-control': 'no-store' } });
+    cookies.set('location', redirect);
+    cookies.set('cache-control', 'no-store');
+    return new Response(null, { status: 303, headers: cookies });
   }
-  const payload = await sessionPayload(c, row.user_id, row.email, row.must_change_password === 1);
-  return json({ ...payload, redirect }, 200, { 'set-cookie': cookie });
+  // The new captain session is not c.session: no impersonation, no organiser fields.
+  const payload = await sessionPayload({ ...c, session: null }, row.user_id, row.email, row.must_change_password === 1);
+  return json({ ...payload, redirect }, 200, cookies);
 }
 
 /** POST /api/auth/logout */
 export async function logout(c: Ctx): Promise<Response> {
-  await destroySession(c.env, c.request);
-  return json({ success: true }, 200, { 'set-cookie': clearSessionCookie(c.request) });
+  // Ends whichever session the browser has and clears both cookie families. No engine needed:
+  // deleting the auth_sessions row is all an engine sign-out does.
+  await Promise.all([destroySession(c.env, c.request), destroyOrganiserSession(c.env, c.request)]);
+  return json({ success: true }, 200, withCookies({ 'set-cookie': clearSessionCookie(c.request) }, clearOrganiserCookies(c.request)));
 }
 
 /** POST /api/auth/password {current_password, new_password}: also signs out other sessions. */
@@ -259,17 +302,14 @@ export async function changePassword(c: Ctx): Promise<Response> {
   const next = body.new_password;
   const problem = passwordProblem(next);
   if (problem) throw badRequest(problem);
-  const db = c.env.DB;
-  const row = await db.prepare('SELECT password_hash FROM auth_users WHERE id = ?').bind(actor.userId).first<{ password_hash: string }>();
-  if (!row || !(await verifyPassword(current, row.password_hash))) {
-    throw new HttpError(401, 'Current password is incorrect.', 'invalid_credentials');
-  }
-  const now = new Date().toISOString();
-  await db.batch([
-    db
-      .prepare('UPDATE auth_users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?')
-      .bind(await hashPassword(next as string, iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS)), now, actor.userId),
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(actor.userId, c.session!.sessionId),
-  ]);
+  if (actor.role !== 'admin') throw new HttpError(401, 'Current password is incorrect.', 'invalid_credentials');
+  const ok = await (await getEngine(c)).changePassword(c, current, next as string);
+  if (!ok) throw new HttpError(401, 'Current password is incorrect.', 'invalid_credentials');
+  await c.env.DB.prepare('UPDATE auth_users SET must_change_password = 0 WHERE id = ?').bind(actor.userId).run();
   return json({ success: true });
+}
+
+/** POST /api/auth/password/set {new_password}: first password of a Google-only account. */
+export async function setPassword(_c: Ctx): Promise<Response> {
+  throw notImplemented('Setting a first password'); // WP-B: engine.setOwnPassword(c, next) after passwordProblem; 400 password_already_set.
 }

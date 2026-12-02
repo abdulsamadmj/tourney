@@ -33,6 +33,9 @@ export interface Tournament {
   /** Upload quota counters (D1 only, migration 0005). Absent on the Supabase and demo backends. */
   media_bytes?: number;
   media_count?: number;
+  /** Set when the platform admin disabled the tournament (D1 only, migration 0006). */
+  disabled_at?: string | null;
+  disabled_reason?: string | null;
   created_at: string;
   updated_at: string;
 }

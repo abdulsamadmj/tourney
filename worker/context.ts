@@ -4,7 +4,9 @@
  * Authorisation is per tournament (docs/design/MULTI_TENANT.md section 2.3):
  *   owner / admin  rows in tournament_members (loaded with the session, no extra query);
  *   captain        a captain account whose profiles.tournament_id is the tournament;
- *   platform admin auth_users.is_platform_admin, acts as owner everywhere.
+ *   platform admin auth_users.platform_role = 'admin' (0006), acts as owner everywhere and opens /api/platform.
+ * A tournament disabled by the platform (tournaments.disabled_at) is invisible (404) to everyone but a
+ * platform admin, and its members get 403 `tournament_disabled` (AUTH_PLATFORM_PLAN.md 3.4).
  * profiles.role is only the account kind ('admin' = organiser account, 'captain' = invite-link
  * account); it grants nothing by itself.
  */
@@ -34,6 +36,23 @@ export function requireUser(c: Ctx): Actor {
   if (!c.session) throw unauthorized();
   return c.session.actor;
 }
+
+/**
+ * Platform admin or an error: 401 when signed out, 404 otherwise (the console surface is invisible).
+ * While a platform admin views as someone else the session is that user's, so this is 404 too.
+ */
+export function requirePlatformAdmin(c: Ctx): Actor {
+  const actor = requireUser(c);
+  if (!actor.isPlatformAdmin || c.session?.impersonatedBy) throw notFound();
+  return actor;
+}
+
+/** The tournament was disabled by the platform and the actor is not a platform admin. */
+export function blockedByDisable(actor: Actor | null | undefined, tournamentId: string): boolean {
+  return !!actor && !actor.isPlatformAdmin && !!actor.disabledTournaments?.includes(tournamentId);
+}
+
+const tournamentDisabled = () => new HttpError(403, 'This tournament has been disabled by the platform.', 'tournament_disabled');
 
 /** Signed-in organiser account (profiles.role === 'admin') or 401 / 403. For create-tournament, accept-invite. */
 export function requireOrganiser(c: Ctx): Actor {
@@ -67,6 +86,7 @@ export function roleAtLeast(role: EffectiveRole, min: 'admin' | 'owner'): boolea
 /** 401 when signed out, 403 `forbidden` when the role is below `min`. 'admin' accepts owner and admin. */
 export function requireTournamentRole(c: Ctx, tournamentId: string, min: 'admin' | 'owner'): Actor {
   const actor = requireUser(c);
+  if (blockedByDisable(actor, tournamentId)) throw tournamentDisabled();
   if (!roleAtLeast(tournamentRole(c, tournamentId), min)) {
     throw forbidden(min === 'owner' ? 'Only the tournament owner can do this.' : 'You do not manage this tournament.');
   }
@@ -96,15 +116,28 @@ export async function requireRowRole(
   return { actor, tournamentId };
 }
 
-/** Same rule as visibleTournament for an already loaded row. */
-export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'>): boolean {
+/** Same rule as visibleTournament for an already loaded row. A disabled tournament: platform admins only. */
+export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'> & { disabled_at?: string | null }): boolean {
+  if (t.disabled_at) return !!c.session?.actor.isPlatformAdmin;
   return t.is_public || tournamentRole(c, t.id) !== null;
 }
 
-/** Public tournament, or a private one the session has any role in. Otherwise 404. */
+/**
+ * Why a loaded tournament row is not visible, or null when it is. A tournament disabled by the
+ * platform: 403 `tournament_disabled` for its own members and captains (the SPA shows them the
+ * "disabled by the platform" page), 404 for everyone else; platform admins still see it.
+ */
+export function viewError(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'> & { disabled_at?: string | null }): HttpError | null {
+  if (t.disabled_at && !c.session?.actor.isPlatformAdmin) return tournamentRole(c, t.id) !== null ? tournamentDisabled() : notFound('Tournament not found');
+  return canView(c, t) ? null : notFound('Tournament not found');
+}
+
+/** Public tournament, or a private one the session has any role in. Otherwise 404 (disabled: see viewError). */
 export async function visibleTournament(c: Ctx, tournamentId: string): Promise<Tournament> {
   const t = await findTournament(c.env.DB, { id: tournamentId });
-  if (!t || !canView(c, t)) throw notFound('Tournament not found');
+  if (!t) throw notFound('Tournament not found');
+  const err = viewError(c, t);
+  if (err) throw err;
   return t;
 }
 
@@ -115,6 +148,7 @@ export async function visibleTournament(c: Ctx, tournamentId: string): Promise<T
  */
 export function scopedActor(c: Ctx, tournamentId: string): Actor {
   const actor = requireUser(c);
+  if (blockedByDisable(actor, tournamentId)) throw tournamentDisabled();
   const role = tournamentRole(c, tournamentId);
   if (!role) throw forbidden('You have no role in this tournament.');
   return { ...actor, role: role === 'captain' ? 'captain' : 'admin' };
@@ -131,4 +165,17 @@ export function notify(c: Ctx, tournamentId: string, topic: Topic, reason: strin
       .notify(topic, reason, tournamentId)
       .catch(e => console.error(JSON.stringify({ event: 'notify_failed', tournamentId, topic, message: String(e) }))),
   );
+}
+
+/** Paths an impersonated (read-only) session may still write to. */
+const IMPERSONATION_WRITE_ALLOWED = new Set(['/api/platform/impersonation/stop']);
+
+/**
+ * "View as" is read-only (AUTH_PLATFORM_PLAN.md 2.5): while a platform admin impersonates someone,
+ * every non-GET/HEAD request except stopping is refused with 403 impersonation_read_only.
+ */
+export function impersonationGuard(method: string, pathname: string, session: { impersonatedBy: string | null } | null): void {
+  if (!session?.impersonatedBy || method === 'GET' || method === 'HEAD') return;
+  if (IMPERSONATION_WRITE_ALLOWED.has(pathname)) return;
+  throw new HttpError(403, 'You are viewing as another user (read-only). Stop viewing to make changes.', 'impersonation_read_only');
 }

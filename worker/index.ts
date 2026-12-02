@@ -4,16 +4,19 @@
  * Routing is a hand-rolled method + path table, no framework.
  */
 import { loadSession } from './auth/session';
-import type { Ctx } from './context';
+import { impersonationGuard, type Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
+import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as account from './routes/account';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
+import * as google from './routes/google';
 import * as imports from './routes/imports';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
+import * as platform from './routes/platform';
 import * as tenants from './routes/tenants';
 import * as t from './routes/tournaments';
 
@@ -30,13 +33,42 @@ function route(method: string, path: string, handler: Handler): void {
   ROUTES.push({ method, pattern: new RegExp(`^${source}$`), handler });
 }
 
-// Auth
+// Auth. Nothing else under /api/auth/ is routed: better-auth's own endpoints (sign-up/email,
+// sign-in/email, admin/*, get-session, ...) answer 404 (AUTH_PLATFORM_PLAN.md 3.2).
 route('GET', '/api/auth/me', auth.me);
 route('POST', '/api/auth/login', auth.login);
 route('POST', '/api/auth/logout', auth.logout);
 route('POST', '/api/auth/password', auth.changePassword);
+route('POST', '/api/auth/password/set', auth.setPassword);
 route('POST', '/api/auth/invite', auth.invite);
 route('POST', '/api/auth/signup', account.signup);
+route('POST', '/api/auth/google/start', google.start);
+route('GET', '/api/auth/callback/google', google.callback);
+route('POST', '/api/auth/google/unlink', google.unlink);
+
+// Platform console (section 3.3): platform admins only (401 signed out, 404 otherwise)
+route('GET', '/api/platform/overview', platform.overview);
+route('GET', '/api/platform/users', platform.users);
+route('GET', '/api/platform/users/:id', platform.user);
+route('DELETE', '/api/platform/users/:id', platform.deleteUser);
+route('POST', '/api/platform/users/:id/disable', platform.disableUser);
+route('POST', '/api/platform/users/:id/enable', platform.enableUser);
+route('POST', '/api/platform/users/:id/sign-out', platform.signOutUser);
+route('POST', '/api/platform/users/:id/reset-password', platform.resetPassword);
+route('POST', '/api/platform/users/:id/platform-admin', platform.setPlatformAdmin);
+route('POST', '/api/platform/users/:id/impersonate', platform.impersonate);
+route('POST', '/api/platform/impersonation/stop', platform.stopImpersonation);
+route('GET', '/api/platform/tournaments', platform.tournaments);
+route('DELETE', '/api/platform/tournaments/:id', platform.deleteTournament);
+route('POST', '/api/platform/tournaments/:id/disable', platform.disableTournament);
+route('POST', '/api/platform/tournaments/:id/enable', platform.enableTournament);
+route('POST', '/api/platform/tournaments/:id/visibility', platform.setVisibility);
+route('POST', '/api/platform/tournaments/:id/transfer', platform.transferTournament);
+route('GET', '/api/platform/settings', platform.getSettings);
+route('PATCH', '/api/platform/settings', platform.patchSettings);
+route('GET', '/api/platform/audit', platform.audit);
+route('GET', '/api/platform/abuse', platform.abuse);
+route('POST', '/api/platform/abuse/disable-ip', platform.disableIp);
 
 // Tenants: my tournaments, create, delete, transfer (section 3.1)
 route('GET', '/api/tournaments', tenants.list);
@@ -132,6 +164,7 @@ async function handleApi(request: Request, env: Env, exec: ExecutionContext, url
   checkOrigin(request, url);
   const params = (hit.pattern.exec(url.pathname)?.groups ?? {}) as Params;
   const session = await loadSession(env, request, exec);
+  impersonationGuard(request.method, url.pathname, session);
   return hit.handler({ request, env, url, exec, session }, params);
 }
 
@@ -156,23 +189,27 @@ export default {
   },
 
   /**
-   * Daily cron: drop expired sessions, sign-in attempts older than a day, captain invite links
-   * that expired or were revoked more than 90 days ago (newer ones stay for the status list),
-   * rate events older than 2 days, co-admin invites expired or revoked more than 30 days ago,
-   * and used or expired email tokens. Then log platform totals.
+   * Daily cron: drop expired sessions (both tables), sign-in attempts older than a day, captain
+   * invite links that expired or were revoked more than 90 days ago (newer ones stay for the status
+   * list), rate events older than 2 days, co-admin invites expired or revoked more than 30 days ago,
+   * used or expired email tokens, expired better-auth verifications (OAuth state) and platform audit
+   * rows older than 365 days. Then log platform totals.
    */
   async scheduled(_controller, env): Promise<void> {
     const now = new Date();
     const nowIso = now.toISOString();
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
     const db = env.DB;
-    const [sessions, attempts, invites, rateEvents, memberInvites, emailTokens, totals] = await db.batch([
+    const [sessions, attempts, invites, rateEvents, memberInvites, emailTokens, authSessions, verifications, audit, totals] = await db.batch([
       db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowIso),
       db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(daysAgo(1)),
       db.prepare('DELETE FROM invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(daysAgo(90)),
       db.prepare('DELETE FROM rate_events WHERE at < ?').bind(daysAgo(2)),
       db.prepare('DELETE FROM member_invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(daysAgo(30)),
       db.prepare('DELETE FROM email_tokens WHERE used_at IS NOT NULL OR expires_at < ?').bind(nowIso),
+      db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').bind(nowIso),
+      db.prepare('DELETE FROM auth_verifications WHERE expires_at < ?').bind(nowIso),
+      db.prepare('DELETE FROM platform_audit WHERE at < ?').bind(daysAgo(AUDIT_RETENTION_DAYS)),
       db.prepare(
         `SELECT (SELECT COUNT(*) FROM auth_users) AS users,
                 (SELECT COUNT(*) FROM profiles WHERE role = 'admin') AS organisers,
@@ -189,6 +226,9 @@ export default {
         rate_events: rateEvents.meta.changes,
         member_invites: memberInvites.meta.changes,
         email_tokens: emailTokens.meta.changes,
+        auth_sessions: authSessions.meta.changes,
+        auth_verifications: verifications.meta.changes,
+        platform_audit: audit.meta.changes,
       }),
     );
     console.log(JSON.stringify({ event: 'platform_totals', ...(totals.results[0] ?? {}) }));

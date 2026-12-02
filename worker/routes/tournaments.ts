@@ -4,7 +4,7 @@ import type { Tournament } from '../../src/types/database.types';
 import type { TournamentBundle } from '../../src/types/tenancy';
 import { isReadableSlug, slugProblem } from '../../src/lib/tournament/slug';
 import {
-  canView,
+  viewError,
   notify,
   ownerTournament,
   requireRowRole,
@@ -101,7 +101,10 @@ export async function getTournament(c: Ctx): Promise<Response> {
   const slug = c.url.searchParams.get('slug') || undefined;
   if (slug !== undefined && !isReadableSlug(slug)) throw badRequest('Invalid slug');
   const tournament = slug ? await findTournament(c.env.DB, { slug }) : await defaultTournament(c);
-  if (!tournament || !canView(c, tournament)) throw notFound('Tournament not found or private');
+  if (!tournament) throw notFound('Tournament not found or private');
+  // Disabled by the platform: 403 tournament_disabled for its members, 404 for the public.
+  const hidden = viewError(c, tournament);
+  if (hidden) throw hidden.code === 'not_found' ? notFound('Tournament not found or private') : hidden;
   const settings = await findSettings(c.env.DB, tournament.id);
   if (!settings) throw notFound('No tournament settings found in database.');
   const role = tournamentRole(c, tournament.id);

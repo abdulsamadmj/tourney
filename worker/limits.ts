@@ -7,6 +7,7 @@
  */
 import type { Ctx } from './context';
 import { HttpError } from './http';
+import { getSettings } from './platform/settings';
 import { APP_LIMITS, TIMER_SECONDS_DEFAULT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../src/lib/tournament/limits';
 
 export { APP_LIMITS, TIMER_SECONDS_DEFAULT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN };
@@ -54,15 +55,45 @@ export const RATE_BUCKETS = {
   signupGlobal: 'signup_global',
   tournamentCreate: 'tournament_create',
   memberInvite: 'member_invite',
+  oauthStart: 'oauth_start',
 } as const;
 
-/** The rules POST /api/auth/signup applies, in order. */
-export function signupRateRules(ip: string): RateRule[] {
+/** POST /api/auth/google/start with intent `continue`: per IP per hour. */
+export const OAUTH_STARTS_PER_IP_HOUR = 20;
+
+/**
+ * The rules POST /api/auth/signup (and a Google sign-up in the callback) applies, in order.
+ * `globalMax`: the platform setting signups_global_day (effectiveLimits), default SIGNUPS_GLOBAL_DAY.
+ * A global maximum of 0 pauses sign-ups.
+ */
+export function signupRateRules(ip: string, globalMax: number = SIGNUPS_GLOBAL_DAY): RateRule[] {
   return [
-    { bucket: RATE_BUCKETS.signupGlobal, key: '*', max: SIGNUPS_GLOBAL_DAY, windowSec: DAY, message: 'Sign-ups are paused, try tomorrow.' },
+    { bucket: RATE_BUCKETS.signupGlobal, key: '*', max: globalMax, windowSec: DAY, message: 'Sign-ups are paused, try tomorrow.' },
     { bucket: RATE_BUCKETS.signupIp, key: ip, max: SIGNUPS_PER_IP_HOUR, windowSec: HOUR },
     { bucket: `${RATE_BUCKETS.signupIp}_day`, key: ip, max: SIGNUPS_PER_IP_DAY, windowSec: DAY },
   ];
+}
+
+export const oauthStartRateRule = (ip: string): RateRule => ({
+  bucket: RATE_BUCKETS.oauthStart,
+  key: ip,
+  max: OAUTH_STARTS_PER_IP_HOUR,
+  windowSec: HOUR,
+});
+
+export interface EffectiveLimits {
+  tournaments_per_account: number;
+  max_live_auctions: number;
+  signups_global_day: number;
+}
+
+/**
+ * Limits that have a platform setting (platform_settings, console) read it; the constants above
+ * are the defaults. One settings query per request (cached).
+ */
+export async function effectiveLimits(c: Pick<Ctx, 'env'>): Promise<EffectiveLimits> {
+  const s = await getSettings(c);
+  return { tournaments_per_account: s.tournaments_per_account, max_live_auctions: s.max_live_auctions, signups_global_day: s.signups_global_day };
 }
 
 export const tournamentCreateRateRule = (userId: string): RateRule => ({

@@ -1,5 +1,7 @@
 /**
- * Column metadata for every D1 table (mirrors migrations/0001_schema.sql and 0005_multi_tenant.sql).
+ * Column metadata for every D1 table (mirrors migrations/0001_schema.sql, 0005_multi_tenant.sql and
+ * the auth_users / tournaments columns of 0006_auth_platform.sql; the better-auth and platform tables
+ * of 0006 are not listed: only worker/auth/betterAuth.ts and worker/platform/* write them).
  *
  * Used by the Worker to decode rows (0/1 -> boolean, JSON text -> value) and to
  * validate writes, and by scripts/migrate-supabase-to-cloudflare.ts to turn exported
@@ -69,6 +71,7 @@ export const MATCH_EVENT_TYPE = ['goal', 'yellow_card', 'red_card', 'own_goal', 
 export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
 export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
 export const TOURNAMENT_ROLES = ['owner', 'admin'] as const;
+export const PLATFORM_ROLES = ['user', 'admin'] as const;
 
 export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
   auth_users: {
@@ -80,6 +83,13 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     last_sign_in_at: nts(),
     email_verified_at: nts(),
     is_platform_admin: bool(),
+    // 0006_auth_platform.sql (better-auth user fields; platform_role mirrors is_platform_admin)
+    name: text(),
+    email_verified: bool(),
+    image: ntext(),
+    platform_role: text({ enum: PLATFORM_ROLES }),
+    disabled_reason: ntext(),
+    disabled_until: nts(),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -99,6 +109,9 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     is_public: bool(),
     media_bytes: int({ min: 0 }),
     media_count: int({ min: 0 }),
+    // 0006_auth_platform.sql: disabled by the platform admin
+    disabled_at: nts(),
+    disabled_reason: ntext(),
     created_at: ts(),
     updated_at: ts(),
   },

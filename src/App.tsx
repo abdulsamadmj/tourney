@@ -2,7 +2,7 @@ import React from 'react';
 import { BrowserRouter, Routes, Route, Outlet, Navigate } from 'react-router-dom';
 import { AuthProvider } from '@/features/authentication/AuthContext';
 import { ToastProvider } from '@/components/ui/Toast';
-import { RequireOrganiser, RequireTournamentRole } from '@/features/authentication/ProtectedRoute';
+import { RequireOrganiser, RequirePlatformAdmin, RequireTournamentRole } from '@/features/authentication/ProtectedRoute';
 import { ThemeProvider } from '@/theme/ThemeProvider';
 import { TournamentProvider } from '@/features/tournament/TournamentContext';
 import { LegacyRedirect } from '@/features/authentication/LegacyRedirect';
@@ -15,6 +15,8 @@ import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { CaptainLayout } from '@/components/layout/CaptainLayout';
+import { PlatformLayout } from '@/components/layout/PlatformLayout';
+import { ImpersonationBanner } from '@/components/layout/ImpersonationBanner';
 
 // Platform pages (outside any tournament)
 import { LandingPage } from '@/features/public/LandingPage';
@@ -26,6 +28,16 @@ import { InvitePage } from '@/features/authentication/InvitePage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { NewTournamentPage } from '@/features/dashboard/NewTournamentPage';
 import { AccountPage } from '@/features/dashboard/AccountPage';
+import { PrivacyPage } from '@/features/public/PrivacyPage';
+import { TermsPage } from '@/features/public/TermsPage';
+
+// Platform console (docs/design/AUTH_PLATFORM_PLAN.md 4.2)
+import { PlatformOverviewPage } from '@/features/platform/PlatformOverviewPage';
+import { PlatformUsersPage } from '@/features/platform/PlatformUsersPage';
+import { PlatformUserPage } from '@/features/platform/PlatformUserPage';
+import { PlatformTournamentsPage } from '@/features/platform/PlatformTournamentsPage';
+import { PlatformSettingsPage } from '@/features/platform/PlatformSettingsPage';
+import { PlatformAuditPage } from '@/features/platform/PlatformAuditPage';
 
 // Public tournament pages
 import { HomePage } from '@/features/public/HomePage';
@@ -81,6 +93,8 @@ export const App: React.FC = () => {
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter>
+            {/* "Viewing as" bar on every route while a platform admin impersonates someone */}
+            <ImpersonationBanner />
             <Routes>
               {/* Captain invite link: /invite#<token> */}
               <Route path="/invite" element={<InvitePage />} />
@@ -97,6 +111,26 @@ export const App: React.FC = () => {
                 <Route path="/dashboard" element={<RequireOrganiser><DashboardPage /></RequireOrganiser>} />
                 <Route path="/new" element={<RequireOrganiser><NewTournamentPage /></RequireOrganiser>} />
                 <Route path="/account" element={<RequireOrganiser><AccountPage /></RequireOrganiser>} />
+                <Route path="/privacy" element={<PrivacyPage />} />
+                <Route path="/terms" element={<TermsPage />} />
+              </Route>
+
+              {/* Platform console: platform admins only (everyone else: not found) */}
+              <Route
+                path="/platform"
+                element={
+                  <RequirePlatformAdmin>
+                    <PlatformLayout />
+                  </RequirePlatformAdmin>
+                }
+              >
+                <Route index element={<PlatformOverviewPage />} />
+                <Route path="users" element={<PlatformUsersPage />} />
+                <Route path="users/:id" element={<PlatformUserPage />} />
+                <Route path="tournaments" element={<PlatformTournamentsPage />} />
+                <Route path="settings" element={<PlatformSettingsPage />} />
+                <Route path="audit" element={<PlatformAuditPage />} />
+                <Route path="*" element={<NotFoundPage />} />
               </Route>
 
               {/* One tournament */}
