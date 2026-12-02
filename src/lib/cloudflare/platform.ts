@@ -31,6 +31,18 @@ function qs(params: Record<string, string | undefined>): string {
 
 const id = (v: string) => encodeURIComponent(v);
 
+/** GET /api/platform/audit (WP-C): 100 per page, newest first. */
+export interface PlatformAuditQuery {
+  /** An exact action, or a group such as `user` (matches `user.*`). */
+  action?: AuditAction | 'user' | 'tournament' | 'setting' | 'impersonation' | 'abuse';
+  /** `<type>:<id>`, a bare type (`tournament`), or a bare id. Exact match, no label search. */
+  target?: string;
+  /** Actor user id (not an email). */
+  actor?: string;
+  /** The previous page's `next_cursor` (a numeric string). */
+  cursor?: string;
+}
+
 export const platformApi = {
   overview: () => get<PlatformOverview>('/api/platform/overview'),
 
@@ -41,12 +53,14 @@ export const platformApi = {
   signOutUser: (userId: string) => post<OkResult>(`/api/platform/users/${id(userId)}/sign-out`),
   resetPassword: (userId: string) => post<ResetPasswordResult>(`/api/platform/users/${id(userId)}/reset-password`),
   setPlatformAdmin: (userId: string, grant: boolean) => post<OkResult>(`/api/platform/users/${id(userId)}/platform-admin`, { grant }),
+  /** `confirm_email` is the email, or the name for a captain (no real email). 409 `owns_tournaments`. */
   deleteUser: (userId: string, confirm_email: string) => api<OkResult>('DELETE', `/api/platform/users/${id(userId)}`, { confirm_email }),
   /** Sets the impersonation cookie; reload the session (AuthContext) afterwards. */
   impersonate: (userId: string) => post<OkResult>(`/api/platform/users/${id(userId)}/impersonate`),
   stopImpersonating: () => post<OkResult>('/api/platform/impersonation/stop'),
 
   tournaments: (q: PlatformTournamentQuery = {}) => get<PlatformTournamentsPage>(`/api/platform/tournaments${qs({ ...q })}`),
+  /** 409 `auction_live` while its auction runs: confirm, then resend with `force: true`. */
   disableTournament: (tournamentId: string, o: { reason?: string; force?: boolean } = {}) =>
     post<OkResult>(`/api/platform/tournaments/${id(tournamentId)}/disable`, o),
   enableTournament: (tournamentId: string) => post<OkResult>(`/api/platform/tournaments/${id(tournamentId)}/enable`),
@@ -57,7 +71,7 @@ export const platformApi = {
   settings: () => get<PlatformSettingsResponse>('/api/platform/settings'),
   updateSettings: (changes: PlatformSettingsPatch) => patch<PlatformSettingsResponse>('/api/platform/settings', changes),
 
-  audit: (q: { action?: AuditAction; target?: string; cursor?: string } = {}) => get<AuditPage>(`/api/platform/audit${qs(q)}`),
+  audit: (q: PlatformAuditQuery = {}) => get<AuditPage>(`/api/platform/audit${qs({ ...q })}`),
   abuse: () => get<AbuseReport>('/api/platform/abuse'),
   disableIp: (ip: string) => post<DisableIpResult>('/api/platform/abuse/disable-ip', { ip }),
 };
