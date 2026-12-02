@@ -3,10 +3,10 @@
  * public dataService methods. Demo/offline mode only (no-op when Supabase is configured).
  */
 import { dataService } from '@/lib/supabase/dataService';
-import { isSupabaseConfigured } from '@/lib/supabase/client';
+import { BACKEND } from '@/lib/backend';
 import type { Team } from '@/types/database.types';
 
-export const isDemoMode = () => !isSupabaseConfigured();
+export const isDemoMode = () => BACKEND === 'demo';
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
 const randInt = (min: number, max: number) => Math.floor(rand(min, max + 1));

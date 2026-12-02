@@ -1,0 +1,185 @@
+/**
+ * dataService implementation for the Cloudflare backend (VITE_BACKEND=cloudflare).
+ * Same method signatures and return shapes as the Supabase/demo implementation in
+ * src/lib/supabase/dataService.ts; every call goes to the Worker API.
+ */
+import type {
+  Auction,
+  AuctionPlayer,
+  Bid,
+  Match,
+  MatchEvent,
+  Player,
+  Profile,
+  StandingsRow,
+  Team,
+  Tournament,
+  TournamentSettings,
+} from '@/types/database.types';
+import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult } from '@/lib/supabase/dataService';
+import { compressImageToWebp } from '@/lib/media/compress';
+import { ApiError, api, del, get, patch, post } from './api';
+import { subscribeTopic } from './realtime';
+
+const enc = encodeURIComponent;
+
+export function createCloudflareDataService(resetLocalDemo: () => void): DataService {
+  return {
+    // 1. TOURNAMENT & SETTINGS
+    async getTournament(slug?: string) {
+      return get<{ tournament: Tournament; settings: TournamentSettings }>(`/api/tournament${slug ? `?slug=${enc(slug)}` : ''}`);
+    },
+    async updateTournament(id: string, updates: Partial<Tournament>) {
+      return patch<Tournament>(`/api/tournaments/${enc(id)}`, updates);
+    },
+    async updateTournamentSettings(tournamentId: string, updates: Partial<TournamentSettings>) {
+      return patch<TournamentSettings>(`/api/tournaments/${enc(tournamentId)}/settings`, updates);
+    },
+
+    // 2. TEAMS
+    async getTeams(tournamentId: string) {
+      return get<Team[]>(`/api/tournaments/${enc(tournamentId)}/teams`);
+    },
+    async getTeam(teamId: string) {
+      try {
+        return await get<Team>(`/api/teams/${enc(teamId)}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    async getCaptains() {
+      return get<Profile[]>('/api/captains');
+    },
+    async createTeam(teamData) {
+      return post<Team>('/api/teams', teamData);
+    },
+    async updateTeam(teamId: string, updates: Partial<Team>) {
+      return patch<Team>(`/api/teams/${enc(teamId)}`, updates);
+    },
+    async deleteTeam(teamId: string) {
+      await del(`/api/teams/${enc(teamId)}`);
+    },
+
+    // 3. PLAYERS
+    async getPlayers(tournamentId: string) {
+      return get<Player[]>(`/api/tournaments/${enc(tournamentId)}/players`);
+    },
+    async createPlayer(playerData) {
+      return post<Player>('/api/players', playerData);
+    },
+    async updatePlayer(playerId: string, updates: Partial<Player>) {
+      return patch<Player>(`/api/players/${enc(playerId)}`, updates);
+    },
+    async deletePlayer(playerId: string) {
+      await del(`/api/players/${enc(playerId)}`);
+    },
+    async uploadPlayerPhoto(file: File, tournamentId: string) {
+      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!allowedTypes.includes(file.type)) throw new Error('Only JPG, PNG, or WebP images are allowed.');
+      if (file.size > 20 * 1024 * 1024) throw new Error('Original image must be smaller than 20 MB.');
+      // Same in-browser resize/compression as the Supabase path (max 600px, WebP or JPEG).
+      const blob = await compressImageToWebp(file, 600, 0.82);
+      if (blob.size > 5 * 1024 * 1024) throw new Error('Compressed image still exceeds 5 MB.');
+      const res = await api<{ url: string }>('POST', `/api/media/player-photos?tournament_id=${enc(tournamentId)}`, blob);
+      return res.url;
+    },
+
+    // 4. AUCTION
+    async getAuctionSession(tournamentId: string) {
+      return get<Auction | null>(`/api/tournaments/${enc(tournamentId)}/auction`);
+    },
+    async getAuctionPlayers(tournamentId: string) {
+      return get<AuctionPlayer[]>(`/api/tournaments/${enc(tournamentId)}/auction-players`);
+    },
+    async getBids(auctionId: string, limit = 20) {
+      return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
+    },
+    async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number) {
+      return post<{ success: boolean; message?: string }>(`/api/tournaments/${enc(tournamentId)}/auction/bid`, {
+        player_id: playerId,
+        team_id: teamId,
+        amount,
+      });
+    },
+    async sellPlayer(tournamentId: string, playerId: string) {
+      return post<{ success: boolean; winning_team_name?: string }>(`/api/tournaments/${enc(tournamentId)}/auction/sell`, {
+        player_id: playerId,
+      });
+    },
+    async markPlayerUnsold(tournamentId: string, playerId: string) {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/unsold`, { player_id: playerId });
+    },
+    async nominatePlayer(tournamentId: string, playerId: string, startingBid?: number) {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/nominate`, {
+        player_id: playerId,
+        ...(startingBid ? { starting_bid: startingBid } : {}),
+      });
+    },
+    async updateAuctionStatus(tournamentId: string, status: 'pending' | 'active' | 'paused' | 'completed') {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/status`, { status });
+    },
+
+    // 5. FIXTURES & MATCHES
+    async getMatches(tournamentId: string) {
+      return get<Match[]>(`/api/tournaments/${enc(tournamentId)}/matches`);
+    },
+    async createMatch(matchData: Partial<Match>) {
+      return post<Match>('/api/matches', matchData);
+    },
+    async generateSequentialFixtures(tournamentId, format, startDateTimeStr, matchDurationMinutes = 20, breakMinutes = 10, venueName = 'Turf 1') {
+      // The page passes a local wall-clock time without zone; resolve it in the browser's zone.
+      const start = new Date(startDateTimeStr);
+      return post<Match[]>(`/api/tournaments/${enc(tournamentId)}/fixtures/generate`, {
+        format,
+        start: Number.isNaN(start.getTime()) ? startDateTimeStr : start.toISOString(),
+        match_duration_minutes: matchDurationMinutes,
+        break_minutes: breakMinutes,
+        venue: venueName,
+      });
+    },
+    async updateMatchStatus(matchId: string, status: 'scheduled' | 'live' | 'completed' | 'postponed') {
+      await patch(`/api/matches/${enc(matchId)}/status`, { status });
+    },
+    async updateMatchScore(matchId: string, homeScore: number, awayScore: number, currentMinute?: number) {
+      await patch(`/api/matches/${enc(matchId)}/score`, {
+        home_score: homeScore,
+        away_score: awayScore,
+        ...(currentMinute !== undefined ? { current_minute: currentMinute } : {}),
+      });
+    },
+    async addMatchEvent(matchId: string, event: Omit<MatchEvent, 'id' | 'created_at'>) {
+      return post<MatchEvent>(`/api/matches/${enc(matchId)}/events`, event);
+    },
+    async finalizeMatch(matchId: string, homeScore: number, awayScore: number, winnerTeamId?: string) {
+      await post(`/api/matches/${enc(matchId)}/finalize`, {
+        home_score: homeScore,
+        away_score: awayScore,
+        ...(winnerTeamId ? { winner_team_id: winnerTeamId } : {}),
+      });
+    },
+
+    // 6. STANDINGS
+    async getStandings(tournamentId: string) {
+      return get<StandingsRow[]>(`/api/tournaments/${enc(tournamentId)}/standings`);
+    },
+
+    // 7. REALTIME (Durable Object WebSocket)
+    subscribeAuction(tournamentId: string, onUpdate: () => void) {
+      return subscribeTopic(tournamentId, 'auction', onUpdate);
+    },
+    subscribeLiveMatches(tournamentId: string, onUpdate: () => void) {
+      return subscribeTopic(tournamentId, 'matches', onUpdate);
+    },
+
+    // 8. ACCOUNTS
+    async provisionCaptain(input: ProvisionCaptainInput) {
+      return post<ProvisionCaptainResult>('/api/admin/captains', input);
+    },
+
+    // Only touches the browser's offline demo store; server data is never reset from the UI.
+    resetDemoData() {
+      resetLocalDemo();
+    },
+  };
+}
