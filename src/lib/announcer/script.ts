@@ -16,6 +16,7 @@
  * neural voice can render likely lines ahead of time (see plan.ts) and still never say the same
  * variant twice in a row.
  */
+import type { CalloutId, Cue, CueData, CueForm, IntensityLevel } from '@/features/auction/live/intensity';
 import { numberWords } from './numbers';
 
 export type PositionCode = 'GK' | 'DEF' | 'MID' | 'FWD' | 'ALL_ROUNDER' | string;
@@ -69,7 +70,20 @@ export interface NominateCtx {
   price: string;
 }
 
-export interface TeamAmountCtx {
+/**
+ * Narration intensity on a line's context. All absent when intensity is off (`?intensity=0`, the
+ * "Read the room" pref off): the script then says exactly today's lines.
+ */
+export interface IntensityCtx {
+  /** Level when the line is built. */
+  level?: IntensityLevel;
+  /** The room went quiet after a fight (relaxed delivery, hush countdown forms). */
+  hush?: boolean;
+  /** Hottest level reached on this lot (countdown calls, the sold line). */
+  peakLevel?: IntensityLevel;
+}
+
+export interface TeamAmountCtx extends IntensityCtx {
   team: string;
   amount: number;
   price: string;
@@ -80,9 +94,11 @@ export interface BidCtx extends TeamAmountCtx {
   previousTeam: string | null;
   /** Raise expressed in bid increments (1 = a normal raise). */
   increments: number;
+  /** Bids on this lot including this one (the frenzy chant names the team every third call). */
+  count?: number;
 }
 
-export interface SoldCtx {
+export interface SoldCtx extends IntensityCtx {
   name: string;
   /** Winning team (null if unknown). */
   team: string | null;
@@ -90,10 +106,28 @@ export interface SoldCtx {
   price: string;
 }
 
+/**
+ * Context for a storyline callout (one script moment per `CalloutId`). Tails and suffixes are
+ * price-free parts joined to a bid / sold line; gap lines are said on their own. Never a rating or
+ * a statistic.
+ */
+export interface CalloutCtx {
+  /** Subject team (bidder, winner), null for generic callouts. */
+  team: string | null;
+  /** Team names, the subject first (duel: both sides). */
+  teams: string[];
+  /** Price on the lot when raised (unsold risk: the opening price). */
+  amount: number;
+  price: string;
+  level: IntensityLevel | null;
+  form: CueForm;
+  data: CueData;
+}
+
 type NoCtx = Record<string, never>;
 
-/** Context per moment. */
-export interface MomentCtx {
+/** Context per moment (the callout moments are added in `MomentCtx`). */
+export interface BaseMomentCtx {
   nominate: NominateCtx;
   firstBid: BidCtx;
   bid: BidCtx;
@@ -111,7 +145,12 @@ export interface MomentCtx {
   test: NoCtx;
 }
 
+/** Context per moment, callouts included (`record`, `lateBid`, … see `CalloutId`). */
+export type MomentCtx = BaseMomentCtx & { [K in CalloutId]: CalloutCtx };
+
 export type ScriptMoment = keyof MomentCtx;
+/** Bid-call moments (each has per-level pools). */
+export type BidMoment = 'firstBid' | 'bid' | 'war' | 'jump' | 'burst';
 
 /**
  * One function per moment; each returns 1-4 variants.
@@ -121,8 +160,102 @@ export type ScriptMoment = keyof MomentCtx;
  *  - goingOnce / goingTwice: ~6s / ~3s left, a bid stands, no new bid since
  *  - lastCall: ~6s left and nobody has bid · sold · unsold · pause · resume
  *  - end: ring empty, nobody left · test: the "Test voice" button
+ *  - callouts (`record`, `lateBid`, `allIn`, `statement`, `newEntrant`, `duel`, `lull`,
+ *    `unsoldRisk`, `reentry`, `milestone`, `firstSale`, `purseLow`): see `DEFAULT_CALLOUTS`
  */
 export type AnnouncerScript = { [K in ScriptMoment]: (c: MomentCtx[K]) => string[] };
+
+/* ------------------------------------------------------------------ intensity pools */
+
+/**
+ * Variants per intensity level, plus `hush` (the room went quiet after a fight). A missing key
+ * falls back to today's lines, so `calm` (and intensity off) sounds exactly like before.
+ *
+ * Copy rules (design 4.1): one "!" per part at most, no capitals for emphasis, no repeated
+ * letters, no ratings or statistics, no gendered pronouns, every tail price-free (the price is its
+ * own part). Words after the price: building up to 4, heated up to 3, frenzy 0 to 2.
+ * PLACEHOLDER copy: 1-2 variants per slot so the engine works end to end; the full pools come later.
+ */
+export type LevelPool<C> = Partial<Record<IntensityLevel | 'hush', (c: C) => string[]>>;
+
+/** Pool for a context: `hush` first when set, then the level; null = use today's lines. */
+export function poolFor<C extends IntensityCtx>(pools: LevelPool<C>, c: C, by: 'level' | 'peakLevel' = 'level'): string[] | null {
+  const fn = (c.hush && pools.hush) || (c[by] ? pools[c[by]!] : undefined);
+  if (!fn) return null;
+  const out = fn(c);
+  return out.length ? out : null;
+}
+
+/** Frenzy chant: price only, the bare team name every third call. */
+const chant = ({ price, team, count }: BidCtx) => ((count ?? 0) % 3 === 0 ? [`${price}!|${team}!`] : [`${price}!`]);
+
+export const BID_LEVEL_POOLS: Record<BidMoment, LevelPool<BidCtx>> = {
+  firstBid: {
+    building: ({ price, team }) => [`${price}!|${team} open up!`],
+  },
+  bid: {
+    building: ({ price, team }) => [`${price}!|${team}!`, `${price}!|Back to ${team}!`],
+    heated: ({ price, team }) => [`${price}!|${team} hit back!`, `${price}!|${team} won't blink!`],
+    frenzy: chant,
+  },
+  war: {
+    building: ({ price, team }) => [`${price}!|${team} push on!`, `${price}!|Back to ${team}!`],
+    heated: ({ price, team }) => [`${price}!|${team} hit back!`, `${price}!|${team} won't blink!`],
+    frenzy: chant,
+  },
+  jump: {
+    building: ({ price, team }) => [`${price}!|Big move from ${team}!`],
+    heated: ({ price, team }) => [`${price}!|${team} go big!`],
+    frenzy: ({ price, team }) => [`${price}!|${team}!`],
+  },
+  burst: {
+    heated: ({ price, team }) => [`${price}!|${team}!`],
+    frenzy: chant,
+  },
+};
+
+/**
+ * Countdown forms, by the lot's PEAK level (design 4.3): after a lot that reached heated the once
+ * call carries price and team; `hush` (the fight went quiet) wins over the level.
+ */
+const hotOnce = ({ price, team }: TeamAmountCtx) => [`${price} with ${team}.|Going once…`];
+const hotTwice = () => [`Fair warning…|going twice…`];
+export const COUNTDOWN_POOLS: { goingOnce: LevelPool<TeamAmountCtx>; goingTwice: LevelPool<TeamAmountCtx> } = {
+  goingOnce: {
+    hush: ({ price, team }) => [`${price} with ${team}…|going once…`],
+    heated: hotOnce,
+    frenzy: hotOnce,
+  },
+  goingTwice: {
+    hush: hotTwice,
+    heated: hotTwice,
+    frenzy: hotTwice,
+  },
+};
+
+/** Sold forms by the lot's peak level (calm and building: today's lines). */
+export const SOLD_POOLS: LevelPool<SoldCtx> = {
+  heated: ({ team, price }) => (team ? [`Sold!|${team}!|${price}!|What a battle!`] : []),
+  frenzy: ({ team, price }) => (team ? [`Sold!|${team}!|${price}!|What a battle!`] : []),
+};
+
+const ORDINAL_WORDS: Record<number, string> = { 3: 'Third', 4: 'Fourth', 5: 'Fifth' };
+
+/** Storyline callouts (PLACEHOLDER copy). Tails and suffixes never contain the price. */
+export const DEFAULT_CALLOUTS: { [K in CalloutId]: (c: CalloutCtx) => string[] } = {
+  record: () => [`A new record for the night!`],
+  lateBid: ({ team, data }) => (data.late === 'lateLate' ? [`Late, late bid!|${team ?? 'In the room'}!`] : [`Late bid from ${team ?? 'the room'}!`]),
+  allIn: ({ team }) => [`${team ?? 'They'} going all in!`],
+  statement: ({ team }) => [`A statement from ${team ?? 'the room'}!`],
+  newEntrant: ({ team, data }) => [`${ORDINAL_WORDS[data.ordinal ?? 0] ?? 'Another'} team in!|${team ?? 'New bidder'}!`],
+  duel: ({ teams, data }) => ((data.beat ?? 4) >= 8 || teams.length < 2 ? [`Neither side blinks!`] : [`Two-horse race!|${teams[0]}!|${teams[1]}!`]),
+  lull: () => [`Silence in the room…`],
+  unsoldRisk: ({ price }) => [`Still no bid at ${price}.|Anyone?`],
+  reentry: ({ team }) => [`${team ?? 'They'} are back in!`],
+  milestone: ({ data }) => ((data.multiple ?? 2) >= 3 ? [`Triple the opening price!`] : [`Double the opening price!`]),
+  firstSale: () => [`First signing of the night!`],
+  purseLow: ({ team, data }) => (data.purse === 'lastSlot' ? [`One slot left for ${team ?? 'them'}.`] : [`The purse is nearly gone for ${team ?? 'them'}.`]),
+};
 
 export const defaultAnnouncerScript: AnnouncerScript = {
   nominate: ({ lotWords, name, position, price }) => {
@@ -134,26 +267,30 @@ export const defaultAnnouncerScript: AnnouncerScript = {
       position ? `${lot}${name}, ${withArticle(position)}.|Who'll give me ${price}?` : `${lot}${name}.|Who'll give me ${price}?`,
     ];
   },
-  firstBid: ({ team, price }) => [`${price}!|${team} get us going!`, `${price}!|${team}. We're away!`, `${price}!|${team} open the bidding!`],
-  bid: ({ team, price, previousTeam }) =>
-    previousTeam === team
-      ? [`${price}!|${team} again!`, `${price}!|Still ${team}!`]
-      : [`${price}!|${team} in!`, `${price}!|${team}!`, `${price}!|${team} take the lead!`],
-  war: ({ team, price }) => [`${price}!|${team}, the bidding's alive!`, `${price}!|${team} won't back down!`, `${price}!|${team}! Here we go!`],
-  jump: ({ team, price }) => [`${price}!|What a jump from ${team}!`, `${price}!|${team} mean business!`, `${price}!|${team} want this one!`],
-  burst: ({ team, price }) => [`${price}!|${team}!`],
-  goingOnce: ({ price }) => [`Going once…`, `${price},|going once…`, `Going once,|at ${price}…`],
-  goingTwice: () => [`Going twice…`, `Going twice!|Last chance!`, `Fair warning…|going twice…`],
+  firstBid: c =>
+    poolFor(BID_LEVEL_POOLS.firstBid, c) ?? [`${c.price}!|${c.team} get us going!`, `${c.price}!|${c.team}. We're away!`, `${c.price}!|${c.team} open the bidding!`],
+  bid: c =>
+    poolFor(BID_LEVEL_POOLS.bid, c) ??
+    (c.previousTeam === c.team
+      ? [`${c.price}!|${c.team} again!`, `${c.price}!|Still ${c.team}!`]
+      : [`${c.price}!|${c.team} in!`, `${c.price}!|${c.team}!`, `${c.price}!|${c.team} take the lead!`]),
+  war: c => poolFor(BID_LEVEL_POOLS.war, c) ?? [`${c.price}!|${c.team}, the bidding's alive!`, `${c.price}!|${c.team} won't back down!`, `${c.price}!|${c.team}! Here we go!`],
+  jump: c => poolFor(BID_LEVEL_POOLS.jump, c) ?? [`${c.price}!|What a jump from ${c.team}!`, `${c.price}!|${c.team} mean business!`, `${c.price}!|${c.team} want this one!`],
+  burst: c => poolFor(BID_LEVEL_POOLS.burst, c) ?? [`${c.price}!|${c.team}!`],
+  goingOnce: c => poolFor(COUNTDOWN_POOLS.goingOnce, c, 'peakLevel') ?? [`Going once…`, `${c.price},|going once…`, `Going once,|at ${c.price}…`],
+  goingTwice: c => poolFor(COUNTDOWN_POOLS.goingTwice, c, 'peakLevel') ?? [`Going twice…`, `Going twice!|Last chance!`, `Fair warning…|going twice…`],
   lastCall: ({ price }) => [`Any bid at ${price}?|Last call!`, `${price} to start.|Anyone?`],
-  sold: ({ team, name, price }) =>
-    team
-      ? [`Sold!|${team}!|${price}!|What a signing!`, `Sold!|To ${team}!|${price}!`, `Sold!|${team} get their player!|${price}!`]
-      : [`Sold!|${name}!|${price}!`, `Sold!|${price}!`],
+  sold: c =>
+    poolFor(SOLD_POOLS, c, 'peakLevel') ??
+    (c.team
+      ? [`Sold!|${c.team}!|${c.price}!|What a signing!`, `Sold!|To ${c.team}!|${c.price}!`, `Sold!|${c.team} get their player!|${c.price}!`]
+      : [`Sold!|${c.name}!|${c.price}!`, `Sold!|${c.price}!`]),
   unsold: ({ name }) => [`No takers!|${name} passes.`, `No bids.|${name} goes unsold.`, `Nothing doing.|${name} passes.`],
   pause: () => [`We'll take a short pause.`, `Short break, everyone.|Back in a moment.`, `Let's take a breather.`],
   resume: () => [`And we're back!`, `We're back!|Let's go!`, `Back to the action!`],
   end: () => [`That's the end of the auction!|Thank you, all!`, `And that's the auction done!|What a night!`],
   test: () => [`Lot one, Marcus Vance.|We open at fifty.`],
+  ...DEFAULT_CALLOUTS,
 };
 
 /**
@@ -178,6 +315,20 @@ export const MOMENT_SPEED: Record<ScriptMoment, number> = {
   resume: 1.04,
   end: 1,
   test: 1,
+  // Tails and suffixes join a bid / sold line, so they render at that line's pace (1.1).
+  record: 1.1,
+  lateBid: 1.1,
+  allIn: 1.1,
+  statement: 1.1,
+  newEntrant: 1.1,
+  duel: 1.1,
+  reentry: 1.1,
+  firstSale: 1.1,
+  purseLow: 1.1,
+  // Gap lines stand alone.
+  lull: 0.98,
+  unsoldRisk: 1,
+  milestone: 1.04,
 };
 
 /** Per-track flavour (`AuctionExperience.announcer`): override any moment, plus voice tuning. */
@@ -216,6 +367,13 @@ export interface Line {
   speed: number;
   /** Short form from parts that are usually rendered already (sold: "Sold!" + the price). */
   alt?: string[];
+  /** Storyline callout this line carries (a bid tail, a sold suffix, or a color line). */
+  callout?: CalloutId;
+  /**
+   * The line without its callout (bid: price + the normal team phrase; sold: without the suffix).
+   * Spoken instead when the callout clip isn't rendered yet: the price is never delayed by a callout.
+   */
+  plain?: string[];
 }
 
 /** Split a script string on "|" into capitalised clip parts. */
@@ -316,6 +474,9 @@ export interface BidInfo {
   burst: number;
   /** Bids on this lot including this one (default 1). */
   count?: number;
+  /** Intensity (absent when off). */
+  level?: IntensityLevel;
+  hush?: boolean;
 }
 
 /** Big jump = raise of at least this many increments (not on the opening bid). */
@@ -338,7 +499,14 @@ export function bidMoment(b: BidInfo): 'burst' | 'jump' | 'firstBid' | 'war' | '
 /** Rotation key for a price: its step in increments (consecutive raises rotate variants). */
 export const priceKey = (amount: number, increment: number) => Math.round(amount / (increment > 0 ? increment : 10));
 
-export function bidLine(script: AnnouncerScript, picker: LinePicker, b: BidInfo): Line | null {
+/** Price clip part of a bid call ("Seventy!"), shared by every bid line and the hammer. */
+export const pricePart = (amount: number) => `${capitalise(bidWords(amount))}!`;
+
+/**
+ * Bid call. With a `tail` cue (a storyline callout raised by this bid) the callout replaces the
+ * team phrase: "One-sixty! Late bid from Golden Hawks!"; `plain` keeps the normal line.
+ */
+export function bidLine(script: AnnouncerScript, picker: LinePicker, b: BidInfo, tail?: Cue | null): Line | null {
   const team = b.team ?? 'in the room';
   const inc = b.increment > 0 ? b.increment : 10;
   const ctx: BidCtx = {
@@ -348,7 +516,37 @@ export function bidLine(script: AnnouncerScript, picker: LinePicker, b: BidInfo)
     previousTeam: b.previousTeam,
     increments: b.delta != null ? b.delta / inc : 1,
   };
-  return scriptLine(script, picker, bidMoment(b), ctx, priceKey(b.amount, inc));
+  if (b.level) {
+    ctx.level = b.level;
+    ctx.count = b.count ?? 1;
+    if (b.hush) ctx.hush = true;
+  }
+  const line = scriptLine(script, picker, bidMoment(b), ctx, priceKey(b.amount, inc));
+  if (!line || !tail || tail.form !== 'tail') return line;
+  const t = calloutLine(script, picker, tail, { level: b.level ?? null, increment: inc });
+  if (!t) return line;
+  const parts = [pricePart(b.amount), ...t.parts];
+  return { ...line, text: parts.join(' '), parts, callout: tail.id, plain: line.parts };
+}
+
+/** A storyline callout's parts (tail / suffix) or its standalone line (gap). */
+export function calloutLine(
+  script: AnnouncerScript,
+  picker: LinePicker,
+  cue: Pick<Cue, 'id' | 'form' | 'teams' | 'amount' | 'data'>,
+  o: { level?: IntensityLevel | null; increment?: number } = {}
+): Line | null {
+  const ctx: CalloutCtx = {
+    team: cue.teams[0] ?? null,
+    teams: cue.teams,
+    amount: cue.amount,
+    price: bidWords(cue.amount),
+    level: o.level ?? null,
+    form: cue.form,
+    data: cue.data ?? {},
+  };
+  const line = scriptLine(script, picker, cue.id, ctx, priceKey(cue.amount, o.increment ?? 10));
+  return line ? { ...line, callout: cue.id } : null;
 }
 
 export function nominateLine(
@@ -372,15 +570,27 @@ export function nominateLine(
   );
 }
 
+/** Sold line. `peakLevel` picks the hot forms after a fight; a `suffix` cue adds one part. */
 export function soldLine(
   script: AnnouncerScript,
   picker: LinePicker,
-  s: { name: string; team: string | null; amount: number },
-  increment = 10
+  s: { name: string; team: string | null; amount: number; peakLevel?: IntensityLevel },
+  increment = 10,
+  suffix?: Cue | null
 ): Line | null {
-  const line = scriptLine(script, picker, 'sold', { ...s, price: priceWords(s.amount) }, priceKey(s.amount, increment));
+  const ctx: SoldCtx = { name: s.name, team: s.team, amount: s.amount, price: priceWords(s.amount) };
+  if (s.peakLevel) ctx.peakLevel = s.peakLevel;
+  const line = scriptLine(script, picker, 'sold', ctx, priceKey(s.amount, increment));
+  if (!line) return line;
   // The price clip ("One-ten!") was rendered for the last bid, "Sold!" once per session.
-  if (line) line.alt = ['Sold!', `${capitalise(priceWords(s.amount))}!`];
+  line.alt = ['Sold!', `${capitalise(priceWords(s.amount))}!`];
+  if (suffix && suffix.form === 'suffix') {
+    const t = calloutLine(script, picker, suffix, { level: s.peakLevel ?? null, increment });
+    if (t) {
+      const parts = [...line.parts, ...t.parts];
+      return { ...line, text: parts.join(' '), parts, callout: suffix.id, plain: line.parts };
+    }
+  }
   return line;
 }
 
@@ -388,10 +598,13 @@ export function countdownLine(
   script: AnnouncerScript,
   picker: LinePicker,
   moment: 'goingOnce' | 'goingTwice' | 'lastCall',
-  c: { team: string; amount: number },
+  c: { team: string; amount: number; level?: IntensityLevel; hush?: boolean; peakLevel?: IntensityLevel },
   increment = 10
 ): Line | null {
-  const ctx = { team: c.team, amount: c.amount, price: bidWords(c.amount) };
+  const ctx: TeamAmountCtx = { team: c.team, amount: c.amount, price: bidWords(c.amount) };
+  if (c.level) ctx.level = c.level;
+  if (c.hush) ctx.hush = true;
+  if (c.peakLevel) ctx.peakLevel = c.peakLevel;
   return scriptLine(script, picker, moment, ctx, priceKey(c.amount, increment));
 }
 

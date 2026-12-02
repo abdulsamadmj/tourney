@@ -20,6 +20,8 @@ import {
   type Line,
 } from '../lib/announcer/script';
 import { planLines } from '../lib/announcer/plan';
+import { calloutLine } from '../lib/announcer/script';
+import { CALLOUT_IDS, type Cue } from '../features/auction/live/intensity';
 import { narratorStatusLabel, onClipFailed, onClipLate, routeLine } from '../lib/announcer/policy';
 import { Narrator, type NarratorClock, type SpeechPort } from '../lib/announcer/narrator';
 import { pickVoice, rankVoices, type VoiceLike } from '../lib/announcer/voices';
@@ -138,6 +140,55 @@ describe('script lines per moment', () => {
       ...sc.unsold({ name: 'Alexander Montgomery' }),
     ];
     for (const l of moments) expect(l.replace(/\|/g, ' ').split(/\s+/).length, l).toBeLessThanOrEqual(11);
+  });
+});
+
+describe('intensity-aware lines', () => {
+  const sc = defaultAnnouncerScript;
+  const base = { increment: 10, burst: 1 };
+  const cue = (id: Cue['id'], form: Cue['form'], teams: string[], data = {}): Cue => ({ id, form, priority: 1, teams, at: 0, expiresAt: 0, seq: 1, serial: 1, amount: 160, data });
+
+  it('no level: exactly today\'s lines; a level picks its pool', () => {
+    const b = { ...base, amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10 };
+    expect(T(bidLine(sc, new LinePicker(firstRng), b))).toBe('Seventy! Blue Thunder!');
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'calm' }))).toBe('Seventy! Blue Thunder!');
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'heated' }))).toMatch(/^Seventy! Blue Thunder (hit back|won't blink)!$/);
+    // frenzy: a price chant, the bare team name every third call
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 7 }))).toBe('Seventy!');
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 9 }))).toBe('Seventy! Blue Thunder!');
+  });
+
+  it('a tail cue replaces the team phrase; plain keeps the normal line', () => {
+    const l = bidLine(sc, new LinePicker(firstRng), { ...base, amount: 160, team: 'Golden Hawks', previousTeam: 'Red Titans', delta: 10, level: 'heated' }, cue('lateBid', 'tail', ['Golden Hawks'], { late: 'late' }));
+    expect(l?.parts).toEqual(['One-sixty!', 'Late bid from Golden Hawks!']);
+    expect(l?.callout).toBe('lateBid');
+    expect(l?.plain?.[0]).toBe('One-sixty!');
+    expect(l?.plain?.length).toBe(2);
+    expect(l?.speed).toBe(MOMENT_SPEED.bid);
+  });
+
+  it('sold: hot forms by peak level, one suffix part, plain without it', () => {
+    const l = soldLine(sc, new LinePicker(firstRng), { name: 'A', team: 'Golden Hawks', amount: 180, peakLevel: 'frenzy' }, 10, cue('firstSale', 'suffix', ['Golden Hawks']));
+    expect(l?.parts).toEqual(['Sold!', 'Golden Hawks!', 'One-eighty!', 'What a battle!', 'First signing of the night!']);
+    expect(l?.plain).toEqual(['Sold!', 'Golden Hawks!', 'One-eighty!', 'What a battle!']);
+    expect(l?.alt).toEqual(['Sold!', 'One-eighty!']);
+  });
+
+  it('countdown: hush and hot-lot forms carry price and team', () => {
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingOnce', { team: 'Golden Hawks', amount: 180, hush: true, peakLevel: 'heated' }))).toBe('One-eighty with Golden Hawks… Going once…');
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingTwice', { team: 'Golden Hawks', amount: 180, peakLevel: 'heated' }))).toBe('Fair warning… Going twice…');
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingOnce', { team: 'Golden Hawks', amount: 90, peakLevel: 'calm' }))).toBe('Going once…');
+  });
+
+  it('every callout has a line, no rating words, at most one "!" per part', () => {
+    for (const id of CALLOUT_IDS) {
+      const l = calloutLine(sc, new LinePicker(firstRng), { id, form: 'tail', teams: ['Red Titans', 'Blue Thunder'], amount: 50, data: {} });
+      expect(l?.parts.length, id).toBeGreaterThan(0);
+      for (const p of l!.parts) {
+        expect((p.match(/!/g) ?? []).length, p).toBeLessThanOrEqual(1);
+        expect(p, p).not.toMatch(/rating|rated|\d/i);
+      }
+    }
   });
 });
 
