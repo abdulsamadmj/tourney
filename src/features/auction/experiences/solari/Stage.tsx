@@ -2,15 +2,15 @@ import React, { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Bid, Player, Team } from '@/types/database.types';
 import type { StageProps } from '../types';
-import { atLeast, memberCount, useStageSize, walletLeft } from '../../live';
+import { atLeast, lastLotOf, memberCount, useStageSize, walletLeft, type LastLot } from '../../live';
 import { FlapRow, ReducedCtx, Silk, boardName, tilesEm, useBox, useVh } from './Flap';
-import { AMBER, ClockTiles, Crest, Photo, posLabel, shortName, splitName, two } from './parts';
+import { AMBER, ClockTiles, Crest, Photo, posLabel, splitName, two } from './parts';
 import { preloadSolariSamples } from './sfx';
 
 /*
  * Solari, minimal: a departures board that shows only what you need to bid.
  * L1: the bid (amber flaps) and the surname (flaps). L2: first name, leader, clock.
- * L3: position, lot, the last few bids, purses, next up. Flaps only where data changes.
+ * L3: position, lot, the last few bids, purses. Flaps only where data changes.
  */
 
 const EASE: [number, number, number, number] = [0.3, 0, 0.1, 1];
@@ -24,11 +24,17 @@ const PosTag: React.FC<{ pos: string; size: number }> = ({ pos, size }) =>
   ) : null;
 
 /** Surname on flaps, exact length (no padding tiles). */
-const Surname: React.FC<{ text: string; size: number }> = ({ text, size }) => (
-  <span style={{ fontSize: size }}>
-    <FlapRow text={text.toUpperCase()} length={Array.from(text).length} weight={7} stagger={40} label={text} />
-  </span>
-);
+const Surname: React.FC<{ text: string; size: number; blank?: number }> = ({ text, size, blank }) =>
+  blank ? (
+    // Between lots: blank tiles, the board is waiting for its next row. Nothing about who.
+    <span style={{ fontSize: size }}>
+      <FlapRow text="" length={blank} weight={7} stagger={40} label="Next lot" />
+    </span>
+  ) : (
+    <span style={{ fontSize: size }}>
+      <FlapRow text={text.toUpperCase()} length={Array.from(text).length} weight={7} stagger={40} label={text} />
+    </span>
+  );
 
 /** The hero value: amber flaps, exact digits, a TKN unit. */
 const BidValue: React.FC<{ value: number | null; size: number; unsold: boolean; sweepKey: string | null }> = ({ value, size, unsold, sweepKey }) => {
@@ -100,6 +106,55 @@ const Bids: React.FC<{ bids: Bid[]; n: number; size: number; reduced: boolean }>
   </div>
 );
 
+/**
+ * Last lot: the previous result, a STATUS line under the bids. The status (SOLD / UNSOLD) is a
+ * flap row, so it flips when the next lot finishes; the plain parts fade in beside it.
+ */
+const LastLotRow: React.FC<{ lot: LastLot; size: number; reduced: boolean; lift?: number }> = ({ lot, size, reduced, lift = 0 }) => {
+  const sold = lot.status === 'sold';
+  const surname = splitName(lot.player?.full_name ?? '').last || 'Player';
+  const fade = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1 },
+    transition: { duration: reduced ? 0.15 : 0.18, ease: EASE },
+  };
+  return (
+    <div className="flex flex-col shrink-0" style={{ gap: '0.7em', fontSize: size, marginBottom: lift }} data-sf-lastlot={lot.status}>
+      <div className="sf-dbl" aria-hidden="true" />
+      <Silk>Last lot</Silk>
+      <div className="flex items-center" style={{ gap: '0.5em' }}>
+        <motion.span key={`n${lot.id}`} className="flex items-center min-w-0 flex-1" style={{ gap: '0.5em' }} {...fade}>
+          {sold && lot.team ? <Crest team={lot.team} style={{ fontSize: '1.2em' }} /> : <span className="shrink-0" style={{ width: '1.2em', height: '1.2em', border: '1px solid var(--line)' }} aria-hidden="true" />}
+          <span className="sf-plain truncate min-w-0" style={{ color: sold ? 'var(--ink)' : 'var(--muted)' }}>
+            {surname}
+          </span>
+        </motion.span>
+        {sold && (
+          <motion.span key={`p${lot.id}`} className="sf-plain shrink-0" {...fade}>
+            {lot.price}
+          </motion.span>
+        )}
+      </div>
+      <div className="flex items-center justify-between" style={{ gap: '0.5em' }}>
+        <motion.span key={`t${lot.id}`} className="sf-label truncate min-w-0" style={{ fontSize: '0.78em' }} {...fade}>
+          {sold && lot.team ? boardName(lot.team.name) : ''}
+        </motion.span>
+        <span className="shrink-0" style={{ fontSize: '1.05em' }}>
+          <FlapRow
+            text={sold ? 'SOLD' : 'UNSOLD'}
+            length={sold ? 4 : 6}
+            kind="alpha"
+            weight={6}
+            stagger={30}
+            ink={sold ? AMBER : 'var(--muted)'}
+            label={sold ? 'Sold' : 'Unsold'}
+          />
+        </span>
+      </div>
+    </div>
+  );
+};
+
 /** One purse: crest, tokens left, squad. The leader's cell carries its team colour on top. */
 const Purse: React.FC<{ team: Team; max: number; lead: boolean; size: number; compact?: boolean }> = ({ team, max, lead, size, compact }) => (
   <div
@@ -137,8 +192,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const unsoldEv = activeEvent?.type === 'unsold' ? activeEvent : null;
   const ceremonyPlayer = soldEv?.player ?? unsoldEv?.player ?? null;
 
-  const nextAp = live.upcoming[0] ?? null;
-  const player: Player | null = ceremonyPlayer ?? live.currentPlayer ?? nextAp?.player ?? null;
+  const player: Player | null = ceremonyPlayer ?? live.currentPlayer ?? null;
   const idle = !ceremonyPlayer && !live.currentPlayer;
   const leader = ceremonyPlayer || idle ? null : live.currentBidderTeam;
   const held = auction?.status === 'paused';
@@ -148,13 +202,22 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const lotOf = (pid: string | undefined) => live.auctionPlayers.findIndex(ap => ap.player_id === pid) + 1;
   const lot = player ? lotOf(player.id) : 0;
   const total = live.auctionPlayers.length;
-  const next = live.currentPlayer ? live.upcoming[0]?.player : live.upcoming[1]?.player;
+  // Between lots the board only counts: which lot number is coming, never who it is.
+  const poolDone = idle && (auction?.status === 'completed' || (total > 0 && !live.upcoming.length));
+  const waiting = idle && !poolDone && total > 0;
+  const nextLotNo = Math.min(live.auctionPlayers.filter(a => a.status !== 'upcoming').length + 1, total);
+  const blankLen = waiting ? 7 : 0;
   const maxSquad = settings?.max_squad_size ?? 10;
 
-  const value = idle ? nextAp?.starting_bid ?? null : auction?.current_bid ?? null;
-  const bidLabel = unsold ? null : idle ? 'Opens at' : leader ? null : 'Opening bid';
+  const value = idle ? null : auction?.current_bid ?? null;
+  const bidLabel = unsold ? null : idle ? null : leader ? null : 'Opening bid';
   const bids = idle || ceremonyPlayer ? [] : live.currentBids;
-  const name = splitName(player?.full_name ?? (live.upcoming.length ? '' : 'Auction complete'));
+  // Previous lot's result under the bids; hidden on short screens so nothing scrolls.
+  const lastLot = lastLotOf(live, ceremonyPlayer?.id ?? live.currentPlayer?.id ?? null);
+  const winH = window.innerHeight;
+  const name = waiting
+    ? { first: `Lot ${two(nextLotNo)} of ${two(total)}`, last: '' }
+    : splitName(player?.full_name ?? (idle ? 'Auction complete' : ''));
   const pos = posLabel(player?.position);
   const leaderEmpty = idle ? null : unsold ? null : 'No bids yet';
 
@@ -171,7 +234,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
 
   const [centerRef, center] = useBox<HTMLDivElement>();
   const cw = center.w || 1;
-  const lastLen = Math.max(4, Array.from(name.last).length);
+  const lastLen = Math.max(4, blankLen || Array.from(name.last).length);
   const digits = Math.max(3, String(value ?? '').length);
   const leaderLen = leader ? Array.from(boardName(leader.name)).length : 10;
 
@@ -187,7 +250,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
             <div ref={centerRef} className="min-w-0 flex flex-col" style={{ gap: '2vh' }} data-sf-slat="">
               <PosTag pos={pos} size={Math.max(12, 4.4 * L)} />
               {name.first && <span className="sf-plain truncate" style={{ fontSize: 8 * vh }}>{name.first}</span>}
-              <Surname text={name.last} size={surF} />
+              <Surname text={name.last} size={surF} blank={blankLen} />
             </div>
           </div>
           <div className="min-h-0 min-w-0 flex flex-col justify-center" style={{ gap: '4vh' }}>
@@ -195,8 +258,14 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
               {bidLabel ? <Silk style={{ fontSize: Math.max(12, 4 * vh) }}>{bidLabel}</Silk> : <span />}
               {clock}
             </div>
-            <BidValue value={value} size={Math.min(34 * vh, (window.innerWidth * 0.5) / (tilesEm(digits) + 0.6))} unsold={unsold} sweepKey={sweepKey} />
-            <Leader team={leader} size={Math.min(10 * vh, (window.innerWidth * 0.5) / (tilesEm(leaderLen) + 1.4))} empty={leaderEmpty} />
+            {waiting ? (
+              <Silk style={{ fontSize: Math.max(12, 4 * vh) }}>Boarding soon</Silk>
+            ) : (
+              <>
+                <BidValue value={value} size={Math.min(34 * vh, (window.innerWidth * 0.5) / (tilesEm(digits) + 0.6))} unsold={unsold} sweepKey={sweepKey} />
+                <Leader team={leader} size={Math.min(10 * vh, (window.innerWidth * 0.5) / (tilesEm(leaderLen) + 1.4))} empty={leaderEmpty} />
+              </>
+            )}
           </div>
         </div>
       </ReducedCtx.Provider>
@@ -238,21 +307,28 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <div className="min-h-0 grid" style={{ gridTemplateColumns: `${photoW} minmax(0,1fr)`, columnGap: md ? 24 : 14 }}>
             <Photo player={player} reduced={reducedMotion} style={{ height: '100%', width: '100%' }} dim={idle} />
             <div ref={centerRef} className="min-w-0 min-h-0 flex flex-col justify-end" style={{ gap: '1.2vh' }} data-sf-slat="">
-              {idle && <Silk>Next up</Silk>}
+              {waiting && <Silk>Next lot</Silk>}
               <PosTag pos={pos} size={l3 * 0.85} />
               {name.first && <span className="sf-plain truncate" style={{ fontSize: Math.min(5 * vh, cw / 6) }}>{name.first}</span>}
-              <Surname text={name.last} size={surF} />
+              <Surname text={name.last} size={surF} blank={blankLen} />
             </div>
           </div>
 
-          <div className="flex flex-col" style={{ gap: '1vh' }}>
-            {bidLabel && <Silk>{bidLabel}</Silk>}
-            <BidValue value={value} size={bidF} unsold={unsold} sweepKey={sweepKey} />
-          </div>
+          {waiting ? (
+            <Silk>Boarding soon</Silk>
+          ) : (
+            <div className="flex flex-col" style={{ gap: '1vh' }}>
+              {bidLabel && <Silk>{bidLabel}</Silk>}
+              <BidValue value={value} size={bidF} unsold={unsold} sweepKey={sweepKey} />
+            </div>
+          )}
 
           <Leader team={leader} size={leadF} empty={leaderEmpty} />
 
-          <Bids bids={bids} n={nBids} size={l3} reduced={reducedMotion} />
+          <div className="min-h-0 flex flex-col justify-between" style={{ gap: '1vh' }}>
+            <Bids bids={bids} n={nBids} size={l3} reduced={reducedMotion} />
+            {lastLot && winH >= 700 && <LastLotRow lot={lastLot} size={l3} reduced={reducedMotion} lift={14} />}
+          </div>
 
           {md && !kiosk && (
             <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.max(1, teams.length)}, minmax(0,1fr))`, borderTop: '1px solid var(--line)' }}>
@@ -283,12 +359,6 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
             <span />
           )}
           <span className="flex items-center" style={{ gap: '3vw' }}>
-            {!kiosk && next && (
-              <span className="flex items-baseline" style={{ gap: '0.6em' }}>
-                <Silk>Next</Silk>
-                <span className="sf-plain" style={{ fontSize: l3 * 0.85 }}>{shortName(next.full_name)}</span>
-              </span>
-            )}
             {!kiosk && lot > 0 && (
               <span className="flex items-baseline" style={{ gap: '0.6em' }}>
                 <Silk>Lot</Silk>
@@ -305,22 +375,31 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <section className="min-h-0 min-w-0 flex flex-col" style={{ padding: '4vh 2vw', gap: '1.6vh', borderRight: '1px solid var(--line)' }}>
             {bids.length > 0 && <Silk>Bids</Silk>}
             <Bids bids={bids} n={5} size={l3} reduced={reducedMotion} />
+            {lastLot && winH >= 640 && (
+              <div className="mt-auto">
+                <LastLotRow lot={lastLot} size={l3} reduced={reducedMotion} />
+              </div>
+            )}
           </section>
 
           <section className="min-h-0 min-w-0 flex flex-col justify-between" style={{ padding: '4vh 2.6vw 4.5vh' }}>
             <div ref={centerRef} className="flex flex-col" style={{ gap: '1.4vh' }} data-sf-slat="">
-              {idle && <Silk>Next up</Silk>}
+              {waiting && <Silk>Next lot</Silk>}
               <PosTag pos={pos} size={l3 * 0.85} />
               {name.first && <span className="sf-plain" style={{ fontSize: 5.4 * vh }}>{name.first}</span>}
-              <Surname text={name.last} size={surF} />
+              <Surname text={name.last} size={surF} blank={blankLen} />
             </div>
-            <div className="flex flex-col" style={{ gap: '2.6vh' }}>
-              <div className="flex flex-col" style={{ gap: '1.2vh' }}>
-                {bidLabel && <Silk>{bidLabel}</Silk>}
-                <BidValue value={value} size={bidF} unsold={unsold} sweepKey={sweepKey} />
+            {waiting ? (
+              <Silk>Boarding soon</Silk>
+            ) : (
+              <div className="flex flex-col" style={{ gap: '2.6vh' }}>
+                <div className="flex flex-col" style={{ gap: '1.2vh' }}>
+                  {bidLabel && <Silk>{bidLabel}</Silk>}
+                  <BidValue value={value} size={bidF} unsold={unsold} sweepKey={sweepKey} />
+                </div>
+                <Leader team={leader} size={leadF} empty={leaderEmpty} />
               </div>
-              <Leader team={leader} size={leadF} empty={leaderEmpty} />
-            </div>
+            )}
           </section>
 
           <Photo player={player} reduced={reducedMotion} style={{ height: '100%', width: '100%' }} dim={idle} />

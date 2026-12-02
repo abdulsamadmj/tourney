@@ -156,8 +156,6 @@ html[data-theme="deadline-day"] body {
   background: var(--plate);
 }
 .dd-head-lot { color: var(--muted); font-size: calc(var(--dd-fs-label) * 1.05); white-space: nowrap; }
-.dd-head-next { margin-left: auto; color: var(--muted); font-size: calc(var(--dd-fs-label) * 1.05); white-space: nowrap; }
-.dd-head-next b { color: var(--ink); font-family: var(--font-display); font-style: italic; font-weight: 800; font-size: 1.6em; letter-spacing: 0.02em; margin-left: 0.5em; }
 .dd-wordmark {
   font-family: var(--font-display);
   font-weight: 900;
@@ -282,7 +280,7 @@ html[data-theme="deadline-day"] body {
   position: relative;
   z-index: 3;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 1.4vh;
   padding: 2.2vh 2.4vw 2.6vh 1.6vw;
 }
@@ -430,6 +428,64 @@ html[data-theme="deadline-day"] body {
   transform: skewX(var(--shear));
 }
 .dd-chip > span { transform: skewX(var(--unshear)); padding-top: 0.05em; }
+
+/* ---------- last lot (previous player's result, under the bids) ---------- */
+.dd-last { display: grid; gap: 0.9vh; min-width: 0; }
+.dd-last-label { color: var(--muted); padding-left: 0.4vw; }
+.dd-last-plate {
+  position: relative;
+  height: clamp(44px, 8.4vh, 90px);
+  margin: 0 0.75vh;
+  background: var(--surface-2);
+  transform: skewX(var(--shear));
+  overflow: hidden;
+}
+.dd-last-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0 1em 0 0.9em;
+  transform: skewX(var(--unshear));
+  font-size: clamp(16px, 3.7vh, 42px);
+}
+.dd-last-txt { flex: 1; min-width: 0; display: grid; gap: 0.14em; }
+.dd-last-name {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-top: 0.06em;
+  font-size: calc(0.92em * var(--fit, 1));
+}
+.dd-last-team {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: max(11px, 0.34em);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dd-last-tag { flex: none; font-size: max(10px, 0.32em); padding: 0.45em 0.75em; }
+.dd-last-amt {
+  flex: none;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-size: 1.05em;
+  line-height: 1;
+  padding-top: 0.05em;
+}
+.dd-last[data-status='unsold'] .dd-last-name { color: var(--muted); }
 
 /* ---------- up next ---------- */
 .dd-queue { display: grid; gap: 0.5vh; }
@@ -834,7 +890,11 @@ html[data-theme="deadline-day"] body {
 .dd-p-leader .dd-l3-strap,
 .dd-p-strap { position: absolute; z-index: 6; left: 24px; top: -14px; }
 .dd-stage[data-phone] .dd-nodeal > span { font-size: calc(var(--dd-fs-bid) * 0.6); }
-.dd-p-stream { position: relative; margin: 12px 20px 0 12px; }
+.dd-p-stream { position: relative; margin: 12px 20px 0 12px; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+.dd-p-stream-box { position: relative; min-height: 0; }
+.dd-stage[data-phone] .dd-last { gap: 4px; padding-bottom: 4px; }
+.dd-stage[data-phone] .dd-last-plate { height: clamp(40px, 6.4vh, 52px); margin: 0 4px; }
+.dd-stage[data-phone] .dd-last-in { font-size: clamp(15px, 2.3vh, 21px); }
 .dd-p-stream .dd-war { top: -10px; right: -6px; left: auto; translate: 0 0; z-index: 30; }
 .dd-p-stream .dd-war .dd-plate { font-size: 12px; padding: 0.45em 0.8em; }
 .dd-stage[data-phone] .dd-strap-outbid { right: 30%; }

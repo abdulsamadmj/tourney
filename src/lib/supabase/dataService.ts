@@ -32,6 +32,7 @@ import {
 } from '@/lib/demo/seed';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { BACKEND } from '@/lib/backend';
+import { fairPick } from '@/lib/fairRandom';
 import type { CsvRecord } from '@/lib/import/csv';
 import { checkPlayers, checkTeams } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
@@ -768,6 +769,21 @@ const legacyDataService = {
     localStore.auction.updated_at = new Date().toISOString();
 
     localStore.saveToStorage();
+  },
+
+  /**
+   * Draw the next player uniformly at random from the upcoming pool (`fairPick`: Web Crypto +
+   * rejection sampling, no modulo bias) and nominate them at their own starting price unless one
+   * is given. Returns the drawn player id, or null when the pool is empty.
+   */
+  async nominateRandomPlayer(tournamentId: string, startingBid?: number): Promise<string | null> {
+    const pool = isSupabaseConfigured()
+      ? (await this.getAuctionPlayers(tournamentId)).filter(ap => ap.status === 'upcoming')
+      : localStore.auctionPlayers.filter(ap => ap.status === 'upcoming');
+    const drawn = fairPick(pool);
+    if (!drawn) return null;
+    await this.nominatePlayer(tournamentId, drawn.player_id, startingBid ?? (drawn.starting_bid || undefined));
+    return drawn.player_id;
   },
 
   async updateAuctionStatus(tournamentId: string, status: 'pending' | 'active' | 'paused' | 'completed'): Promise<void> {

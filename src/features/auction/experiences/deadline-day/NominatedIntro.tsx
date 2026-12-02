@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion, type HTMLMotionProps } from 'motion/react';
 import type { NominatedEvent, OverlayProps } from '../types';
-import { useKiosk } from '../../live';
+import { lotNumberOf, useKiosk } from '../../live';
 import { EASE_IN, EASE_SNAP, Plate, fmt, pad2, useAutoDone } from './shared';
 
 const INTRO_MS = 1100;
@@ -13,7 +13,7 @@ const INTRO_MS = 1100;
 export const DeadlineNominatedIntro: React.FC<OverlayProps<NominatedEvent>> = ({ event, live, onDone, reducedMotion: reduced, compact }) => {
   useAutoDone(onDone, INTRO_MS);
   const kiosk = useKiosk();
-  const lot = event.auctionPlayer?.order_index ?? live.auctionPlayers.find(a => a.player_id === event.player.id)?.order_index ?? null;
+  const lot = lotNumberOf(live, event.player.id);
   const motionProps: Pick<HTMLMotionProps<'div'>, 'initial' | 'animate' | 'exit'> = reduced
     ? {
         initial: { opacity: 0 },

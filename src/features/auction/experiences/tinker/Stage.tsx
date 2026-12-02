@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LayoutGroup, motion } from 'motion/react';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
 import type { AuctionPlayer, Bid, Player, Team } from '@/types/database.types';
-import { atLeast, memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { atLeast, lastLotOf, lotNumberOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import {
   ANCHOR,
   Crest,
@@ -203,23 +203,34 @@ const BeforeRows: React.FC<{ bids: Bid[]; teamsById: Record<string, Team>; rows:
   </div>
 );
 
+/** Previous lot's result, under the bids: same grid as a bid row, quieter. */
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  return (
+    <div className="tk-last" data-status={lot.status}>
+      <span className="tk-label">last lot</span>
+      <div className="tk-last-box">
+        <motion.div
+          key={lot.id}
+          className="tk-row tk-last-row"
+          initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0% 100% 0% 0%)' }}
+          animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', transition: { duration: reduced ? 0.15 : f(2.5), ease: EASE } }}
+        >
+          <span className="tk-row-amt">{sold ? fmt(lot.price) : ''}</span>
+          <Crest team={sold ? lot.team : null} className="tk-row-crest" />
+          <span className="tk-row-team">
+            {surname(lot.player?.full_name)}
+            <span className="tk-last-tail">{sold ? ` sold to ${lot.team?.name ?? 'a team'}` : ' unsold'}</span>
+          </span>
+        </motion.div>
+      </div>
+    </div>
+  );
+};
+
 /* --------------------------------------------------------------------------
    Player island: tag and lot, name (bottom-aligned), the hung photo
    -------------------------------------------------------------------------- */
-
-const PlayerName: React.FC<{ name: string; className?: string }> = ({ name, className = '' }) => {
-  const lines = nameLines(name);
-  const ref = useFitWidth<HTMLHeadingElement>([name]);
-  return (
-    <h2 ref={ref} className={`tk-name ${className}`} aria-label={name}>
-      {lines.map((l, i) => (
-        <span key={i} className="tk-name-line" data-fit-line="">
-          {l}
-        </span>
-      ))}
-    </h2>
-  );
-};
 
 const PlayerIsland: React.FC<{
   player: Player;
@@ -315,22 +326,15 @@ const Purses: React.FC<{
   leaderId: string | null;
   max: number;
   fallback: number;
-  next: AuctionPlayer | null;
-  showNext: boolean;
   /** md portrait: crest + tokens only. */
   compact: boolean;
   /** narrow landscape: crest, tokens, squad beneath (no team name). */
   narrow: boolean;
-}> = ({ teams, leaderId, max, fallback, next, showNext, compact, narrow }) => (
+}> = ({ teams, leaderId, max, fallback, compact, narrow }) => (
   <section className="tk-purses" aria-label="purses">
     <div className="tk-purse-head">
       <span className="tk-label">purses</span>
       <span className="tk-hair" aria-hidden="true" />
-      {showNext && next?.player && (
-        <span className="tk-next">
-          <span className="tk-label">next up:</span> {pad2(next.order_index)} {surname(next.player.full_name)}, {posShort(next.player.position)}
-        </span>
-      )}
     </div>
     <LayoutGroup id="tk-purse">
       <div className="tk-purse-row" data-compact={compact ? '' : undefined} data-narrow={narrow ? '' : undefined} style={{ ['--n' as string]: Math.max(1, teams.length) }}>
@@ -380,21 +384,23 @@ export const TinkerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const recent = view.kind === 'lot' && !view.unsold ? recentBid(live.events, playerId, 2200) : null;
   useUntil(recent ? recent.at + 2200 : null);
 
-  // What fits (priority: bid > leader > timer > name/photo > last bids > purses > next-up > lot).
+  // What fits (priority: bid > leader > timer > name/photo > last bids > purses > lot).
   // Drop from the right instead of shrinking: README "Responsive rules".
   const wide = mode === 'wide';
   const showBefore = wide || (mode === 'tall' && (atLeast(size, 'sm') || h >= 620));
-  const beforeRows = wide || atLeast(size, 'sm') ? 3 : 2;
+  // Previous lot's result under the bids (not while idle, where the column lists the deals; not on short screens).
+  const lastLot = view.kind === 'lot' && mode !== 'short' && h >= 640 ? lastLotOf(live, playerId) : null;
+  const beforeRows = (wide || atLeast(size, 'sm') ? 3 : 2) - (lastLot && wide ? 1 : 0);
   const showPurses = wide || (mode === 'tall' && atLeast(size, 'md'));
   const compactPurses = !wide;
-  const showNext = wide;
   const showLot = wide;
 
   const max = live.settings?.max_squad_size ?? 10;
   const budget = live.settings?.token_budget_per_team ?? 0;
   const total = live.auctionPlayers.length;
-  const next = live.upcoming.find(a => a.player_id !== playerId) ?? null;
-  const ended = live.auction?.status === 'completed' || (!next && !live.currentPlayer);
+  // Surprise: idle never names, shows or positions the next player, only the lot count.
+  const remaining = live.upcoming.filter(a => a.player_id !== playerId).length;
+  const ended = live.auction?.status === 'completed' || (remaining === 0 && !live.currentPlayer);
 
   const leader = view.kind === 'lot' ? view.leader : null;
   const timerTotal = live.auction?.timer_seconds || 30;
@@ -439,13 +445,14 @@ export const TinkerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
               {showBefore && view.before.length > 0 && !view.unsold && (
                 <BeforeRows bids={view.before} teamsById={live.teamsById} rows={beforeRows} />
               )}
+              {lastLot && <LastLotRow lot={lastLot} reduced={reduced} />}
             </section>
 
             <section className="tk-player" {...{ [ANCHOR.player]: '' }} aria-label="player">
               <PlayerIsland
                 key={`${view.player.id}:${introId}`}
                 player={view.player}
-                lot={view.ap?.order_index ?? null}
+                lot={lotNumberOf(live, view.player.id)}
                 total={total}
                 showLot={showLot}
                 shadow={leader ? fillOf(leader) : 'var(--ink)'}
@@ -481,14 +488,17 @@ export const TinkerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
                 )}
               </div>
             </section>
-            <section className="tk-player tk-player--idle" aria-label="next up">
+            <section className="tk-player tk-player--idle" aria-label="next lot">
               {ended ? (
                 <p className="tk-end">that&rsquo;s everyone. be kind to your squad.</p>
-              ) : next?.player ? (
+              ) : total > 0 ? (
                 <div className="tk-next-big">
-                  <span className="tk-label">next up</span>
-                  <PlayerName name={next.player.full_name} className="tk-name--idle" />
-                  <span className="tk-pos">{posShort(next.player.position)}</span>
+                  <span className="tk-label">next lot</span>
+                  <p className="tk-lot-big" aria-label={`lot ${total - remaining + 1} of ${total}`}>
+                    <span>{pad2(total - remaining + 1)}</span>
+                    <span className="tk-lot-of">/ {pad2(total)}</span>
+                  </p>
+                  <p className="tk-quiet">a surprise. no peeking.</p>
                 </div>
               ) : null}
             </section>
@@ -501,8 +511,6 @@ export const TinkerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
             leaderId={leader?.id ?? null}
             max={max}
             fallback={budget}
-            next={view.kind === 'lot' ? next : null}
-            showNext={showNext}
             compact={compactPurses}
             narrow={wide && w < 1200}
           />

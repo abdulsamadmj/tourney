@@ -157,7 +157,6 @@ export const BaselineStage: React.FC<StageProps> = ({ live, activeEvent, kiosk }
               <div className="font-display font-bold" style={{ fontSize: 'clamp(24px, 6vh, 64px)' }}>
                 {live.upcoming.length ? 'Next player coming up' : 'Auction pool complete'}
               </div>
-              {live.upcoming[0]?.player && <div className="text-muted">Up next: {live.upcoming[0].player.full_name}</div>}
             </div>
           )}
         </section>

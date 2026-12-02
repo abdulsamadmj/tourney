@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
 import type { Player, Team } from '@/types/database.types';
-import { atLeast, memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { atLeast, lastLotOf, lotNumberOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import {
   Digits,
   EASE_SNAP,
@@ -14,7 +14,6 @@ import {
   nameK,
   pad2,
   posShort,
-  shortName,
   splitName,
   useElapsed,
   useLagged,
@@ -87,7 +86,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
   return {
     mode,
     player,
-    lot: ap?.order_index ?? null,
+    lot: lotNumberOf(live, player?.id),
     total: live.auctionPlayers.length,
     value,
     leader,
@@ -277,8 +276,8 @@ const Leader: React.FC<{ leader: Team | null; empty: string; burst: number | nul
    Upper band: photo, name, stream
    -------------------------------------------------------------------------- */
 
-const Photo: React.FC<{ player: Player; reduced: boolean; grey: boolean; idle?: boolean }> = ({ player, reduced, grey, idle }) => (
-  <div className="hc-photo" data-grey={grey ? '' : undefined} data-idle={idle ? '' : undefined}>
+const Photo: React.FC<{ player: Player; reduced: boolean; grey: boolean }> = ({ player, reduced, grey }) => (
+  <div className="hc-photo" data-grey={grey ? '' : undefined}>
     <AnimatePresence initial={false}>
       <motion.div
         key={player.id}
@@ -294,7 +293,7 @@ const Photo: React.FC<{ player: Player; reduced: boolean; grey: boolean; idle?: 
         )}
       </motion.div>
     </AnimatePresence>
-    <motion.div className="hc-photo-dim" initial={false} animate={{ opacity: grey ? 0.4 : idle ? 0.45 : 0 }} transition={{ duration: reduced ? 0.15 : 0.3 }} />
+    <motion.div className="hc-photo-dim" initial={false} animate={{ opacity: grey ? 0.4 : 0 }} transition={{ duration: reduced ? 0.15 : 0.3 }} />
     <div className="hc-photo-fade" />
   </div>
 );
@@ -347,6 +346,34 @@ const Stream: React.FC<{ rows: Row[]; count: number; reduced: boolean; idle: boo
           </motion.div>
         ))}
       </AnimatePresence>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Last lot: the previous result, under the bids (a quiet cousin of the bid rows)
+   -------------------------------------------------------------------------- */
+
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  return (
+    <div className="hc-last" data-status={lot.status}>
+      <span className="hc-label hc-last-label">Last lot</span>
+      <div
+        key={lot.id}
+        className={reduced ? 'hc-last-row hc-xfade' : 'hc-last-row hc-chase'}
+        style={{ ['--chase-steps' as string]: 6, ['--chase-dur' as string]: '180ms', ['--chase-delay' as string]: '0ms' }}
+      >
+        <Roundel team={sold ? lot.team : null} className="hc-last-crest" />
+        <span className="hc-last-txt">
+          <span className="hc-last-name">{splitName(lot.player?.full_name).last || 'Player'}</span>
+          {sold && <span className="hc-label hc-last-sub">{lot.team?.name ?? 'Sold'}</span>}
+        </span>
+        <span className="hc-last-end">
+          <span className="hc-label hc-last-tag">{sold ? 'Sold' : 'Unsold'}</span>
+          {sold && <span className="hc-row-amt hc-last-amt">{fmt(lot.price)}</span>}
+        </span>
+      </div>
     </div>
   );
 };
@@ -430,8 +457,10 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
   const leader = useLagged(leaderNow, lag(T.value));
   const value = useLagged(v.value, lag(T.value));
 
-  const nextAp = live.upcoming.find(a => a.player_id !== player?.id) ?? null;
-  const next = nextAp?.player ?? null;
+  // Anticipation only: how many lots are behind us, never who is next.
+  const doneCount = live.auctionPlayers.filter(a => a.status !== 'upcoming').length;
+  const nextLotNo = Math.min(doneCount + 1, live.auctionPlayers.length);
+  const poolDone = live.auction?.status === 'completed' || (live.auctionPlayers.length > 0 && !live.upcoming.length);
 
   const rowsNow: Row[] = useMemo(() => {
     if (mode === 'idle') {
@@ -466,13 +495,12 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
     ['--band-ink' as string]: ink,
   } as React.CSSProperties;
 
-  // Responsive budget (priority: bid > leader > timer > name/photo > last bids > purses > next-up > lot).
+  // Responsive budget (priority: bid > leader > timer > name/photo > last bids > purses > lot).
   const h = ss.height;
   const w = ss.width;
   // Short landscape (phones on their side): bid, leader, timer and the name only.
   const streamRows = ss.short && !port ? 0 : port ? (h >= 960 ? 4 : h >= 700 ? 3 : 2) : h >= 700 ? 5 : 4;
   const showPurses = port ? h >= 760 : !ss.short;
-  const showNext = atLeast(ss.size, 'lg');
   const showSquad = port ? w >= 360 : h >= 430;
   const showLot = atLeast(ss.size, 'md');
   void w;
@@ -494,18 +522,18 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
   );
 
   const heroPlayer = mode === 'idle' ? null : player;
-  const nextLine = mode !== 'idle' && next && showNext ? (
-    <div className="hc-next">
-      <span className="hc-label">Next up</span> {shortName(next.full_name)}
-    </div>
-  ) : null;
+
+  // Previous lot's result under the bids (not while idle: the column already lists the sales).
+  // Hidden on short windows so nothing scrolls.
+  const lastLot = mode === 'idle' ? null : lastLotOf(live, player?.id ?? null);
+  const showLast = lastLot && streamRows > 0 && (port ? h >= 800 : h >= 740);
 
   const streamLabel = mode === 'idle' ? 'Latest sales' : 'Latest bids';
   const stream = (
     <section className="hc-stream">
       {!port && <span className="hc-label hc-stream-label">{rows.length ? streamLabel : ''}</span>}
       <Stream rows={rows} count={streamRows} reduced={reduced} idle={mode === 'idle'} />
-      {nextLine}
+      {showLast && <LastLotRow lot={lastLot} reduced={reduced} />}
     </section>
   );
 
@@ -514,15 +542,17 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
   if (mode === 'idle') {
     heroBody = (
       <div className="hc-hero-idle">
-        {next ? (
+        {poolDone ? (
+          <span className="hc-idle-name">Auction complete</span>
+        ) : live.auctionPlayers.length ? (
           <>
-            <span className="hc-label">Next up</span>
-            <span className="hc-idle-name" style={{ ['--k' as string]: nameK(next.full_name, 12, 18) }}>
-              {next.full_name}
+            <span className="hc-label">Next lot</span>
+            <span className="hc-idle-name">
+              Lot {pad2(nextLotNo)} of {pad2(live.auctionPlayers.length)}
             </span>
           </>
         ) : (
-          <span className="hc-idle-name">{status === 'completed' || live.auctionPlayers.length ? 'Auction complete' : 'Stand by'}</span>
+          <span className="hc-idle-name">Stand by</span>
         )}
       </div>
     );
@@ -569,7 +599,7 @@ export const HomeStage: React.FC<StageProps> = ({ live, activeEvent, reducedMoti
   const photoArea = (
     <div className="hc-photo-area" data-idle={mode === 'idle' ? '' : undefined}>
       {heroPlayer && <Photo player={heroPlayer} reduced={reduced} grey={mode === 'unsold'} />}
-      {mode === 'idle' && next && <Photo player={next} reduced={reduced} grey={false} idle />}
+      {mode === 'idle' && !poolDone && <span className="hc-mystery" aria-hidden>?</span>}
     </div>
   );
 

@@ -239,8 +239,6 @@ html[data-theme="hammer"] body {
 .hm-dot[data-off] { background: var(--muted); }
 @keyframes hm-pulse { 50% { opacity: 0.35; } }
 .hm-lot { color: var(--muted); }
-.hm-next { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hm-next b { color: var(--ink); font-weight: 700; margin-left: 0.5em; }
 
 /* timer */
 .hm-timer { display: flex; align-items: center; gap: 1.1vw; flex: none; }
@@ -313,6 +311,55 @@ html[data-theme="hammer"] body {
   border-radius: var(--radius-sm);
 }
 .hm-empty { color: var(--muted); font-size: var(--hm-fs-row); font-family: var(--font-display); font-weight: 700; text-transform: uppercase; }
+
+/* last lot: previous result under the bids (slab + surface, a quieter cousin of the bid rows) */
+.hm-last { margin-top: 2.4vh; }
+.hm-last-head { color: var(--muted); padding: 0 0 1vh 0.2vw; }
+.hm-last-box { position: relative; height: calc(var(--hm-fs-row) * 1.9); }
+.hm-last-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8vw;
+  padding: 0 1vw 0 1.4vw;
+  font-size: calc(var(--hm-fs-row) * 0.82);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+.hm-last-in > :not(.hm-row-slab) { position: relative; }
+.hm-chip--none { background: var(--surface); color: var(--muted); }
+.hm-last-txt { flex: 1; display: flex; flex-direction: column; gap: 0.22em; }
+.hm-last-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hm-last-team {
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 0.6em;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hm-last-tag { flex: none; font-size: max(9px, 0.56em); padding: 0.4em 0.7em 0.36em; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-ink); }
+.hm-last[data-status="unsold"] .hm-last-tag { background: transparent; color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent-2); }
+.hm-last[data-status="unsold"] .hm-last-name { color: var(--muted); }
+.hm-last-amt { flex: none; font-family: var(--font-mono); font-weight: 700; letter-spacing: -0.02em; }
+.hm-stage[data-layout="portrait"] .hm-last { margin-top: 1vh; }
+.hm-stage[data-layout="portrait"] .hm-last-head { padding-bottom: 0.6vh; font-size: calc(var(--hm-fs-label) * 0.9); }
+.hm-stage[data-layout="portrait"] .hm-last-box { height: 4.6vh; }
+.hm-stage[data-layout="portrait"] .hm-last-in { padding: 0 3vw 0 3.5vw; gap: 2.4vw; font-size: var(--hm-fs-row); }
+.hm-stage[data-layout="portrait"] .hm-last-team { display: none; }
 
 /* centre: plaque + leader */
 .hm-centre {
@@ -406,7 +453,6 @@ html[data-theme="hammer"] body {
 .hm-standby { text-align: center; margin-top: 6vh; }
 .hm-standby-word { font-family: var(--font-display); font-weight: 800; font-size: var(--hm-fs-l2); text-transform: uppercase; line-height: 1; }
 .hm-standby-next { color: var(--muted); margin-top: 1.4vh; font-size: var(--hm-fs-row); font-family: var(--font-display); font-weight: 700; text-transform: uppercase; }
-.hm-standby-next b { color: var(--ink); font-weight: 800; }
 
 /* name under the card, on the dark fascia */
 .hm-name {

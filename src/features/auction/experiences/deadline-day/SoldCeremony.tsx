@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef } from 'react';
 import { animate as animateValue, motion, useAnimate } from 'motion/react';
 import type { AnimationSequence } from 'motion/react';
 import type { OverlayProps, SoldEvent } from '../types';
-import { memberCount, walletLeft } from '../../live';
+import { lotNumberOf, memberCount, walletLeft } from '../../live';
 import { EASE_IN, EASE_OVER, EASE_SNAP, Plate, Shield, fillOf, fmt, inkOn, nameScale, pad2, posShort, splitName, useAutoDone } from './shared';
 
 const CLIP_HIDDEN = 'inset(-10% 100% -10% 0%)';
@@ -39,7 +39,7 @@ export const DeadlineSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({
   const player = event.player;
   const { first, last } = splitName(player.full_name);
   const max = live.settings?.max_squad_size ?? 10;
-  const lot = live.auctionPlayers.find(a => a.player_id === player.id)?.order_index ?? null;
+  const lot = lotNumberOf(live, player.id);
   const n = memberCount(team);
   const left = walletLeft(team, live.settings?.token_budget_per_team ?? 0);
   const sentence = team

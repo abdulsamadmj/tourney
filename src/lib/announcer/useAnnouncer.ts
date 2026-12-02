@@ -163,8 +163,8 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
     const l = liveRef.current;
     if (!l.auction || l.auction.status === 'completed') return;
     const inc = l.settings?.bid_increment || 10;
-    const nextAp = l.upcoming[0];
-    const lotBase = l.sold.length + l.unsold.length;
+    // The next player is a random draw: plan the nomination for every candidate.
+    const nextLot = l.sold.length + l.unsold.length + (l.currentPlayer ? 2 : 1);
     const weak = engine.weak;
     const hasLeader = !!l.auction.current_bidder_team_id;
     engine.prefetch(
@@ -177,9 +177,9 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
         amount: hasLeader ? l.auction.current_bid : l.currentAuctionPlayer?.starting_bid ?? l.auction.current_bid ?? 0,
         bidCount: l.currentBids.length,
         player: l.currentPlayer ? { name: l.currentPlayer.full_name } : null,
-        next: nextAp?.player
-          ? { lot: lotBase + (l.currentPlayer ? 2 : 1), name: nextAp.player.full_name, position: nextAp.player.position ?? null, amount: nextAp.starting_bid }
-          : null,
+        next: l.upcoming
+          .filter(ap => ap.player && ap.player_id !== l.currentPlayer?.id)
+          .map(ap => ({ lot: nextLot, name: ap.player!.full_name, position: ap.player!.position ?? null, amount: ap.starting_bid })),
         depth: weak ? 2 : 4,
         ladder: {
           from: Math.min(l.currentAuctionPlayer?.starting_bid ?? Infinity, ...l.upcoming.map(u => u.starting_bid), inc * 5),
@@ -192,7 +192,7 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
   const planRef = useRef(planNow);
   planRef.current = planNow;
   useEffect(() => engine.onNeuralReady(() => planRef.current()), [engine]);
-  const planSig = `${live.currentPlayer?.id ?? ''}|${live.auction?.current_bid ?? ''}|${live.auction?.current_bidder_team_id ?? ''}|${live.teams.length}|${live.upcoming[0]?.id ?? ''}`;
+  const planSig = `${live.currentPlayer?.id ?? ''}|${live.auction?.current_bid ?? ''}|${live.auction?.current_bidder_team_id ?? ''}|${live.teams.length}|${live.upcoming.length}`;
   useEffect(() => {
     // Let the line for this change start first; plan right after.
     const t = window.setTimeout(() => planRef.current(), 30);

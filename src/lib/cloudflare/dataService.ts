@@ -149,6 +149,14 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
         ...(startingBid ? { starting_bid: startingBid } : {}),
       });
     },
+    async nominateRandomPlayer(tournamentId: string, startingBid?: number) {
+      // The AuctionRoom draws the player (fair, server-side), so no client can steer the order.
+      const r = await post<{ player_id?: string }>(`/api/tournaments/${enc(tournamentId)}/auction/nominate`, {
+        random: true,
+        ...(startingBid ? { starting_bid: startingBid } : {}),
+      });
+      return r?.player_id ?? null;
+    },
     async updateAuctionStatus(tournamentId: string, status: 'pending' | 'active' | 'paused' | 'completed') {
       await post(`/api/tournaments/${enc(tournamentId)}/auction/status`, { status });
     },

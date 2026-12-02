@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament, TournamentSettings, Match, Team, StandingsRow } from '@/types/database.types';
-import { useLiveAuction, useCountdown } from '@/features/auction/live';
+import { lotNumberOf, useLiveAuction, useCountdown } from '@/features/auction/live';
 import { Scoreboard } from '@/components/ui/Scoreboard';
 import { Panel } from '@/components/ui/Panel';
 import { Crest, useCrestColors } from '@/components/ui/Crest';
@@ -58,11 +58,12 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
   const { auction, currentPlayer: player, currentBidderTeam: leader, currentAuctionPlayer } = live;
   const { fill } = useCrestColors(leader?.primary_color, leader?.secondary_color);
   const paused = auction?.status === 'paused';
-  const lot = currentAuctionPlayer?.order_index;
+  const lot = lotNumberOf(live, currentAuctionPlayer?.player_id);
   const total = live.auctionPlayers.length;
   const bidCount = live.currentBids.length;
   const lastSold = live.sold[0];
-  const next = live.upcoming[0]?.player;
+  // Who comes next is a surprise until the nomination.
+  const lotsLeft = live.upcoming.length;
 
   return (
     <section className="tf-panel overflow-hidden" aria-label="Live auction">
@@ -124,7 +125,7 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
         <div className="grid md:grid-cols-2">
           <div className="p-5 sm:p-8 flex flex-col gap-3">
             <span className="tf-label">Between lots</span>
-            <h2 className="tf-display text-[clamp(36px,5vw,72px)]">{next ? `Next up: ${next.full_name}` : 'The ring is empty'}</h2>
+            <h2 className="tf-display text-[clamp(36px,5vw,72px)]">{lotsLeft ? 'Next lot coming up' : 'The ring is empty'}</h2>
           </div>
           {lastSold?.player && (
             <div className="p-5 sm:p-8 border-t md:border-t-0 md:border-l border-line flex flex-col justify-end gap-3">

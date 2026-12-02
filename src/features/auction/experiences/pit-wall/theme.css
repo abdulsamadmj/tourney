@@ -263,9 +263,6 @@ html[data-theme="pit-wall"] body {
   line-height: 1;
 }
 .pw-head-item b.pw-mono { font-family: var(--font-mono); font-weight: 700; letter-spacing: 0; }
-.pw-stage[data-short] .pw-head-next,
-.pw-stage[data-layout="tall"] .pw-head-next,
-.pw-stage[data-tight] .pw-head-next,
 .pw-stage[data-tight] .pw-head-lot { display: none; }
 
 /* ==========================================================================
@@ -390,6 +387,43 @@ html[data-theme="pit-wall"] body {
   letter-spacing: 0.02em;
 }
 .pw-stage[data-layout="tall"] .pw-tower { padding-top: 0; gap: 4px; padding-left: calc(var(--rail) * 2 + 4px + 6px); }
+/* last lot: previous result under the tower (a quiet timing-board line, no team-colour fill) */
+.pw-last { flex: none; display: flex; flex-direction: column; gap: calc(var(--h) * 0.8); padding-bottom: calc(var(--h) * 1.2); }
+.pw-stage[data-layout="tall"] .pw-last { gap: 4px; padding-bottom: 5px; }
+.pw-last-box { position: relative; }
+.pw-last-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+  padding: 0 0.6em 0 calc(var(--tick) + 0.45em);
+  font-size: calc(var(--fs-row) * 0.9);
+  background: var(--surface);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.pw-last-in .pw-chip { font-size: 0.62em; }
+.pw-chip--none { background: var(--surface-2); color: var(--muted); }
+.pw-last-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 0.3em; }
+.pw-last-name {
+  font-family: var(--font-body);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pw-last-team { display: block; font-size: max(9px, calc(var(--fs-label) * 0.9)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pw-last-tag { flex: none; color: var(--good); }
+.pw-last-amt { flex: none; font-family: var(--font-mono); font-weight: 700; line-height: 1; text-align: right; }
+.pw-last[data-status="unsold"] .pw-last-tag { color: var(--bad); }
+.pw-last[data-status="unsold"] .pw-last-name { color: var(--muted); }
+.pw-stage[data-layout="tall"] .pw-last-team { display: none; }
+/* phones: the tower holds the head, two bid rows, the "Last lot" head and its row */
+.pw-stage[data-layout="tall"][data-last] { --tower-h: calc(var(--fs-label) * 3.6 + var(--row-px, 40px) * 3 + 17px); }
 
 /* ==========================================================================
    Photo cell

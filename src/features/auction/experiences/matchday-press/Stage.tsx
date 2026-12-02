@@ -2,15 +2,15 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { Player, Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
-import { memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { lastLotOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import { preloadSamples } from '@/lib/sfx';
 import { PRESS_SAMPLES } from './sfx';
-import { Crest, EASE, Fit, Grain, HalftonePhoto, fillOf, inkOn, nameLines, nameStep, pad2, recordAnchor, shortName, useFitText } from './shared';
+import { Crest, EASE, Fit, Grain, HalftonePhoto, fillOf, inkOn, nameLines, nameStep, pad2, recordAnchor, useFitText } from './shared';
 
 /* ==========================================================================
    Matchday Press, round 2: the printed programme, cut down to the data.
    Shows only: photo, name, position, lot n/N, bid (hero), leader, timer,
-   earlier bids, six purses, one next-up line.
+   earlier bids, six purses. Never who is next.
    ========================================================================== */
 
 type Mode = 'live' | 'unsold' | 'idle';
@@ -79,7 +79,8 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
     mode === 'live'
       ? live.currentBids.slice(1).map(b => ({ id: b.id, team: live.teamsById[b.team_id] ?? b.team ?? null, amount: b.amount }))
       : [];
-  const next = live.upcoming.find(a => a.player_id !== player?.id)?.player ?? null;
+  // Between lots: only the number of the lot to come, never the player.
+  const nextLot = Math.min(live.auctionPlayers.filter(a => a.status !== 'upcoming').length + 1, live.auctionPlayers.length);
   return {
     mode,
     player,
@@ -89,7 +90,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
     value,
     zeroBid: mode === 'live' && !leader,
     rows,
-    next,
+    nextLot,
     paused: live.auction?.status === 'paused',
     status: live.auction?.status ?? 'pending',
     timerTotal: live.auction?.timer_seconds || 30,
@@ -289,6 +290,35 @@ const Ledger: React.FC<{ rows: Row[]; count: number; reduced: boolean; anchor?: 
 };
 
 /* --------------------------------------------------------------------------
+   Last lot: the previous player's result, one ruled line under the ledger
+   -------------------------------------------------------------------------- */
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  const name = lot.player?.full_name ?? 'Player';
+  return (
+    <div className="mp2-last" data-status={lot.status}>
+      <span className="mp2-label mp2-last-lab">Last lot</span>
+      <motion.div
+        key={lot.id}
+        className="mp2-last-row"
+        initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)' }}
+        animate={reduced ? { opacity: 1, transition: { duration: 0.15 } } : { clipPath: 'inset(0 0% 0 0)', transition: { duration: 0.22, ease: EASE } }}
+      >
+        <Crest team={sold ? lot.team : null} className="mp2-last-crest" size="calc(var(--t-l3) * 1.3)" />
+        <div className="mp2-last-txt">
+          <Fit className="mp2-last-name">{name}</Fit>
+          {sold && <span className="mp2-label mp2-last-sub">{lot.team?.name ?? 'Sold'}</span>}
+        </div>
+        <span className="mp2-last-end">
+          <span className="mp2-label mp2-last-tag">{sold ? 'Sold' : 'Unsold'}</span>
+          {sold && <span className="mp2-last-amt">{lot.price}</span>}
+        </span>
+      </motion.div>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
    Purses: crest · tokens left · squad n/N
    -------------------------------------------------------------------------- */
 const Purses: React.FC<{ live: LiveAuctionState; leaderId: string | null; outbidId: string | null; compact?: boolean }> = ({ live, leaderId, outbidId, compact }) => {
@@ -399,7 +429,6 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
   const h = ss.height;
   const w = ss.width;
 
-  const nextLine = v.next ? `Next up: ${shortName(v.next.full_name)}` : null;
   const struck = v.mode === 'unsold';
   const hl = v.mode === 'live' && !v.zeroBid;
   const timerEnds = v.mode === 'live' ? live.timerEndsAt : null;
@@ -417,13 +446,6 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
     };
   }, []);
 
-  // Warm the next photo so the nominate wipe lands on a loaded image.
-  useEffect(() => {
-    if (!v.next?.photo_url) return;
-    const img = new Image();
-    img.src = v.next.photo_url;
-  }, [v.next?.photo_url]);
-
   const mast = !kiosk && <Masthead v={v} showLot={layout === 'wide' || w >= 420} compact={layout !== 'wide'} />;
   const tapeOn = v.paused && v.mode === 'live';
 
@@ -434,14 +456,14 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
       <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout={layout} data-kiosk={kiosk ? '' : undefined} data-mode="idle">
         {mast || <span />}
         <div className="mp2-idle">
-          {v.next ? (
-            <>
-              <div className="mp2-idle-copy">
-                <span className="mp2-label">Next up</span>
-                <Name player={v.next} anchor={false} />
-              </div>
-              {layout !== 'short' && <Figure player={v.next} reduced={reduced} hold={hold} pitch={layout === 'wide' ? 5 : 4} className="mp2-idle-fig" />}
-            </>
+          {v.total > 0 && !v.complete ? (
+            <div className="mp2-idle-copy">
+              <span className="mp2-label">Next lot</span>
+              <span className="mp2-done mp2-serif">
+                Lot {pad2(v.nextLot)} of {pad2(v.total)}
+              </span>
+              <span className="mp2-idle-rule" aria-hidden="true" />
+            </div>
           ) : (
             <div className="mp2-idle-copy">
               <span className="mp2-done mp2-serif">{v.complete ? 'Auction complete' : 'Stand by'}</span>
@@ -496,6 +518,8 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
   if (layout === 'portrait') {
     const streamCount = h >= 900 ? 4 : h >= 800 ? 3 : h >= 700 ? 2 : 0;
     const showPurses = w >= 700 && h >= 900;
+    const lastLot = lastLotOf(live, player.id);
+    const showLast = lastLot && streamCount > 0 && h >= 800;
     return (
       <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout="portrait" data-kiosk={kiosk ? '' : undefined}>
         {mast || <span />}
@@ -519,6 +543,7 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
         </div>
         <div className="mp2-p-lower">
           {streamCount > 0 && <Ledger rows={v.rows} count={streamCount} reduced={reduced} anchor />}
+          {showLast && <LastLotRow lot={lastLot} reduced={reduced} />}
           {showPurses && <Purses live={live} leaderId={v.leader?.id ?? null} outbidId={outbidId} compact />}
         </div>
         {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '58%' }} />}
@@ -530,6 +555,9 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
   /* ---------------- wide: the programme spread ---------------- */
   const streamCount = h >= 900 ? 5 : 4;
   const narrow = w / h < 1.5;
+  // Previous lot's result under the ledger; hidden on short windows so the column never scrolls.
+  const lastLot = lastLotOf(live, v.player?.id ?? null);
+  const showLast = lastLot && h >= 760;
   return (
     <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout="wide" data-narrow={narrow ? '' : undefined} data-paused={tapeOn ? '' : undefined} data-kiosk={kiosk ? '' : undefined}>
       {mast || <span />}
@@ -539,6 +567,7 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
             <em className="mp2-serif">the</em> Ledger
           </h2>
           <Ledger rows={v.rows} count={streamCount} reduced={reduced} anchor />
+          {showLast && <LastLotRow lot={lastLot} reduced={reduced} />}
           <h2 className="mp2-head">
             <em className="mp2-serif">the</em> Kitty
           </h2>
@@ -570,7 +599,6 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
 
         {tapeOn && <PauseTape reduced={reduced} style={{ left: '30%', right: 0, bottom: 'calc(var(--mp2-band) - 2.2vh)' }} />}
       </main>
-      {nextLine ? <footer className="mp2-foot mp2-label">{nextLine}</footer> : <span />}
       <Grain />
     </div>
   );

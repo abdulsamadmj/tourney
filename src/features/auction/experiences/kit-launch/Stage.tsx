@@ -1,8 +1,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { motion, useAnimate } from 'motion/react';
+import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { AuctionEvent, LiveAuctionState, StageProps } from '../types';
 import type { Player, Team } from '@/types/database.types';
-import { memberCount, useCountdown, walletLeft } from '../../live';
+import { lastLotOf, lotNumberOf, memberCount, useCountdown, walletLeft, type LastLot } from '../../live';
 import { useStageSize } from '../../live/useStageSize';
 import {
   Crest,
@@ -16,7 +16,6 @@ import {
   fmt,
   pad2,
   posLabel,
-  shortName,
   splitName,
   useElapsed,
   useUntil,
@@ -96,7 +95,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
   return {
     mode,
     player,
-    lot: ap?.order_index ?? null,
+    lot: lotNumberOf(live, player?.id),
     total: live.auctionPlayers.length,
     value,
     leader: leaderFull,
@@ -257,6 +256,38 @@ const Stream: React.FC<{ rows: Row[]; count: number; reduced: boolean; big?: boo
 };
 
 /* --------------------------------------------------------------------------
+   Last lot: the previous result, a flat line under the bids
+   -------------------------------------------------------------------------- */
+
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  return (
+    <div className="kl-last" data-status={lot.status}>
+      <span className="kl-label kl-last-label">Last lot</span>
+      <div className="kl-last-box">
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={lot.id}
+            className="kl-last-in"
+            initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0% 100% 0% 0%)' }}
+            animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', transition: { duration: reduced ? 0.15 : 0.19, ease: EASE } }}
+            exit={{ opacity: 0, transition: { duration: reduced ? 0.15 : 0.1 } }}
+          >
+            {sold ? <Crest team={lot.team} className="kl-row-crest" /> : <span className="kl-crest kl-row-crest kl-crest--none" aria-hidden="true" />}
+            <span className="kl-last-txt">
+              <span className="kl-last-name">{splitName(lot.player?.full_name).last || 'Player'}</span>
+              <span className="kl-last-team">{sold ? lot.team?.name ?? 'Sold' : 'No deal'}</span>
+            </span>
+            <span className="kl-last-tag">{sold ? 'Sold' : 'Unsold'}</span>
+            {sold && <span className="kl-row-amt">{fmt(lot.price)}</span>}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
    Purses (3 × 2)
    -------------------------------------------------------------------------- */
 
@@ -292,7 +323,8 @@ interface PhotoContent {
   kind: 'player' | 'idle';
   player: Player | null;
   grey: boolean;
-  next: string | null;
+  /** Idle caption `04 / 16`: lot count only, never the upcoming player. */
+  idleLot: string | null;
   idleText: string;
 }
 
@@ -329,12 +361,7 @@ function useShutterSwap(content: PhotoContent, reduced: boolean) {
   return { shown: frozen ?? content, phase };
 }
 
-const PhotoBlock: React.FC<{ content: PhotoContent; reduced: boolean; showNext: boolean; nameOutside: boolean }> = ({
-  content,
-  reduced,
-  showNext,
-  nameOutside,
-}) => {
+const PhotoBlock: React.FC<{ content: PhotoContent; reduced: boolean; nameOutside: boolean }> = ({ content, reduced, nameOutside }) => {
   const { shown, phase } = useShutterSwap(content, reduced);
   const p = shown.player;
   const { first, last } = splitName(p?.full_name);
@@ -372,19 +399,17 @@ const PhotoBlock: React.FC<{ content: PhotoContent; reduced: boolean; showNext: 
                 <span className="kl-sur" style={{ ['--chars' as string]: Math.max(4, last.length) }}>
                   {last}
                 </span>
-                {showNext && shown.next && <span className="kl-next">Next up: {shown.next}</span>}
               </motion.div>
             </>
           )}
         </>
       ) : (
         <motion.div key={`i-${shown.key}`} className="kl-name kl-name--idle" style={{ originX: 0, originY: 1 }} {...punch(0.02)}>
-          {p ? (
+          {shown.idleLot ? (
             <>
-              <span className="kl-idle-label">Next up</span>
-              {first && <span className="kl-first">{first}</span>}
-              <span className="kl-sur" style={{ ['--chars' as string]: Math.max(4, last.length) }}>
-                {last}
+              <span className="kl-idle-label">Next lot</span>
+              <span className="kl-sur" style={{ ['--chars' as string]: shown.idleLot.length }}>
+                {shown.idleLot}
               </span>
             </>
           ) : (
@@ -429,14 +454,17 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
   const outbidId =
     outbidOn && bidForPlayer?.previousTeam && bidForPlayer.previousTeam.id !== bidForPlayer.team?.id ? bidForPlayer.previousTeam.id : null;
 
-  // Visibility by space (priority: bid > leader > timer > name/photo > last bids > purses > next-up > lot).
+  // Visibility by space (priority: bid > leader > timer > name/photo > last bids > purses > lot).
   const h = ss.height;
-  const streamCount = portrait ? (h >= 600 ? 2 : 0) : h < 340 ? 0 : ss.short ? 3 : 5;
+  // Previous lot's result under the bids (not while idle: the list shows the signings; not on short screens).
+  const lastLot = mode === 'idle' || ss.short || h < 640 ? null : lastLotOf(live, player?.id ?? null);
+  const streamCount = portrait ? (h >= 600 ? (lastLot ? 1 : 2) : 0) : h < 340 ? 0 : ss.short ? 3 : lastLot ? 3 : 5;
   const showPurses = portrait ? h >= 700 : !ss.short;
-  const showNext = portrait ? ss.width >= 700 : !ss.short;
   const showLot = !(portrait && ss.width < 340);
 
-  const next = live.upcoming.find(a => a.player_id !== player?.id)?.player ?? null;
+  // Surprise: idle shows only how far through the pool we are, never who is next.
+  const remaining = live.upcoming.filter(a => a.player_id !== player?.id).length;
+  const idleLot = remaining > 0 && live.auctionPlayers.length > 0 ? `${pad2(live.auctionPlayers.length - remaining + 1)} / ${pad2(live.auctionPlayers.length)}` : null;
 
   const rows: Row[] = useMemo(() => {
     if (mode === 'idle') {
@@ -474,12 +502,12 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
   const photo: PhotoContent = useMemo(() => {
     if (mode === 'idle') {
       return {
-        key: `idle:${next?.id ?? 'none'}`,
+        key: `idle:${idleLot ?? 'none'}`,
         kind: 'idle',
-        player: next,
+        player: null,
         grey: false,
-        next: null,
-        idleText: live.auctionPlayers.length && !live.upcoming.length ? 'Auction complete' : 'Stand by',
+        idleLot,
+        idleText: live.auctionPlayers.length && !remaining ? 'Auction complete' : 'Stand by',
       };
     }
     return {
@@ -487,17 +515,22 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
       kind: 'player',
       player,
       grey: mode === 'unsold',
-      next: next ? shortName(next.full_name) : null,
+      idleLot: null,
       idleText: '',
     };
-  }, [mode, player, next, live.auctionPlayers.length, live.upcoming.length]);
+  }, [mode, player, idleLot, live.auctionPlayers.length, remaining]);
 
-  // Warm the next photo so the nominate shutter opens on a loaded image.
+  // Invisible preload so the nominate shutter opens on a loaded image. The next player is a random
+  // draw, so warm every candidate's photo (capped), never just one: nothing hints at who is next.
+  const warmKey = live.upcoming
+    .map(a => a.player?.photo_url)
+    .filter((u): u is string => !!u)
+    .slice(0, 24)
+    .join('\n');
   useEffect(() => {
-    if (!next?.photo_url) return;
-    const img = new Image();
-    img.src = next.photo_url;
-  }, [next?.photo_url]);
+    if (!warmKey) return;
+    for (const url of warmKey.split('\n')) new Image().src = url;
+  }, [warmKey]);
 
   const head = !kiosk && (
     <header className="kl-head">
@@ -550,7 +583,7 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
       data-kiosk={kiosk ? '' : undefined}
       data-mode={mode}
     >
-      <PhotoBlock content={photo} reduced={reduced} showNext={showNext} nameOutside={Boolean(nameBelow)} />
+      <PhotoBlock content={photo} reduced={reduced} nameOutside={Boolean(nameBelow)} />
 
       <section className="kl-left">
         {paused && <i className="kl-paused-bar" />}
@@ -576,6 +609,7 @@ export const KitStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotio
             <Leader team={leader} burst={burstOn ? chain : 0} empty={mode === 'unsold' ? 'No bids' : 'No bids yet'} reduced={reduced} />
             <div className="kl-lower" data-kl-zone="">
               {streamCount > 0 && <Stream rows={shownRows} count={streamCount} reduced={reduced} />}
+              {lastLot && <LastLotRow lot={lastLot} reduced={reduced} />}
               {showPurses && <Purses live={live} leaderId={purseLeader} outbidId={outbidId} />}
             </div>
           </>

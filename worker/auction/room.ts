@@ -12,6 +12,7 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot } from './snapshot';
+import { fairPick } from '../../src/lib/fairRandom';
 import type { Actor } from '../auth/session';
 import {
   checkBid,
@@ -35,7 +36,8 @@ export type AuctionCommand =
   | { op: 'bid'; playerId: string; teamId: string; amount: number }
   | { op: 'sell'; playerId: string }
   | { op: 'unsold'; playerId: string }
-  | { op: 'nominate'; playerId: string; startingBid?: number }
+  /** `playerId: null` = draw the next player uniformly at random from the upcoming pool. */
+  | { op: 'nominate'; playerId: string | null; startingBid?: number }
   | { op: 'status'; status: string };
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
@@ -318,8 +320,23 @@ export class AuctionRoom extends DurableObject<Env> {
     return { ok: true, data: { success: true, player_id: playerId, status: 'unsold' } };
   }
 
-  private async nominate(tournamentId: string, actor: Actor, playerId: string, startingBid?: number): Promise<CommandResult> {
+  private async nominate(tournamentId: string, actor: Actor, requested: string | null, startingBid?: number): Promise<CommandResult> {
     const db = this.env.DB;
+    let playerId = requested ?? '';
+    if (requested === null) {
+      // Random draw (the next player is a surprise): uniform over the upcoming pool, decided here
+      // inside the room so no client can predict or steer it. The drawn player opens at their own
+      // catalogue price unless the admin set one.
+      if (actor.role !== 'admin') return { ok: false, error: { status: 403, code: 'admin_only', message: 'Only admins can nominate players.' } };
+      const pool = await db
+        .prepare(`SELECT player_id, starting_bid FROM auction_players WHERE tournament_id = ? AND status = 'upcoming' ORDER BY player_id`)
+        .bind(tournamentId)
+        .all<{ player_id: string; starting_bid: number | null }>();
+      const drawn = fairPick(pool.results ?? []);
+      if (!drawn) return { ok: false, error: { status: 409, code: 'pool_empty', message: 'All players in the pool have been nominated.' } };
+      playerId = drawn.player_id;
+      if (startingBid === undefined && drawn.starting_bid && drawn.starting_bid > 0) startingBid = drawn.starting_bid;
+    }
     const [auctionRes, apRes, settingsRes] = await db.batch([
       db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
       db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),

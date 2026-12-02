@@ -40,8 +40,11 @@ export interface PlanInput {
   bidCount: number;
   /** In-ring player (null = ring empty: only the next nomination is planned). */
   player: { name: string } | null;
-  /** Next lot to be nominated. */
-  next?: { lot: number; name: string; position: PositionCode | null; amount: number } | null;
+  /**
+   * Next lot to be nominated. The next player is a random draw, so this can be every candidate:
+   * all of them are planned while the ring is empty (up to 16), a few while a lot is live.
+   */
+  next?: NextLot | NextLot[] | null;
   /** Prices ahead to plan for (4 normally, 2 on a weak device). */
   depth?: number;
   /**
@@ -52,6 +55,12 @@ export interface PlanInput {
   /** Idle warm-up of every price clip in this range (prices repeat every lot). */
   ladder?: { from: number; to: number } | null;
 }
+
+type NextLot = { lot: number; name: string; position: PositionCode | null; amount: number };
+
+/** Candidates planned while the ring is empty / while a lot is live. */
+const NEXT_IDLE_MAX = 16;
+const NEXT_LIVE_MAX = 3;
 
 export function planLines(p: PlanInput): Line[] {
   const out: Line[] = [];
@@ -66,8 +75,9 @@ export function planLines(p: PlanInput): Line[] {
   const depth = Math.max(1, p.depth ?? 4);
   const bids = p.bids ?? true;
 
+  const nexts = p.next ? (Array.isArray(p.next) ? p.next : [p.next]) : [];
   const nextLot = () => {
-    if (p.next) add(nominateLine(p.script, p.picker.clone(), p.next));
+    for (const n of nexts.slice(0, p.player ? NEXT_LIVE_MAX : NEXT_IDLE_MAX)) add(nominateLine(p.script, p.picker.clone(), n));
   };
 
   if (!p.player) {

@@ -38,7 +38,7 @@ export function nameLines(full: string | null | undefined): string[] {
   if (parts.length <= 1) return [parts[0] ?? ''];
   return [parts[0], parts.slice(1).join(' ')];
 }
-/** "Marcus Vance" -> "Vance" (next-up line, sold list). */
+/** "Marcus Vance" -> "Vance" (sold list). */
 export function surname(full: string | null | undefined): string {
   const parts = (full ?? '').trim().split(/\s+/).filter(Boolean);
   return parts.length > 1 ? parts.slice(1).join(' ') : parts[0] ?? '';

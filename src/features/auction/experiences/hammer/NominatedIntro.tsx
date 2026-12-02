@@ -1,6 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
 import type { NominatedEvent, OverlayProps } from '../types';
+import { lotNumberOf } from '../../live';
 import { useHammerBus } from './bus';
 import { T } from './choreo';
 import { bandStyle } from './BidFlash';
@@ -13,7 +14,7 @@ import { EASE_SNAP, pad2, useDoneAfter } from './shared';
 export const HammerNominatedIntro: React.FC<OverlayProps<NominatedEvent>> = ({ event, live, onDone, reducedMotion: reduced, compact }) => {
   const { layout } = useHammerBus();
   useDoneAfter(event, T.nomDone, onDone);
-  const lot = event.auctionPlayer?.order_index ?? live.auctionPlayers.find(a => a.player_id === event.player.id)?.order_index ?? null;
+  const lot = lotNumberOf(live, event.player.id);
   const label = lot != null ? `Lot ${pad2(lot)}/${pad2(live.auctionPlayers.length)}` : 'New lot';
 
   if (compact) {

@@ -472,6 +472,25 @@
   text-overflow: ellipsis;
 }
 
+/* last lot: previous result under the bids, the bid-row grid but quieter */
+.tk-last {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--row) * 0.12);
+  margin-top: auto;
+  padding-top: var(--gap-min);
+  align-self: stretch;
+  min-width: 0;
+  max-width: 100%;
+}
+.tk-last-box { position: relative; height: var(--row); }
+.tk-last-row { position: absolute; inset: 0; }
+.tk-last-row .tk-row-amt { font-size: calc(var(--row-amt) * 0.85); }
+.tk-last-row .tk-row-team { font-size: calc(var(--row-team) * 0.95); }
+.tk-last-tail { font-weight: 500; color: var(--muted); }
+.tk-last[data-status='unsold'] .tk-row-team { color: var(--muted); }
+.tk-last[data-status='unsold'] .tk-crest { border-style: dashed; border-color: var(--muted); }
+
 /* ------------------------------------------------------------------ crest */
 .tk-crest {
   display: inline-grid;
@@ -646,8 +665,22 @@
   gap: 2.4cqh;
   width: 100%;
 }
-.tk-name--idle {
-  font-size: calc(min(10cqh, 7cqw) * var(--fit));
+.tk-lot-big {
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+  font-family: var(--font-display);
+  font-size: min(16cqh, 11cqw);
+  line-height: 0.95;
+  letter-spacing: -0.01em;
+}
+.tk-next-big .tk-quiet {
+  margin: 0;
+}
+.tk-lot-of {
+  font-size: 0.4em;
+  color: var(--muted);
 }
 .tk-end {
   font-family: var(--font-display);
@@ -682,12 +715,6 @@
   flex: 1 1 auto;
   height: 1px;
   background: var(--tk-hairline);
-}
-.tk-next {
-  flex: none;
-  font-weight: 500;
-  font-size: var(--label);
-  white-space: nowrap;
 }
 .tk-purse-row {
   display: grid;

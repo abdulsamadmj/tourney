@@ -80,7 +80,7 @@ export async function simulateUnsold(): Promise<SimResult> {
 }
 
 /**
- * Bring the next upcoming player into the ring. If someone is still in the ring they are
+ * Draw the next player at random into the ring. If someone is still in the ring they are
  * resolved first (sold to the leader if there are bids, otherwise unsold).
  */
 export async function nominateNext(): Promise<SimResult> {
@@ -90,11 +90,10 @@ export async function nominateNext(): Promise<SimResult> {
     if (auction.current_bidder_team_id) await simulateSell();
     else await simulateUnsold();
   }
-  const pool = await dataService.getAuctionPlayers(tournament.id);
-  const next = pool.filter(ap => ap.status === 'upcoming').sort((a, b) => a.order_index - b.order_index)[0];
-  if (!next) return { ok: false, message: 'No upcoming players left' };
-  await dataService.nominatePlayer(tournament.id, next.player_id, next.starting_bid);
-  return { ok: true, message: `Nominated ${next.player?.full_name ?? next.player_id}` };
+  // The next player is a fair random draw from the pool, like the admin console's "Draw".
+  const drawn = await dataService.nominateRandomPlayer(tournament.id);
+  if (!drawn) return { ok: false, message: 'No upcoming players left' };
+  return { ok: true, message: 'Nominated a random player' };
 }
 
 /** Toggle the auction between active and paused. */

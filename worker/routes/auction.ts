@@ -44,7 +44,12 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
       cmd = { op: 'unsold', playerId: id(body, 'player_id')! };
       break;
     case 'nominate':
-      cmd = { op: 'nominate', playerId: id(body, 'player_id')!, startingBid: int(body, 'starting_bid', { min: 1, max: 10_000_000 }) };
+      // { random: true } (no player_id): the room draws the next player fairly from the pool.
+      cmd = {
+        op: 'nominate',
+        playerId: body.random === true ? null : id(body, 'player_id')!,
+        startingBid: int(body, 'starting_bid', { min: 1, max: 10_000_000 }),
+      };
       break;
     case 'status':
       cmd = { op: 'status', status: str(body, 'status', { required: true, max: 20 })! };

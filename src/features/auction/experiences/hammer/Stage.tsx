@@ -2,7 +2,7 @@ import React, { Component, Suspense, lazy, useEffect, useLayoutEffect, useMemo, 
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { Player, Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
-import { memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { lastLotOf, lotNumberOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import { FORCE_2D, hammerBus, hasWebGL, startOf, useHammerBus, type StageLayout } from './bus';
 import { T } from './choreo';
 import { SHOTS, cardRect } from './rig';
@@ -19,7 +19,6 @@ import {
   nameScale,
   pad2,
   posShort,
-  shortName,
   splitName,
   useMarks,
 } from './shared';
@@ -160,7 +159,7 @@ function useView(live: LiveAuctionState, activeEventIn: AuctionEvent | null) {
     mode,
     player,
     ap,
-    lot: ap?.order_index ?? null,
+    lot: lotNumberOf(live, player?.id),
     total: live.auctionPlayers.length,
     value,
     leader,
@@ -314,6 +313,37 @@ const Rows: React.FC<{ rows: Row[]; count: number; reduced: boolean; rowH: strin
   </div>
 );
 
+/** Previous lot's result under the bids: a quieter cousin of the bid rows (slab, no ivory plate). */
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  const bg = sold ? fillOf(lot.team) : 'var(--line)';
+  return (
+    <div className="hm-last" data-status={lot.status}>
+      <div className="hm-label hm-last-head">Last lot</div>
+      <div className="hm-last-box">
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={lot.id}
+            className="hm-last-in"
+            initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0% 100% 0% 0%)' }}
+            animate={{ clipPath: 'inset(0% 0% 0% 0%)', opacity: 1, transition: { duration: reduced ? 0.15 : 0.2, ease: EASE_SNAP } }}
+            exit={{ opacity: 0, transition: { duration: reduced ? 0.15 : 0.14 } }}
+          >
+            <span className="hm-row-slab" style={{ background: bg }} />
+            {sold ? <Chip team={lot.team} /> : <span className="hm-chip hm-chip--none">–</span>}
+            <span className="hm-last-txt">
+              <span className="hm-last-name">{splitName(lot.player?.full_name).last || 'Player'}</span>
+              <span className="hm-last-team">{sold ? lot.team?.name ?? 'Sold' : 'No sale'}</span>
+            </span>
+            <span className="hm-last-tag hm-label">{sold ? 'Sold' : 'Unsold'}</span>
+            {sold && <span className="hm-last-amt hm-num">{fmt(lot.price)}</span>}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
+
 /** Purse strip: crest, tokens left, squad; the leader's cell on an ivory plate. */
 const Purses: React.FC<{ live: LiveAuctionState; leaderId: string | null; outbidId: string | null; className: string }> = ({ live, leaderId, outbidId, className }) => {
   const max = live.settings?.max_squad_size ?? 10;
@@ -465,7 +495,9 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const chromeOut = mode === 'sold';
   const nameOut = (mode === 'sold' && layout !== 'desk' ? v.soldPhase >= 1 : mode === 'sold') || (mode === 'unsold' && v.unsoldPhase >= 1);
 
-  const rowsCount = layout === 'desk' ? (size.height >= 1000 ? 5 : 4) : 3;
+  // Previous lot's result under the bids (not while idle: the column already lists the sales; not on short screens).
+  const lastLot = mode === 'idle' || layout === 'short' || size.height < 640 ? null : lastLotOf(live, player?.id ?? null);
+  const rowsCount = layout === 'desk' ? (size.height >= 1000 ? 5 : 4) : lastLot ? 2 : 3;
   const rows: Row[] = useMemo(() => {
     if (mode === 'idle') {
       return live.sold.slice(0, 4).map(s => {
@@ -480,8 +512,10 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     });
   }, [mode, live.sold, live.teamsById, v.bids]);
 
-  const nextAp = live.upcoming.find(a => a.player_id !== player?.id) ?? null;
-  const next = nextAp?.player ?? null;
+  // Surprise: idle never names, shows or positions the next player; only how far through the pool we are.
+  const remaining = live.upcoming.filter(a => a.player_id !== player?.id).length;
+  const closed = live.auctionPlayers.length > 0 && remaining === 0;
+  const standbyLine = !closed && v.total > 0 ? `Next lot ${pad2(v.total - remaining + 1)} of ${pad2(v.total)}` : null;
   const status = live.auction?.status;
   const lotText = v.lot != null ? `Lot ${pad2(v.lot)}/${pad2(v.total)}` : null;
   const leaderId = mode === 'live' || mode === 'sold' ? v.leader?.id ?? null : null;
@@ -554,12 +588,8 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
             </>
           ) : (
             <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '1.4vh', background: 'var(--surface)' }}>
-              <span className="hm-standby-word">{live.auctionPlayers.length && !next ? 'Sale closed' : 'Stand by'}</span>
-              {next && (
-                <span className="hm-standby-next">
-                  Next up: <b>{shortName(next.full_name)}</b>
-                </span>
-              )}
+              <span className="hm-standby-word">{closed ? 'Sale closed' : 'Stand by'}</span>
+              {standbyLine && <span className="hm-standby-next">{standbyLine}</span>}
             </div>
           )}
         </div>
@@ -577,8 +607,9 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           {clock}
         </div>
         <div className="hm-p-bids">
-          <Rows rows={rows} count={rowsCount} reduced={reduced} rowH="5.2vh" />
+          <Rows rows={rows} count={rowsCount} reduced={reduced} rowH={lastLot ? '4.8vh' : '5.2vh'} />
           {mode === 'live' && rows.length === 0 && <div className="hm-empty" style={{ position: 'absolute', top: '0.6vh', left: '1vw' }} />}
+          {lastLot && <LastLotRow lot={lastLot} reduced={reduced} />}
         </div>
         <Purses live={live} leaderId={leaderId} outbidId={outbidId} className="hm-p-purses" />
         <PausedOrLot v={v} paused={paused} reduced={reduced} layout={layout} />
@@ -610,16 +641,16 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
             </>
           ) : (
             <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '2vh', background: 'var(--surface)' }}>
-              <span className="hm-standby-word">Stand by</span>
+              <span className="hm-standby-word">{closed ? 'Sale closed' : 'Stand by'}</span>
             </div>
           )}
         </div>
         <div className="hm-s-right">
           {mode === 'idle' ? (
             <div className="hm-standby" style={{ marginTop: 0, textAlign: 'left' }}>
-              {next && (
+              {standbyLine && (
                 <div className="hm-standby-next" style={{ marginTop: 0 }}>
-                  Next up: <b>{shortName(next.full_name)}</b>
+                  {standbyLine}
                 </div>
               )}
             </div>
@@ -686,13 +717,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           {!kiosk && <span className="hm-wordmark">T</span>}
           {!kiosk && liveChip}
           {lotText && <span className="hm-label hm-lot hm-num">{lotText}</span>}
-          {next && mode !== 'idle' ? (
-            <span className="hm-label hm-next">
-              Next up:<b>{shortName(next.full_name)}</b>
-            </span>
-          ) : (
-            <span style={{ marginLeft: 'auto' }} />
-          )}
+          <span style={{ marginLeft: 'auto' }} />
           {clock}
         </div>
 
@@ -700,17 +725,14 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
           <div className="hm-label hm-bids-head">{mode === 'idle' ? 'Latest sales' : 'Latest bids'}</div>
           <Rows rows={rows} count={rowsCount} reduced={reduced} rowH="7.4vh" />
           {mode === 'idle' && rows.length === 0 && <div className="hm-empty">None yet</div>}
+          {lastLot && <LastLotRow lot={lastLot} reduced={reduced} />}
         </section>
 
         <section className="hm-centre hm-fade" data-out={chromeOut ? '' : undefined}>
           {mode === 'idle' ? (
             <div className="hm-standby">
-              <div className="hm-standby-word">{live.auctionPlayers.length && !next ? 'Sale closed' : 'Stand by'}</div>
-              {next && (
-                <div className="hm-standby-next">
-                  Next up: <b>{shortName(next.full_name)}</b>
-                </div>
-              )}
+              <div className="hm-standby-word">{closed ? 'Sale closed' : 'Stand by'}</div>
+              {standbyLine && <div className="hm-standby-next">{standbyLine}</div>}
             </div>
           ) : (
             <>

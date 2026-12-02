@@ -392,6 +392,44 @@ html[data-theme="kit-launch"] body {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* last lot: the previous result, flat, under the bids */
+.kl-last { flex: none; display: flex; flex-direction: column; gap: 0.8vh; border-top: 1px solid var(--line); padding-top: 1.2vh; }
+.kl-last-box { position: relative; height: calc(var(--kl-fs-row) * 1.9); }
+.kl-last-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+  padding: 0 1vw 0 0.8vw;
+  background: var(--surface);
+  font-size: calc(var(--kl-fs-row) * 0.86);
+  white-space: nowrap;
+}
+.kl-last-in .kl-row-crest { --s: 1.5em; }
+.kl-crest--none { background: var(--surface-2); }
+.kl-last-txt { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.2em; }
+.kl-last-name { font-weight: 700; line-height: 1; overflow: hidden; text-overflow: ellipsis; }
+.kl-last-team { font-weight: 500; font-size: 0.64em; line-height: 1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.kl-last-tag {
+  flex: none;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.6em;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.5em 0.7em;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.kl-last[data-status="unsold"] .kl-last-tag { background: transparent; color: var(--accent-2); box-shadow: inset 0 0 0 2px var(--accent-2); }
+.kl-last[data-status="unsold"] .kl-last-name { color: var(--muted); }
+.kl-stage[data-orient="portrait"] .kl-last { gap: 4px; padding-top: 6px; }
+.kl-stage[data-orient="portrait"] .kl-last-box { height: max(38px, 4.8vh); }
+.kl-stage[data-orient="portrait"] .kl-last-in { gap: 8px; padding: 0 8px; font-size: var(--kl-fs-row); }
+.kl-stage[data-orient="portrait"] .kl-last-team { display: none; }
+
 .kl-stream[data-big] { max-height: calc(var(--n) * 11vh); }
 .kl-stream[data-big] .kl-row { font-size: var(--kl-fs-l2); }
 .kl-stream[data-big] .kl-row-name {
@@ -530,13 +568,6 @@ html[data-theme="kit-launch"] body {
   letter-spacing: -0.02em;
   text-transform: uppercase;
   white-space: nowrap;
-}
-.kl-next {
-  margin-top: 2vh;
-  font-family: var(--font-body);
-  font-weight: 500;
-  font-size: max(13px, 2.6vh);
-  line-height: 1;
 }
 .kl-idle-label {
   margin-bottom: 1.4vh;

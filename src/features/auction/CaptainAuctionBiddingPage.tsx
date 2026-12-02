@@ -14,6 +14,7 @@ import {
   eventCueKey,
   useLastSeconds,
   useStageSize,
+  lotNumberOf,
   memberCount,
   useLiveAuction,
   usePrefersReducedMotion,
@@ -430,7 +431,7 @@ const PlayerBlock: React.FC<{ player: Player | null; live: LiveAuctionState; sta
   className = '',
 }) => {
   if (!player) {
-    const next = live.upcoming[0]?.player;
+    // The next player is a surprise: captains see who it is only on nomination.
     const last = live.sold[0];
     return (
       <div className={`tf-panel flex min-h-0 min-w-0 flex-col justify-center gap-2 overflow-hidden px-4 ${className}`}>
@@ -439,11 +440,6 @@ const PlayerBlock: React.FC<{ player: Player | null; live: LiveAuctionState; sta
           {state === 'closed' ? 'That is the window shut.' : 'Waiting for the next nomination'}
         </p>
         <div className="flex flex-col gap-0.5 font-mono text-xs text-muted">
-          {next && state !== 'closed' && (
-            <span className="truncate">
-              Next up · <span className="text-ink">{next.full_name}</span> · {next.position}
-            </span>
-          )}
           {last?.player && (
             <span className="truncate">
               Last · {last.player.full_name} → {last.winning_team?.name ?? 'team'} · {tkn(last.final_price)}
@@ -455,7 +451,7 @@ const PlayerBlock: React.FC<{ player: Player | null; live: LiveAuctionState; sta
   }
 
   const scale = nameScale(player.full_name);
-  const lot = live.currentAuctionPlayer?.order_index;
+  const lot = lotNumberOf(live, live.currentAuctionPlayer?.player_id);
   const lotTotal = live.auctionPlayers.length;
   return (
     <div className={`tf-panel flex min-h-0 min-w-0 overflow-hidden ${className}`}>

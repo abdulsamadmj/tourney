@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer } from '@/types/database.types';
-import { memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
+import { lotNumberOf, memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
 import { EventLog } from './console/EventLog';
 import { ConsoleButton, HoldButton, useHold } from './console/HoldButton';
@@ -33,7 +33,8 @@ export const AdminAuctionController: React.FC = () => {
 
   const player = live.currentPlayer;
   const leader = live.currentBidderTeam;
-  const nextUp = live.upcoming[0] ?? null;
+  // The next player is a fair random draw (made by the server), never a fixed queue order.
+  const poolLeft = live.upcoming.length;
   const timerExpired = live.timeLeft != null && live.timeLeft <= 0;
 
   /* ---------------- actions (same dataService calls and toasts as before) ---------------- */
@@ -61,6 +62,22 @@ export const AdminAuctionController: React.FC = () => {
       void live.refresh();
     } catch (err: unknown) {
       error('Failed to nominate player', errMsg(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // ACTION: Draw a random player from the pool into the ring (opens at their own starting price)
+  const handleNominateRandom = async () => {
+    if (!auction || actionLoading) return;
+    try {
+      setActionLoading(true);
+      const drawn = await dataService.nominateRandomPlayer(auction.tournament_id);
+      if (!drawn) info('Pool empty', 'All players in the pool have been nominated.');
+      else success('Player in Ring', 'Drawn at random and now live on the auction floor.');
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Failed to draw a player', errMsg(err));
     } finally {
       setActionLoading(false);
     }
@@ -174,7 +191,7 @@ export const AdminAuctionController: React.FC = () => {
       : status === 'paused'
         ? 'resume'
         : !player
-          ? nextUp
+          ? poolLeft
             ? 'nominate'
             : null
           : leader
@@ -185,7 +202,7 @@ export const AdminAuctionController: React.FC = () => {
 
   const canSell = Boolean(auction?.current_player_id && auction?.current_bidder_team_id) && !actionLoading;
   const canUnsold = Boolean(auction?.current_player_id) && !actionLoading;
-  const canNominate = Boolean(auction && nextUp && !player && status !== 'completed') && !actionLoading;
+  const canNominate = Boolean(auction && poolLeft && !player && status !== 'completed') && !actionLoading;
   const canPause = Boolean(auction) && !actionLoading;
 
   const soldHold = useHold(() => void handleSellPlayer(), !canSell);
@@ -193,15 +210,15 @@ export const AdminAuctionController: React.FC = () => {
   const finishHold = useHold(() => void handleFinish(), !auction || status === 'completed' || actionLoading);
 
   /* ---------------- keyboard ---------------- */
-  const keyRef = useRef({ soldHold, unsoldHold, canNominate, canPause, nextUp, handleNominate, handleTogglePause });
-  keyRef.current = { soldHold, unsoldHold, canNominate, canPause, nextUp, handleNominate, handleTogglePause };
+  const keyRef = useRef({ soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause });
+  keyRef.current = { soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       const k = keyRef.current;
       switch (e.key.toLowerCase()) {
         case 'n':
-          if (!e.repeat && k.canNominate && k.nextUp) void k.handleNominate(k.nextUp.player_id);
+          if (!e.repeat && k.canNominate) void k.handleNominateRandom();
           break;
         case 'p':
           if (!e.repeat && k.canPause) void k.handleTogglePause();
@@ -255,7 +272,7 @@ export const AdminAuctionController: React.FC = () => {
     >
       <QueueColumn
         live={live}
-        nextUp={nextUp}
+        onDraw={() => void handleNominateRandom()}
         startBidText={startBidText}
         onStartBid={v => {
           startTouched.current = true;
@@ -280,9 +297,8 @@ export const AdminAuctionController: React.FC = () => {
         canUnsold={canUnsold}
         canNominate={canNominate}
         canPause={canPause}
-        nextUpName={nextUp?.player?.full_name ?? null}
-        startBidText={startBidText}
-        onNominateNext={() => nextUp && void handleNominate(nextUp.player_id)}
+        poolLeft={poolLeft}
+        onNominateNext={() => void handleNominateRandom()}
         onTogglePause={() => void handleTogglePause()}
         onManualBid={(t, a) => void handleManualBid(t, a)}
       />
@@ -323,7 +339,7 @@ const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(er
 
 const QueueColumn: React.FC<{
   live: LiveAuctionState;
-  nextUp: AuctionPlayer | null;
+  onDraw: () => void;
   startBidText: string;
   onStartBid: (v: string) => void;
   canNominate: boolean;
@@ -331,11 +347,11 @@ const QueueColumn: React.FC<{
   ringBusy: boolean;
   busy: boolean;
   onNominate: (playerId: string) => void;
-}> = ({ live, nextUp, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate }) => {
+}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate }) => {
   const [q, setQ] = useState('');
   const rest = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = live.upcoming.filter(ap => ap.id !== nextUp?.id);
+    const list = live.upcoming;
     if (!needle) return list;
     return list.filter(ap => {
       const p = ap.player;
@@ -345,7 +361,7 @@ const QueueColumn: React.FC<{
         p?.position.toLowerCase() === needle
       );
     });
-  }, [live.upcoming, nextUp?.id, q]);
+  }, [live.upcoming, q]);
 
   const nominateDisabled = busy || ringBusy || live.auction?.status === 'completed';
   const why = ringBusy ? 'Sell or mark the player in the ring unsold first' : undefined;
@@ -365,7 +381,7 @@ const QueueColumn: React.FC<{
           className="tf-input !min-h-0 min-w-0 flex-1 !py-1.5 text-[13px]"
           aria-label="Search queue"
         />
-        <label className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-muted" title="Starting bid used for every nomination">
+        <label className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-muted" title="Starting bid when you pick a player from the list. A random draw opens at the player's own starting price.">
           Start
           <input
             type="number"
@@ -380,26 +396,21 @@ const QueueColumn: React.FC<{
         </label>
       </div>
 
-      {nextUp ? (
+      {live.upcoming.length ? (
         <div className="flex flex-col gap-2 border-b border-line bg-surface-2 px-3 py-2.5">
-          <div className="flex min-w-0 items-center gap-3">
-            <PlayerPhoto player={nextUp.player} className="h-12 w-10 shrink-0 rounded-card-sm text-[10px]" />
-            <div className="min-w-0 flex-1 leading-tight">
-              <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Next up</p>
-              <p className="truncate font-display text-[15px] font-bold">{nextUp.player?.full_name}</p>
-              <p className="truncate font-mono text-[11px] text-muted">
-                {nextUp.player?.position} · start {startBidText || '—'}
-              </p>
-            </div>
+          <div className="min-w-0 leading-tight">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Next player</p>
+            <p className="truncate font-display text-[15px] font-bold">Random draw</p>
+            <p className="truncate font-mono text-[11px] text-muted">fair pick from {live.upcoming.length} · opens at their own price</p>
           </div>
           <ConsoleButton
             tone={accentNominate ? 'accent' : 'quiet'}
-            label="Nominate next"
+            label="Draw next player"
             keyHint="N"
             className="h-9 w-full text-[12px]"
             disabled={!canNominate}
             title={why}
-            onClick={() => onNominate(nextUp.player_id)}
+            onClick={onDraw}
           />
         </div>
       ) : (
@@ -451,8 +462,7 @@ const RingColumn: React.FC<{
   canUnsold: boolean;
   canNominate: boolean;
   canPause: boolean;
-  nextUpName: string | null;
-  startBidText: string;
+  poolLeft: number;
   onNominateNext: () => void;
   onTogglePause: () => void;
   onManualBid: (teamId: string, amount: number) => void;
@@ -468,8 +478,7 @@ const RingColumn: React.FC<{
   canUnsold,
   canNominate,
   canPause,
-  nextUpName,
-  startBidText,
+  poolLeft,
   onNominateNext,
   onTogglePause,
   onManualBid,
@@ -508,7 +517,7 @@ const RingColumn: React.FC<{
                 </span>
                 {live.currentAuctionPlayer && (
                   <span className="tabular-nums">
-                    Lot {live.currentAuctionPlayer.order_index}/{live.auctionPlayers.length} · start {tkn(live.currentAuctionPlayer.starting_bid)}
+                    Lot {lotNumberOf(live, live.currentAuctionPlayer.player_id)}/{live.auctionPlayers.length} · start {tkn(live.currentAuctionPlayer.starting_bid)}
                   </span>
                 )}
               </div>
@@ -526,9 +535,9 @@ const RingColumn: React.FC<{
               {auction.status === 'completed' ? 'Auction completed' : 'Ring empty'}
             </p>
             <p className="font-display text-[clamp(20px,3.4vh,30px)] font-bold leading-tight">
-              {nextUpName ? (
+              {poolLeft ? (
                 <>
-                  Next: {nextUpName} <span className="font-mono text-sm font-normal text-muted">at {startBidText || rules.minStart}</span>
+                  Next: random draw <span className="font-mono text-sm font-normal text-muted">from {poolLeft} players</span>
                 </>
               ) : auction.status === 'completed' ? (
                 'Window shut.'
@@ -602,8 +611,8 @@ const RingColumn: React.FC<{
           />
           <ConsoleButton
             tone={next === 'nominate' ? 'accent' : 'quiet'}
-            label="Nominate"
-            sub={nextUpName ? `${nextUpName}` : 'queue empty'}
+            label="Draw"
+            sub={poolLeft ? 'random draw' : 'queue empty'}
             keyHint="N"
             disabled={!canNominate}
             onClick={onNominateNext}

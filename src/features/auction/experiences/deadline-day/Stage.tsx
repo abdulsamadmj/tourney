@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
 import type { Player, Team } from '@/types/database.types';
-import { atLeast, memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { atLeast, lastLotOf, lotNumberOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import {
   Chip,
   EASE_IN,
@@ -155,7 +155,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
     mode,
     player,
     ap,
-    lot: ap?.order_index ?? null,
+    lot: lotNumberOf(live, player?.id),
     total: live.auctionPlayers.length,
     value,
     leader: leaderFull,
@@ -632,6 +632,41 @@ const NameBlock: React.FC<{
 };
 
 /* --------------------------------------------------------------------------
+   Last lot: the previous player's result, under the bids
+   -------------------------------------------------------------------------- */
+
+const LastLotRow: React.FC<{ lot: LastLot; reduced: boolean }> = ({ lot, reduced }) => {
+  const sold = lot.status === 'sold';
+  const { last } = splitName(lot.player?.full_name);
+  return (
+    <div className="dd-last" data-status={lot.status}>
+      <span className="dd-label dd-last-label">Last lot</span>
+      <div className="dd-last-plate">
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={lot.id}
+            className="dd-last-in"
+            initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0% 100% 0% 0%)' }}
+            animate={{ opacity: 1, clipPath: 'inset(0% 0% 0% 0%)', transition: { duration: reduced ? 0.15 : 0.24, ease: EASE_SNAP } }}
+            exit={{ opacity: 0, transition: { duration: 0.12 } }}
+          >
+            {sold ? <Chip team={lot.team} /> : <span className="dd-chip dd-chip--lot"><span>–</span></span>}
+            <div className="dd-last-txt">
+              <FitLine className="dd-last-name" text={last || 'Player'} />
+              <span className="dd-last-team">{sold ? lot.team?.name ?? 'Sold' : 'No deal'}</span>
+            </div>
+            <Plate tone={sold ? 'volt' : 'hot'} className="dd-label dd-last-tag">
+              {sold ? 'Sold' : 'Unsold'}
+            </Plate>
+            {sold && <span className="dd-last-amt">{fmt(lot.price)}</span>}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
    Budgets rail
    -------------------------------------------------------------------------- */
 
@@ -696,9 +731,8 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
   useEffect(preloadDeadlineSamples, []); // sale recordings: fetch now, decode once audio unlocks
   const phone = useIsPhone();
   // Responsive priority: bid > leader > timer > name/photo > last bids > purses > next-up > lot.
-  const { size, short } = useStageSize();
+  const { size, short, height } = useStageSize();
   const showLot = atLeast(size, 'lg') && !short;
-  const showNext = atLeast(size, 'lg') && !short;
   const showPurses = atLeast(size, 'md') && !short;
   const deskRows = short ? 3 : DESK_ROWS;
   const phoneRows = size === 'xs' ? 2 : PHONE_ROWS;
@@ -723,9 +757,12 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
   }, [live.events]);
   const freshLot = useUntil(nomEv && player && nomEv.player.id === player.id ? nomEv.at + 1600 : null);
 
-  const nextAp = live.upcoming.find(a => a.player_id !== player?.id) ?? null;
-  const next = nextAp?.player ?? null;
+  // The next player is a surprise: never named, pictured or positioned before nomination.
+  const lotsLeft = live.upcoming.filter(a => a.player_id !== player?.id).length;
+  const nextLotNo = live.sold.length + live.unsold.length + 1;
   const lastDeal = live.sold[0];
+  // Previous lot's result under the bids (not while idle: the column already lists the deals).
+  const lastLot = mode === 'idle' ? null : lastLotOf(live, player?.id ?? null);
   const lastDealTeam = lastDeal ? lastDeal.winning_team ?? (lastDeal.winning_team_id ? live.teamsById[lastDeal.winning_team_id] ?? null : null) : null;
 
   const rows: StreamRow[] = useMemo(() => {
@@ -757,7 +794,6 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
   const slamKey = player && mode === 'live' ? `${player.id}:${v.value}` : null;
   const leaderMeta = null;
   const lotShort = v.lot != null ? `Lot ${pad2(v.lot)}/${pad2(v.total)}` : null;
-  const nextShort = next ? `${splitName(next.full_name).first.charAt(0)}${splitName(next.full_name).first ? '. ' : ''}${splitName(next.full_name).last}` : null;
   const valueLabel = mode === 'sold' ? 'Fee' : mode === 'unsold' ? 'Unsold' : v.leader ? 'Current bid' : 'Opening bid';
   const showOpening = mode === 'live' && rows.length === 0;
   const railLeader = mode === 'idle' ? null : v.leader?.id ?? null;
@@ -772,17 +808,12 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
         {phone ? (paused ? 'Paused' : 'Live') : liveLabel}
       </Plate>
       {showLot && lotShort && <span className="dd-label dd-head-lot">{lotShort}</span>}
-      {!phone && showNext && mode !== 'idle' && nextShort && (
-        <span className="dd-label dd-head-next">
-          Next <b>{nextShort}</b>
-        </span>
-      )}
       {phone && <Clock endsAt={live.timerEndsAt} paused={paused} reduced={reduced} />}
     </header>
   );
 
-  // Hero: the live / sold / unsold player, or the next player dimmed while idle.
-  const heroPlayer = mode === 'idle' ? next : player;
+  // Hero: the live / sold / unsold player; while idle, a "next lot" card that names nobody.
+  const heroPlayer = mode === 'idle' ? null : player;
   const heroInner = (
     <>
       <TeamBar leader={mode === 'idle' ? null : v.leader} reduced={reduced} />
@@ -796,10 +827,21 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
         />
       ) : (
         <div className="dd-shut">
-          <span className="dd-shut-word">{live.auctionPlayers.length ? 'Window shut' : 'Stand by'}</span>
-          <Plate tone="surface2" className="dd-label">
-            {live.sold.length} deals done · {live.unsold.length} no deal
-          </Plate>
+          {lotsLeft > 0 ? (
+            <>
+              <span className="dd-shut-word">Next lot</span>
+              <Plate tone="surface2" className="dd-label">
+                Lot {pad2(nextLotNo)} of {pad2(live.auctionPlayers.length)} · Coming up
+              </Plate>
+            </>
+          ) : (
+            <>
+              <span className="dd-shut-word">{live.auctionPlayers.length ? 'Window shut' : 'Stand by'}</span>
+              <Plate tone="surface2" className="dd-label">
+                {live.sold.length} deals done · {live.unsold.length} no deal
+              </Plate>
+            </>
+          )}
         </div>
       )}
       <div className="dd-hero-grade" />
@@ -817,13 +859,6 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
             dim={mode === 'unsold'}
             phone={phone}
             showStats={false}
-            lead={
-              mode === 'idle' ? (
-                <Plate tone="white" className="dd-label dd-lot-plate">
-                  Up next
-                </Plate>
-              ) : null
-            }
           />
         </motion.div>
       )}
@@ -859,12 +894,15 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
             meta={mode === 'idle' ? idleLeaderMeta : leaderMeta}
             reduced={reduced}
             keyExtra={mode === 'idle' ? 'idle' : ''}
-            emptyText={mode === 'idle' ? 'First lot shortly' : mode === 'unsold' ? 'No bids' : 'Awaiting first bid'}
+            emptyText={mode === 'idle' ? (live.unsold.length ? 'No deals yet' : 'First lot shortly') : mode === 'unsold' ? 'No bids' : 'Awaiting first bid'}
           />
         </div>
         <div className="dd-p-stream">
-          <AnimatePresence>{showOpening && <OpeningPlate key="open" live={live} value={v.value} reduced={reduced} phone />}</AnimatePresence>
-          <Straps rows={rows} count={phoneRows} reduced={reduced} outbidTeamId={null} />
+          <div className="dd-p-stream-box">
+            <AnimatePresence>{showOpening && <OpeningPlate key="open" live={live} value={v.value} reduced={reduced} phone />}</AnimatePresence>
+            <Straps rows={rows} count={phoneRows} reduced={reduced} outbidTeamId={null} />
+          </div>
+          {lastLot && height >= 640 && <LastLotRow lot={lastLot} reduced={reduced} />}
         </div>
         {showPurses ? <Budgets live={live} leaderId={railLeader} outbidTeamId={null} reduced={reduced} phone /> : <div />}
       </div>
@@ -898,6 +936,7 @@ export const DeadlineStage: React.FC<StageProps> = ({ live, activeEvent, reduced
             )}
             <Straps rows={rows} count={deskRows} reduced={reduced} outbidTeamId={null} />
           </div>
+          {lastLot && <LastLotRow lot={lastLot} reduced={reduced} />}
         </section>
 
         <section className="dd-hero">

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
 import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
 import type { Player, Team } from '@/types/database.types';
-import { memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { lastLotOf, lotNumberOf, memberCount, useCountdown, useStageSize, walletLeft, type LastLot } from '../../live';
 import {
   Chip,
   Roll,
@@ -18,7 +18,6 @@ import {
   nameK,
   pad2,
   posShort,
-  shortName,
   splitName,
   useElapsed,
   useUntil,
@@ -216,6 +215,41 @@ const TowerRows: React.FC<{
 };
 
 /* --------------------------------------------------------------------------
+   Last lot: the previous result under the tower (a quiet timing-board line)
+   -------------------------------------------------------------------------- */
+
+const LastLotRow: React.FC<{ lot: LastLot; rowH: number; reduced: boolean }> = ({ lot, rowH, reduced }) => {
+  const sold = lot.status === 'sold';
+  return (
+    <div className="pw-last" data-status={lot.status}>
+      <div className="pw-tower-head">
+        <span className="pw-label">Last lot</span>
+      </div>
+      <div className="pw-last-box" style={{ height: rowH }}>
+        <AnimatePresence initial={false}>
+          <motion.div
+            key={lot.id}
+            className="pw-last-in"
+            initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0px 100% 0px 0px)' }}
+            animate={{ opacity: 1, clipPath: 'inset(0px 0% 0px 0px)', transition: { duration: reduced ? 0.15 : T.settle, ease: SNAP } }}
+            exit={{ opacity: 0, transition: { duration: reduced ? 0.15 : 0.1 } }}
+          >
+            <Tick team={sold ? lot.team : null} />
+            {sold ? <Chip team={lot.team} /> : <span className="pw-chip pw-chip--none">–</span>}
+            <span className="pw-last-txt">
+              <span className="pw-last-name">{splitName(lot.player?.full_name).last || 'Player'}</span>
+              <span className="pw-label pw-last-team">{sold ? lot.team?.name ?? 'Sold' : 'No sale'}</span>
+            </span>
+            <span className="pw-label pw-last-tag">{sold ? 'Sold' : 'Unsold'}</span>
+            {sold && <span className="pw-last-amt">{fmt(lot.price)}</span>}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
    Telemetry: bid cell (digit roll + red rule), leader cell, timer cell
    -------------------------------------------------------------------------- */
 
@@ -359,10 +393,11 @@ const TimerCell: React.FC<{ endsAt: number | null; paused: boolean; mode: Mode; 
 const PhotoCell: React.FC<{
   player: Player | null;
   mode: Mode;
-  next: Player | null;
+  /** Idle caption such as `04 / 16`: lot count only, never the upcoming player. */
+  nextLot: string | null;
   reduced: boolean;
   layoutTall: boolean;
-}> = ({ player, mode, next, reduced, layoutTall }) => {
+}> = ({ player, mode, nextLot, reduced, layoutTall }) => {
   const grey = mode === 'unsold' ? 0.6 : 0;
   const cut = reduced ? { duration: 0.15 } : { duration: 0.24, ease: SNAP };
   const { first, last } = splitName(player?.full_name);
@@ -433,10 +468,10 @@ const PhotoCell: React.FC<{
               <span className="pw-standby-word" aria-hidden="true">
                 Standby
               </span>
-              {next && (
+              {nextLot && (
                 <div className="pw-standby-next">
-                  <span className="pw-label">Next up</span>
-                  <b>{next.full_name}</b>
+                  <span className="pw-label">Next lot</span>
+                  <b>{nextLot}</b>
                 </div>
               )}
             </motion.div>
@@ -545,14 +580,17 @@ export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedM
   }, [mode, live.sold, live.currentBids, live.bids, live.teamsById, player?.id]);
 
   const tall = box.layout === 'tall';
-  const count = tall ? 3 : box.short ? 4 : 5;
+  // Previous lot's result under the tower (not while idle: the tower lists the sales; not on short screens).
+  const lastLot = mode === 'idle' || box.short || size.height < 640 ? null : lastLotOf(live, player?.id ?? null);
+  const count = tall ? (lastLot ? 2 : 3) : box.short ? 4 : 5;
   const rowH = Math.round(
     tall ? Math.max(30, Math.min(size.height * 0.048, size.width * 0.1)) : Math.max(box.short ? 28 : 30, size.height * 0.059)
   );
 
-  const nextAp = live.upcoming.find(a => a.player_id !== player?.id) ?? null;
-  const next = nextAp?.player ?? null;
   const total = live.auctionPlayers.length;
+  // Surprise: idle shows only how far through the pool we are, never who is next.
+  const remaining = live.upcoming.filter(a => a.player_id !== player?.id).length;
+  const nextLot = remaining > 0 && total > 0 ? `${pad2(total - remaining + 1)} / ${pad2(total)}` : null;
   const status = live.auction?.status;
   const hasBids = rows.length > 0 && mode !== 'idle';
   const leaderId = mode === 'live' || mode === 'sold' ? v.leader?.id ?? null : null;
@@ -574,14 +612,8 @@ export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedM
           <span className="pw-head-item pw-head-lot">
             <span className="pw-label">Lot</span>
             <b className="pw-mono">
-              {pad2(v.ap.order_index)}/{pad2(total)}
+              {pad2(lotNumberOf(live, v.ap.player_id) ?? 0)}/{pad2(total)}
             </b>
-          </span>
-        )}
-        {next && mode !== 'idle' && (
-          <span className="pw-head-item pw-head-next">
-            <span className="pw-label">Next</span>
-            <b>{shortName(next.full_name)}</b>
           </span>
         )}
       </div>
@@ -595,6 +627,7 @@ export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedM
         data-layout={box.layout}
         data-short={box.short ? '' : undefined}
         data-tight={box.tight ? '' : undefined}
+        data-last={lastLot ? '' : undefined}
         data-kiosk={kiosk ? '' : undefined}
         data-mode={mode}
         data-ceremony={ceremony ? '' : undefined}
@@ -624,9 +657,10 @@ export const PitWallStage: React.FC<StageProps> = ({ live, activeEvent, reducedM
             />
             {mode === 'idle' && rows.length === 0 && <div className="pw-tower-empty">No sales yet</div>}
           </div>
+          {lastLot && <LastLotRow lot={lastLot} rowH={rowH} reduced={reduced} />}
         </section>
 
-        <PhotoCell player={mode === 'idle' ? null : player} mode={mode} next={next} reduced={reduced} layoutTall={tall} />
+        <PhotoCell player={mode === 'idle' ? null : player} mode={mode} nextLot={nextLot} reduced={reduced} layoutTall={tall} />
 
         <div className="pw-tele">
           <BidCell mode={mode} value={v.value} hasBids={hasBids} flashKey={bid?.id ?? null} reduced={reduced} />
