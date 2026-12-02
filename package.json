@@ -20,6 +20,7 @@
     "db:seed:build": "node scripts/migrate-supabase-to-cloudflare.ts --source demo --wipe --out .migration/demo && cp .migration/demo/data.sql seed/demo.sql",
     "db:reset:local": "rm -rf .wrangler/state/v3/d1 && npm run db:migrate:local && npm run db:seed:local",
     "cf:user": "node scripts/cf-create-user.ts",
+    "cf:invite": "node scripts/cf-invite.ts",
     "cf:migrate": "node scripts/migrate-supabase-to-cloudflare.ts"
   },
   "devDependencies": {

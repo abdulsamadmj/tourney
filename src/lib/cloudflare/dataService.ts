@@ -173,8 +173,20 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
     },
 
     // 8. ACCOUNTS
-    async provisionCaptain(input: ProvisionCaptainInput) {
-      return post<ProvisionCaptainResult>('/api/admin/captains', input);
+    // Cloudflare captains sign in with an invite link (no password): see CaptainsInvitePage.
+    async provisionCaptain(input: ProvisionCaptainInput): Promise<ProvisionCaptainResult> {
+      const link = await post<{ captain_user_id: string; team_name: string; url: string }>('/api/admin/captains', {
+        team_id: input.team_id,
+        display_name: input.display_name || input.email,
+        email: input.email,
+      });
+      return {
+        success: true,
+        captain_user_id: link.captain_user_id,
+        email: input.email,
+        team_name: link.team_name,
+        message: `Invite link: ${link.url}`,
+      };
     },
 
     // Only touches the browser's offline demo store; server data is never reset from the UI.

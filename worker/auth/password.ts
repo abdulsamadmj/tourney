@@ -3,23 +3,44 @@
  *
  * Format: pbkdf2_sha256$<iterations>$<salt base64>$<hash base64>
  *
- * 100,000 iterations is the most the Workers runtime allows for PBKDF2 (higher counts
- * throw NotSupportedError). The iteration count is stored per hash, so it can be raised
- * later and old hashes still verify.
+ * Cost: 20,000 iterations by default (PASSWORD_HASH_ITERATIONS). That is about 4 ms of CPU,
+ * so an admin sign-in fits the Workers Free 10 ms CPU limit with room to spare (100k would
+ * take ~20 ms). Only admins sign in with a password (captains use invite links, see
+ * invite.ts), so no other request pays for PBKDF2. The iteration count is stored in every
+ * hash, so it can be raised later (e.g. on Workers Paid): old hashes still verify and are
+ * re-hashed at the new cost on the next successful sign-in (needsRehash).
+ * 100,000 is the most the Workers runtime allows (higher counts throw NotSupportedError).
  *
  * No imports: also used from Node (scripts/cf-create-user.ts), where crypto.subtle,
  * btoa and atob are globals.
  */
 
-export const PBKDF2_ITERATIONS = 100_000;
+/** Workers runtime ceiling for PBKDF2 iterations. */
+export const PBKDF2_MAX_ITERATIONS = 100_000;
+/** Default cost for new hashes: free-tier safe (~4 ms CPU). */
+export const PBKDF2_DEFAULT_ITERATIONS = 20_000;
+const PBKDF2_MIN_ITERATIONS = 10_000;
 const SALT_BYTES = 16;
 const HASH_BITS = 256;
 const PREFIX = 'pbkdf2_sha256';
 
-/** Iterations for new hashes from the PASSWORD_HASH_ITERATIONS var (10k..100k, default 100k). */
+/** Iterations for new hashes from the PASSWORD_HASH_ITERATIONS var (10k..100k, default 20k). */
 export function iterationsFrom(value: string | undefined): number {
   const n = Number(value);
-  return Number.isInteger(n) && n >= 10_000 && n <= PBKDF2_ITERATIONS ? n : PBKDF2_ITERATIONS;
+  return Number.isInteger(n) && n >= PBKDF2_MIN_ITERATIONS && n <= PBKDF2_MAX_ITERATIONS ? n : PBKDF2_DEFAULT_ITERATIONS;
+}
+
+/** Iteration count stored in a hash, or null if it is not one of our PBKDF2 hashes. */
+export function hashIterations(stored: string): number | null {
+  const parts = stored.split('$');
+  if (parts.length !== 4 || parts[0] !== PREFIX) return null;
+  const n = Number(parts[1]);
+  return Number.isInteger(n) && n >= 1 && n <= PBKDF2_MAX_ITERATIONS ? n : null;
+}
+
+/** True when a verified hash should be replaced by one at the configured cost. */
+export function needsRehash(stored: string, iterations: number): boolean {
+  return hashIterations(stored) !== iterations;
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
@@ -44,14 +65,14 @@ async function derive(password: string, salt: Uint8Array<ArrayBuffer>, iteration
   return new Uint8Array(bits);
 }
 
-export async function hashPassword(password: string, iterations = PBKDF2_ITERATIONS): Promise<string> {
+export async function hashPassword(password: string, iterations = PBKDF2_DEFAULT_ITERATIONS): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const hash = await derive(password, salt, iterations);
   return `${PREFIX}$${iterations}$${toB64(salt)}$${toB64(hash)}`;
 }
 
 /** Constant-time comparison of two byte arrays. */
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
+export function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
@@ -59,10 +80,9 @@ function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const iterations = hashIterations(stored);
+  if (iterations === null) return false;
   const parts = stored.split('$');
-  if (parts.length !== 4 || parts[0] !== PREFIX) return false;
-  const iterations = Number(parts[1]);
-  if (!Number.isInteger(iterations) || iterations < 1 || iterations > PBKDF2_ITERATIONS) return false;
   let salt: Uint8Array<ArrayBuffer>;
   let expected: Uint8Array;
   try {
@@ -75,9 +95,16 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return timingSafeEqual(actual, expected);
 }
 
-/** A hash of a random password, verified against when the email is unknown (equal timing). */
-export const DUMMY_HASH =
-  'pbkdf2_sha256$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+/**
+ * A hash nothing verifies against, at the given cost: checked when the email is unknown or
+ * the account has no password (invite-only captains), so every failure takes as long.
+ */
+export function dummyHash(iterations: number): string {
+  return `${PREFIX}$${iterations}$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=`;
+}
+
+/** password_hash of accounts that cannot sign in with a password (captains with invite links). */
+export const NO_PASSWORD = '!invite-only';
 
 export function passwordProblem(password: unknown): string | null {
   if (typeof password !== 'string') return 'Password is required.';

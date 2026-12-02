@@ -3,7 +3,7 @@ import type { Profile, Team } from '@/types/database.types';
 import { get, post } from './api';
 
 export interface WorkerSession {
-  user: { id: string; email: string; must_change_password: boolean } | null;
+  user: { id: string; email: string | null; must_change_password: boolean } | null;
   profile: Profile | null;
   captainTeam: Team | null;
 }

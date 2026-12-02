@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { decideWinner, generateFixtures, scoreDelta } from '../matches/rules';
 import { encodeWrite, decodeRow } from '../schema';
-import { hashPassword, verifyPassword, generateTempPassword, passwordProblem, iterationsFrom } from '../auth/password';
+import {
+  NO_PASSWORD,
+  dummyHash,
+  generateTempPassword,
+  hashIterations,
+  hashPassword,
+  iterationsFrom,
+  needsRehash,
+  passwordProblem,
+  verifyPassword,
+} from '../auth/password';
 import { validateUpload, MAX_UPLOAD_BYTES, mediaKey } from '../routes/media';
 import { resolveBackend } from '../../src/lib/backend';
 
@@ -96,11 +106,43 @@ describe('passwords', () => {
     expect(await verifyPassword('a', 'pbkdf2_sha256$1000$***$***')).toBe(false);
   });
 
-  it('reads the iteration count from config within the Workers limits', () => {
-    expect(iterationsFrom(undefined)).toBe(100_000);
-    expect(iterationsFrom('20000')).toBe(20_000);
-    expect(iterationsFrom('500')).toBe(100_000);
-    expect(iterationsFrom('250000')).toBe(100_000);
+  it('reads the iteration count from config: free-tier default 20k, Workers max 100k', () => {
+    expect(iterationsFrom(undefined)).toBe(20_000);
+    expect(iterationsFrom('50000')).toBe(50_000);
+    expect(iterationsFrom('100000')).toBe(100_000);
+    expect(iterationsFrom('500')).toBe(20_000);
+    expect(iterationsFrom('250000')).toBe(20_000);
+  });
+
+  it('new hashes use 20k iterations by default; the count is stored, so it can be raised later', async () => {
+    const hash = await hashPassword('correct horse');
+    expect(hashIterations(hash)).toBe(20_000);
+    expect(needsRehash(hash, 20_000)).toBe(false);
+    expect(needsRehash(hash, 50_000)).toBe(true);
+    const old = await hashPassword('correct horse', 100_000);
+    expect(await verifyPassword('correct horse', old)).toBe(true);
+    expect(needsRehash(old, 20_000)).toBe(true);
+  });
+
+  it('dummy and invite-only hashes never verify', async () => {
+    expect(hashIterations(dummyHash(20_000))).toBe(20_000);
+    expect(await verifyPassword('', dummyHash(1000))).toBe(false);
+    expect(await verifyPassword('anything', NO_PASSWORD)).toBe(false);
+    expect(hashIterations(NO_PASSWORD)).toBeNull();
+  });
+
+  it('PBKDF2 at the default cost stays well inside the Workers Free 10 ms CPU budget', async () => {
+    await hashPassword('warm up', 1000);
+    const runs: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t = process.cpuUsage();
+      await hashPassword('correct horse battery staple');
+      const used = process.cpuUsage(t);
+      runs.push((used.user + used.system) / 1000);
+    }
+    runs.sort((a, b) => a - b);
+    // ~4 ms on a laptop; generous bound so slow CI machines do not flake.
+    expect(runs[2]).toBeLessThan(8);
   });
 
   it('generates strong temporary passwords and validates length', () => {
