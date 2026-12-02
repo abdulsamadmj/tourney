@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
+import { BACKEND } from '@/lib/backend';
+import { workerAuth, type WorkerSession } from '@/lib/cloudflare/auth';
 import type { Profile, Team, UserRole } from '@/types/database.types';
 
 // ============================================================================
@@ -10,6 +12,9 @@ import type { Profile, Team, UserRole } from '@/types/database.types';
 // ============================================================================
 const DEMO_ACTIVE =
   import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true';
+
+/** VITE_BACKEND=cloudflare: Worker auth (email + password, HttpOnly session cookie). */
+const CLOUDFLARE = BACKEND === 'cloudflare';
 
 const DEMO_ADMIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000099',
@@ -64,7 +69,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [captainTeam, setCaptainTeam] = useState<Team | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
-  const isConfigured = useMemo(() => isSupabaseConfigured(), []);
+  const isConfigured = useMemo(() => CLOUDFLARE || isSupabaseConfigured(), []);
+
+  /** Apply a Worker session payload (Cloudflare backend). */
+  const applyWorkerSession = (s: WorkerSession) => {
+    if (s.user && !s.profile) {
+      setAuthError('Account profile not found or missing role. Contact your administrator.');
+    }
+    const signedIn = Boolean(s.user && s.profile);
+    setUser(signedIn ? s.user : null);
+    setProfile(signedIn ? s.profile : null);
+    setCaptainTeam(signedIn && s.profile?.role === 'captain' ? s.captainTeam : null);
+  };
 
   // ------------------------------------------------------------------
   // Helper: load profile + captainTeam for a given auth user id
@@ -130,6 +146,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Supabase not configured and not in demo mode — stay unauthenticated
       setIsLoading(false);
       return;
+    }
+
+    if (CLOUDFLARE) {
+      // Cloudflare Worker: the session is an HttpOnly cookie, so ask the API who we are.
+      let mounted = true;
+      workerAuth
+        .me()
+        .then(s => {
+          if (mounted) applyWorkerSession(s);
+        })
+        .catch(err => console.error('Auth bootstrap error:', err))
+        .finally(() => {
+          if (mounted) setIsLoading(false);
+        });
+      return () => {
+        mounted = false;
+      };
     }
 
     // Live Supabase mode
@@ -198,6 +231,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    if (CLOUDFLARE) {
+      try {
+        applyWorkerSession(await workerAuth.login(email, password));
+        return { error: null };
+      } catch (err: any) {
+        return { error: err instanceof Error ? err : new Error(String(err)) };
+      }
+    }
+
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) return { error };
@@ -211,7 +253,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // signOut
   // ------------------------------------------------------------------
   const signOut = async () => {
-    if (isConfigured) {
+    if (CLOUDFLARE) {
+      await workerAuth.logout().catch(err => console.error('Sign out failed:', err));
+    } else if (isConfigured) {
       await supabase.auth.signOut();
     }
     setUser(null);

@@ -1,0 +1,61 @@
+// TinkerFootball on Cloudflare: one Worker serves the JSON API (/api/*), media from R2
+// (/media/*) and the built React SPA (everything else, from ./dist).
+// Runbook: docs/cloudflare/DEPLOY.md
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tinkerfootball",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-29",
+  "compatibility_flags": ["nodejs_compat"],
+
+  // Built SPA (npm run build -> dist). Only /api/* and /media/* run the Worker;
+  // every other path is a static asset, with index.html as the SPA fallback.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/media/*"]
+  },
+
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tinkerfootball",
+      // Replace with the id printed by `npx wrangler d1 create tinkerfootball`.
+      // Local dev (wrangler dev / --local) works with this placeholder.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "tinkerfootball-media"
+    }
+  ],
+
+  // One AuctionRoom per tournament: serialises bids/sales/nominations and fans out
+  // realtime events over hibernatable WebSockets.
+  "durable_objects": {
+    "bindings": [{ "name": "AUCTION_ROOM", "class_name": "AuctionRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AuctionRoom"] }],
+
+  "vars": {
+    // Prefix for media URLs written into photo_url/logo_url. "/media" serves R2 through
+    // this Worker. Set to e.g. "https://media.example.com" if you attach a custom domain
+    // to the R2 bucket instead (see DEPLOY.md).
+    "MEDIA_PUBLIC_BASE": "/media",
+    // Session lifetime in days.
+    "SESSION_TTL_DAYS": "14",
+    // PBKDF2 iterations for passwords set from now on (existing hashes keep their own
+    // count). 100000 is the Workers maximum; see DEPLOY.md "CPU limits" before lowering.
+    "PASSWORD_HASH_ITERATIONS": "100000"
+  },
+
+  // Daily cleanup of expired sessions and old sign-in attempts.
+  "triggers": { "crons": ["17 3 * * *"] },
+
+  "observability": { "enabled": true, "head_sampling_rate": 1 }
+}

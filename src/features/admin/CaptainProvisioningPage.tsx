@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
-import { supabase } from '@/lib/supabase/client';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team } from '@/types/database.types';
 import { UserPlus, CheckCircle2, AlertCircle, Eye, EyeOff, Copy } from 'lucide-react';
@@ -63,17 +62,13 @@ export const CaptainProvisioningPage: React.FC = () => {
     setResult(null);
 
     try {
-      const { data, error } = await supabase.functions.invoke('provision-captain', {
-        body: {
-          email: form.email,
-          display_name: form.display_name || form.email,
-          team_id: form.team_id,
-          temporary_password: form.temporary_password || undefined,
-        },
+      const data: ProvisionResult = await dataService.provisionCaptain({
+        email: form.email,
+        display_name: form.display_name || form.email,
+        team_id: form.team_id,
+        temporary_password: form.temporary_password || undefined,
       });
-
-      if (error) throw error;
-      setResult(data as ProvisionResult);
+      setResult(data);
 
       if (data?.success) {
         // Reload teams to remove the now-assigned one

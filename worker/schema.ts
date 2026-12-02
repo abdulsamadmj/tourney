@@ -1,0 +1,413 @@
+/**
+ * Column metadata for every D1 table (mirrors migrations/0001_schema.sql).
+ *
+ * Used by the Worker to decode rows (0/1 -> boolean, JSON text -> value) and to
+ * validate writes, and by scripts/migrate-supabase-to-cloudflare.ts to turn exported
+ * Postgres rows into D1 INSERTs. Self-contained on purpose (no imports), so Node can
+ * load it directly with type stripping.
+ */
+
+export type ColumnType = 'text' | 'int' | 'bool' | 'json' | 'timestamp' | 'date' | 'time';
+
+export interface ColumnDef {
+  type: ColumnType;
+  /** NULL allowed. */
+  nullable?: boolean;
+  /** Allowed values (CHECK ... IN (...)). */
+  enum?: readonly string[];
+  /** Inclusive bounds for ints. */
+  min?: number;
+  max?: number;
+  /** Referenced table (foreign key on its `id`). */
+  ref?: TableName;
+}
+
+export type TableName =
+  | 'auth_users'
+  | 'tournaments'
+  | 'tournament_settings'
+  | 'profiles'
+  | 'teams'
+  | 'team_wallets'
+  | 'token_transactions'
+  | 'players'
+  | 'team_members'
+  | 'auctions'
+  | 'auction_players'
+  | 'bids'
+  | 'tournament_groups'
+  | 'group_teams'
+  | 'matches'
+  | 'match_events';
+
+const text = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', ...extra });
+const ntext = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', nullable: true, ...extra });
+const int = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'int', ...extra });
+const nint = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'int', nullable: true, ...extra });
+const bool = (): ColumnDef => ({ type: 'bool' });
+const ts = (): ColumnDef => ({ type: 'timestamp' });
+const nts = (): ColumnDef => ({ type: 'timestamp', nullable: true });
+const ref = (table: TableName, nullable = false): ColumnDef => ({ type: 'text', ref: table, nullable });
+
+export const TOURNAMENT_STATUS = ['draft', 'registration', 'auction', 'ready', 'in_progress', 'completed'] as const;
+export const ROLES = ['admin', 'captain'] as const;
+export const POSITIONS = ['GK', 'DEF', 'MID', 'FWD', 'ALL_ROUNDER'] as const;
+export const REGISTRATION_STATUS = ['pre_registered', 'auction_pool', 'withdrawn'] as const;
+export const AUCTION_STATUS = ['pending', 'active', 'paused', 'completed'] as const;
+export const AUCTION_PLAYER_STATUS = ['upcoming', 'in_ring', 'sold', 'unsold', 'passed'] as const;
+export const MATCH_STATUS = ['scheduled', 'live', 'completed', 'postponed', 'cancelled'] as const;
+export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'] as const;
+export const MATCH_EVENT_TYPE = ['goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution'] as const;
+export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
+export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
+
+export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
+  auth_users: {
+    id: text(),
+    email: text(),
+    password_hash: text(),
+    must_change_password: bool(),
+    disabled: bool(),
+    last_sign_in_at: nts(),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  tournaments: {
+    id: text(),
+    name: text(),
+    slug: text(),
+    description: ntext(),
+    logo_url: ntext(),
+    banner_url: ntext(),
+    venue_name: ntext(),
+    venue_address: ntext(),
+    tournament_date: { type: 'date', nullable: true },
+    start_time: { type: 'time', nullable: true },
+    end_time: { type: 'time', nullable: true },
+    status: text({ enum: TOURNAMENT_STATUS }),
+    is_public: bool(),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  tournament_settings: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    max_teams: int({ min: 2 }),
+    initial_registered_players_per_team: int({ min: 0 }),
+    min_squad_size: int({ min: 5 }),
+    max_squad_size: int({ min: 5 }),
+    players_on_field: int({ min: 5 }),
+    allow_edit_teams_after_auction: bool(),
+    token_budget_per_team: int({ min: 1 }),
+    min_starting_bid: int({ min: 1 }),
+    bid_increment: int({ min: 1 }),
+    min_player_acquisition_price: int({ min: 1 }),
+    max_players_per_team_auction: int({ min: 1 }),
+    can_pass: bool(),
+    nomination_by: text({ enum: ['admin', 'captain'] }),
+    match_duration_minutes: int({ min: 1 }),
+    half_duration_minutes: int({ min: 1 }),
+    break_duration_minutes: int({ min: 0 }),
+    default_time_between_matches_minutes: int({ min: 0 }),
+    extra_time_enabled: bool(),
+    penalties_enabled: bool(),
+    format: text({ enum: FORMATS }),
+    num_groups: int({ min: 1 }),
+    teams_advancing_per_group: int({ min: 1 }),
+    points_win: int(),
+    points_draw: int(),
+    points_loss: int(),
+    tie_breaker_rules: { type: 'json' },
+    extra_settings: { type: 'json' },
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  profiles: {
+    id: ref('auth_users'),
+    display_name: text(),
+    email: ntext(),
+    avatar_url: ntext(),
+    role: text({ enum: ROLES }),
+    phone: ntext(),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  teams: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    name: text(),
+    slug: text(),
+    logo_url: ntext(),
+    primary_color: text(),
+    secondary_color: text(),
+    captain_user_id: ref('profiles', true),
+    status: text({ enum: ['active', 'inactive', 'disqualified'] }),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  team_wallets: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    team_id: ref('teams'),
+    allocated_tokens: int({ min: 0 }),
+    spent_tokens: int({ min: 0 }),
+    updated_at: ts(),
+  },
+  token_transactions: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    team_id: ref('teams'),
+    transaction_type: text({ enum: ['initial_allocation', 'auction_spend', 'adjustment', 'refund'] }),
+    amount: int(),
+    reference_id: ntext(),
+    description: ntext(),
+    created_at: ts(),
+  },
+  players: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    full_name: text(),
+    nickname: ntext(),
+    photo_url: ntext(),
+    position: text({ enum: POSITIONS }),
+    player_number: nint({ min: 0, max: 999 }),
+    rating: nint({ min: 40, max: 99 }),
+    stats: { type: 'json', nullable: true },
+    notes: ntext(),
+    registration_status: text({ enum: REGISTRATION_STATUS }),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  team_members: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    team_id: ref('teams'),
+    player_id: ref('players'),
+    assignment_type: text({ enum: ['pre_registered', 'auction_acquired', 'captain', 'replacement'] }),
+    acquisition_price: int({ min: 0 }),
+    jersey_number: nint(),
+    assigned_at: ts(),
+  },
+  auctions: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    status: text({ enum: AUCTION_STATUS }),
+    current_player_id: ref('players', true),
+    current_bid: int({ min: 0 }),
+    current_bidder_team_id: ref('teams', true),
+    bid_count: int({ min: 0 }),
+    timer_seconds: int(),
+    timer_started_at: nts(),
+    started_at: nts(),
+    ended_at: nts(),
+    updated_at: ts(),
+  },
+  auction_players: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    player_id: ref('players'),
+    order_index: int(),
+    status: text({ enum: AUCTION_PLAYER_STATUS }),
+    starting_bid: int({ min: 1 }),
+    final_price: nint({ min: 0 }),
+    winning_team_id: ref('teams', true),
+    auctioned_at: nts(),
+  },
+  bids: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    auction_id: ref('auctions'),
+    player_id: ref('players'),
+    team_id: ref('teams'),
+    captain_user_id: ref('profiles', true),
+    amount: int({ min: 1 }),
+    created_at: ts(),
+  },
+  tournament_groups: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    name: text(),
+    order_index: int(),
+  },
+  group_teams: {
+    id: text(),
+    group_id: ref('tournament_groups'),
+    team_id: ref('teams'),
+  },
+  matches: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    group_id: ref('tournament_groups', true),
+    home_team_id: ref('teams', true),
+    away_team_id: ref('teams', true),
+    stage: text({ enum: MATCH_STAGE }),
+    match_number: int(),
+    scheduled_at: nts(),
+    status: text({ enum: MATCH_STATUS }),
+    venue: ntext(),
+    home_score: int({ min: 0 }),
+    away_score: int({ min: 0 }),
+    winner_team_id: ref('teams', true),
+    is_knockout: bool(),
+    next_match_id: ref('matches', true),
+    next_match_slot: ntext({ enum: ['home', 'away'] }),
+    current_minute: nint({ min: 0 }),
+    started_at: nts(),
+    completed_at: nts(),
+    created_at: ts(),
+    updated_at: ts(),
+  },
+  match_events: {
+    id: text(),
+    match_id: ref('matches'),
+    team_id: ref('teams'),
+    player_id: ref('players', true),
+    assist_player_id: ref('players', true),
+    event_type: text({ enum: MATCH_EVENT_TYPE }),
+    minute: int({ min: 0 }),
+    description: ntext(),
+    created_at: ts(),
+  },
+};
+
+/** Insert order that satisfies every foreign key (parents first). */
+export const TABLE_ORDER: readonly TableName[] = [
+  'auth_users',
+  'profiles',
+  'tournaments',
+  'tournament_settings',
+  'teams',
+  'team_wallets',
+  'token_transactions',
+  'players',
+  'team_members',
+  'auctions',
+  'auction_players',
+  'bids',
+  'tournament_groups',
+  'group_teams',
+  'matches',
+  'match_events',
+];
+
+/** Normalise any timestamp Postgres/PostgREST/JS produces to ISO-8601 UTC with ms. */
+export function toIsoTimestamp(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  const d = new Date(String(value));
+  if (Number.isNaN(d.getTime())) throw new Error(`Invalid timestamp: ${String(value)}`);
+  return d.toISOString();
+}
+
+/** Decode one D1 row of `table` into the shape the frontend types expect. */
+export function decodeRow<T = Record<string, unknown>>(table: TableName, row: Record<string, unknown>): T {
+  const cols = TABLES[table];
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    const def = cols[key];
+    if (!def || value === null || value === undefined) {
+      out[key] = value ?? null;
+      continue;
+    }
+    if (def.type === 'bool') out[key] = value === 1 || value === true || value === '1';
+    else if (def.type === 'json') out[key] = typeof value === 'string' ? safeJson(value) : value;
+    else out[key] = value;
+  }
+  return out as T;
+}
+
+function safeJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+/** Decode rows whose columns are prefixed (e.g. `p__full_name` for a joined player). */
+export function decodePrefixed<T>(table: TableName, row: Record<string, unknown>, prefix: string): T | null {
+  const picked: Record<string, unknown> = {};
+  let any = false;
+  for (const [key, value] of Object.entries(row)) {
+    if (!key.startsWith(prefix)) continue;
+    picked[key.slice(prefix.length)] = value;
+    if (value !== null && value !== undefined) any = true;
+  }
+  return any ? decodeRow<T>(table, picked) : null;
+}
+
+export type FieldError = { field: string; message: string };
+
+/**
+ * Validate and encode a write payload for `table`.
+ * - columns in `allowed` are type-checked and encoded (booleans as 0/1, JSON as text);
+ * - other columns of the table (id, created_at, ...) are dropped, so a client may send
+ *   back a whole row it loaded, as TournamentSettingsPage does;
+ * - keys that are not columns at all are rejected, except embedded relations listed in
+ *   `relations` (e.g. `wallet`, `members`), which are dropped.
+ */
+export function encodeWrite(
+  table: TableName,
+  input: Record<string, unknown>,
+  allowed: readonly string[],
+  relations: readonly string[] = [],
+): { values: Record<string, string | number | null>; errors: FieldError[] } {
+  const cols = TABLES[table];
+  const values: Record<string, string | number | null> = {};
+  const errors: FieldError[] = [];
+  for (const [field, raw] of Object.entries(input)) {
+    if (raw === undefined) continue;
+    const def = cols[field];
+    if (!def) {
+      if (!relations.includes(field)) errors.push({ field, message: 'is not a known field' });
+      continue;
+    }
+    if (!allowed.includes(field)) continue;
+    const result = encodeValue(def, raw);
+    if ('error' in result) errors.push({ field, message: result.error });
+    else values[field] = result.value;
+  }
+  return { values, errors };
+}
+
+const MAX_TEXT = 4000;
+
+export function encodeValue(def: ColumnDef, raw: unknown): { value: string | number | null } | { error: string } {
+  if (raw === null) return def.nullable ? { value: null } : { error: 'must not be null' };
+  switch (def.type) {
+    case 'text': {
+      if (typeof raw !== 'string') return { error: 'must be a string' };
+      if (raw.length > MAX_TEXT) return { error: `must be at most ${MAX_TEXT} characters` };
+      if (def.enum && !def.enum.includes(raw)) return { error: `must be one of ${def.enum.join(', ')}` };
+      return { value: raw };
+    }
+    case 'int': {
+      if (typeof raw !== 'number' || !Number.isInteger(raw)) return { error: 'must be an integer' };
+      if (def.min !== undefined && raw < def.min) return { error: `must be >= ${def.min}` };
+      if (def.max !== undefined && raw > def.max) return { error: `must be <= ${def.max}` };
+      return { value: raw };
+    }
+    case 'bool':
+      if (typeof raw !== 'boolean') return { error: 'must be a boolean' };
+      return { value: raw ? 1 : 0 };
+    case 'json': {
+      if (typeof raw !== 'object') return { error: 'must be a JSON object or array' };
+      const encoded = JSON.stringify(raw);
+      if (encoded.length > MAX_TEXT) return { error: 'is too large' };
+      return { value: encoded };
+    }
+    case 'timestamp': {
+      if (typeof raw !== 'string') return { error: 'must be an ISO timestamp string' };
+      try {
+        return { value: toIsoTimestamp(raw) };
+      } catch {
+        return { error: 'must be an ISO timestamp' };
+      }
+    }
+    case 'date':
+      if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { error: 'must be YYYY-MM-DD' };
+      return { value: raw };
+    case 'time':
+      if (typeof raw !== 'string' || !/^\d{2}:\d{2}(:\d{2})?$/.test(raw)) return { error: 'must be HH:MM[:SS]' };
+      return { value: raw.length === 5 ? `${raw}:00` : raw };
+  }
+}

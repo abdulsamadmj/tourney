@@ -6,7 +6,21 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p . && tsc -p worker/tsconfig.json && tsc -p scripts/tsconfig.json",
+    "cf:types": "wrangler types --strict-vars=false",
+    "cf:build": "VITE_BACKEND=cloudflare vite build",
+    "cf:dev": "wrangler dev",
+    "cf:check": "npm run cf:types && npm run typecheck && npm test && npm run cf:build && wrangler deploy --dry-run",
+    "cf:deploy": "npm run cf:build && wrangler deploy",
+    "db:migrate:local": "wrangler d1 migrations apply tinkerfootball --local",
+    "db:migrate": "wrangler d1 migrations apply tinkerfootball --remote",
+    "db:seed:local": "wrangler d1 execute tinkerfootball --local --yes --file seed/demo.sql",
+    "db:seed:build": "node scripts/migrate-supabase-to-cloudflare.ts --source demo --wipe --out .migration/demo && cp .migration/demo/data.sql seed/demo.sql",
+    "db:reset:local": "rm -rf .wrangler/state/v3/d1 && npm run db:migrate:local && npm run db:seed:local",
+    "cf:user": "node scripts/cf-create-user.ts",
+    "cf:migrate": "node scripts/migrate-supabase-to-cloudflare.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -20,7 +34,8 @@
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.170.0"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

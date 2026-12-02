@@ -1,0 +1,198 @@
+/**
+ * Read queries that return the same nested shapes the Supabase selects produced
+ * (e.g. teams with `wallet` and `members[].player`), decoded to frontend types.
+ * Related rows are fetched with one D1 batch round trip and stitched in JS.
+ */
+import type {
+  Auction,
+  AuctionPlayer,
+  Bid,
+  Match,
+  MatchEvent,
+  Player,
+  Profile,
+  StandingsRow,
+  Team,
+  TeamMember,
+  TeamWallet,
+  Tournament,
+  TournamentSettings,
+} from '../../src/types/database.types';
+import { decodeRow, type TableName } from '../schema';
+
+type Row = Record<string, unknown>;
+
+const decodeAll = <T>(table: TableName, rows: Row[]): T[] => rows.map(r => decodeRow<T>(table, r));
+
+const byId = <T extends { id: string }>(list: T[]): Map<string, T> => new Map(list.map(x => [x.id, x]));
+
+export async function findTournament(db: D1Database, opts: { slug?: string; id?: string }): Promise<Tournament | null> {
+  let stmt: D1PreparedStatement;
+  if (opts.id) stmt = db.prepare('SELECT * FROM tournaments WHERE id = ?').bind(opts.id);
+  else if (opts.slug) stmt = db.prepare('SELECT * FROM tournaments WHERE slug = ?').bind(opts.slug);
+  else stmt = db.prepare('SELECT * FROM tournaments ORDER BY is_public DESC, created_at ASC LIMIT 1');
+  const row = await stmt.first<Row>();
+  return row ? decodeRow<Tournament>('tournaments', row) : null;
+}
+
+export async function findSettings(db: D1Database, tournamentId: string): Promise<TournamentSettings | null> {
+  const row = await db.prepare('SELECT * FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId).first<Row>();
+  return row ? decodeRow<TournamentSettings>('tournament_settings', row) : null;
+}
+
+/** Teams with `wallet` (object or null) and `members` (each with `player`). */
+export async function listTeams(db: D1Database, filter: { tournamentId?: string; teamId?: string }): Promise<Team[]> {
+  const [col, val] = filter.teamId ? ['id', filter.teamId] : ['tournament_id', filter.tournamentId!];
+  const teamWhere = `team_id IN (SELECT id FROM teams WHERE ${col} = ?1)`;
+  const [teamsRes, walletsRes, membersRes, playersRes] = await db.batch([
+    db.prepare(`SELECT * FROM teams WHERE ${col} = ?1 ORDER BY name`).bind(val),
+    db.prepare(`SELECT * FROM team_wallets WHERE ${teamWhere}`).bind(val),
+    db.prepare(`SELECT * FROM team_members WHERE ${teamWhere} ORDER BY assigned_at, rowid`).bind(val),
+    db.prepare(`SELECT * FROM players WHERE id IN (SELECT player_id FROM team_members WHERE ${teamWhere})`).bind(val),
+  ]);
+  const teams = decodeAll<Team>('teams', teamsRes.results as Row[]);
+  const wallets = decodeAll<TeamWallet>('team_wallets', walletsRes.results as Row[]);
+  const members = decodeAll<TeamMember>('team_members', membersRes.results as Row[]);
+  const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
+  const walletByTeam = new Map(wallets.map(w => [w.team_id, w]));
+  return teams.map(t => ({
+    ...t,
+    wallet: walletByTeam.get(t.id) ?? undefined,
+    members: members.filter(m => m.team_id === t.id).map(m => ({ ...m, player: players.get(m.player_id) })),
+  }));
+}
+
+export async function listPlayers(db: D1Database, tournamentId: string): Promise<Player[]> {
+  const { results } = await db
+    .prepare('SELECT * FROM players WHERE tournament_id = ? ORDER BY rating DESC, full_name')
+    .bind(tournamentId)
+    .all<Row>();
+  return decodeAll<Player>('players', results);
+}
+
+export async function getAuction(db: D1Database, tournamentId: string): Promise<Auction | null> {
+  const row = await db.prepare('SELECT * FROM auctions WHERE tournament_id = ?').bind(tournamentId).first<Row>();
+  if (!row) return null;
+  const auction = decodeRow<Auction>('auctions', row);
+  const [player, team] = await db.batch([
+    db.prepare('SELECT * FROM players WHERE id = ?').bind(auction.current_player_id),
+    db.prepare('SELECT * FROM teams WHERE id = ?').bind(auction.current_bidder_team_id),
+  ]);
+  const p = (player.results as Row[])[0];
+  const t = (team.results as Row[])[0];
+  return {
+    ...auction,
+    current_player: p ? decodeRow<Player>('players', p) : undefined,
+    current_bidder_team: t ? decodeRow<Team>('teams', t) : undefined,
+  };
+}
+
+export async function listAuctionPlayers(db: D1Database, tournamentId: string): Promise<AuctionPlayer[]> {
+  const [apRes, playersRes, teamsRes] = await db.batch([
+    db.prepare('SELECT * FROM auction_players WHERE tournament_id = ?1 ORDER BY order_index, rowid').bind(tournamentId),
+    db.prepare('SELECT * FROM players WHERE id IN (SELECT player_id FROM auction_players WHERE tournament_id = ?1)').bind(tournamentId),
+    db.prepare('SELECT * FROM teams WHERE tournament_id = ?1').bind(tournamentId),
+  ]);
+  const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
+  const teams = byId(decodeAll<Team>('teams', teamsRes.results as Row[]));
+  return decodeAll<AuctionPlayer>('auction_players', apRes.results as Row[]).map(ap => ({
+    ...ap,
+    player: players.get(ap.player_id),
+    winning_team: ap.winning_team_id ? teams.get(ap.winning_team_id) : undefined,
+  }));
+}
+
+/** Newest first, with `team` and a public slice of the bidder's profile as `captain`. */
+export async function listBids(db: D1Database, auctionId: string, limit: number): Promise<Bid[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT b.*, p.display_name AS c__display_name, p.avatar_url AS c__avatar_url
+         FROM bids b LEFT JOIN profiles p ON p.id = b.captain_user_id
+        WHERE b.auction_id = ?1
+        ORDER BY b.created_at DESC, b.rowid DESC
+        LIMIT ?2`,
+    )
+    .bind(auctionId, limit)
+    .all<Row>();
+  const teamIds = [...new Set(results.map(r => String(r.team_id)))];
+  const teams = teamIds.length
+    ? byId(
+        decodeAll<Team>(
+          'teams',
+          (await db.prepare(`SELECT * FROM teams WHERE id IN (${teamIds.map(() => '?').join(',')})`).bind(...teamIds).all<Row>())
+            .results,
+        ),
+      )
+    : new Map<string, Team>();
+  return results.map(r => {
+    const { c__display_name, c__avatar_url, ...bidRow } = r;
+    const bid = decodeRow<Bid>('bids', bidRow);
+    return {
+      ...bid,
+      team: teams.get(bid.team_id),
+      captain: bid.captain_user_id
+        ? ({ id: bid.captain_user_id, display_name: c__display_name, avatar_url: c__avatar_url } as Profile)
+        : undefined,
+    };
+  });
+}
+
+/** Matches with home/away/winner teams and events (each with `player` and `team`). */
+export async function listMatches(db: D1Database, filter: { tournamentId?: string; matchId?: string }): Promise<Match[]> {
+  const where = filter.matchId ? 'id = ?1' : 'tournament_id = ?1';
+  const val = filter.matchId ?? filter.tournamentId!;
+  const [matchesRes, eventsRes, teamsRes, playersRes] = await db.batch([
+    db.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY match_number, rowid`).bind(val),
+    db.prepare(`SELECT * FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where}) ORDER BY minute, created_at, rowid`).bind(val),
+    db.prepare(`SELECT * FROM teams WHERE tournament_id IN (SELECT tournament_id FROM matches WHERE ${where})`).bind(val),
+    db
+      .prepare(
+        `SELECT * FROM players WHERE id IN (
+           SELECT player_id FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where})
+           UNION SELECT assist_player_id FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where}))`,
+      )
+      .bind(val),
+  ]);
+  const teams = byId(decodeAll<Team>('teams', teamsRes.results as Row[]));
+  const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
+  const events = decodeAll<MatchEvent>('match_events', eventsRes.results as Row[]).map(e => ({
+    ...e,
+    player: e.player_id ? players.get(e.player_id) : undefined,
+    assist_player: e.assist_player_id ? players.get(e.assist_player_id) : undefined,
+    team: teams.get(e.team_id),
+  }));
+  const team = (id: string | null) => (id ? teams.get(id) : undefined);
+  return decodeAll<Match>('matches', matchesRes.results as Row[]).map(m => ({
+    ...m,
+    home_team: team(m.home_team_id),
+    away_team: team(m.away_team_id),
+    winner_team: team(m.winner_team_id),
+    events: events.filter(e => e.match_id === m.id),
+  }));
+}
+
+export async function getStandings(db: D1Database, tournamentId: string): Promise<StandingsRow[]> {
+  const { results } = await db
+    .prepare(
+      `SELECT * FROM tournament_standings_view WHERE tournament_id = ?
+        ORDER BY points DESC, goal_difference DESC, goals_for DESC, team_name`,
+    )
+    .bind(tournamentId)
+    .all<StandingsRow>();
+  return results;
+}
+
+export async function listCaptains(db: D1Database): Promise<Profile[]> {
+  const { results } = await db.prepare(`SELECT * FROM profiles WHERE role = 'captain' ORDER BY display_name`).all<Row>();
+  return decodeAll<Profile>('profiles', results);
+}
+
+export async function getProfile(db: D1Database, userId: string): Promise<Profile | null> {
+  const row = await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(userId).first<Row>();
+  return row ? decodeRow<Profile>('profiles', row) : null;
+}
+
+export async function findCaptainTeam(db: D1Database, userId: string): Promise<Team | null> {
+  const row = await db.prepare('SELECT * FROM teams WHERE captain_user_id = ? ORDER BY created_at LIMIT 1').bind(userId).first<Row>();
+  return row ? decodeRow<Team>('teams', row) : null;
+}
