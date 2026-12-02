@@ -361,7 +361,7 @@ export class AuctionRoom extends DurableObject<Env> {
       db
         .prepare(
           `UPDATE auctions SET status = 'active', current_player_id = ?, current_bid = ?, current_bidder_team_id = NULL,
-                  bid_count = 0, timer_seconds = 30, timer_started_at = ?, started_at = COALESCE(started_at, ?), updated_at = ?
+                  bid_count = 0, timer_started_at = ?, started_at = COALESCE(started_at, ?), updated_at = ?
             WHERE id = ?`,
         )
         .bind(playerId, start, now, now, now, auction.id),
