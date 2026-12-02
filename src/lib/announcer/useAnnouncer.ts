@@ -4,6 +4,8 @@ import type { AuctionExperience } from '@/features/auction/experiences/types';
 import type { AuctionEvent, LiveAuctionState } from '@/features/auction/live/types';
 import { eventCueKey } from '@/features/auction/live/useAuctionSfx';
 import { walletLeft } from '@/features/auction/live/teamIdentity';
+import { levelRank, type Cue } from '@/features/auction/live/intensity';
+import type { AuctionIntensitySnapshot, AuctionIntensityStore } from '@/features/auction/live/useAuctionIntensity';
 import { announcerEngine, type AnnouncerSnapshot } from './engine';
 import type { AnnouncerContext } from './prefs';
 import { planLines } from './plan';
@@ -12,6 +14,7 @@ import {
   GOING_TWICE_AT,
   LinePicker,
   bidLine,
+  calloutLine,
   countdownLine,
   countdownMoment,
   nominateLine,
@@ -40,6 +43,11 @@ export function useAnnouncerState(): AnnouncerSnapshot {
 export interface UseAnnouncerOptions {
   /** 'screen' (the /auction projector; default ON) or 'console' (captain; default OFF). */
   context?: AnnouncerContext;
+  /**
+   * Live intensity (`useAuctionIntensity(live)`): lines, delivery and storyline callouts follow the
+   * bidding. Omitted / null, or the "Read the room" pref off / `?intensity=0`: today's narration.
+   */
+  intensity?: AuctionIntensityStore | null;
 }
 
 /**
@@ -63,6 +71,15 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
   scriptRef.current = script;
   const soldDelayRef = useRef(soldDelay);
   soldDelayRef.current = soldDelay;
+  const storeRef = useRef<AuctionIntensityStore | null>(options.intensity ?? null);
+  storeRef.current = options.intensity ?? null;
+  /** The intensity snapshot to narrate with, after syncing the latest state (null: intensity off). */
+  const intensityNow = (): AuctionIntensitySnapshot | null => {
+    const st = storeRef.current;
+    if (!st || !engine.intensityOn) return null;
+    st.sync(liveRef.current);
+    return st.getSnapshot();
+  };
 
   const lastSeq = useRef<number | null>(null);
   const bidTimes = useRef<number[]>([]);
@@ -82,6 +99,63 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
   );
   useEffect(() => engine.setFlavour(flavour), [engine, flavour]);
 
+  /** A gap callout as a color line: lowest priority, rendered clips only, gone when stale. */
+  const sayGap = (cue: Cue) => {
+    if (!engine.intensityOn || engine.weak) return;
+    const now = Date.now();
+    if (now > cue.expiresAt || !claimOnce(`narr:cue:${cue.id}:${cue.at}`, 15000)) return;
+    const l = liveRef.current;
+    const level = storeRef.current?.getSnapshot()?.level ?? null;
+    const line = calloutLine(scriptRef.current, picker, cue, { level, increment: l.settings?.bid_increment || 10 });
+    if (!line) return;
+    // Never into a countdown call: the line must end before the next one is due.
+    let mustEndBy: number | undefined;
+    if (l.timerEndsAt != null) {
+      const once = l.timerEndsAt - GOING_ONCE_AT * 1000;
+      const twice = l.timerEndsAt - GOING_TWICE_AT * 1000;
+      mustEndBy = now < once ? once : now < twice ? twice : l.timerEndsAt;
+    }
+    engine.say(line, 'color', { expiresAt: cue.expiresAt, priority: cue.priority, mustEndBy, durationMs: engine.estimateMs(line) });
+  };
+  const sayGapRef = useRef(sayGap);
+  sayGapRef.current = sayGap;
+
+  // Delivery follows the intensity store; time-driven gap cues (lull, unsold risk) are said from
+  // here, cues raised by a bid right after its bid line (narrateBatch). Level / armed changes replan.
+  const store = options.intensity ?? null;
+  useEffect(() => {
+    if (!store) {
+      engine.setIntensity(null);
+      return;
+    }
+    let handled = store.getSnapshot()?.gapCues.at(-1)?.serial ?? 0;
+    let planKey = '';
+    const apply = () => {
+      const s = store.getSnapshot();
+      engine.setIntensity(s ? { heat: s.heat, level: s.level, hush: s.hush } : null);
+      if (!s) return;
+      for (const cue of s.gapCues) {
+        if (cue.serial <= handled) continue;
+        handled = cue.serial;
+        if (cue.seq == null) sayGapRef.current(cue);
+      }
+      const key = `${s.level}|${s.hush}|${s.armed.map(a => `${a.id}:${a.teams.join(',')}`).join(';')}`;
+      if (key !== planKey) {
+        planKey = key;
+        window.setTimeout(() => planRef.current(), 30);
+      }
+    };
+    apply();
+    const un = store.subscribe(apply);
+    const unEngine = engine.subscribe(apply); // "Read the room" toggled
+    return () => {
+      un();
+      unEngine();
+      engine.setIntensity(null);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store, engine]);
+
   const { events } = live;
   useEffect(() => {
     const maxSeq = events.length ? events[events.length - 1].seq : 0;
@@ -100,6 +174,10 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
     const l = liveRef.current;
     const sc = scriptRef.current;
     const increment = l.settings?.bid_increment || 10;
+    // Intensity first (idempotent ingest, so hook order doesn't matter): the level after these
+    // events, and the callouts they raised.
+    const ist = intensityNow();
+    const cues: Cue[] = ist ? storeRef.current!.cuesFor(fresh) : [];
     // Bookkeeping first (burst window, last bid, ceremony) so the countdown rules see every bid.
     for (const ev of fresh) {
       if (ev.type === 'bid') {
@@ -121,24 +199,37 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
       // Bids: only the latest matters (the queue also throttles and cuts).
       const bid = [...fresh].reverse().find(e => e.type === 'bid');
       if (bid && bid.type === 'bid' && claim(bid)) {
+        const tail = cues.find(c => c.form === 'tail' && c.seq === bid.seq) ?? null;
         engine.say(
-          bidLine(sc, picker, {
-            amount: bid.amount,
-            team: bid.team?.name ?? null,
-            previousTeam: bid.previousTeam?.name ?? null,
-            delta: bid.delta,
-            increment,
-            burst: bidTimes.current.length,
-            count: Math.max(1, l.currentBids.length),
-          }),
+          bidLine(
+            sc,
+            picker,
+            {
+              amount: bid.amount,
+              team: bid.team?.name ?? null,
+              previousTeam: bid.previousTeam?.name ?? null,
+              delta: bid.delta,
+              increment,
+              burst: ist ? Math.max(1, ist.signals.burst) : bidTimes.current.length,
+              count: Math.max(1, ist ? ist.signals.bidCount : l.currentBids.length),
+              ...(ist ? { level: ist.level, hush: ist.hush } : {}),
+            },
+            tail
+          ),
           'bid'
         );
+        // A gap callout raised by this bid (a milestone) waits for the bid line, then may speak.
+        for (const c of cues) if (c.form === 'gap' && c.seq === bid.seq) sayGap(c);
       }
     } else if (claim(ceremony)) {
       if (ceremony.type === 'sold') {
-        engine.say(soldLine(sc, picker, { name: ceremony.player.full_name, team: ceremony.team?.name ?? null, amount: ceremony.price }, increment), 'major', {
-          delayMs: soldDelayRef.current,
-        });
+        const suffix = cues.find(c => c.form === 'suffix' && c.seq === ceremony.seq) ?? null;
+        const peakLevel = ist ? (ist.endedLot?.seq === ceremony.seq ? ist.endedLot.peakLevel : ist.peakLevel) : undefined;
+        engine.say(
+          soldLine(sc, picker, { name: ceremony.player.full_name, team: ceremony.team?.name ?? null, amount: ceremony.price, ...(peakLevel ? { peakLevel } : {}) }, increment, suffix),
+          'major',
+          { delayMs: soldDelayRef.current }
+        );
       } else if (ceremony.type === 'unsold') {
         engine.say(scriptLine(sc, picker, 'unsold', { name: ceremony.player.full_name }), 'major', { delayMs: UNSOLD_DELAY_MS });
       }
@@ -167,6 +258,7 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
     const lotBase = l.sold.length + l.unsold.length;
     const weak = engine.weak;
     const hasLeader = !!l.auction.current_bidder_team_id;
+    const st = storeRef.current && engine.intensityOn ? storeRef.current.getSnapshot() : null;
     engine.prefetch(
       planLines({
         script: scriptRef.current,
@@ -180,12 +272,15 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
         next: nextAp?.player
           ? { lot: lotBase + (l.currentPlayer ? 2 : 1), name: nextAp.player.full_name, position: nextAp.player.position ?? null, amount: nextAp.starting_bid }
           : null,
-        depth: weak ? 2 : 4,
+        // A fight makes jumps likelier: look further up the ladder from building on.
+        depth: weak ? 2 : st && levelRank(st.level) >= 1 ? 6 : 4,
         ladder: {
           from: Math.min(l.currentAuctionPlayer?.starting_bid ?? Infinity, ...l.upcoming.map(u => u.starting_bid), inc * 5),
           to: Math.max(0, ...l.teams.map(t => walletLeft(t, 1000))),
         },
         bids: weak ? 'amounts' : true,
+        intensity: st ? { level: st.level, hush: st.hush, peakLevel: st.peakLevel, activeBidders: st.signals.activeBidders } : null,
+        armed: st && !weak ? st.armed : [],
       })
     );
   };
@@ -228,7 +323,14 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
           });
           if (!moment || l.timerEndsAt !== endsAt || !claimOnce(`narr:${call}:${endsAt}`, 30000)) return;
           const amount = l.auction?.current_bid || l.currentAuctionPlayer?.starting_bid || 0;
-          const line = countdownLine(scriptRef.current, picker, moment, { team: l.currentBidderTeam?.name ?? 'the room', amount }, l.settings?.bid_increment || 10);
+          const ist = intensityNow();
+          const line = countdownLine(
+            scriptRef.current,
+            picker,
+            moment,
+            { team: l.currentBidderTeam?.name ?? 'the room', amount, ...(ist ? { level: ist.level, hush: ist.hush, peakLevel: ist.peakLevel } : {}) },
+            l.settings?.bid_increment || 10
+          );
           engine.say(line, 'timer');
         }, Math.max(0, due - now))
       );
