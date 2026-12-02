@@ -79,7 +79,13 @@ function checkOrigin(request: Request, url: URL): void {
   if (request.method === 'GET' || request.method === 'HEAD') return;
   const origin = request.headers.get('origin');
   if (origin) {
-    if (new URL(origin).host !== url.host) throw forbidden('Cross-origin request refused');
+    let host: string | null = null;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      // "null" (sandboxed or privacy-sensitive contexts) or garbage: not our origin
+    }
+    if (host !== url.host) throw forbidden('Cross-origin request refused');
     return;
   }
   if (request.headers.get('sec-fetch-site') === 'cross-site') throw forbidden('Cross-site request refused');

@@ -38,7 +38,7 @@ export function errorResponse(err: unknown): Response {
   // D1 constraint failures are client errors (duplicate name, bad foreign key, ...).
   if (/UNIQUE constraint failed/i.test(message)) return json({ error: 'Already exists: ' + uniqueField(message), code: 'conflict' }, 409);
   if (/FOREIGN KEY constraint failed/i.test(message)) return json({ error: 'Referenced record does not exist', code: 'bad_reference' }, 422);
-  if (/CHECK constraint failed/i.test(message)) return json({ error: 'Value out of range: ' + message.replace(/^.*CHECK constraint failed:\s*/i, ''), code: 'invalid' }, 422);
+  if (/CHECK constraint failed/i.test(message)) return json({ error: 'Value out of range: ' + message.replace(/^.*CHECK constraint failed:\s*/i, '').replace(/:\s*SQLITE_CONSTRAINT.*$/, ''), code: 'invalid' }, 422);
   console.error(JSON.stringify({ event: 'unhandled_error', message, stack: err instanceof Error ? err.stack : undefined }));
   return json({ error: 'Internal server error', code: 'internal' }, 500);
 }
