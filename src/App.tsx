@@ -1,9 +1,14 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Outlet, Navigate } from 'react-router-dom';
 import { AuthProvider } from '@/features/authentication/AuthContext';
 import { ToastProvider } from '@/components/ui/Toast';
-import { ProtectedRoute } from '@/features/authentication/ProtectedRoute';
+import { RequireOrganiser, RequireTournamentRole } from '@/features/authentication/ProtectedRoute';
 import { ThemeProvider } from '@/theme/ThemeProvider';
+import { TournamentProvider } from '@/features/tournament/TournamentContext';
+import { LegacyRedirect } from '@/features/authentication/LegacyRedirect';
+import { PUBLIC_DEMO } from '@/lib/demoFlags';
+import { INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { tPath } from '@/lib/tournament/paths';
 
 // Layouts
 import { Navbar } from '@/components/layout/Navbar';
@@ -11,7 +16,18 @@ import { Footer } from '@/components/layout/Footer';
 import { AdminLayout } from '@/components/layout/AdminLayout';
 import { CaptainLayout } from '@/components/layout/CaptainLayout';
 
-// Public Pages
+// Platform pages (outside any tournament)
+import { LandingPage } from '@/features/public/LandingPage';
+import { NotFoundPage } from '@/features/public/NotFoundPage';
+import { LoginPage } from '@/features/authentication/LoginPage';
+import { SignupPage } from '@/features/authentication/SignupPage';
+import { JoinPage } from '@/features/authentication/JoinPage';
+import { InvitePage } from '@/features/authentication/InvitePage';
+import { DashboardPage } from '@/features/dashboard/DashboardPage';
+import { NewTournamentPage } from '@/features/dashboard/NewTournamentPage';
+import { AccountPage } from '@/features/dashboard/AccountPage';
+
+// Public tournament pages
 import { HomePage } from '@/features/public/HomePage';
 import { LiveAuctionScreen } from '@/features/auction/LiveAuctionScreen';
 import { PublicFixturesPage } from '@/features/fixtures/PublicFixturesPage';
@@ -19,11 +35,11 @@ import { MatchDetailsPage } from '@/features/matches/MatchDetailsPage';
 import { StandingsPage } from '@/features/standings/StandingsPage';
 import { PublicTeamsPage } from '@/features/public/PublicTeamsPage';
 import { PublicTeamDetailsPage } from '@/features/public/PublicTeamDetailsPage';
-import { LoginPage } from '@/features/authentication/LoginPage';
-import { InvitePage } from '@/features/authentication/InvitePage';
 
 // Admin Pages
 import { AdminOverview } from '@/features/admin/AdminOverview';
+import { SetupPage } from '@/features/admin/SetupPage';
+import { MembersPage } from '@/features/admin/MembersPage';
 import { TournamentSettingsPage } from '@/features/admin/TournamentSettingsPage';
 import { TeamsManagementPage } from '@/features/admin/TeamsManagementPage';
 import { PlayersManagementPage } from '@/features/admin/PlayersManagementPage';
@@ -52,6 +68,13 @@ const PublicLayout: React.FC = () => {
   );
 };
 
+/** Pre-multi-tenant paths (a splat also matches the bare path): each redirects to the same sub-path under /t/<slug>. */
+const LEGACY_PATHS = ['/auction', '/fixtures', '/standings', '/teams/*', '/matches/*', '/admin/*', '/captain/*'];
+
+/**
+ * Route map (docs/design/MULTI_TENANT.md section 4.1). Everything inside a tournament lives under
+ * /t/:slug, inside TournamentProvider (which sets the active slug for the data layer).
+ */
 export const App: React.FC = () => {
   return (
     <ThemeProvider>
@@ -59,56 +82,87 @@ export const App: React.FC = () => {
         <ToastProvider>
           <BrowserRouter>
             <Routes>
-              {/* Full-viewport live auction stage (no site navbar/footer) */}
-              <Route path="/auction" element={<LiveAuctionScreen />} />
               {/* Captain invite link: /invite#<token> */}
               <Route path="/invite" element={<InvitePage />} />
 
-              {/* Public Visitor Routes */}
+              {/* Platform pages */}
               <Route element={<PublicLayout />}>
-                <Route path="/" element={<HomePage />} />
-                <Route path="/fixtures" element={<PublicFixturesPage />} />
-                <Route path="/matches/:matchId" element={<MatchDetailsPage />} />
-                <Route path="/standings" element={<StandingsPage />} />
-                <Route path="/teams" element={<PublicTeamsPage />} />
-                <Route path="/teams/:teamId" element={<PublicTeamDetailsPage />} />
+                <Route
+                  path="/"
+                  element={PUBLIC_DEMO ? <Navigate to={tPath(INITIAL_TOURNAMENT.slug)} replace /> : <LandingPage />}
+                />
                 <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<SignupPage />} />
+                <Route path="/join" element={<JoinPage />} />
+                <Route path="/dashboard" element={<RequireOrganiser><DashboardPage /></RequireOrganiser>} />
+                <Route path="/new" element={<RequireOrganiser><NewTournamentPage /></RequireOrganiser>} />
+                <Route path="/account" element={<RequireOrganiser><AccountPage /></RequireOrganiser>} />
               </Route>
 
-              {/* Admin Dashboard Protected Routes */}
-              <Route
-                path="/admin"
-                element={
-                  <ProtectedRoute allowedRole="admin">
-                    <AdminLayout />
-                  </ProtectedRoute>
-                }
-              >
-                <Route index element={<AdminOverview />} />
-                <Route path="settings" element={<TournamentSettingsPage />} />
-                <Route path="teams" element={<TeamsManagementPage />} />
-                <Route path="players" element={<PlayersManagementPage />} />
-                <Route path="auction" element={<AdminAuctionController />} />
-                <Route path="fixtures" element={<AdminFixturesPage />} />
-                <Route path="matches" element={<AdminMatchScorerPage />} />
-                <Route path="standings" element={<StandingsPage />} />
-                <Route path="captains" element={<CaptainProvisioningPage />} />
+              {/* One tournament */}
+              <Route path="/t/:slug" element={<TournamentProvider />}>
+                {/* Full-viewport live auction stage (no site navbar/footer) */}
+                <Route path="auction" element={<LiveAuctionScreen />} />
+
+                <Route element={<PublicLayout />}>
+                  <Route index element={<HomePage />} />
+                  <Route path="fixtures" element={<PublicFixturesPage />} />
+                  <Route path="matches/:matchId" element={<MatchDetailsPage />} />
+                  <Route path="standings" element={<StandingsPage />} />
+                  <Route path="teams" element={<PublicTeamsPage />} />
+                  <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
+                </Route>
+
+                {/* Organisers of this tournament (owner or co-admin) */}
+                <Route
+                  path="admin"
+                  element={
+                    <RequireTournamentRole need="manager">
+                      <AdminLayout />
+                    </RequireTournamentRole>
+                  }
+                >
+                  <Route index element={<AdminOverview />} />
+                  <Route path="setup" element={<SetupPage />} />
+                  <Route path="settings" element={<TournamentSettingsPage />} />
+                  <Route path="teams" element={<TeamsManagementPage />} />
+                  <Route path="players" element={<PlayersManagementPage />} />
+                  <Route path="auction" element={<AdminAuctionController />} />
+                  <Route path="fixtures" element={<AdminFixturesPage />} />
+                  <Route path="matches" element={<AdminMatchScorerPage />} />
+                  <Route path="standings" element={<StandingsPage />} />
+                  <Route path="captains" element={<CaptainProvisioningPage />} />
+                  <Route path="members" element={<MembersPage />} />
+                </Route>
+
+                {/* Captains of this tournament */}
+                <Route
+                  path="captain"
+                  element={
+                    <RequireTournamentRole need="captain">
+                      <CaptainLayout />
+                    </RequireTournamentRole>
+                  }
+                >
+                  <Route index element={<CaptainOverview />} />
+                  <Route path="squad" element={<CaptainSquadPage />} />
+                  <Route path="auction" element={<CaptainAuctionBiddingPage />} />
+                  <Route path="wallet" element={<CaptainWalletPage />} />
+                  <Route path="fixtures" element={<CaptainFixturesPage />} />
+                </Route>
+
+                <Route element={<PublicLayout />}>
+                  <Route path="*" element={<NotFoundPage />} />
+                </Route>
               </Route>
 
-              {/* Captain Dashboard Protected Routes */}
-              <Route
-                path="/captain"
-                element={
-                  <ProtectedRoute allowedRole="captain">
-                    <CaptainLayout />
-                  </ProtectedRoute>
-                }
-              >
-                <Route index element={<CaptainOverview />} />
-                <Route path="squad" element={<CaptainSquadPage />} />
-                <Route path="auction" element={<CaptainAuctionBiddingPage />} />
-                <Route path="wallet" element={<CaptainWalletPage />} />
-                <Route path="fixtures" element={<CaptainFixturesPage />} />
+              {/* Old flat URLs: keep sub-path, query and hash */}
+              {LEGACY_PATHS.map(path => (
+                <Route key={path} path={path} element={<LegacyRedirect />} />
+              ))}
+
+              <Route element={<PublicLayout />}>
+                <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>
           </BrowserRouter>

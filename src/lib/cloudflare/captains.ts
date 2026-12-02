@@ -27,7 +27,12 @@ export interface CaptainListItem {
 const enc = encodeURIComponent;
 
 export const captainsApi = {
-  list: () => get<CaptainListItem[]>('/api/admin/captains'),
+  /**
+   * Captains of one tournament. The argument becomes required once every caller passes it
+   * (WP5: `captainsApi.list(tournament.id)`); the Worker requires ?tournament_id= after WP1.
+   */
+  list: (tournamentId?: string) =>
+    get<CaptainListItem[]>(`/api/admin/captains${tournamentId ? `?tournament_id=${enc(tournamentId)}` : ''}`),
   create: (input: { team_id: string; display_name: string; email?: string }) => post<InviteLink>('/api/admin/captains', input),
   regenerate: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite`),
   revoke: (captainId: string) => del<{ success: boolean; revoked: number; sessions_ended: number }>(`/api/admin/captains/${enc(captainId)}/invite`),

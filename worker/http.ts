@@ -17,6 +17,8 @@ export const unauthorized = (message = 'Sign in required') => new HttpError(401,
 export const forbidden = (message = 'Forbidden') => new HttpError(403, message, 'forbidden');
 export const notFound = (message = 'Not found') => new HttpError(404, message, 'not_found');
 export const conflict = (message: string) => new HttpError(409, message, 'conflict');
+/** 501 for a route whose handler a later work package fills in (see the `// WPn:` marker). */
+export const notImplemented = (what: string) => new HttpError(501, `${what} is not implemented yet.`, 'not_implemented');
 
 const API_HEADERS = {
   'content-type': 'application/json; charset=utf-8',

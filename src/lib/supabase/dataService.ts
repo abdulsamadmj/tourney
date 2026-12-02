@@ -14,7 +14,22 @@ import type {
   TeamWallet,
   TokenTransaction,
   Profile,
+  UserRole,
 } from '@/types/database.types';
+import type {
+  AcceptedInvite,
+  CreateTournamentInput,
+  MemberInviteLink,
+  MemberInvitePreview,
+  MembersList,
+  SlugCheck,
+  TournamentBundle,
+  TournamentSummary,
+  TournamentViewer,
+} from '@/types/tenancy';
+import { getActiveSlug } from '@/lib/tournament/active';
+import { NotSupported, TournamentNotFound } from '@/lib/tournament/errors';
+import { slugProblem, suggestSlug } from '@/lib/tournament/slug';
 
 import {
   DEFAULT_TOURNAMENT_ID,
@@ -193,6 +208,54 @@ function subscribeLocalStore(onUpdate: () => void): () => void {
 }
 
 // ============================================================================
+// SESSION ACCOUNT (demo and Supabase backends)
+// ============================================================================
+/**
+ * The signed-in account, set by AuthContext on every render for the demo and Supabase backends
+ * (the Cloudflare backend gets the viewer from the Worker). Used to answer
+ * `getTournament().viewer` and `listMyTournaments()`.
+ * WP3: move into the demo store refactor if a better home appears.
+ */
+export interface LegacyAccount {
+  userId: string;
+  role: UserRole;
+  displayName?: string;
+  email?: string | null;
+}
+
+let legacyAccount: LegacyAccount | null = null;
+
+export function setLegacySessionAccount(account: LegacyAccount | null): void {
+  legacyAccount = account;
+}
+
+/** Viewer of `tournamentId` for the current demo / Supabase account. Organisers own everything here. */
+async function legacyViewer(tournamentId: string): Promise<TournamentViewer> {
+  if (!legacyAccount) return { role: null, team_id: null };
+  if (legacyAccount.role === 'admin') return { role: 'owner', team_id: null };
+  if (isSupabaseConfigured()) {
+    const { data } = await supabase
+      .from('teams')
+      .select('id')
+      .eq('tournament_id', tournamentId)
+      .eq('captain_user_id', legacyAccount.userId)
+      .limit(1);
+    const teamId = (data?.[0] as { id?: string } | undefined)?.id ?? null;
+    return { role: 'captain', team_id: teamId };
+  }
+  // Demo: the demo captain captains the seeded tournament only (section 5).
+  if (tournamentId !== DEFAULT_TOURNAMENT_ID) return { role: null, team_id: null };
+  const team = localStore.teams.find(t => t.captain_user_id === legacyAccount!.userId) ?? null;
+  return { role: 'captain', team_id: team?.id ?? null };
+}
+
+const notSupported = (what: string) => new NotSupported(what);
+const CO_ADMINS_LIVE_ONLY = 'Co-admins need the live site.';
+
+/** updateTournamentSettings payload: settings columns plus the auction bid clock. */
+export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number };
+
+// ============================================================================
 // DATA SERVICE IMPLEMENTATION (Supabase when configured, else the offline demo store)
 // ============================================================================
 
@@ -216,7 +279,9 @@ export interface ProvisionCaptainResult {
 
 const legacyDataService = {
   // 1. TOURNAMENT & SETTINGS
-  async getTournament(slug?: string): Promise<{ tournament: Tournament; settings: TournamentSettings }> {
+  /** No slug: the tournament in the URL (active slug), else the first / only one. */
+  async getTournament(slug?: string): Promise<TournamentBundle> {
+    slug = slug ?? getActiveSlug() ?? undefined;
     if (isSupabaseConfigured()) {
       // Live mode: errors must surface — never fall back to demo data
       const query = supabase.from('tournaments').select('*');
@@ -237,10 +302,12 @@ const legacyDataService = {
       if (setError) throw setError;
       if (!setData) throw new Error('No tournament settings found in database.');
 
-      return { tournament: tourData as Tournament, settings: setData as TournamentSettings };
+      const tournament = tourData as Tournament;
+      return { tournament, settings: setData as TournamentSettings, viewer: await legacyViewer(tournament.id) };
     }
-    // Demo / offline mode only
-    return { tournament: localStore.tournament, settings: localStore.settings };
+    // Demo / offline mode only. WP3: select the slice by slug (section 5).
+    if (slug && slug !== localStore.tournament.slug) throw new TournamentNotFound();
+    return { tournament: localStore.tournament, settings: localStore.settings, viewer: await legacyViewer(localStore.tournament.id) };
   },
 
   async updateTournament(id: string, updates: Partial<Tournament>): Promise<Tournament> {
@@ -259,7 +326,9 @@ const legacyDataService = {
     return localStore.tournament;
   },
 
-  async updateTournamentSettings(tournamentId: string, updates: Partial<TournamentSettings>): Promise<TournamentSettings> {
+  /** `timer_seconds` is the auction bid clock: written to auction.timer_seconds offline, ignored on Supabase. */
+  async updateTournamentSettings(tournamentId: string, input: SettingsUpdate): Promise<TournamentSettings> {
+    const { timer_seconds, ...updates } = input;
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('tournament_settings')
@@ -271,8 +340,114 @@ const legacyDataService = {
       return data as TournamentSettings;
     }
     localStore.settings = { ...localStore.settings, ...updates, updated_at: new Date().toISOString() };
+    if (typeof timer_seconds === 'number') localStore.auction = { ...localStore.auction, timer_seconds };
     localStore.saveToStorage();
     return localStore.settings;
+  },
+
+  // 1b. TENANCY (docs/design/MULTI_TENANT.md sections 4.3 and 5)
+  /** Tournaments the account manages. Demo: the seeded one for the demo admin. Supabase: the single tournament for admins. */
+  async listMyTournaments(): Promise<TournamentSummary[]> {
+    if (!legacyAccount || legacyAccount.role !== 'admin') return [];
+    let tournament: Tournament;
+    let teamCount: number;
+    let playerCount: number;
+    let auctionStatus: Auction['status'] | null;
+    if (isSupabaseConfigured()) {
+      const { data, error } = await supabase.from('tournaments').select('*').order('created_at').limit(1);
+      if (error) throw error;
+      if (!data?.[0]) return [];
+      tournament = data[0] as Tournament;
+      const [teams, players, auction] = await Promise.all([
+        supabase.from('teams').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
+        supabase.from('players').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
+        supabase.from('auctions').select('status').eq('tournament_id', tournament.id).limit(1),
+      ]);
+      teamCount = teams.count ?? 0;
+      playerCount = players.count ?? 0;
+      auctionStatus = ((auction.data?.[0] as { status?: Auction['status'] } | undefined)?.status) ?? null;
+    } else {
+      // WP3: one summary per demo slice.
+      tournament = localStore.tournament;
+      teamCount = localStore.teams.length;
+      playerCount = localStore.players.length;
+      auctionStatus = localStore.auction.status;
+    }
+    return [
+      {
+        tournament_id: tournament.id,
+        slug: tournament.slug,
+        name: tournament.name,
+        role: 'owner',
+        status: tournament.status,
+        tournament_date: tournament.tournament_date ?? null,
+        logo_url: tournament.logo_url ?? null,
+        is_public: tournament.is_public,
+        team_count: teamCount,
+        player_count: playerCount,
+        auction_status: auctionStatus,
+        created_at: tournament.created_at,
+      },
+    ];
+  },
+
+  /** Shared slug rules plus the slugs already in use offline. */
+  async checkSlug(slug: string): Promise<SlugCheck> {
+    if (isSupabaseConfigured()) throw notSupported('Creating tournaments needs the live site.');
+    const taken = [localStore.tournament.slug]; // WP3: every slice's slug
+    const problem = slugProblem(slug);
+    if (problem) return { slug, available: false, reason: problem, suggestion: suggestSlug(slug, taken) };
+    if (taken.includes(slug)) return { slug, available: false, reason: 'taken', suggestion: suggestSlug(slug, taken) };
+    return { slug, available: true };
+  },
+
+  async createTournament(_input: CreateTournamentInput): Promise<TournamentBundle> {
+    // WP3: demo creates an empty slice (cap 3, section 5).
+    throw notSupported('Creating tournaments needs the live site.');
+  },
+
+  async deleteTournament(_id: string, _confirmName: string): Promise<void> {
+    // WP3: demo removes a created slice; the seeded one cannot be deleted.
+    throw notSupported('Deleting tournaments needs the live site.');
+  },
+
+  async listMembers(tournamentId: string): Promise<MembersList> {
+    if (isSupabaseConfigured()) throw notSupported(CO_ADMINS_LIVE_ONLY);
+    const owner = legacyAccount?.role === 'admin' ? legacyAccount : null;
+    return {
+      members: owner
+        ? [
+            {
+              user_id: owner.userId,
+              display_name: owner.displayName ?? 'Demo Admin',
+              email: owner.email ?? null,
+              role: 'owner',
+              created_at: localStore.tournament.id === tournamentId ? localStore.tournament.created_at : new Date().toISOString(),
+              is_you: true,
+            },
+          ]
+        : [],
+      invites: [],
+    };
+  },
+
+  async createMemberInvite(_tournamentId: string, _label?: string): Promise<MemberInviteLink> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
+  },
+  async revokeMemberInvite(_tournamentId: string, _inviteId: string): Promise<void> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
+  },
+  async removeMember(_tournamentId: string, _userId: string): Promise<void> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
+  },
+  async transferOwnership(_tournamentId: string, _userId: string): Promise<void> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
+  },
+  async previewMemberInvite(_token: string): Promise<MemberInvitePreview> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
+  },
+  async acceptMemberInvite(_token: string): Promise<AcceptedInvite> {
+    throw notSupported(CO_ADMINS_LIVE_ONLY);
   },
 
   // 2. TEAMS
@@ -320,7 +495,8 @@ const legacyDataService = {
     };
   },
 
-  async getCaptains(): Promise<Profile[]> {
+  /** Captain profiles (one tournament on these backends, so the id does not filter). */
+  async getCaptains(_tournamentId?: string): Promise<Profile[]> {
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('profiles')

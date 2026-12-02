@@ -1,0 +1,114 @@
+/**
+ * Global setup for `npm run test:api` (vitest.api.config.ts):
+ *   1. applies migrations/ to a fresh local D1 in a temp persist dir;
+ *   2. writes the fixture rows (fixtures.ts) with `wrangler d1 execute --file`;
+ *   3. starts `wrangler dev --local` on a free port with RATE_LIMITS=off;
+ *   4. waits for GET /api/auth/me, then provides the base URL and fixtures to the tests;
+ * and on teardown kills the wrangler process group it started and removes the temp dir.
+ * Never touches the shared .wrangler/ state or any fixed port.
+ */
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { TestProject } from 'vitest/node';
+import { buildFixtures, type Fixtures } from './fixtures';
+
+declare module 'vitest' {
+  export interface ProvidedContext {
+    apiBase: string;
+    apiFixtures: Fixtures;
+  }
+}
+
+const ROOT = resolve(import.meta.dirname, '../../..');
+const WRANGLER = join(ROOT, 'node_modules/.bin/wrangler');
+const RESERVED_PORTS = new Set([8000, 8081, 4321, 5432]);
+const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' };
+
+function freePort(): Promise<number> {
+  return new Promise((ok, fail) => {
+    const srv = createServer();
+    srv.unref();
+    srv.on('error', fail);
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      srv.close(() => (port && !RESERVED_PORTS.has(port) ? ok(port) : freePort().then(ok, fail)));
+    });
+  });
+}
+
+function wrangler(args: string[]): void {
+  execFileSync(WRANGLER, args, { cwd: ROOT, env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+async function waitForApi(base: string, child: ChildProcess, log: () => string, timeoutMs = 120_000): Promise<void> {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (child.exitCode !== null) throw new Error(`wrangler dev exited (${child.exitCode}):\n${log()}`);
+    try {
+      const res = await fetch(`${base}/api/auth/me`);
+      if (res.ok) return;
+    } catch {
+      // not listening yet
+    }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  throw new Error(`wrangler dev did not answer ${base}/api/auth/me within ${timeoutMs} ms:\n${log()}`);
+}
+
+export default async function setup(project: TestProject): Promise<() => Promise<void>> {
+  const dir = mkdtempSync(join(tmpdir(), 'tourney-api-'));
+  const persist = join(dir, 'state');
+  // The assets binding needs its directory to exist; an empty one is enough for API tests.
+  if (!existsSync(join(ROOT, 'dist'))) mkdirSync(join(ROOT, 'dist'), { recursive: true });
+
+  wrangler(['d1', 'migrations', 'apply', 'tourney', '--local', '--persist-to', persist]);
+  const { fixtures, sql } = await buildFixtures();
+  const file = join(dir, 'fixtures.sql');
+  writeFileSync(file, sql);
+  wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--file', file]);
+
+  const port = await freePort();
+  const inspector = await freePort();
+  let output = '';
+  const child = spawn(
+    WRANGLER,
+    [
+      'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(inspector),
+      '--persist-to', persist, '--var', 'RATE_LIMITS:off', '--var', `DEFAULT_TOURNAMENT_SLUG:${fixtures.TA.slug}`,
+      '--show-interactive-dev-session=false',
+    ],
+    { cwd: ROOT, env: ENV, detached: true, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const append = (b: Buffer) => {
+    output = (output + b.toString()).slice(-20_000);
+  };
+  child.stdout?.on('data', append);
+  child.stderr?.on('data', append);
+
+  const stop = async () => {
+    if (child.pid && child.exitCode === null) {
+      try {
+        process.kill(-child.pid, 'SIGTERM'); // the process group started above (wrangler + workerd)
+      } catch {
+        // already gone
+      }
+      await new Promise(r => setTimeout(r, 500));
+    }
+    rmSync(dir, { recursive: true, force: true });
+  };
+
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    await waitForApi(base, child, () => output);
+  } catch (e) {
+    await stop();
+    throw e;
+  }
+  project.provide('apiBase', base);
+  project.provide('apiFixtures', fixtures);
+  return stop;
+}

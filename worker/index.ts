@@ -6,12 +6,15 @@
 import { loadSession } from './auth/session';
 import type { Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
+import * as account from './routes/account';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
 import * as imports from './routes/imports';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
+import * as members from './routes/members';
+import * as tenants from './routes/tenants';
 import * as t from './routes/tournaments';
 
 export { AuctionRoom } from './auction/room';
@@ -33,6 +36,22 @@ route('POST', '/api/auth/login', auth.login);
 route('POST', '/api/auth/logout', auth.logout);
 route('POST', '/api/auth/password', auth.changePassword);
 route('POST', '/api/auth/invite', auth.invite);
+route('POST', '/api/auth/signup', account.signup);
+
+// Tenants: my tournaments, create, delete, transfer (section 3.1)
+route('GET', '/api/tournaments', tenants.list);
+route('GET', '/api/slug-check', tenants.slugCheck);
+route('POST', '/api/tournaments', tenants.create);
+route('DELETE', '/api/tournaments/:id', tenants.remove);
+route('POST', '/api/tournaments/:id/transfer', tenants.transfer);
+
+// Co-admins
+route('GET', '/api/tournaments/:id/members', members.list);
+route('POST', '/api/tournaments/:id/member-invites', members.createInvite);
+route('DELETE', '/api/tournaments/:id/member-invites/:inviteId', members.revokeInvite);
+route('DELETE', '/api/tournaments/:id/members/:userId', members.removeMember);
+route('POST', '/api/member-invites/preview', members.previewInvite);
+route('POST', '/api/member-invites/accept', members.acceptInvite);
 
 // Tournament, settings, standings
 route('GET', '/api/tournament', t.getTournament);
@@ -137,18 +156,41 @@ export default {
   },
 
   /**
-   * Daily cron: drop expired sessions, sign-in attempts older than a day, and invite links
-   * that expired or were revoked more than 90 days ago (newer ones stay for the status list).
+   * Daily cron: drop expired sessions, sign-in attempts older than a day, captain invite links
+   * that expired or were revoked more than 90 days ago (newer ones stay for the status list),
+   * rate events older than 2 days, co-admin invites expired or revoked more than 30 days ago,
+   * and used or expired email tokens. Then log platform totals.
    */
   async scheduled(_controller, env): Promise<void> {
     const now = new Date();
-    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-    const quarterAgo = new Date(now.getTime() - 90 * 86_400_000).toISOString();
-    const [sessions, attempts, invites] = await env.DB.batch([
-      env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now.toISOString()),
-      env.DB.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(dayAgo),
-      env.DB.prepare('DELETE FROM invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(quarterAgo),
+    const nowIso = now.toISOString();
+    const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
+    const db = env.DB;
+    const [sessions, attempts, invites, rateEvents, memberInvites, emailTokens, totals] = await db.batch([
+      db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowIso),
+      db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(daysAgo(1)),
+      db.prepare('DELETE FROM invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(daysAgo(90)),
+      db.prepare('DELETE FROM rate_events WHERE at < ?').bind(daysAgo(2)),
+      db.prepare('DELETE FROM member_invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(daysAgo(30)),
+      db.prepare('DELETE FROM email_tokens WHERE used_at IS NOT NULL OR expires_at < ?').bind(nowIso),
+      db.prepare(
+        `SELECT (SELECT COUNT(*) FROM auth_users) AS users,
+                (SELECT COUNT(*) FROM profiles WHERE role = 'admin') AS organisers,
+                (SELECT COUNT(*) FROM tournaments) AS tournaments,
+                (SELECT COALESCE(SUM(media_bytes), 0) FROM tournaments) AS media_bytes`,
+      ),
     ]);
-    console.log(JSON.stringify({ event: 'cleanup', sessions: sessions.meta.changes, attempts: attempts.meta.changes, invites: invites.meta.changes }));
+    console.log(
+      JSON.stringify({
+        event: 'cleanup',
+        sessions: sessions.meta.changes,
+        attempts: attempts.meta.changes,
+        invites: invites.meta.changes,
+        rate_events: rateEvents.meta.changes,
+        member_invites: memberInvites.meta.changes,
+        email_tokens: emailTokens.meta.changes,
+      }),
+    );
+    console.log(JSON.stringify({ event: 'platform_totals', ...(totals.results[0] ?? {}) }));
   },
 } satisfies ExportedHandler<Env>;

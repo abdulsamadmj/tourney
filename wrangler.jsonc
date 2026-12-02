@@ -52,10 +52,22 @@
     // PBKDF2 iterations for admin passwords. 20000 costs ~4 ms CPU per sign-in, inside the
     // Workers Free 10 ms limit. Stored in each hash; a changed value re-hashes on the next
     // sign-in. Max 100000 (Workers limit, ~20 ms: Workers Paid only).
-    "PASSWORD_HASH_ITERATIONS": "20000"
+    "PASSWORD_HASH_ITERATIONS": "20000",
+    // Multi-tenant (docs/design/MULTI_TENANT.md section 3.3).
+    // Target of old links (/auction, /admin/...) and of GET /api/tournament without ?slug.
+    "DEFAULT_TOURNAMENT_SLUG": "tourney-cup-2026",
+    // Organiser sign-up: "open", "invite" (needs a co-admin invite token) or "closed".
+    "SIGNUP_MODE": "open",
+    // Public Turnstile widget key. The server key is the secret TURNSTILE_SECRET
+    // (`wrangler secret put TURNSTILE_SECRET`). Without the secret, sign-up is skipped on
+    // localhost and closed (503) everywhere else.
+    "TURNSTILE_SITE_KEY": "",
+    // D1 rate limits for sign-up, tournament creation and invites. "off" is honoured only on
+    // localhost (API tests).
+    "RATE_LIMITS": "on"
   },
 
-  // Daily cleanup of expired sessions and old sign-in attempts.
+  // Daily cleanup of expired sessions, old sign-in attempts, rate events and invites.
   "triggers": { "crons": ["17 3 * * *"] },
 
   "observability": { "enabled": true, "head_sampling_rate": 1 }

@@ -2,8 +2,13 @@ import React, { createContext, useContext, useEffect, useState, useMemo } from '
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
 import { BACKEND } from '@/lib/backend';
 import { DEMO_SWITCHING } from '@/lib/demoFlags';
-import { workerAuth, type WorkerSession } from '@/lib/cloudflare/auth';
+import { workerAuth } from '@/lib/cloudflare/auth';
+import { dataService, setLegacySessionAccount } from '@/lib/supabase/dataService';
+import { DEFAULT_TOURNAMENT_ID, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { APP_LIMITS } from '@/lib/tournament/limits';
+import { NotSupported } from '@/lib/tournament/errors';
 import type { Profile, Team, UserRole } from '@/types/database.types';
+import type { AppConfig, Membership, SessionPayload, SignupInput } from '@/types/tenancy';
 
 // ============================================================================
 // DEMO MODE (role switching without accounts) is active only when either:
@@ -25,6 +30,7 @@ const DEMO_ADMIN_PROFILE: Profile = {
   avatar_url: null,
   role: 'admin',
   phone: null,
+  tournament_id: null,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
@@ -36,9 +42,34 @@ const DEMO_CAPTAIN_PROFILE: Profile = {
   avatar_url: null,
   role: 'captain',
   phone: null,
+  tournament_id: DEFAULT_TOURNAMENT_ID,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
+
+/** Until /api/auth/me answers (or when a pre-multi-tenant Worker sends no config). */
+const FALLBACK_CONFIG: AppConfig = {
+  signup: 'closed',
+  turnstile_site_key: null,
+  email: false,
+  default_tournament_slug: null,
+  limits: { ...APP_LIMITS },
+};
+
+/** Demo backend (section 5): no sign-up; old links go to the seeded tournament. */
+const DEMO_CONFIG: AppConfig = { ...FALLBACK_CONFIG, default_tournament_slug: INITIAL_TOURNAMENT.slug };
+
+/** The seeded tournament as a membership (demo admin owns it). WP3: one per demo slice. */
+const DEMO_MEMBERSHIP: Membership = {
+  tournament_id: INITIAL_TOURNAMENT.id,
+  slug: INITIAL_TOURNAMENT.slug,
+  name: INITIAL_TOURNAMENT.name,
+  role: 'owner',
+  status: INITIAL_TOURNAMENT.status,
+  tournament_date: INITIAL_TOURNAMENT.tournament_date ?? null,
+  logo_url: INITIAL_TOURNAMENT.logo_url ?? null,
+};
+const DEMO_CAPTAIN_TOURNAMENT = { id: INITIAL_TOURNAMENT.id, slug: INITIAL_TOURNAMENT.slug, name: INITIAL_TOURNAMENT.name };
 
 // ============================================================================
 // Types
@@ -48,6 +79,15 @@ interface AuthContextType {
   profile: Profile | null;
   captainTeam: Team | null;
   role: UserRole | null;
+  /** Tournaments this account manages (owner first). Empty for captains and visitors. */
+  memberships: Membership[];
+  /** The tournament a captain account belongs to. */
+  captainTournament: { id: string; slug: string; name: string } | null;
+  /** Platform configuration (sign-up mode, Turnstile key, default tournament, limits). */
+  config: AppConfig;
+  /** Organiser account (profiles.role === 'admin'): dashboard, create tournaments. Not a per-tournament right. */
+  isOrganiser: boolean;
+  /** @deprecated Alias of isOrganiser. Per-tournament rights: useTournament().isManager. */
   isAdmin: boolean;
   isCaptain: boolean;
   isLoading: boolean;
@@ -55,12 +95,24 @@ interface AuthContextType {
   isDemoMode: boolean;
   authError: string | null;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  /** Organiser sign-up (Cloudflare backend). Signs the new account in. */
+  signUp: (input: SignupInput) => Promise<{ error: Error | null }>;
+  /** Re-read /api/auth/me (after creating, deleting or joining a tournament). */
+  refresh: () => Promise<void>;
   signOut: () => Promise<void>;
   /** Only available in demo mode (dev demo or the public demo build). No-op otherwise. */
   switchDemoRole: (role: UserRole | 'spectator') => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+/** Supabase backend: memberships = the single tournament (dataService.listMyTournaments). */
+async function legacyListMyTournaments(): Promise<Membership[]> {
+  const list = await dataService.listMyTournaments();
+  return list.map(({ tournament_id, slug, name, role, status, tournament_date, logo_url }) => ({
+    tournament_id, slug, name, role, status, tournament_date, logo_url,
+  }));
+}
 
 // ============================================================================
 // AuthProvider
@@ -69,19 +121,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [user, setUser] = useState<any | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);   // ← null by default, NOT demo admin
   const [captainTeam, setCaptainTeam] = useState<Team | null>(null);
+  const [workerMemberships, setWorkerMemberships] = useState<Membership[]>([]);
+  const [workerCaptainTournament, setWorkerCaptainTournament] = useState<SessionPayload['captainTournament']>(null);
+  const [remoteConfig, setRemoteConfig] = useState<AppConfig | null>(null);
+  const [supabaseMemberships, setSupabaseMemberships] = useState<Membership[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const isConfigured = useMemo(() => CLOUDFLARE || isSupabaseConfigured(), []);
 
   /** Apply a Worker session payload (Cloudflare backend). */
-  const applyWorkerSession = (s: WorkerSession) => {
+  const applyWorkerSession = (s: SessionPayload) => {
     if (s.user && !s.profile) {
       setAuthError('Account profile not found or missing role. Contact your administrator.');
     }
     const signedIn = Boolean(s.user && s.profile);
+    const captain = signedIn && s.profile?.role === 'captain';
     setUser(signedIn ? s.user : null);
     setProfile(signedIn ? s.profile : null);
-    setCaptainTeam(signedIn && s.profile?.role === 'captain' ? s.captainTeam : null);
+    setCaptainTeam(captain ? s.captainTeam : null);
+    setWorkerCaptainTournament(captain ? (s.captainTournament ?? null) : null);
+    setWorkerMemberships(signedIn && !captain ? (s.memberships ?? []) : []);
+    if (s.config) setRemoteConfig(s.config);
   };
 
   // ------------------------------------------------------------------
@@ -108,6 +168,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setProfile(profileData as Profile);
+
+    if (profileData.role === 'admin') {
+      // One tournament on this backend; the admin manages it.
+      setLegacySessionAccount({ userId, role: 'admin' });
+      legacyListMyTournaments()
+        .then(list => setSupabaseMemberships(list))
+        .catch(() => setSupabaseMemberships([]));
+    } else {
+      setSupabaseMemberships([]);
+    }
 
     if (profileData.role === 'captain') {
       const { data: teamData } = await supabase
@@ -170,6 +240,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Live Supabase mode
     let mounted = true;
 
+    // Old links go to the (only) tournament.
+    supabase
+      .from('tournaments')
+      .select('slug')
+      .order('created_at')
+      .limit(1)
+      .then(({ data }) => {
+        const slug = (data?.[0] as { slug?: string } | undefined)?.slug ?? null;
+        if (mounted) setRemoteConfig({ ...FALLBACK_CONFIG, default_tournament_slug: slug });
+      });
+
     const bootstrap = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
@@ -196,6 +277,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
           setProfile(null);
           setCaptainTeam(null);
+          setSupabaseMemberships([]);
         }
         setIsLoading(false);
       }
@@ -252,6 +334,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // ------------------------------------------------------------------
+  // signUp — organisers, Cloudflare backend only (WP2 serves POST /api/auth/signup)
+  // ------------------------------------------------------------------
+  const signUp = async (input: SignupInput): Promise<{ error: Error | null }> => {
+    setAuthError(null);
+    if (!CLOUDFLARE) return { error: new NotSupported('No account needed in the demo.') };
+    try {
+      applyWorkerSession(await workerAuth.signup(input));
+      return { error: null };
+    } catch (err: any) {
+      return { error: err instanceof Error ? err : new Error(String(err)) };
+    }
+  };
+
+  // ------------------------------------------------------------------
+  // refresh — re-read the session (memberships change after create / delete / join)
+  // ------------------------------------------------------------------
+  const refresh = async (): Promise<void> => {
+    if (CLOUDFLARE) {
+      try {
+        applyWorkerSession(await workerAuth.me());
+      } catch (err) {
+        console.error('Session refresh failed:', err);
+      }
+      return;
+    }
+    if (isConfigured && profile?.role === 'admin') {
+      setSupabaseMemberships(await legacyListMyTournaments().catch(() => []));
+    }
+  };
+
+  // ------------------------------------------------------------------
   // signOut
   // ------------------------------------------------------------------
   const signOut = async () => {
@@ -263,6 +376,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     setProfile(null);
     setCaptainTeam(null);
+    setWorkerMemberships([]);
+    setWorkerCaptainTournament(null);
+    setSupabaseMemberships([]);
     if (DEMO_ACTIVE) localStorage.removeItem('tinker_demo_role');
   };
 
@@ -286,8 +402,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const role = profile?.role ?? null;
-  const isAdmin = role === 'admin';
+  const isOrganiser = role === 'admin';
   const isCaptain = role === 'captain';
+  const isDemoMode = DEMO_ACTIVE && !isConfigured;
+  const offlineDemo = !isConfigured; // demo store (with or without role switching)
+
+  // Demo / Supabase: the data layer answers viewer roles from this account (set before children render).
+  if (!CLOUDFLARE) {
+    setLegacySessionAccount(
+      profile ? { userId: profile.id, role: profile.role, displayName: profile.display_name, email: profile.email } : null,
+    );
+  }
+
+  const memberships: Membership[] = CLOUDFLARE
+    ? workerMemberships
+    : offlineDemo
+      ? (isOrganiser ? [DEMO_MEMBERSHIP] : [])
+      : supabaseMemberships;
+  const captainTournament = CLOUDFLARE
+    ? workerCaptainTournament
+    : offlineDemo && isCaptain
+      ? DEMO_CAPTAIN_TOURNAMENT
+      : null; // Supabase: one tournament, reached through config.default_tournament_slug
+  const config: AppConfig = offlineDemo ? DEMO_CONFIG : (remoteConfig ?? FALLBACK_CONFIG);
 
   return (
     <AuthContext.Provider
@@ -296,13 +433,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profile,
         captainTeam,
         role,
-        isAdmin,
+        memberships,
+        captainTournament,
+        config,
+        isOrganiser,
+        isAdmin: isOrganiser,
         isCaptain,
         isLoading,
         isConfigured,
-        isDemoMode: DEMO_ACTIVE && !isConfigured,
+        isDemoMode,
         authError,
         signIn,
+        signUp,
+        refresh,
         signOut,
         switchDemoRole,
       }}

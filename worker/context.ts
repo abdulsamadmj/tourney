@@ -1,6 +1,15 @@
-/** Per-request context, auth guards and shared lookups used by the route handlers. */
-import type { SessionInfo, Actor } from './auth/session';
-import { forbidden, notFound, unauthorized } from './http';
+/**
+ * Per-request context, auth guards and shared lookups used by the route handlers.
+ *
+ * Authorisation is per tournament (docs/design/MULTI_TENANT.md section 2.3):
+ *   owner / admin  rows in tournament_members (loaded with the session, no extra query);
+ *   captain        a captain account whose profiles.tournament_id is the tournament;
+ *   platform admin auth_users.is_platform_admin, acts as owner everywhere.
+ * profiles.role is only the account kind ('admin' = organiser account, 'captain' = invite-link
+ * account); it grants nothing by itself.
+ */
+import type { SessionInfo, Actor, TournamentRole } from './auth/session';
+import { HttpError, forbidden, notFound, unauthorized } from './http';
 import type { Topic } from './auction/room';
 import type { Tournament } from '../src/types/database.types';
 import { findTournament } from './db/queries';
@@ -13,31 +22,102 @@ export interface Ctx {
   session: SessionInfo | null;
 }
 
+export type { TournamentRole };
+/** Role of a session in one tournament. Null: no role (public reads only). */
+export type EffectiveRole = TournamentRole | 'captain' | null;
+
+/** Tables whose rows carry a tournament_id (requireRowRole / ownerTournament). */
+export type TournamentTable = 'teams' | 'players' | 'matches' | 'auctions';
+
+/** Signed-in user or 401. */
 export function requireUser(c: Ctx): Actor {
   if (!c.session) throw unauthorized();
   return c.session.actor;
 }
 
-export function requireAdmin(c: Ctx): Actor {
+/** Signed-in organiser account (profiles.role === 'admin') or 401 / 403. For create-tournament, accept-invite. */
+export function requireOrganiser(c: Ctx): Actor {
   const actor = requireUser(c);
-  if (actor.role !== 'admin') throw forbidden('Admin access required');
+  if (actor.role !== 'admin') throw new HttpError(403, 'This needs an organiser account.', 'forbidden');
   return actor;
 }
 
-export const isAdmin = (c: Ctx) => c.session?.actor.role === 'admin';
+/** Role of an actor in a tournament (pure; see tournamentRole). */
+export function actorTournamentRole(actor: Actor | null | undefined, tournamentId: string): EffectiveRole {
+  if (!actor) return null;
+  if (actor.role === 'admin') {
+    if (actor.isPlatformAdmin) return 'owner';
+    return actor.memberships[tournamentId] ?? null;
+  }
+  if (actor.role === 'captain' && actor.captainTournamentId === tournamentId) return 'captain';
+  return null;
+}
 
-/** RLS equivalent of "public tournaments are viewable by everyone, admins see all". */
-export async function visibleTournament(c: Ctx, tournamentId: string): Promise<Tournament> {
-  const t = await findTournament(c.env.DB, { id: tournamentId });
-  if (!t || (!t.is_public && !isAdmin(c))) throw notFound('Tournament not found');
-  return t;
+/** Role of the current session in a tournament. Synchronous. Platform admin -> 'owner'. */
+export function tournamentRole(c: Ctx, tournamentId: string): EffectiveRole {
+  return actorTournamentRole(c.session?.actor, tournamentId);
+}
+
+/** Whether `role` satisfies `min` ('admin' accepts owner and admin). */
+export function roleAtLeast(role: EffectiveRole, min: 'admin' | 'owner'): boolean {
+  if (min === 'owner') return role === 'owner';
+  return role === 'owner' || role === 'admin';
+}
+
+/** 401 when signed out, 403 `forbidden` when the role is below `min`. 'admin' accepts owner and admin. */
+export function requireTournamentRole(c: Ctx, tournamentId: string, min: 'admin' | 'owner'): Actor {
+  const actor = requireUser(c);
+  if (!roleAtLeast(tournamentRole(c, tournamentId), min)) {
+    throw forbidden(min === 'owner' ? 'Only the tournament owner can do this.' : 'You do not manage this tournament.');
+  }
+  return actor;
 }
 
 /** Tournament id that owns a row (for permission and visibility checks), or 404. */
-export async function ownerTournament(c: Ctx, table: 'teams' | 'players' | 'matches' | 'auctions', id: string): Promise<string> {
+export async function ownerTournament(c: Ctx, table: TournamentTable, id: string): Promise<string> {
   const row = await c.env.DB.prepare(`SELECT tournament_id FROM ${table} WHERE id = ?`).bind(id).first<{ tournament_id: string }>();
   if (!row) throw notFound(`${table.slice(0, -1)} not found`);
   return row.tournament_id;
+}
+
+/**
+ * ownerTournament() + requireTournamentRole() for a row id. 401 when signed out (checked first,
+ * so anonymous writes never learn whether an id exists), 404 when the row does not exist.
+ */
+export async function requireRowRole(
+  c: Ctx,
+  table: TournamentTable,
+  id: string,
+  min: 'admin' | 'owner',
+): Promise<{ actor: Actor; tournamentId: string }> {
+  requireUser(c);
+  const tournamentId = await ownerTournament(c, table, id);
+  const actor = requireTournamentRole(c, tournamentId, min);
+  return { actor, tournamentId };
+}
+
+/** Same rule as visibleTournament for an already loaded row. */
+export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'>): boolean {
+  return t.is_public || tournamentRole(c, t.id) !== null;
+}
+
+/** Public tournament, or a private one the session has any role in. Otherwise 404. */
+export async function visibleTournament(c: Ctx, tournamentId: string): Promise<Tournament> {
+  const t = await findTournament(c.env.DB, { id: tournamentId });
+  if (!t || !canView(c, t)) throw notFound('Tournament not found');
+  return t;
+}
+
+/**
+ * Actor to hand to the AuctionRoom: `role` is rewritten to the role IN THIS tournament
+ * ('admin' for owner / admin, 'captain' for its captains). 403 when the session has no role.
+ * worker/auction/rules.ts and room.ts keep checking actor.role and need no change.
+ */
+export function scopedActor(c: Ctx, tournamentId: string): Actor {
+  const actor = requireUser(c);
+  const role = tournamentRole(c, tournamentId);
+  if (!role) throw forbidden('You have no role in this tournament.');
+  return { ...actor, role: role === 'captain' ? 'captain' : 'admin' };
 }
 
 export function room(env: Env, tournamentId: string) {

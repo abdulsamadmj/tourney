@@ -36,7 +36,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { generateTempPassword, hashPassword } from '../worker/auth/password.ts';
-import { MEDIA_BUCKETS, TABLE_ORDER, type TableName } from '../worker/schema.ts';
+import { D1_ONLY_TABLES, MEDIA_BUCKETS, TABLE_ORDER, type TableName } from '../worker/schema.ts';
 import { buildSql, rewriteMediaUrls, sanitizeForeignKeys, type Row, type StorageRef, type Tables, type Warning } from './lib/transform.ts';
 
 // ------------------------------------------------------------------ args
@@ -78,8 +78,10 @@ function fail(message: string): never {
 
 const log = (...a: unknown[]) => console.log(...a);
 
-// Public tables exported from Postgres (auth users come from the Auth API separately).
-const PUBLIC_TABLES = TABLE_ORDER.filter(t => t !== 'auth_users');
+// Public tables exported from Postgres (auth users come from the Auth API separately). The
+// multi-tenant tables (0005) exist only in D1: memberships are backfilled by the migration and,
+// for a fresh database, by scripts/cf-create-user.ts.
+const PUBLIC_TABLES = TABLE_ORDER.filter(t => t !== 'auth_users' && !D1_ONLY_TABLES.includes(t));
 
 interface AuthUser {
   id: string;

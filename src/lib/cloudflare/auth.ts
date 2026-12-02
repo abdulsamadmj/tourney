@@ -1,19 +1,18 @@
 /** Worker auth calls (cookie session). Used by AuthContext when VITE_BACKEND=cloudflare. */
-import type { Profile, Team } from '@/types/database.types';
+import type { SessionPayload, SignupInput } from '@/types/tenancy';
 import { get, post } from './api';
 
-export interface WorkerSession {
-  user: { id: string; email: string | null; must_change_password: boolean } | null;
-  profile: Profile | null;
-  captainTeam: Team | null;
-}
+/** @deprecated Use SessionPayload (src/types/tenancy.ts). Kept as an alias for existing imports. */
+export type WorkerSession = SessionPayload;
 
 export const workerAuth = {
-  me: () => get<WorkerSession>('/api/auth/me'),
-  login: (email: string, password: string) => post<WorkerSession>('/api/auth/login', { email, password }),
+  me: () => get<SessionPayload>('/api/auth/me'),
+  login: (email: string, password: string) => post<SessionPayload>('/api/auth/login', { email, password }),
+  /** Organiser sign-up (201 + session cookie). */
+  signup: (input: SignupInput) => post<SessionPayload>('/api/auth/signup', input),
   logout: () => post<{ success: boolean }>('/api/auth/logout'),
   /** Captain invite link: the token from /invite#<token>; sets the session cookie. */
-  invite: (token: string) => post<WorkerSession & { redirect: string }>('/api/auth/invite', { token }),
+  invite: (token: string) => post<SessionPayload & { redirect: string }>('/api/auth/invite', { token }),
   changePassword: (current_password: string, new_password: string) =>
     post<{ success: boolean }>('/api/auth/password', { current_password, new_password }),
 };

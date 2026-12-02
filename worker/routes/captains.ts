@@ -23,7 +23,9 @@ import {
   type InviteRow,
   type NewInvite,
 } from '../auth/invite';
-import { notify, requireAdmin, type Ctx } from '../context';
+import { notify, type Ctx } from '../context';
+// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
+import { requireAdmin } from '../legacyAuth';
 import { badRequest, conflict, id, json, notFound, nowIso, readJson, str } from '../http';
 import { EMAIL_RE } from './auth';
 
@@ -131,8 +133,8 @@ export async function create(c: Ctx): Promise<Response> {
       .prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
       .bind(userId, rawEmail || placeholderEmail(userId), NO_PASSWORD, now, now),
     db
-      .prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'captain', ?, ?)`)
-      .bind(userId, displayName, rawEmail || null, now, now),
+      .prepare(`INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, 'captain', ?, ?, ?)`)
+      .bind(userId, displayName, rawEmail || null, team.tournament_id, now, now),
     db.prepare('UPDATE teams SET captain_user_id = ?, updated_at = ? WHERE id = ? AND captain_user_id IS NULL').bind(userId, now, teamId),
     insertInvites(db, [invite]),
   ]);

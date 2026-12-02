@@ -1,7 +1,10 @@
 /** Tournament, settings, teams, players and standings routes. */
 import type { Player, Team } from '../../src/types/database.types';
-import { isAdmin, notify, ownerTournament, requireAdmin, requireUser, visibleTournament, type Ctx } from '../context';
-import { findSettings, findTournament, getStandings, listCaptains, listPlayers, listTeams } from '../db/queries';
+import type { TournamentBundle } from '../../src/types/tenancy';
+import { notify, ownerTournament, requireUser, tournamentRole, visibleTournament, type Ctx } from '../context';
+// WP1: remove the legacy shims (requireAdmin / isAdmin) from this file.
+import { isAdmin, requireAdmin } from '../legacyAuth';
+import { findCaptainTeam, findSettings, findTournament, getStandings, listCaptains, listPlayers, listTeams } from '../db/queries';
 import { badRequest, conflict, forbidden, id, json, notFound, nowIso, readJson, str } from '../http';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 
@@ -39,7 +42,10 @@ export const slugify = (name: string) =>
 
 // ---------------------------------------------------------------- tournament & settings
 
-/** GET /api/tournament?slug= -> {tournament, settings} (first public tournament without slug). */
+/**
+ * GET /api/tournament?slug= -> TournamentBundle (first public tournament without slug).
+ * WP1: visibility via canView(), and the DEFAULT_TOURNAMENT_SLUG rule when no slug is given.
+ */
 export async function getTournament(c: Ctx): Promise<Response> {
   const slug = c.url.searchParams.get('slug') ?? undefined;
   if (slug !== undefined && !/^[a-z0-9-]{1,120}$/.test(slug)) throw badRequest('Invalid slug');
@@ -47,7 +53,10 @@ export async function getTournament(c: Ctx): Promise<Response> {
   if (!tournament || (!tournament.is_public && !isAdmin(c))) throw notFound('No tournament found in database.');
   const settings = await findSettings(c.env.DB, tournament.id);
   if (!settings) throw notFound('No tournament settings found in database.');
-  return json({ tournament, settings });
+  const role = tournamentRole(c, tournament.id);
+  const team = role === 'captain' ? await findCaptainTeam(c.env.DB, c.session!.actor.userId) : null;
+  const bundle: TournamentBundle = { tournament, settings, viewer: { role, team_id: team?.tournament_id === tournament.id ? team.id : null } };
+  return json(bundle);
 }
 
 const TOURNAMENT_WRITABLE = [

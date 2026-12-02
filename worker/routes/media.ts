@@ -8,7 +8,9 @@
  *   returned URL is stable and safe to cache forever.
  * Serve:  GET /media/<key>, public, immutable cache headers, edge-cached.
  */
-import { requireAdmin, type Ctx } from '../context';
+import type { Ctx } from '../context';
+// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
+import { requireAdmin } from '../legacyAuth';
 import { HttpError, badRequest, json } from '../http';
 import { MEDIA_BUCKETS } from '../schema';
 

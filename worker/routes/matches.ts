@@ -1,6 +1,8 @@
 /** Fixtures and match scoring routes (admin writes, public reads). Writes notify `matches`. */
 import type { Match, MatchEvent } from '../../src/types/database.types';
-import { notify, requireAdmin, visibleTournament, type Ctx } from '../context';
+import { notify, visibleTournament, type Ctx } from '../context';
+// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
+import { requireAdmin } from '../legacyAuth';
 import { findSettings, listMatches } from '../db/queries';
 import { badRequest, conflict, id, int, json, notFound, nowIso, readJson, str } from '../http';
 import { decideWinner, generateFixtures, scoreDelta, type Format } from '../matches/rules';

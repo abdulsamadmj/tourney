@@ -10,6 +10,7 @@
     "demo:deploy": "npm run build:demo && wrangler deploy -c wrangler.demo.jsonc",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:api": "vitest run -c vitest.api.config.ts",
     "typecheck": "tsc --noEmit -p . && tsc -p worker/tsconfig.json && tsc -p scripts/tsconfig.json",
     "cf:types": "wrangler types --strict-vars=false",
     "cf:build": "VITE_BACKEND=cloudflare vite build",

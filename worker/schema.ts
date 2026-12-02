@@ -1,5 +1,5 @@
 /**
- * Column metadata for every D1 table (mirrors migrations/0001_schema.sql).
+ * Column metadata for every D1 table (mirrors migrations/0001_schema.sql and 0005_multi_tenant.sql).
  *
  * Used by the Worker to decode rows (0/1 -> boolean, JSON text -> value) and to
  * validate writes, and by scripts/migrate-supabase-to-cloudflare.ts to turn exported
@@ -38,7 +38,15 @@ export type TableName =
   | 'tournament_groups'
   | 'group_teams'
   | 'matches'
-  | 'match_events';
+  | 'match_events'
+  // 0005_multi_tenant.sql (D1 only: no Supabase counterpart)
+  | 'tournament_members'
+  | 'member_invites'
+  | 'rate_events'
+  | 'email_tokens';
+
+/** Tables added by the multi-tenant migration. They do not exist in the old Supabase project. */
+export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens'];
 
 const text = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', ...extra });
 const ntext = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', nullable: true, ...extra });
@@ -60,6 +68,7 @@ export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place
 export const MATCH_EVENT_TYPE = ['goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution'] as const;
 export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
 export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
+export const TOURNAMENT_ROLES = ['owner', 'admin'] as const;
 
 export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
   auth_users: {
@@ -69,6 +78,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     must_change_password: bool(),
     disabled: bool(),
     last_sign_in_at: nts(),
+    email_verified_at: nts(),
+    is_platform_admin: bool(),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -86,6 +97,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     end_time: { type: 'time', nullable: true },
     status: text({ enum: TOURNAMENT_STATUS }),
     is_public: bool(),
+    media_bytes: int({ min: 0 }),
+    media_count: int({ min: 0 }),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -129,6 +142,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     avatar_url: ntext(),
     role: text({ enum: ROLES }),
     phone: ntext(),
+    tournament_id: ref('tournaments', true),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -268,13 +282,55 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     description: ntext(),
     created_at: ts(),
   },
+  tournament_members: {
+    tournament_id: ref('tournaments'),
+    user_id: ref('auth_users'),
+    role: text({ enum: TOURNAMENT_ROLES }),
+    invited_by: ref('auth_users', true),
+    created_at: ts(),
+  },
+  member_invites: {
+    id: text(),
+    tournament_id: ref('tournaments'),
+    role: text({ enum: ['admin'] }),
+    token_hash: text(),
+    label: ntext(),
+    created_by: ref('auth_users', true),
+    created_at: ts(),
+    expires_at: ts(),
+    revoked_at: nts(),
+    accepted_by: ref('auth_users', true),
+    accepted_at: nts(),
+  },
+  rate_events: {
+    id: int(),
+    bucket: text(),
+    key: text(),
+    at: ts(),
+  },
+  email_tokens: {
+    id: text(),
+    user_id: ref('auth_users'),
+    purpose: text({ enum: ['verify', 'reset'] }),
+    token_hash: text(),
+    created_at: ts(),
+    expires_at: ts(),
+    used_at: nts(),
+  },
 };
 
-/** Insert order that satisfies every foreign key (parents first). */
+/**
+ * Insert order that satisfies every foreign key (parents first). `tournaments` precedes
+ * `profiles` because profiles.tournament_id (0005) references it.
+ */
 export const TABLE_ORDER: readonly TableName[] = [
   'auth_users',
-  'profiles',
   'tournaments',
+  'profiles',
+  'tournament_members',
+  'member_invites',
+  'email_tokens',
+  'rate_events',
   'tournament_settings',
   'teams',
   'team_wallets',

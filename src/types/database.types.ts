@@ -30,6 +30,9 @@ export interface Tournament {
   end_time: string;
   status: TournamentStatus;
   is_public: boolean;
+  /** Upload quota counters (D1 only, migration 0005). Absent on the Supabase and demo backends. */
+  media_bytes?: number;
+  media_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -75,6 +78,11 @@ export interface Profile {
   avatar_url: string | null;
   role: UserRole;
   phone: string | null;
+  /**
+   * The tournament a captain account belongs to (migration 0005). Null for organisers.
+   * Optional because the Supabase backend has no such column.
+   */
+  tournament_id?: string | null;
   created_at: string;
   updated_at: string;
 }

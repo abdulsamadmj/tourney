@@ -5,27 +5,95 @@
 import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
 import { dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, passwordProblem, verifyPassword } from '../auth/password';
 import { clearSessionCookie, clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
+import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
 import { HttpError, badRequest, json, readJson, str } from '../http';
+import { APP_LIMITS, isLocalRequest } from '../limits';
 
 const WINDOW_MINUTES = 15;
 const MAX_FAILS_PER_EMAIL = 8;
 const MAX_FAILS_PER_IP = 30;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function sessionPayload(c: Ctx, userId: string, email: string, mustChangePassword: boolean) {
-  const [profile, captainTeam] = await Promise.all([getProfile(c.env.DB, userId), findCaptainTeam(c.env.DB, userId)]);
+/** SIGNUP_MODE var: open | invite | closed (anything else: closed). */
+export function signupMode(env: Env): AppConfig['signup'] {
+  const v = (env.SIGNUP_MODE ?? '').trim().toLowerCase();
+  return v === 'open' || v === 'invite' ? v : 'closed';
+}
+
+/**
+ * Platform configuration for the SPA (inside every SessionPayload). Sign-up is reported `closed`
+ * when the mode is closed, or when no Turnstile secret is set outside localhost (sign-up would 503).
+ * WP2 owns this function after WP0.
+ */
+export function appConfig(c: Ctx): AppConfig {
+  const mode = signupMode(c.env);
+  const turnstileReady = Boolean(c.env.TURNSTILE_SECRET) || isLocalRequest(c);
   return {
-    user: { id: userId, email: isPlaceholderEmail(email) ? null : email, must_change_password: mustChangePassword },
+    signup: turnstileReady ? mode : 'closed',
+    turnstile_site_key: c.env.TURNSTILE_SITE_KEY?.trim() || null,
+    email: false,
+    default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
+    limits: { ...APP_LIMITS },
+  };
+}
+
+/** Payload for a signed-out browser. */
+export function signedOutPayload(c: Ctx): SessionPayload {
+  return { user: null, profile: null, captainTeam: null, captainTournament: null, memberships: [], config: appConfig(c) };
+}
+
+/**
+ * Session payload for /api/auth/me, /login, /signup and /invite: profile, captain team and
+ * tournament, memberships (owner first, then newest) and the platform config.
+ * WP2 owns this function after WP0.
+ */
+export async function sessionPayload(c: Ctx, userId: string, email: string, mustChangePassword: boolean): Promise<SessionPayload> {
+  const db = c.env.DB;
+  const [profile, captainTeam, extra] = await Promise.all([
+    getProfile(db, userId),
+    findCaptainTeam(db, userId),
+    db.batch([
+      db.prepare('SELECT email_verified_at, is_platform_admin FROM auth_users WHERE id = ?').bind(userId),
+      db
+        .prepare(
+          `SELECT t.id, t.slug, t.name FROM profiles p JOIN tournaments t ON t.id = p.tournament_id
+            WHERE p.id = ? AND p.role = 'captain'`,
+        )
+        .bind(userId),
+      db
+        .prepare(
+          `SELECT m.tournament_id, t.slug, t.name, m.role, t.status, t.tournament_date, t.logo_url
+             FROM tournament_members m JOIN tournaments t ON t.id = m.tournament_id
+            WHERE m.user_id = ?
+            ORDER BY m.role = 'owner' DESC, t.created_at DESC`,
+        )
+        .bind(userId),
+    ]),
+  ]);
+  const user = (extra[0].results[0] ?? null) as { email_verified_at: string | null; is_platform_admin: number } | null;
+  const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
+  const isCaptain = profile?.role === 'captain';
+  return {
+    user: {
+      id: userId,
+      email: isPlaceholderEmail(email) ? null : email,
+      must_change_password: mustChangePassword,
+      email_verified: Boolean(user?.email_verified_at),
+      is_platform_admin: user?.is_platform_admin === 1,
+    },
     profile,
-    captainTeam: profile?.role === 'captain' ? captainTeam : null,
+    captainTeam: isCaptain ? captainTeam : null,
+    captainTournament: isCaptain ? captainTournament : null,
+    memberships: isCaptain ? [] : (extra[2].results as unknown as Membership[]),
+    config: appConfig(c),
   };
 }
 
 /** GET /api/auth/me: current session (200 with nulls when signed out, so no console noise). */
 export async function me(c: Ctx): Promise<Response> {
-  if (!c.session) return json({ user: null, profile: null, captainTeam: null });
+  if (!c.session) return json(signedOutPayload(c));
   const { actor, mustChangePassword } = c.session;
   return json(await sessionPayload(c, actor.userId, actor.email, mustChangePassword));
 }
@@ -92,7 +160,11 @@ const INVITE_ERRORS = {
   expired: 'This invite link has expired. Ask the organiser for a new one.',
 } as const;
 
-/** Where a signed-in user lands after an invite link. */
+/**
+ * Where a signed-in user lands after an invite link. The SPA's LegacyRedirect maps these to
+ * /t/<slug>/... for now. WP2: `/t/<slug>/captain/auction` (the captain's tournament), or
+ * `/dashboard` for an organiser.
+ */
 const landing = (role: string | undefined) => (role === 'admin' ? '/admin' : '/captain/auction');
 
 /**

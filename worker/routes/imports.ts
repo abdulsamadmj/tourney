@@ -14,7 +14,9 @@
  */
 import { INSERT_INVITES_SQL, inviteJson, inviteUrl, makeInvite, placeholderEmail } from '../auth/invite';
 import { NO_PASSWORD } from '../auth/password';
-import { notify, requireAdmin, type Ctx } from '../context';
+import { notify, type Ctx } from '../context';
+// WP1: replace the legacy requireAdmin shim with requireTournamentRole / requireRowRole.
+import { requireAdmin } from '../legacyAuth';
 import { findSettings } from '../db/queries';
 import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../http';
 import type { CsvRecord } from '../../src/lib/import/csv';
@@ -98,7 +100,7 @@ export async function teams(c: Ctx): Promise<Response> {
     if (row.captain_name) {
       captainId = crypto.randomUUID();
       users.push({ id: captainId, email: row.captain_email ?? placeholderEmail(captainId), password_hash: NO_PASSWORD, created_at: at, updated_at: at });
-      profiles.push({ id: captainId, display_name: row.captain_name, email: row.captain_email, role: 'captain', created_at: at, updated_at: at });
+      profiles.push({ id: captainId, display_name: row.captain_name, email: row.captain_email, role: 'captain', tournament_id: tournamentId, created_at: at, updated_at: at });
       const invite = await makeInvite(captainId, now);
       invites.push(invite);
       links.push({
@@ -137,7 +139,7 @@ export async function teams(c: Ctx): Promise<Response> {
   // Order matters for foreign keys: accounts -> profiles -> teams -> wallets/ledger/invites.
   await db.batch([
     bulkInsert(db, 'auth_users', ['id', 'email', 'password_hash', 'created_at', 'updated_at'], users),
-    bulkInsert(db, 'profiles', ['id', 'display_name', 'email', 'role', 'created_at', 'updated_at'], profiles),
+    bulkInsert(db, 'profiles', ['id', 'display_name', 'email', 'role', 'tournament_id', 'created_at', 'updated_at'], profiles),
     bulkInsert(db, 'teams', ['id', 'tournament_id', 'name', 'slug', 'primary_color', 'secondary_color', 'captain_user_id', 'created_at', 'updated_at'], teamRows),
     bulkInsert(db, 'team_wallets', ['id', 'tournament_id', 'team_id', 'allocated_tokens', 'spent_tokens', 'updated_at'], wallets),
     bulkInsert(db, 'token_transactions', ['id', 'tournament_id', 'team_id', 'transaction_type', 'amount', 'description', 'created_at'], ledger),

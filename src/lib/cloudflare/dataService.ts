@@ -16,7 +16,19 @@ import type {
   Tournament,
   TournamentSettings,
 } from '@/types/database.types';
-import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult } from '@/lib/supabase/dataService';
+import type {
+  AcceptedInvite,
+  CreateTournamentInput,
+  MemberInviteLink,
+  MemberInvitePreview,
+  MembersList,
+  SlugCheck,
+  TournamentBundle,
+  TournamentSummary,
+  TournamentViewer,
+} from '@/types/tenancy';
+import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
+import { getActiveSlug } from '@/lib/tournament/active';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { ApiError, api, del, get, patch, post } from './api';
 import type { CsvRecord } from '@/lib/import/csv';
@@ -26,6 +38,13 @@ import { subscribeTopic } from './realtime';
 import { anyLiveSnapshot, getLiveSnapshot } from './liveCache';
 
 const enc = encodeURIComponent;
+
+/**
+ * Viewer role per tournament slug, from the last GET /api/tournament. Pushed live snapshots
+ * carry no viewer, so a snapshot answers getTournament() only once the viewer is known.
+ * Sign-in / sign-out are POSTs, which clear the snapshots (api.ts), so the next call refetches.
+ */
+const viewers = new Map<string, TournamentViewer>();
 
 function anySnapshotForAuction(auctionId: string) {
   const snap = anyLiveSnapshot();
@@ -49,16 +68,61 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
     // 1. TOURNAMENT & SETTINGS
     // Auction reads are answered from the pushed live snapshot when this tab has a fresh one
     // (see liveCache.ts); otherwise they go to the API.
-    async getTournament(slug?: string) {
-      const snap = anyLiveSnapshot(slug);
-      if (snap) return { tournament: snap.tournament, settings: snap.settings };
-      return get<{ tournament: Tournament; settings: TournamentSettings }>(`/api/tournament${slug ? `?slug=${enc(slug)}` : ''}`);
+    // No slug: the tournament in the URL (active slug), else the server's default tournament.
+    async getTournament(slug?: string): Promise<TournamentBundle> {
+      const s = slug ?? getActiveSlug() ?? undefined;
+      const snap = s ? anyLiveSnapshot(s) : null;
+      const viewer = s ? viewers.get(s) : undefined;
+      if (snap && viewer) return { tournament: snap.tournament, settings: snap.settings, viewer };
+      const bundle = await get<TournamentBundle>(`/api/tournament${s ? `?slug=${enc(s)}` : ''}`);
+      // A Worker from before multi-tenancy sends no viewer.
+      const v: TournamentViewer = bundle.viewer ?? { role: null, team_id: null };
+      viewers.set(bundle.tournament.slug, v);
+      return { ...bundle, viewer: v };
     },
     async updateTournament(id: string, updates: Partial<Tournament>) {
       return patch<Tournament>(`/api/tournaments/${enc(id)}`, updates);
     },
-    async updateTournamentSettings(tournamentId: string, updates: Partial<TournamentSettings>) {
+    /** `timer_seconds` (10-120) is written to auctions.timer_seconds by the Worker (WP1). */
+    async updateTournamentSettings(tournamentId: string, updates: SettingsUpdate) {
       return patch<TournamentSettings>(`/api/tournaments/${enc(tournamentId)}/settings`, updates);
+    },
+
+    // 1b. TENANCY (docs/design/MULTI_TENANT.md section 3.1)
+    async listMyTournaments() {
+      return get<TournamentSummary[]>('/api/tournaments');
+    },
+    async checkSlug(slug: string) {
+      return get<SlugCheck>(`/api/slug-check?slug=${enc(slug)}`);
+    },
+    async createTournament(input: CreateTournamentInput) {
+      const bundle = await post<TournamentBundle>('/api/tournaments', input);
+      viewers.set(bundle.tournament.slug, bundle.viewer);
+      return bundle;
+    },
+    async deleteTournament(id: string, confirmName: string) {
+      await api<{ success: boolean }>('DELETE', `/api/tournaments/${enc(id)}`, { confirm_name: confirmName });
+    },
+    async listMembers(tournamentId: string) {
+      return get<MembersList>(`/api/tournaments/${enc(tournamentId)}/members`);
+    },
+    async createMemberInvite(tournamentId: string, label?: string) {
+      return post<MemberInviteLink>(`/api/tournaments/${enc(tournamentId)}/member-invites`, label ? { label } : {});
+    },
+    async revokeMemberInvite(tournamentId: string, inviteId: string) {
+      await del(`/api/tournaments/${enc(tournamentId)}/member-invites/${enc(inviteId)}`);
+    },
+    async removeMember(tournamentId: string, userId: string) {
+      await del(`/api/tournaments/${enc(tournamentId)}/members/${enc(userId)}`);
+    },
+    async transferOwnership(tournamentId: string, userId: string) {
+      await post(`/api/tournaments/${enc(tournamentId)}/transfer`, { user_id: userId });
+    },
+    async previewMemberInvite(token: string) {
+      return post<MemberInvitePreview>('/api/member-invites/preview', { token });
+    },
+    async acceptMemberInvite(token: string) {
+      return post<AcceptedInvite>('/api/member-invites/accept', { token });
     },
 
     // 2. TEAMS
@@ -75,8 +139,9 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
         throw e;
       }
     },
-    async getCaptains() {
-      return get<Profile[]>('/api/captains');
+    /** Captains of one tournament (the Worker requires the id after WP1; WP5 passes it everywhere). */
+    async getCaptains(tournamentId?: string) {
+      return get<Profile[]>(`/api/captains${tournamentId ? `?tournament_id=${enc(tournamentId)}` : ''}`);
     },
     async createTeam(teamData) {
       return post<Team>('/api/teams', teamData);
