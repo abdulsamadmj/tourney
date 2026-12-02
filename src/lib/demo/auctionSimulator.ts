@@ -1,8 +1,12 @@
 /**
  * Demo auction simulator: fakes captains bidding and an auctioneer selling, using only
  * public dataService methods. Demo/offline mode only (no-op when Supabase is configured).
+ *
+ * Always drives the seeded tournament (DEFAULT_TOURNAMENT_ID), whichever tournament the tab
+ * shows (docs/design/MULTI_TENANT.md section 5): every call passes its id, so a tab on another
+ * tournament, or the dashboard, never sends simulated bids anywhere else.
  */
-import { dataService } from '@/lib/supabase/dataService';
+import { dataService, seededDemoTournament } from '@/lib/supabase/dataService';
 import { BACKEND } from '@/lib/backend';
 import type { Team } from '@/types/database.types';
 import { buildScenario, type NarrationScenarioId } from './narrationScenarios';
@@ -14,8 +18,9 @@ const randInt = (min: number, max: number) => Math.floor(rand(min, max + 1));
 const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 const left = (t: Team) => (t.wallet ? t.wallet.allocated_tokens - t.wallet.spent_tokens : 0);
 
+/** The seeded tournament and its auction (never the active slug's tournament). */
 async function context() {
-  const { tournament, settings } = await dataService.getTournament();
+  const { tournament, settings } = seededDemoTournament();
   const auction = await dataService.getAuctionSession(tournament.id);
   return { tournament, settings, auction };
 }
@@ -117,10 +122,11 @@ export async function simulateBurst(count = 3, gapMs = 300): Promise<SimResult> 
   return { ok: placed > 0, message: `Burst: ${placed}/${count} bids` };
 }
 
+/** The dock's reset: the seeded tournament starts over; tournaments created in this browser are kept. */
 export function resetDemo(): SimResult {
   if (!isDemoMode()) return { ok: false, message: 'Simulator is demo-mode only' };
-  dataService.resetDemoData(); // autopilot (if running) just carries on with the fresh seed
-  return { ok: true, message: 'Demo data reset' };
+  dataService.resetDemoData({ seededOnly: true }); // autopilot (if running) just carries on with the fresh seed
+  return { ok: true, message: 'Demo auction reset' };
 }
 
 // ---------------------------------------------------------------------------
@@ -210,7 +216,7 @@ export async function runNarrationScenario(id: NarrationScenarioId, onStatus: (m
     if (!auction?.current_player_id || auction.current_bidder_team_id) {
       const hadBids = Boolean(auction?.current_bidder_team_id);
       onStatus('Next lot…');
-      if (!(await nominateNext()).ok) resetDemo(); // out of players: reseed, player 1 is back in the ring
+      if (!(await nominateNext()).ok) dataService.resetDemoData({ seededOnly: true }); // out of players: reseed, player 1 is back in the ring
       waitMs = hadBids ? 8000 : 3500;
     } else waitMs = 800;
     await scenarioSleep(waitMs, token);
@@ -452,7 +458,7 @@ async function loop(token: number) {
     if (!auction?.current_player_id) {
       const pool = await dataService.getAuctionPlayers(tournament.id);
       if (!pool.some(ap => ap.status === 'upcoming')) {
-        dataService.resetDemoData(); // reseed: player 1 is back in the ring
+        dataService.resetDemoData({ seededOnly: true }); // reseed the demo tournament (created ones stay): player 1 is back in the ring
       } else {
         await nominateNext();
       }
