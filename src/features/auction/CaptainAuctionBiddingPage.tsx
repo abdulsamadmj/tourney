@@ -11,6 +11,7 @@ import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { haptic } from '@/lib/haptics';
 import {
   AuctionOverlayHost,
+  useAuctionIntensity,
   eventCueKey,
   useLastSeconds,
   useStageSize,
@@ -43,7 +44,9 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
   // Auctioneer narrator: default OFF in the console (toggle in the team strip).
-  useAnnouncer(live, experience, { context: 'console' });
+  // Intensity (reads the bidding; drives the narrator and the theme hook). One per page.
+  const intensity = useAuctionIntensity(live);
+  useAnnouncer(live, experience, { context: 'console', intensity });
 
   // Demo only (dev demo or public demo build): ?team=<slug|id|monogram> lets several devices bid as different clubs.
   const demoTeamParam =
@@ -85,7 +88,7 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
       sfx={experience.sfx}
       onBidPlaced={amount => success('Bid Placed!', `Your team is now leading with ${amount} tokens.`)}
       onBidFailed={(title, msg) => error(title, msg)}
-      overlays={<AuctionOverlayHost experience={experience} live={live} compact contained reducedMotion={reducedMotion} />}
+      overlays={<AuctionOverlayHost experience={experience} live={live} compact contained reducedMotion={reducedMotion} intensity={intensity} />}
     />
   );
 };

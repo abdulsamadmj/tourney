@@ -20,6 +20,9 @@ import {
   type Line,
 } from '../lib/announcer/script';
 import { planLines } from '../lib/announcer/plan';
+import { calloutLine } from '../lib/announcer/script';
+import { browserVoiceFor, deliveryFor, NEUTRAL_DELIVERY } from '../lib/announcer/delivery';
+import { CALLOUT_IDS, type Cue } from '../features/auction/live/intensity';
 import { narratorStatusLabel, onClipFailed, onClipLate, routeLine } from '../lib/announcer/policy';
 import { Narrator, type NarratorClock, type SpeechPort } from '../lib/announcer/narrator';
 import { pickVoice, rankVoices, type VoiceLike } from '../lib/announcer/voices';
@@ -141,6 +144,89 @@ describe('script lines per moment', () => {
   });
 });
 
+describe('intensity-aware lines', () => {
+  const sc = defaultAnnouncerScript;
+  const base = { increment: 10, burst: 1 };
+  const cue = (id: Cue['id'], form: Cue['form'], teams: string[], data = {}): Cue => ({ id, form, priority: 1, teams, at: 0, expiresAt: 0, seq: 1, serial: 1, amount: 160, data });
+
+  it('no level: exactly today\'s lines; a level picks its pool', () => {
+    const b = { ...base, amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10 };
+    expect(T(bidLine(sc, new LinePicker(firstRng), b))).toBe('Seventy! Blue Thunder!');
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'calm' }))).toBe('Seventy! Blue Thunder step up.'); // key 7 % 4 = 3
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'heated' }))).toBe('Seventy! Right back!');
+    // frenzy: a price chant, the bare team name every third call
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 7 }))).toBe('Seventy!');
+    expect(T(bidLine(sc, new LinePicker(firstRng), { ...b, level: 'frenzy', count: 9 }))).toBe('Seventy! Blue Thunder!');
+  });
+
+  it('a tail cue replaces the team phrase; plain keeps the normal line', () => {
+    const l = bidLine(sc, new LinePicker(firstRng), { ...base, amount: 160, team: 'Golden Hawks', previousTeam: 'Red Titans', delta: 10, level: 'calm' }, cue('lateBid', 'tail', ['Golden Hawks'], { late: 'late' }));
+    expect(l?.parts).toEqual(['One-sixty!', 'A late bid from Golden Hawks!']); // key 16 % 3 = 1
+    expect(l?.callout).toBe('lateBid');
+    expect(l?.plain?.[0]).toBe('One-sixty!');
+    expect(l?.plain?.length).toBe(2);
+    expect(l?.speed).toBe(MOMENT_SPEED.bid);
+  });
+
+  it('sold: hot forms by peak level, one suffix part, plain without it', () => {
+    const l = soldLine(sc, new LinePicker(firstRng), { name: 'A', team: 'Golden Hawks', amount: 180, peakLevel: 'frenzy' }, 10, cue('firstSale', 'suffix', ['Golden Hawks']));
+    expect(l?.parts).toEqual(['Sold!', 'Golden Hawks win it!', 'One-eighty!', 'Take a bow!', 'First signing tonight!']); // key 18 % 4 = 2
+    expect(l?.plain).toEqual(['Sold!', 'Golden Hawks win it!', 'One-eighty!', 'Take a bow!']);
+    expect(l?.alt).toEqual(['Sold!', 'One-eighty!']);
+  });
+
+  it('countdown: hush and hot-lot forms carry price and team', () => {
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingOnce', { team: 'Golden Hawks', amount: 180, hush: true, peakLevel: 'heated' }))).toBe('One-eighty with Golden Hawks… Going once…');
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingTwice', { team: 'Golden Hawks', amount: 180, peakLevel: 'heated' }))).toBe('Fair warning… Going twice…');
+    expect(T(countdownLine(sc, new LinePicker(firstRng), 'goingOnce', { team: 'Golden Hawks', amount: 90, peakLevel: 'calm' }))).toBe('Going once…');
+  });
+
+  it('every callout has a line, no rating words, at most one "!" per part', () => {
+    for (const id of CALLOUT_IDS) {
+      const l = calloutLine(sc, new LinePicker(firstRng), { id, form: 'tail', teams: ['Red Titans', 'Blue Thunder'], amount: 50, data: {} });
+      expect(l?.parts.length, id).toBeGreaterThan(0);
+      for (const p of l!.parts) {
+        expect((p.match(/!/g) ?? []).length, p).toBeLessThanOrEqual(1);
+        expect(p, p).not.toMatch(/rating|rated|\d/i);
+      }
+    }
+  });
+});
+
+describe('intensity delivery', () => {
+  it('off: today\'s delivery exactly', () => {
+    expect(deliveryFor(null)).toBe(NEUTRAL_DELIVERY);
+    expect(NEUTRAL_DELIVERY).toMatchObject({ rate: 1, partGapMs: 60, presenceDb: 3.5, wet: 0.16, duck: 0.45, bidGapMs: 900 });
+    expect(deliveryFor({ heat: 0.1, level: 'calm', hush: false })).toMatchObject({ rate: 1, partGapMs: 60, presenceDb: 3.5, wet: 0.16, duck: 0.45, bidGapMs: 900 });
+  });
+  it('rises with heat up to the one-semitone cap; bid gap per level; hush relaxes', () => {
+    const f = deliveryFor({ heat: 0.97, level: 'frenzy', hush: false });
+    expect(f).toMatchObject({ rate: 1.06, partGapMs: 25, presenceDb: 5.5, wet: 0.09, duck: 0.35, bidGapMs: 600 });
+    let prev = 0;
+    for (let h = 0; h <= 1; h += 0.05) {
+      const d = deliveryFor({ heat: h, level: 'heated', hush: false });
+      expect(d.rate).toBeGreaterThanOrEqual(prev);
+      expect(d.rate).toBeLessThanOrEqual(1.06);
+      prev = d.rate;
+    }
+    expect(deliveryFor({ heat: 0.5, level: 'heated', hush: true })).toMatchObject({ rate: 0.97, partGapMs: 140, wet: 0.2, bidGapMs: 900 });
+    expect(deliveryFor({ heat: 0.97, level: 'frenzy', hush: false }, { pitchLift: false }).rate).toBe(1);
+  });
+  it('browser voice: rate x (1 + 0.08 heat), pitch + 0.06 heat', () => {
+    const d = deliveryFor({ heat: 1, level: 'frenzy', hush: false });
+    expect(browserVoiceFor(d, 1.1, 0.85)).toEqual({ rate: 1.1 * 1.08, pitch: 0.85 + 0.06 });
+    expect(browserVoiceFor(d, 1.1, 0.85, { pitchLift: false }).pitch).toBe(0.85);
+    expect(browserVoiceFor(NEUTRAL_DELIVERY, 1.1, 0.85)).toEqual({ rate: 1.1, pitch: 0.85 });
+  });
+  it('prefs: intensity and pitch lift default on, persist; ?intensity=0 overrides', () => {
+    expect(DEFAULT_ANNOUNCER_PREF.intensity).toBe(true);
+    expect(DEFAULT_ANNOUNCER_PREF.pitchLift).toBe(true);
+    const p = parseAnnouncerPref(serializeAnnouncerPref({ ...DEFAULT_ANNOUNCER_PREF, intensity: false, pitchLift: false }));
+    expect([p.intensity, p.pitchLift]).toEqual([false, false]);
+    expect(parseAnnouncerPref('{"screen":true}').intensity).toBe(true);
+  });
+});
+
 describe('variant rotation', () => {
   it('never picks the same variant twice in a row (random)', () => {
     let seed = 7;
@@ -241,6 +327,62 @@ describe('prefetch planner', () => {
     expect(plan.every(l => l.moment === 'sold' || l.moment === 'goingOnce' || l.moment === 'goingTwice')).toBe(true);
     expect(plan.some(l => /seventy/i.test(l.text))).toBe(true);
     expect(plan.some(l => /eighty|ninety/i.test(l.text))).toBe(false);
+  });
+});
+
+describe('prefetch planner with intensity', () => {
+  const teams = ['Red Titans', 'Blue Thunder', 'Shadow Wolves', 'Golden Hawks'];
+  const base = {
+    script: defaultAnnouncerScript, increment: 10, teams, leader: 'Red Titans', amount: 120, bidCount: 8,
+    player: { name: 'Lucas Silva' }, next: { lot: 4, name: 'Tariq Al-Mansoor', position: 'DEF' as const, amount: 50 },
+  };
+  it('without intensity: the same plan as before', () => {
+    const a = planLines({ ...base, picker: new LinePicker(firstRng) }).map(l => l.text);
+    const b = planLines({ ...base, picker: new LinePicker(firstRng), intensity: null, armed: [] }).map(l => l.text);
+    expect(b).toEqual(a);
+  });
+  it('armed callouts come right after the first block, before the ladder and the team calls', () => {
+    const plan = planLines({
+      ...base, picker: new LinePicker(firstRng), ladder: { from: 50, to: 400 },
+      intensity: { level: 'heated', hush: false, peakLevel: 'heated', activeBidders: ['Red Titans', 'Blue Thunder'] },
+      armed: [{ id: 'duel', teams: ['Red Titans', 'Blue Thunder'], data: { beat: 4 } }, { id: 'lull', teams: [] }, { id: 'hotSold', teams: ['Blue Thunder'] }],
+    });
+    const texts = plan.map(l => l.text);
+    const nom = plan.findIndex(l => l.moment === 'nominate');
+    const duel = texts.indexOf('Two-horse race!');
+    expect(duel).toBeGreaterThan(nom);
+    expect(texts.indexOf('Silence in the room…')).toBeGreaterThan(nom);
+    expect(texts.some(t => /^Sold! .*Blue Thunder.* One-twenty!/.test(t))).toBe(true);
+    const firstTeamCall = texts.findIndex(t => /^One-thirty! .+/.test(t));
+    expect(duel).toBeLessThan(firstTeamCall);
+    expect(duel).toBeLessThan(texts.indexOf('Two hundred!'));
+    // heated tails of the active bidders are ahead of the far ladder
+    expect(texts.indexOf('Blue Thunder!')).toBeGreaterThan(-1);
+    expect(texts.indexOf('Blue Thunder!')).toBeLessThan(texts.indexOf('Two hundred!'));
+    // idle warm-up: generic callout parts
+    expect(texts).toContain('A new record for the night!');
+  });
+  it('predicted bid lines at a level match what is said; frenzy plans the price chant', () => {
+    const picker = new LinePicker(firstRng);
+    const I = { level: 'heated' as const, hush: false, peakLevel: 'heated' as const, activeBidders: ['Red Titans'] };
+    const texts = planLines({ ...base, picker, intensity: I }).map(l => l.text);
+    const said = bidLine(defaultAnnouncerScript, picker, { amount: 130, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 9, level: 'heated' });
+    expect(texts).toContain(said!.text);
+    // at every level the plan predicts the line that is then said (a slow exchange: burst 1)
+    for (const level of ['calm', 'building', 'heated', 'frenzy'] as const) {
+      const pk = new LinePicker(firstRng);
+      const plan = planLines({ ...base, picker: pk, intensity: { ...I, level, peakLevel: level } }).map(l => l.text);
+      for (const [team, amount] of [['Blue Thunder', 130], ['Shadow Wolves', 130]] as const) {
+        const line = bidLine(defaultAnnouncerScript, pk.clone(), { amount, team, previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 9, level });
+        expect(plan, `${level}: ${line!.text}`).toContain(line!.text);
+      }
+    }
+    // idle warm-up: with intensity the calm tails of every team are rendered ahead (the lines a quiet lot says)
+    const warm = planLines({ ...base, picker: new LinePicker(firstRng), bids: true, intensity: { ...I, level: 'calm', peakLevel: 'calm' } }).map(l => l.text);
+    for (const team of teams) expect(warm).toContain(`${team} take the lead.`);
+    expect(warm).toContain('Big move!'); // the short jump tail
+    const f = planLines({ ...base, picker: new LinePicker(firstRng), intensity: { ...I, level: 'frenzy' } }).map(l => l.text);
+    expect(f.slice(0, 3)).toEqual(['One-thirty!', 'One-forty!', 'One-fifty!']);
   });
 });
 
@@ -407,7 +549,7 @@ describe('Narrator queue / throttle', () => {
     expect(texts.length).toBeLessThanOrEqual(5);
     expect(texts[texts.length - 1]).toBe('Bid 19');
     for (let i = 1; i < speech.spoken.length; i++) expect(speech.spoken[i].t - speech.spoken[i - 1].t).toBeGreaterThanOrEqual(900);
-    expect(n.waiting).toEqual({ bid: null, major: null });
+    expect(n.waiting).toEqual({ bid: null, major: null, color: null });
   });
 
   it('sold preempts bid lines: cuts the one speaking and drops the waiting one', () => {
@@ -502,8 +644,121 @@ describe('Narrator queue / throttle', () => {
     g.say('Lot one.', 'major');
     g.stop();
     expect(g.speaking).toBeNull();
-    expect(g.waiting).toEqual({ bid: null, major: null });
+    expect(g.waiting).toEqual({ bid: null, major: null, color: null });
     expect(idle).toBeGreaterThan(0);
+  });
+});
+
+describe('Narrator color lines and bid gap (intensity)', () => {
+  let clock: FakeClock;
+  let speech: FakeSpeech;
+  let n: Narrator;
+  let cut: string[] = [];
+  beforeEach(() => {
+    clock = new FakeClock();
+    speech = new FakeSpeech(clock, 20); // 20ms per character
+    cut = [];
+    n = new Narrator(speech, { clock, onCut: t => cut.push(t) });
+  });
+  const texts = () => speech.spoken.map(s => s.text);
+
+  it('waits for the bid line to end plus 400ms quiet, then speaks if not expired', () => {
+    n.say('Seventy! Blue Thunder!', 'bid'); // 22 chars → 440ms
+    n.say('Double the opening price!', 'color', { expiresAt: 2500 });
+    expect(n.waiting.color).toBe('Double the opening price!');
+    clock.advance(839);
+    expect(texts()).toEqual(['Seventy! Blue Thunder!']);
+    clock.advance(1);
+    expect(speech.spoken[1]).toEqual({ t: 840, text: 'Double the opening price!' });
+  });
+
+  it('expires instead of speaking late, and never starts while a bid is due', () => {
+    n.say('A long bid line that keeps going for a while.', 'bid'); // 46 chars → 920ms
+    n.say('Silence in the room…', 'color', { expiresAt: 1000 });
+    clock.advance(5000);
+    expect(texts()).toEqual(['A long bid line that keeps going for a while.']);
+    expect(n.waiting.color).toBeNull();
+  });
+
+  it('a bid, major or countdown line drops a waiting color line and cuts a speaking one', () => {
+    n.say('Silence in the room…', 'color', { expiresAt: 2000 });
+    expect(texts()).toEqual(['Silence in the room…']);
+    n.say('Eighty! Red Titans!', 'bid');
+    expect(cut).toEqual(['Silence in the room…']);
+    expect(texts()[1]).toBe('Eighty! Red Titans!');
+    n.say('Two-horse race!', 'color', { expiresAt: 5000 });
+    n.say('Going once…', 'timer');
+    clock.advance(5000);
+    expect(texts()).toEqual(['Silence in the room…', 'Eighty! Red Titans!', 'Going once…']);
+    n.say('Still no bid at fifty.', 'color', { expiresAt: 20000 });
+    n.say('Sold!', 'major');
+    expect(cut).toContain('Still no bid at fifty.');
+  });
+
+  it('never starts while a major line owns the floor', () => {
+    n.say('Lot three. Lucas Silva.', 'major');
+    n.say('Silence in the room…', 'color', { expiresAt: 10000 });
+    clock.advance(10000);
+    expect(texts()).toEqual(['Lot three. Lucas Silva.']);
+  });
+
+  it('one slot: newest wins unless the waiting one has a higher priority', () => {
+    n.say('Bid line here.', 'bid');
+    n.say('Low priority', 'color', { expiresAt: 3000, priority: 3 });
+    n.say('High priority', 'color', { expiresAt: 3000, priority: 1 });
+    n.say('Another low', 'color', { expiresAt: 3000, priority: 3 });
+    clock.advance(3000);
+    expect(texts()).toEqual(['Bid line here.', 'High priority']);
+  });
+
+  it('skipped when it cannot end 400ms before the next countdown call', () => {
+    n.say('Still no bid at fifty. Anyone?', 'color', { expiresAt: 1500, mustEndBy: 2000, durationMs: 1700 });
+    expect(texts()).toEqual([]);
+    n.say('Still no bid at fifty. Anyone?', 'color', { expiresAt: 1500, mustEndBy: 2000, durationMs: 1500 });
+    expect(texts()).toEqual(['Still no bid at fifty. Anyone?']);
+  });
+
+  it('onSettle: spoken, cut, replaced, expired, and a color line made stale before it starts', () => {
+    const out: string[] = [];
+    const rec = (name: string) => (o: string) => out.push(`${name}:${o}`);
+    n.say('Seventy! Blue Thunder take the lead in a long line.', 'bid', { onSettle: rec('b1') }); // 1s
+    clock.advance(100);
+    n.say('Eighty! Red Titans!', 'bid', { onSettle: rec('b2') }); // waits for the throttle
+    n.say('Ninety! Golden Hawks!', 'bid', { onSettle: rec('b3') }); // replaces it
+    clock.advance(800); // b3 starts and cuts b1
+    clock.advance(2000);
+    expect(out).toEqual(['b2:dropped', 'b1:cut', 'b3:spoken']);
+    out.length = 0;
+    let valid = true;
+    n.say('Double the opening price!', 'color', { expiresAt: clock.t + 2500, valid: () => valid, onSettle: rec('c1') });
+    expect(out).toEqual([]);
+    clock.advance(2000);
+    expect(out).toEqual(['c1:spoken']);
+    n.say('Bid line.', 'bid');
+    n.say('Silence in the room…', 'color', { expiresAt: clock.t + 2500, valid: () => valid, onSettle: rec('c2') });
+    valid = false; // a bid landed in the tracker meanwhile
+    clock.advance(2500);
+    expect(out).toEqual(['c1:spoken', 'c2:dropped']);
+    expect(texts()).not.toContain('Silence in the room…');
+  });
+
+  it('onSettle: a line the port skipped (clip not rendered) is dropped, not spoken', () => {
+    const out: string[] = [];
+    const skipper: SpeechPort = { speak: (_t, onEnd) => onEnd(true), cancel: () => {} };
+    const m = new Narrator(skipper, { clock });
+    m.say('One-sixty! Record price!', 'bid', { onSettle: o => out.push(o) });
+    expect(out).toEqual(['dropped']);
+  });
+
+  it('setBidGap changes the bid throttle (clamped)', () => {
+    n.setBidGap(600);
+    n.say('Bid 1', 'bid');
+    clock.advance(100);
+    n.say('Bid 2', 'bid');
+    clock.advance(500);
+    expect(speech.spoken.map(s => s.t)).toEqual([0, 600]);
+    n.setBidGap(50);
+    expect(n.bidGap).toBe(300);
   });
 });
 
@@ -548,7 +803,7 @@ describe('fallback voice off (neural or silence)', () => {
     clock.advance(500);
     expect(started).toEqual(['Lot one. A. We start at fifty.', 'Fifty! Red Titans get us going!', 'Sold! Red Titans! Fifty!']);
     expect(n.speaking).toBeNull();
-    expect(n.waiting).toEqual({ bid: null, major: null });
+    expect(n.waiting).toEqual({ bid: null, major: null, color: null });
   });
 
   it('the popover says why the narrator is silent', () => {

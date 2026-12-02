@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { AuctionExperience } from '@/features/auction/experiences/types';
 import type { LiveAuctionState } from './types';
 import { useOverlayQueue, type ActiveOverlay, type OverlayQueue } from './useEventQueue';
 import { usePrefersReducedMotion } from './useReducedMotion';
 import { useAuctionSfx } from './useAuctionSfx';
+import type { AuctionIntensityStore } from './useAuctionIntensity';
 
 export interface AuctionOverlayHostProps {
   experience: AuctionExperience;
@@ -22,6 +23,36 @@ export interface AuctionOverlayHostProps {
   contained?: boolean;
   /** Play the experience's sound pack for events and the last-5s clock ticks. Default true. */
   sound?: boolean;
+  /**
+   * Live intensity (useAuctionIntensity). The host writes it on its root element for themes:
+   * `--auction-heat` (0..1, when it moves by 0.02+), `data-heat="calm|building|heated|frenzy"` and
+   * `data-hush`. Straight to the DOM from the store (no re-render). Themes may read it; none has to.
+   */
+  intensity?: AuctionIntensityStore | null;
+}
+
+/** Write the intensity theme hook on `el` from the store; returns the unsubscribe. */
+export function bindIntensityAttributes(el: HTMLElement, store: AuctionIntensityStore): () => void {
+  let heat = -1;
+  const write = () => {
+    const s = store.getSnapshot();
+    if (!s) return;
+    if (Math.abs(s.heat - heat) >= 0.02 || (s.heat === 0 && heat !== 0)) {
+      heat = s.heat;
+      el.style.setProperty('--auction-heat', s.heat.toFixed(2));
+    }
+    if (el.dataset.heat !== s.level) el.dataset.heat = s.level;
+    if (s.hush) el.dataset.hush = '';
+    else delete el.dataset.hush;
+  };
+  write();
+  const un = store.subscribe(write);
+  return () => {
+    un();
+    el.style.removeProperty('--auction-heat');
+    delete el.dataset.heat;
+    delete el.dataset.hush;
+  };
 }
 
 const NO_EVENTS: LiveAuctionState['events'] = [];
@@ -39,8 +70,15 @@ export const AuctionOverlayHost: React.FC<AuctionOverlayHostProps> = ({
   compact,
   contained,
   sound = true,
+  intensity,
 }) => {
   const osReduced = usePrefersReducedMotion();
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el || !intensity) return;
+    return bindIntensityAttributes(el, intensity);
+  }, [intensity]);
   // Sound is wired here so every experience gets it, whether or not it defines `sfx`.
   useAuctionSfx(live, experience.sfx, { enabled: sound });
   const own = useOverlayQueue(queue ? NO_EVENTS : live.events, {
@@ -67,6 +105,7 @@ export const AuctionOverlayHost: React.FC<AuctionOverlayHostProps> = ({
 
   return (
     <div
+      ref={rootRef}
       className={contained ? 'absolute inset-0' : 'fixed inset-0'}
       style={{ zIndex: 60, pointerEvents: 'none' }}
       data-overlay-host=""

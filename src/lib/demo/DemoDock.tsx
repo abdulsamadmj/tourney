@@ -9,17 +9,22 @@ import {
   isDemoMode,
   nominateNext,
   onAutopilotChange,
+  onScenarioChange,
   resetDemo,
+  runNarrationScenario,
+  runningScenario,
   simulateBid,
   simulateBurst,
   simulateSell,
   simulateUnsold,
   joinAutopilot,
   setAutopilotEnabled,
+  stopScenario,
   togglePause,
   wasAutopilotTurnedOff,
   type SimResult,
 } from './auctionSimulator';
+import { SCENARIO_IDS, buildScenario, type NarrationScenarioId } from './narrationScenarios';
 
 function param(name: string): string | null {
   try {
@@ -46,6 +51,7 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
   const [auto, setAuto] = useState(isAutopilotRunning);
   const [status, setStatus] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  const [scenario, setScenario] = useState<NarrationScenarioId | null>(runningScenario);
 
   useEffect(() => {
     if (!enabled) return;
@@ -61,6 +67,8 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
       leave();
     };
   }, [enabled]);
+
+  useEffect(() => (enabled ? onScenarioChange(setScenario) : undefined), [enabled]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -84,6 +92,12 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
     } finally {
       setBusy(false);
     }
+  }, []);
+
+  const play = useCallback(async (id: NarrationScenarioId) => {
+    setStatus(`${id}: starting…`);
+    const r = await runNarrationScenario(id, setStatus);
+    setStatus(r.message);
   }, []);
 
   if (!enabled) return null;
@@ -116,6 +130,29 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
             <button type="button" className={btn} disabled={busy} onClick={() => run(nominateNext)}>Next player</button>
             <button type="button" className={btn} disabled={busy} onClick={() => run(togglePause)}>Pause / resume</button>
             <button type="button" className={btn} disabled={busy} onClick={() => run(resetDemo)}>Reset demo</button>
+          </div>
+          <div className="flex flex-col gap-1.5" role="group" aria-label="Narration scenarios">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Narration scenarios</span>
+            <div className="grid grid-cols-4 gap-1.5">
+              {SCENARIO_IDS.map(id => (
+                <button
+                  key={id}
+                  type="button"
+                  className={btn}
+                  disabled={busy || scenario != null}
+                  title={buildScenario(id, { startingBid: 50, increment: 10, record: null }).hears}
+                  onClick={() => void play(id)}
+                  data-scenario={id}
+                >
+                  {buildScenario(id, { startingBid: 50, increment: 10, record: null }).label}
+                </button>
+              ))}
+            </div>
+            {scenario && (
+              <button type="button" className={btn} onClick={stopScenario}>
+                Stop {scenario}
+              </button>
+            )}
           </div>
           <button
             type="button"

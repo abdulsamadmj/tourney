@@ -1,0 +1,21 @@
+{
+  "name": "statement-jump",
+  "description": "A steady lot, then Shadow Wolves jump six increments (80 to 140): the statement callout, a kick in heat, a quick answer, then silence.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 57500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"red","amount":50},
+    {"t":8500,"do":"bid","team":"blue","amount":60},
+    {"t":12500,"do":"bid","team":"hawks","amount":70},
+    {"t":16500,"do":"bid","team":"blue","amount":80},
+    {"t":19500,"do":"bid","team":"wolves","amount":140},
+    {"t":22000,"do":"bid","team":"red","amount":150},
+    {"t":52500,"do":"sold","team":"red","price":150}
+  ]
+}

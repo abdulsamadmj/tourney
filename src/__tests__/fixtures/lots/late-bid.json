@@ -1,0 +1,20 @@
+{
+  "name": "late-bid",
+  "description": "Golden Hawks bid with 4s left, Blue Thunder with 2.5s left on the next clock: \"late bid\" then \"late, late\", each said with the bid. The first sale of the night.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 0,
+  "sessionRecord": null,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 108500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"red","amount":50},
+    {"t":11500,"do":"bid","team":"blue","amount":60},
+    {"t":19500,"do":"bid","team":"red","amount":70},
+    {"t":45500,"do":"bid","team":"hawks","amount":80},
+    {"t":73000,"do":"bid","team":"blue","amount":90},
+    {"t":104000,"do":"sold","team":"blue","price":90}
+  ]
+}

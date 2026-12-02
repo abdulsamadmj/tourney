@@ -29,7 +29,8 @@ export function routeLine(o: RouteInput): { route: Route; reason: string | null 
  * skipped when the fallback is off.
  */
 export function onClipLate(kind: LineKind, o: { altReady: boolean; fallback: boolean }): 'alt' | 'browser' | 'skip' {
-  if (kind === 'bid') return 'skip';
+  // Bids and color lines (storyline callouts) are never late: skipped.
+  if (kind === 'bid' || kind === 'color') return 'skip';
   if (o.altReady) return 'alt';
   return o.fallback ? 'browser' : 'skip';
 }

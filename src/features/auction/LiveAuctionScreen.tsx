@@ -8,6 +8,7 @@ import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { canVibrate, haptic } from '@/lib/haptics';
 import {
   AuctionOverlayHost,
+  useAuctionIntensity,
   eventCueKey,
   type AuctionEvent,
   useKiosk,
@@ -68,7 +69,9 @@ export const LiveAuctionScreen: React.FC = () => {
   const Stage = experience.Stage;
   usePublicHaptics(live.events);
   // Auctioneer narrator (TTS), default ON here; only the visible tab speaks.
-  useAnnouncer(live, experience, { context: 'screen' });
+  // Intensity (reads the bidding; drives the narrator and the theme hook). One per page.
+  const intensity = useAuctionIntensity(live);
+  useAnnouncer(live, experience, { context: 'screen', intensity });
   const chrome = useChromeActive();
 
   return (
@@ -82,7 +85,7 @@ export const LiveAuctionScreen: React.FC = () => {
         <Stage key={experience.meta.id} live={live} activeEvent={queue.active?.event ?? null} reducedMotion={reducedMotion} kiosk={kiosk} />
       )}
 
-      <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} />
+      <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
 
       {!kiosk && (
         <Link

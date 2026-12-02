@@ -17,15 +17,21 @@
  *   coordinate over a BroadcastChannel). Hidden tabs stay silent and don't load the model.
  * - While a line speaks, the SFX master is ducked to ~45% (`sfxEngine().setDuck`).
  * - Prefs persist in localStorage `tinker_announcer`; `?narrate=0|1` forces on/off for the page load.
+ * - Intensity ("Read the room", `?intensity=0|1`): `setIntensity` takes the live heat / level /
+ *   hush and sets the delivery (playback rate, part gap, hall presence / room, duck depth, bid
+ *   throttle; delivery.ts). Color lines (gap callouts) play only from rendered clips, never late.
  * - Dev (or `?narrlog=1`): `window.__tinkerNarration` collects every line ({ t, at, text, kind, provider, cached,
- *   waitMs, cut?, dropped?, skipped? }); `window.__tinkerAnnouncer` is the engine.
+ *   waitMs, cut?, dropped?, skipped?, level?, heat?, hush?, callout? }); `window.__tinkerAnnouncer` is the engine.
  */
 import { sfxEngine } from '@/lib/sfx/engine';
 import { Narrator, type LineKind, type SayOptions } from './narrator';
+import type { CalloutId, IntensityLevel } from '@/features/auction/live/intensity';
+import { browserVoiceFor, deliveryFor, NEUTRAL_DELIVERY, type Delivery, type IntensityInput } from './delivery';
 import {
   ANNOUNCER_STORAGE_KEY,
   DEFAULT_ANNOUNCER_PREF,
   fallbackUrlOverride,
+  intensityUrlOverride,
   narrateUrlOverride,
   narratorOn,
   parseAnnouncerPref,
@@ -77,6 +83,12 @@ export interface AnnouncerSnapshot {
   fallback: boolean;
   /** `?narrator-fallback=` forced it for this page load. */
   fallbackForced: boolean;
+  /** Narration follows the bidding's intensity ("Read the room" pref or `?intensity`). */
+  intensity: boolean;
+  /** `?intensity=` forced it for this page load. */
+  intensityForced: boolean;
+  /** Voice lift at peak intensity allowed (pref). */
+  pitchLift: boolean;
   /** Human status for the popover / tooltip (also says why the narrator is silent). */
   status: string;
 }
@@ -106,12 +118,21 @@ export interface NarrationLogEntry {
   partial?: boolean;
   /** Fallback off: not spoken, and why (loading, error, neural-off, neural-slow, audio-locked…). */
   silent?: string;
+  /** Intensity when the line started (absent when intensity is off). */
+  level?: IntensityLevel;
+  heat?: number;
+  hush?: boolean;
+  /** Storyline callout carried by the line (tail, suffix or color line). */
+  callout?: CalloutId;
+  /** The callout clip wasn't rendered: the plain line was spoken instead. */
+  calloutDropped?: boolean;
+  /** Neural playback rate. */
+  rate?: number;
 }
 
-const DUCK = 0.45;
 const GESTURES = ['pointerdown', 'keydown', 'touchend', 'mousedown'] as const;
 /** Max wait for a neural clip, by line kind. */
-const NEURAL_WAIT_MS: Record<LineKind, number> = { bid: 700, timer: 700, major: 1500 };
+const NEURAL_WAIT_MS: Record<LineKind, number> = { bid: 700, timer: 700, major: 1500, color: 0 };
 
 function readPref(): AnnouncerPref {
   try {
@@ -147,6 +168,10 @@ class AnnouncerEngine {
   private pref: AnnouncerPref = { ...DEFAULT_ANNOUNCER_PREF };
   private forcedOn: boolean | null = null;
   private forcedFallback: boolean | null = null;
+  private forcedIntensity: boolean | null = null;
+  /** Latest intensity from the page (null: none) and the delivery it gives. */
+  private intensityIn: IntensityInput | null = null;
+  private delivery: Delivery = NEUTRAL_DELIVERY;
   private context: AnnouncerContext = 'screen';
   private mounts = 0;
   private voices: SpeechSynthesisVoice[] = [];
@@ -168,7 +193,10 @@ class AnnouncerEngine {
   /** Bumped on every speak / cancel so a late neural clip never plays over a newer line. */
   private speakToken = 0;
   /** Speed and clip parts per line text (set by `say`, read when the line starts). */
-  private lines = new Map<string, { speed: number; parts: string[]; alt?: string[] }>();
+  private lines = new Map<
+    string,
+    { speed: number; parts: string[]; alt?: string[]; plain?: string[]; callout?: CalloutId; settle?: (o: 'spoken' | 'cut' | 'dropped') => void }
+  >();
   private neuralClient: KokoroClient | null = null;
   private neuralStatus: NeuralStatus | null = null;
   private neuralLoading = false;
@@ -186,8 +214,16 @@ class AnnouncerEngine {
       {
         gate: () => this.gate(),
         onStart: (text, kind, at) => {
-          sfxEngine().setDuck?.(DUCK);
-          this.record({ text, kind, at });
+          sfxEngine().setDuck?.(this.delivery.duck);
+          const d = this.intensityIn ? this.delivery : null;
+          const callout = this.lines.get(text)?.callout;
+          this.record({
+            text,
+            kind,
+            at,
+            ...(d ? { level: d.level, heat: Math.round(d.heat * 100) / 100, ...(d.hush ? { hush: true } : {}) } : {}),
+            ...(callout ? { callout } : {}),
+          });
         },
         onCut: text => {
           const e = this.entry(text);
@@ -204,6 +240,7 @@ class AnnouncerEngine {
     this.pref = readPref();
     this.forcedOn = narrateUrlOverride(window.location?.search);
     this.forcedFallback = fallbackUrlOverride(window.location?.search);
+    this.forcedIntensity = intensityUrlOverride(window.location?.search);
     if (debugHooks()) {
       this.log = [];
       this.logStart = Date.now();
@@ -280,6 +317,7 @@ class AnnouncerEngine {
       this.pickVoice();
       if (this.neuralClient) this.neuralClient.voice = this.neuralVoiceId();
       if (!this.isOn()) this.narrator.stop();
+      this.applyDelivery();
       this.refresh();
     });
   }
@@ -297,6 +335,49 @@ class AnnouncerEngine {
       if (!this.mounts) this.narrator.stop();
       this.refresh();
     };
+  }
+
+  /** Narration follows the bidding's intensity (pref "Read the room", or `?intensity=0|1`). */
+  get intensityOn(): boolean {
+    return this.forcedIntensity ?? this.pref.intensity;
+  }
+
+  /**
+   * Live intensity from the page (useAuctionIntensity via useAnnouncer); null = none. Sets the
+   * delivery: playback rate, part gap, hall presence / room, duck depth and the bid throttle.
+   * Ignored (today's delivery) while intensity is off.
+   */
+  setIntensity(s: IntensityInput | null) {
+    this.intensityIn = s ? { heat: s.heat, level: s.level, hush: s.hush } : null;
+    this.applyDelivery();
+  }
+
+  private applyDelivery() {
+    const d = this.intensityOn && this.intensityIn ? deliveryFor(this.intensityIn, { pitchLift: this.pref.pitchLift }) : NEUTRAL_DELIVERY;
+    const prev = this.delivery;
+    this.delivery = d;
+    if (d.bidGapMs !== prev.bidGapMs || d === NEUTRAL_DELIVERY) this.narrator.setBidGap(d.bidGapMs);
+    if (d.presenceDb !== prev.presenceDb || d.wet !== prev.wet) this.neuralClient?.setHall(d);
+  }
+
+  /** Current delivery (debug / tests). */
+  get currentDelivery(): Delivery {
+    return this.delivery;
+  }
+
+  /** Expected duration of a line (ms): rendered clips when cached, else an estimate from the words. */
+  estimateMs(line: Line): number {
+    const c = this.neuralReady();
+    const d = this.delivery;
+    if (c) {
+      const speed = this.speedOf(line.speed);
+      const bufs = line.parts.map(p => c.get(p, speed));
+      if (bufs.every(Boolean)) {
+        const sec = bufs.reduce((n, b) => n + (b as AudioBuffer).duration, 0) / d.rate + (d.partGapMs / 1000) * (bufs.length - 1);
+        return Math.round(sec * 1000);
+      }
+    }
+    return 250 + line.text.split(/\s+/).length * 320;
   }
 
   /** Per-track voice tuning (rate / pitch over the prefs). */
@@ -326,7 +407,7 @@ class AnnouncerEngine {
         } catch {
           /* ignore */
         }
-        this.neuralClient = m.createKokoroClient({
+        const client = m.createKokoroClient({
           prefer,
           voice: this.neuralVoiceId(),
           onStatus: s => {
@@ -336,6 +417,8 @@ class AnnouncerEngine {
             if (s.state === 'ready' && !wasReady) this.readyListeners.forEach(l => l());
           },
         });
+        client.setHall(this.delivery);
+        this.neuralClient = client;
         if (debugHooks()) (window as unknown as { __tinkerKokoro?: KokoroClient }).__tinkerKokoro = this.neuralClient;
       })
       .catch(e => {
@@ -395,7 +478,12 @@ class AnnouncerEngine {
     const text = typeof line === 'string' ? line : line.text;
     const speed = typeof line === 'string' ? 1 : line.speed;
     const parts = typeof line === 'string' ? [line] : line.parts?.length ? line.parts : [line.text];
-    this.lines.set(text, { speed, parts, alt: typeof line === 'string' ? undefined : line.alt });
+    this.lines.set(
+      text,
+      typeof line === 'string'
+        ? { speed, parts }
+        : { speed, parts, alt: line.alt, plain: line.plain, callout: line.callout, ...(line.callout && o?.onSettle ? { settle: o.onSettle } : {}) }
+    );
     if (this.lines.size > 300) this.lines.delete(this.lines.keys().next().value as string);
     this.narrator.say(text, kind, o);
   }
@@ -449,7 +537,7 @@ class AnnouncerEngine {
     this.utterance = null;
   }
 
-  private speakNow(text: string, onEnd: () => void, kind: LineKind) {
+  private speakNow(text: string, onEnd: (skipped?: boolean) => void, kind: LineKind) {
     const token = ++this.speakToken;
     const meta = this.lines.get(text);
     const speed = this.speedOf(meta?.speed ?? 1);
@@ -464,8 +552,22 @@ class AnnouncerEngine {
     }
     const audioOk = !!ctx && ctx.state === 'running';
     const e = this.entry(text);
+    const d = this.delivery;
     const route = routeLine({ neural: this.neuralState(), audioOk, fallback: this.fallbackOn() });
     if (route.route !== 'neural' || !c) return this.fallbackSpeak(text, onEnd, speed, e, route.reason ?? 'not-loaded');
+    // Color lines (gap callouts) play only from rendered clips: a miss is skipped, zero wait.
+    if (kind === 'color' && !parts.every(p => c.get(p, speed))) {
+      if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, silent: 'not-rendered' });
+      onEnd(true);
+      return;
+    }
+    // A callout (bid tail / sold suffix) whose clip isn't rendered: the plain line instead (the
+    // price is never delayed by a callout).
+    if (meta?.plain?.length && !parts.every(p => c.get(p, speed))) {
+      parts = meta.plain;
+      if (e) e.calloutDropped = true;
+      meta.settle?.('dropped'); // the callout itself wasn't heard
+    }
     const cachedAll = parts.map(p => c.get(p, speed));
     if (kind === 'bid') cachedAll.every(Boolean) ? c.stats.hits++ : c.stats.misses++;
     // A bid whose team part isn't rendered yet is called by its price alone ("Seventy!"): instant,
@@ -479,11 +581,16 @@ class AnnouncerEngine {
     const cachedParts = parts.map(p => c.get(p, speed));
     const play = (bufs: AudioBuffer[], cached: boolean, waitMs: number) => {
       if (token !== this.speakToken) return; // cut while waiting
-      if (e) Object.assign(e, { provider: 'neural' as const, cached, waitMs });
-      const stop = c.play(c.join(bufs), () => {
-        if (this.stopClip === stop) this.stopClip = null;
-        onEnd();
-      }, this.pref.volume);
+      if (e) Object.assign(e, { provider: 'neural' as const, cached, waitMs }, d.rate !== 1 ? { rate: d.rate } : {});
+      const stop = c.play(
+        c.join(bufs, d.partGapMs / 1000),
+        () => {
+          if (this.stopClip === stop) this.stopClip = null;
+          onEnd();
+        },
+        this.pref.volume,
+        d.rate
+      );
       if (!stop) this.fallbackSpeak(text, onEnd, speed, e, 'audio-locked');
       else this.stopClip = stop;
     };
@@ -510,7 +617,7 @@ class AnnouncerEngine {
         this.fallbackSpeak(text, onEnd, speed, e, 'neural-slow');
       } else {
         if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: NEURAL_WAIT_MS[kind] });
-        onEnd();
+        onEnd(true);
       }
     }, NEURAL_WAIT_MS[kind]);
     this.pendingDrop = () => {
@@ -535,17 +642,17 @@ class AnnouncerEngine {
         if (onClipFailed({ fallback: this.fallbackOn() }) === 'browser') this.fallbackSpeak(text, onEnd, speed, e, 'neural-failed');
         else {
           if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, silent: 'neural-failed' });
-          onEnd();
+          onEnd(true);
         }
       }
     );
   }
 
   /** Browser fallback voice, or silence (skip) when the fallback is off. */
-  private fallbackSpeak(text: string, onEnd: () => void, speed: number, e: NarrationLogEntry | undefined, reason: string) {
+  private fallbackSpeak(text: string, onEnd: (skipped?: boolean) => void, speed: number, e: NarrationLogEntry | undefined, reason: string) {
     if (!this.fallbackOn()) {
       if (e) Object.assign(e, { skipped: true, silent: reason });
-      onEnd();
+      onEnd(true);
       return;
     }
     if (e) Object.assign(e, { provider: 'browser' as const, fallback: reason });
@@ -563,18 +670,20 @@ class AnnouncerEngine {
     return st === 'ready' && this.neuralClient ? 'ready' : st === 'loading' ? 'loading' : st === 'error' ? 'error' : 'not-loaded';
   }
 
-  private speakBrowser(text: string, onEnd: () => void, speed = 1) {
+  private speakBrowser(text: string, onEnd: (skipped?: boolean) => void, speed = 1) {
     const s = synth();
-    if (!s) return onEnd();
+    if (!s) return onEnd(true);
     // Chrome can report a stuck `speaking` state: always cancel before speaking.
     if (s.speaking || s.pending) s.cancel();
     if (s.paused) s.resume();
     const u = new SpeechSynthesisUtterance(text);
     if (this.voice) u.voice = this.voice;
     u.lang = this.voice?.lang ?? 'en-GB';
-    u.rate = clamp(speed, 0.5, 1.6);
     // A track's pitch shifts the user's pitch by its offset from the default (0.85).
-    u.pitch = clamp(this.pref.pitch + ((this.flavour.pitch ?? DEFAULT_ANNOUNCER_PREF.pitch) - DEFAULT_ANNOUNCER_PREF.pitch), 0.5, 1.6);
+    const pitch = this.pref.pitch + ((this.flavour.pitch ?? DEFAULT_ANNOUNCER_PREF.pitch) - DEFAULT_ANNOUNCER_PREF.pitch);
+    const v = browserVoiceFor(this.delivery, speed, pitch, { pitchLift: this.pref.pitchLift });
+    u.rate = clamp(v.rate, 0.5, 1.6);
+    u.pitch = clamp(v.pitch, 0.5, 1.6);
     u.volume = clamp(this.pref.volume, 0, 1);
     let done = false;
     const finish = () => {
@@ -664,6 +773,8 @@ class AnnouncerEngine {
     if ('voice' in patch) this.pickVoice();
     if ('neuralVoice' in patch && this.neuralClient) this.neuralClient.voice = this.neuralVoiceId();
     if (patch.neural) this.maybeLoadNeural();
+    if ('intensity' in patch) this.forcedIntensity = null;
+    if ('intensity' in patch || 'pitchLift' in patch) this.applyDelivery();
     this.refresh();
   }
 
@@ -697,6 +808,9 @@ class AnnouncerEngine {
       provider: this.pref.neural && ns?.state === 'ready' ? 'neural' : this.fallbackOn() ? 'browser' : 'silent',
       fallback: this.fallbackOn(),
       fallbackForced: this.forcedFallback !== null,
+      intensity: this.intensityOn,
+      intensityForced: this.forcedIntensity !== null,
+      pitchLift: this.pref.pitchLift,
       status: narratorStatusLabel({
         neural: this.pref.neural,
         on: this.isOn(),

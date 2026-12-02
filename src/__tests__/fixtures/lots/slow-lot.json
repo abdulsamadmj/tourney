@@ -1,0 +1,18 @@
+{
+  "name": "slow-lot",
+  "description": "A quiet lot: three bids 8-10s apart, going once and twice, sold on the clock. Sounds like the old narrator: full lines, no callouts.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 58500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":5500,"do":"bid","team":"red","amount":50},
+    {"t":14500,"do":"bid","team":"blue","amount":60},
+    {"t":24500,"do":"bid","team":"red","amount":70},
+    {"t":55000,"do":"sold","team":"red","price":70}
+  ]
+}

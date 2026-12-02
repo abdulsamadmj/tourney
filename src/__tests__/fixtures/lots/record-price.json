@@ -1,0 +1,27 @@
+{
+  "name": "record-price",
+  "description": "Four lots sold, the record is 150. This lot climbs from 80 to 190: the record callout on the first bid past 150 and again on the sold line.",
+  "startingBid": 80,
+  "timerSeconds": 30,
+  "soldCount": 4,
+  "sessionRecord": 150,
+  "tier": "rest",
+  "wallets": {},
+  "endMs": 32300,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"red","amount":80},
+    {"t":6300,"do":"bid","team":"blue","amount":90},
+    {"t":8100,"do":"bid","team":"hawks","amount":100},
+    {"t":9900,"do":"bid","team":"red","amount":110},
+    {"t":11700,"do":"bid","team":"blue","amount":120},
+    {"t":13500,"do":"bid","team":"hawks","amount":130},
+    {"t":15300,"do":"bid","team":"red","amount":140},
+    {"t":17100,"do":"bid","team":"blue","amount":150},
+    {"t":18900,"do":"bid","team":"hawks","amount":160},
+    {"t":20700,"do":"bid","team":"red","amount":170},
+    {"t":22500,"do":"bid","team":"blue","amount":180},
+    {"t":24300,"do":"bid","team":"hawks","amount":190},
+    {"t":27800,"do":"sold","team":"blue","price":190}
+  ]
+}

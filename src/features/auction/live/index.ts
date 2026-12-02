@@ -9,3 +9,6 @@ export * from './teamIdentity';
 export { useStageSize, stageSizeOf, atLeast, STAGE_WIDTH_BREAKS, STAGE_HEIGHT_BREAKS, SHORT_HEIGHT, type StageSize, type StageSizeClass } from './useStageSize';
 export { useAuctionSfx, useLastSeconds, eventCueKey } from './useAuctionSfx';
 export { lastLotOf, lotNumberOf, type LastLot } from './lastLot';
+export { bidRules, maxAffordableBid, type BidRules } from './bidRules';
+export * from './intensity';
+export { useAuctionIntensity, useAuctionIntensityState, AuctionIntensityStore, type AuctionIntensitySnapshot } from './useAuctionIntensity';

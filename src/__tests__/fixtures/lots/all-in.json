@@ -1,0 +1,21 @@
+{
+  "name": "all-in",
+  "description": "Apex Predators have 110 tokens left and bid 100 (91% of their purse): the all-in callout, then 30s of silence (a lull) and the purse-low note on the sold line.",
+  "startingBid": 50,
+  "timerSeconds": 30,
+  "soldCount": 5,
+  "sessionRecord": 400,
+  "tier": "rest",
+  "wallets": {"apex":110},
+  "endMs": 54500,
+  "steps": [
+    {"t":0,"do":"nominate"},
+    {"t":4500,"do":"bid","team":"red","amount":50},
+    {"t":7500,"do":"bid","team":"blue","amount":60},
+    {"t":10500,"do":"bid","team":"hawks","amount":70},
+    {"t":13500,"do":"bid","team":"red","amount":80},
+    {"t":16000,"do":"bid","team":"blue","amount":90},
+    {"t":18500,"do":"bid","team":"apex","amount":100},
+    {"t":49000,"do":"sold","team":"apex","price":100,"walletAfter":10}
+  ]
+}

@@ -57,10 +57,15 @@ export interface KokoroClient {
   prefetch(lines: Array<{ text: string; speed: number }>): void;
   /** Drop a "now" render that is no longer needed (skipped / cut line). */
   drop(text: string, speed: number): void;
-  /** Join clip parts into one buffer with a short breath between them. */
-  join(bufs: AudioBuffer[]): AudioBuffer;
-  /** Play through the hall chain; returns a stop function. `onEnd` fires once. */
-  play(buf: AudioBuffer, onEnd: () => void, volume: number): (() => void) | null;
+  /** Join clip parts into one buffer with a short breath between them (default 60ms). */
+  join(bufs: AudioBuffer[], gapSec?: number): AudioBuffer;
+  /**
+   * Play through the hall chain; returns a stop function. `onEnd` fires once. `rate` is the
+   * playback rate (intensity tempo, 1 = as rendered); a clip keeps the rate it started with.
+   */
+  play(buf: AudioBuffer, onEnd: () => void, volume: number, rate?: number): (() => void) | null;
+  /** Hall "lean in": presence EQ gain (dB) and room send, ramped (time constant 0.25s). */
+  setHall(h: { presenceDb: number; wet: number }): void;
   /** Synthesise directly (dev audition hook): raw PCM. */
   render(text: string, voice: string, speed: number): Promise<{ pcm: Float32Array; sampleRate: number; ms: number }>;
   dispose(): void;
@@ -146,7 +151,8 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
   send({ t: 'load', prefer: opts.prefer ?? 'auto' });
 
   /* ---------------------------------------------------------------- hall chain */
-  let hall: { ctx: AudioContext; input: GainNode } | null = null;
+  let hall: { ctx: AudioContext; input: GainNode; presence: BiquadFilterNode; wet: GainNode } | null = null;
+  let hallTarget = { presenceDb: 3.5, wet: 0.16 };
   const hallFor = (ctx: AudioContext) => {
     if (hall && hall.ctx === ctx) return hall.input;
     const input = ctx.createGain();
@@ -161,7 +167,7 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
     presence.type = 'peaking';
     presence.frequency.value = 3200;
     presence.Q.value = 0.9;
-    presence.gain.value = 3.5;
+    presence.gain.value = hallTarget.presenceDb;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -22;
     comp.knee.value = 8;
@@ -181,7 +187,7 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
     const room = ctx.createConvolver();
     room.buffer = ir;
     const wet = ctx.createGain();
-    wet.gain.value = 0.16;
+    wet.gain.value = hallTarget.wet;
     input.connect(hp);
     hp.connect(body);
     body.connect(presence);
@@ -191,7 +197,7 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
     comp.connect(room);
     room.connect(wet);
     wet.connect(ctx.destination);
-    hall = { ctx, input };
+    hall = { ctx, input, presence, wet };
     return input;
   };
 
@@ -240,10 +246,10 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
       waiters.delete(k);
     },
 
-    join(bufs) {
+    join(bufs, gapSec = PART_GAP) {
       if (bufs.length === 1) return bufs[0];
       const sr = bufs[0].sampleRate;
-      const gap = Math.round(sr * PART_GAP);
+      const gap = Math.round(sr * Math.max(0, gapSec));
       const len = bufs.reduce((n, b) => n + b.length, 0) + gap * (bufs.length - 1);
       const out = new AudioBuffer({ length: len, sampleRate: sr, numberOfChannels: 1 });
       const data = out.getChannelData(0);
@@ -255,11 +261,25 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
       return out;
     },
 
-    play(buf, onEnd, volume) {
+    setHall(h) {
+      if (!Number.isFinite(h.presenceDb) || !Number.isFinite(h.wet)) return;
+      hallTarget = { presenceDb: h.presenceDb, wet: h.wet };
+      if (!hall) return;
+      const t = hall.ctx.currentTime;
+      try {
+        hall.presence.gain.setTargetAtTime(h.presenceDb, t, 0.25);
+        hall.wet.gain.setTargetAtTime(h.wet, t, 0.25);
+      } catch {
+        /* context closed */
+      }
+    },
+
+    play(buf, onEnd, volume, rate = 1) {
       const ctx = sfxEngine().context();
       if (!ctx || ctx.state !== 'running') return null;
       const src = ctx.createBufferSource();
       src.buffer = buf;
+      if (rate !== 1 && Number.isFinite(rate)) src.playbackRate.value = Math.min(1.2, Math.max(0.8, rate));
       const g = ctx.createGain();
       g.gain.value = Math.max(0, Math.min(1, volume));
       src.connect(g);

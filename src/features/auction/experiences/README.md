@@ -225,6 +225,8 @@ chain (presence EQ, light compression, short room) and duck the SFX to ~45%.
 | pause / resume | "We'll take a short pause." / "And we're back!" |
 | no players left | "That's the end of the auction! Thank you, all!" |
 
+The table lists the lines with "Read the room" off (and the fallbacks for any level without a pool). With it on, each level has its own pools; see below.
+
 Delivery: a calm nomination, brisk bid calls and hammer (`MOMENT_SPEED`), urgency in the words.
 Rules (in `narrator.ts`, unit-tested): never a backlog; a new bid cuts the bid line speaking
 (at most one bid line per 900ms, always the latest); sold / unsold / nominate cut bid lines;
@@ -236,10 +238,11 @@ SoundToggle, on the `/auction` chrome, the DemoDock and the captain console). Cl
 narrator (persisted; off stops speech and pre-rendering at once); a ring shows the model download;
 hover / long-press opens the popover: status ("Neural · Kokoro · WebGPU", "Narrator voice
 loading… 42%", browser fallback, or why it is silent), neural voice picker, neural on/off,
-Fallback voice on/off (default on) with the browser voice picker, "Test voice". Prefs persist in
-localStorage `tinker_announcer` (`{ screen, console, neural, neuralVoice, fallback, voice, rate,
-pitch, volume }`); `?narrate=0|1` forces the narrator and `?narrator-fallback=0|1` the fallback
-voice for a page load. Audio starts after the first click / key on the page. Debug (dev, or `?narrlog=1`):
+Fallback voice on/off (default on) with the browser voice picker, **Read the room** and **Pitch
+lift** (see below), "Test voice". Prefs persist in localStorage `tinker_announcer` (`{ screen,
+console, neural, neuralVoice, fallback, voice, rate, pitch, volume, intensity, pitchLift }`);
+`?narrate=0|1` forces the narrator, `?narrator-fallback=0|1` the fallback voice and
+`?intensity=0|1` "Read the room" for a page load. Audio starts after the first click / key on the page. Debug (dev, or `?narrlog=1`):
 `window.__tinkerNarration` logs every line (provider, cached, waitMs, cut / skipped / partial /
 silent / dropped), `window.__tinkerKokoro.stats` has the model load time and per-clip synthesis times.
 
@@ -263,6 +266,112 @@ const announcer: AuctionExperience['announcer'] = {
 // floodlit: soldDelayMs: 700 so "Sold!" follows the full-time whistle instead of covering it.
 // deadline-day: the default 450ms lands on the DONE DEAL slam (380ms).
 ```
+
+Overrides that ignore the intensity fields keep working unchanged (they just don't read the room).
+To follow it, see "Read the room" below.
+
+### Read the room (narration intensity)
+
+The narrator reads the competition on the lot and escalates through rhythm and word choice, never
+volume: shorter lines, tighter gaps, a voice that comes closer as a fight tightens, then relaxes
+when the room goes quiet. It is the default; the **Read the room** switch (pref `intensity`) or
+`?intensity=0` gives the old single-pace narration exactly. It is fully client-side, deterministic
+and needs no network. Design and tuning: `docs/design/NARRATION_INTENSITY.md`; what to listen
+for: `docs/design/NARRATION_LISTENING_CHECKLIST.md`.
+
+**Engine** (pure, no React; `src/features/auction/live/`). `IntensityTracker` (`intensity.ts`)
+ingests the auction events and keeps one smoothed `heat` (0..1) with four levels (`calm`,
+`building`, `heated`, `frenzy`; hysteresis, a 2.5s downgrade dwell, frenzy needs 3+ bids in 4s)
+and a `hush` flag (set by a lull after a fight, cleared by the next bid). It reads bid pace,
+distinct bidders, a two-team duel, the price against the opening bid, jumps, late bids, a new
+record, a team's commitment to its purse and the clock. `useAuctionIntensity(live)` (one per page)
+owns the tracker and a 500ms tick, is an external store, and drives the narrator, the theme hook
+(below) and the prefetch order. The rating is a silent weight; it is never spoken.
+
+**Copy by level** (`announcer/script.ts`: `BID_LEVEL_POOLS`, `COUNTDOWN_POOLS`, `SOLD_POOLS`,
+`DEFAULT_CALLOUTS`; 3-4 variants each, a missing key falls back to the old lines):
+
+| level | bid call | words after the price | example |
+|---|---|---|---|
+| calm | price + an informative phrase, full stops | up to 5 | "Seventy! Blue Thunder take the lead." |
+| building | price + a short phrase | up to 4 | "Ninety! Red Titans press on!" |
+| heated | price + the team or a punchy tag | at most 2 | "One-forty! Hit back!" |
+| frenzy | the price alone; the bare team name on every third call | 0 to 2 | "One-sixty!" · "One-seventy! Golden Hawks!" |
+| hush (after a fight) | countdown with price and team, ellipses, a beat between parts | n/a | "One-eighty with Golden Hawks…\|going once…" |
+
+Fast exchanges cut anything longer than the price, so: a **burst** (3+ bids in 2s) at heated or
+frenzy is the price alone, and a **quick exchange** (another bid within 2s) while the level is
+still calm or building uses the short forms (`QUICK_BID_POOLS`). After a lot that reached heated,
+the sold line closes on a beat ("Sold! Golden Hawks! One-eighty! What a battle!") and the going
+once call carries price and team.
+
+**Delivery** (`announcer/delivery.ts`; applied in `neural/client.ts`). Kokoro `speed` stays as it
+is, so every clip is reused and the clip cache doesn't grow. Tempo and lift come from the playback
+side, interpolated from `heat`: playback rate 1.00 to 1.06 (about one semitone at the cap, the
+**Pitch lift** switch holds it at 1.00), pause between joined parts 60 to 25ms, presence EQ up and
+room send down (the voice comes closer, not louder), a deeper SFX duck, and the bid throttle
+(`bidGapMs`) 900 / 850 / 750 / 600ms by level (hush 900). Hush is slower and airier. The browser
+fallback voice gets `rate x (1 + 0.08 heat)` and `pitch + 0.06 heat`. On a weak device bids stay
+price-only and gap lines are off, but the rhythm still follows `heat`.
+
+**Storyline callouts** (`DEFAULT_CALLOUTS`; one script moment per id, each with 2-4 variants and
+short forms when hot). Tails replace the team part of the bid that raised them, suffixes follow the
+sold line, gap lines (the `'color'` narrator kind) stand alone.
+
+| id | trigger | form | priority |
+|---|---|---|---|
+| `record` | price above the best of the night (after 3 sales) | tail, then sold suffix | 1 |
+| `lateBid` | bid with 5s or less on the clock (3s: "late, late") | tail | 1 |
+| `allIn` | a bid of 60% of the team's wallet or 90% of what it can afford | tail | 1 |
+| `statement` | a jump of 5+ increments | tail | 2 |
+| `newEntrant` | third (or later) team in, from the 4th bid | tail | 2 |
+| `duel` | two teams alternate 4 bids, then 8 | tail | 2 |
+| `lull` | the fight went quiet; said at about 11s left, the beat before "going once" | gap | 2 |
+| `unsoldRisk` | no bid and 40% of the clock left | gap | 2 |
+| `reentry` | a team returns after 3 bids by others and 10s | tail | 3 |
+| `milestone` | price crosses 2x, then 3x the opening bid | gap | 3 |
+| `firstSale` | the first sale of the session | suffix | 3 |
+| `purseLow` | after a sale the winner has one slot or almost no purse | suffix | 3 |
+
+Budget (`CalloutDirector`): at most 3 per lot, 8s between any two, one per line, cooldowns and
+once-rules per id, frenzy only priority-1 tails, hush only the lull line. A cut callout is spent,
+never repeated. Gap lines never queue: one slot, spoken only in silence, from cached clips, only if
+they end before the next countdown call, and any bid, major or countdown line cuts them. Tails and
+suffixes never contain the price (it is its own clip part) and no callout says a rating.
+
+**Writing copy.** One "!" per part, no capitals for emphasis, no repeated letters, no gendered
+pronouns, no rating or statistic, every tail price-free. Heated tails are at most 2 words. A bid
+call can't say "again" or "still": a team can't outbid itself, so every bid is a lead change.
+Contexts carry `level`, `hush`, `peakLevel`, `count` and `burst` on top of today's fields:
+
+```tsx
+import type { AuctionExperience } from '../types';
+// e.g. a track that wants its own heated bid tails and keeps everything else:
+const announcer: AuctionExperience['announcer'] = {
+  bid: c =>
+    c.level === 'heated' || c.level === 'frenzy'
+      ? [`${c.price}!|${c.team}!`]           // short: the next bid will cut anything longer
+      : [`${c.price}!|${c.team} take the lead.`, `${c.price}!|${c.team} come in.`],
+  record: () => [`A new house record!`],     // callouts are moments too: record, lateBid, allIn, statement,
+                                             // newEntrant, duel, lull, unsoldRisk, reentry, milestone,
+                                             // firstSale, purseLow (ctx: team, teams, price, level, form, data)
+};
+```
+
+**Theme hook (optional).** `AuctionOverlayHost` writes `--auction-heat` (0..1, when it moves by
+0.02 or more), `data-heat="calm|building|heated|frenzy"` and `data-hush` on its root, straight to
+the DOM, with the narrator off too. An experience may read them (a glow, a faster idle loop);
+none has to. Under `prefers-reduced-motion` the variable is still written and the theme decides.
+
+**Testing and tuning.** `src/__tests__/intensity.test.ts` pins the engine,
+`narrationScript.test.ts` the copy (word caps, price-free tails, rotation),
+`narrationReplay.test.ts` replays nine lot fixtures (`src/__tests__/fixtures/lots/*.json`) through
+the tracker, script and `Narrator` on a fake clock and writes a readable timeline
+(`src/__tests__/__snapshots__/narrationReplay.timeline.txt`, refresh with `vitest -u` and read the
+diff like a script). In the browser `?narrlog=1` shows `level`, `heat`, `hush`, `callout`,
+`calloutDropped` and `rate` per line in `window.__tinkerNarration`, and the DemoDock (` key, demo
+mode) has **Duel**, **Frenzy**, **Lull** and **Record** buttons that script those lots in real
+time so you can listen (they switch autopilot off; Stop ends one early).
 
 ## Responsive rules
 
