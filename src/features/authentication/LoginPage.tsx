@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Shield, Trophy, Eye } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { Panel } from '@/components/ui/Panel';
@@ -7,49 +7,67 @@ import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { Loader } from '@/components/ui/Loader';
 import { BACKEND } from '@/lib/backend';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
+import { tPath } from '@/lib/tournament/paths';
+import { Field, FormError, PasswordInput, Spinner, fromPath } from './AuthParts';
 
 export const LoginPage: React.FC = () => {
-  const { signIn, profile, role, isLoading, isConfigured, isDemoMode, authError, switchDemoRole } = useAuth();
+  const {
+    signIn,
+    profile,
+    role,
+    memberships,
+    captainTournament,
+    config,
+    isLoading,
+    isConfigured,
+    isDemoMode,
+    authError,
+    switchDemoRole,
+  } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const from = fromPath(location.state);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // If user is already logged in, redirect to their dashboard
+  // Signed in (already, or just now): state.from; else a captain -> their auction console;
+  // an organiser with exactly one tournament -> its admin; otherwise the dashboard.
   useEffect(() => {
-    if (!isLoading && profile) {
-      if (role === 'admin') navigate('/admin', { replace: true });
-      else if (role === 'captain') navigate('/captain', { replace: true });
+    if (isLoading || !profile) return;
+    if (role === 'captain') {
+      navigate(from ?? (captainTournament ? tPath(captainTournament.slug, '/captain/auction') : '/'), { replace: true });
+    } else if (role === 'admin') {
+      navigate(from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard'), { replace: true });
     }
-  }, [isLoading, profile, role, navigate]);
+  }, [isLoading, profile, role, captainTournament, memberships, from, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) {
-      setError('Please enter your password.');
+      setError('Enter your password.');
       return;
     }
     setLoading(true);
     setError(null);
-
-    const { error: signInError } = await signIn(email, password);
+    const { error: signInError } = await signIn(email.trim(), password);
     setLoading(false);
-
     if (signInError) {
-      setError(signInError.message || 'Sign in failed. Check your credentials and try again.');
-      return;
+      setError(signInError.message || 'Sign in failed. Check your email and password and try again.');
     }
-    // Navigation handled by the useEffect above once profile loads
+    // Navigation: the effect above, once the profile loads.
   };
 
-  // Demo mode quick buttons (only rendered when DEMO_ACTIVE)
+  // Demo role buttons (only rendered in demo mode). Admin and captain land through the effect
+  // above once the profile changes; a spectator has no profile, so go to the tournament here.
   const handleQuickDemo = (demoRole: 'admin' | 'captain' | 'spectator') => {
     switchDemoRole(demoRole);
-    if (demoRole === 'admin') navigate('/admin');
-    else if (demoRole === 'captain') navigate('/captain');
-    else navigate('/');
+    if (demoRole === 'spectator') {
+      const slug = config.default_tournament_slug;
+      navigate(slug ? tPath(slug) : '/');
+    }
   };
 
   if (isLoading) {
@@ -61,20 +79,20 @@ export const LoginPage: React.FC = () => {
   }
 
   const shownError = error || authError;
+  const canSignUp = BACKEND === 'cloudflare' && config.signup !== 'closed';
 
   return (
-    <Stagger className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-start py-4 lg:py-12">
+    <Stagger className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-6 items-start py-0 sm:py-4 lg:py-14">
       <Reveal className="lg:col-span-6 lg:pr-10">
-        <p className="tf-label mb-4">Admins and captains</p>
-        <h1 className="tf-display text-[48px] sm:text-[72px]">Sign in</h1>
-        <p className="mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed">
-          Admins run the tournament and the auction floor. Captains bid for players and manage their squad.
-          Spectators do not need an account.
+        <p className="tf-label mb-3 sm:mb-4">Organisers</p>
+        <h1 className="tf-display text-[44px] sm:text-[72px]">Sign in</h1>
+        <p className="mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed">
+          Organisers sign in here. Captains use their invite link. Spectators do not need an account.
         </p>
       </Reveal>
 
-      <div className="lg:col-span-6 flex flex-col gap-5 w-full max-w-[480px] lg:ml-auto">
-        {!isConfigured && !isDemoMode && (
+      <div className="lg:col-span-6 flex flex-col gap-5 w-full max-w-[460px] lg:ml-auto">
+        {!isConfigured && !isDemoMode && BACKEND === 'supabase' && (
           <Reveal>
             <Panel slab="var(--warn)" title="Supabase not configured">
               <p className="text-sm text-muted leading-relaxed">
@@ -89,6 +107,9 @@ export const LoginPage: React.FC = () => {
         {isDemoMode && (
           <Reveal>
             <Panel slab="var(--warn)" title="Demo mode" actions={<span>Pick a role</span>}>
+              {/* TODO(WP7): after WP3 merges (switchDemoRole accepts 'coadmin'), add a fourth button
+                  "Co-admin" -> handleQuickDemo('coadmin') and widen the grid to 4 columns (2 on phones).
+                  `?as=coadmin` already works. */}
               <div className="grid grid-cols-3 gap-2">
                 <button type="button" onClick={() => handleQuickDemo('admin')} className="tf-btn !h-auto py-3 flex-col !gap-1.5">
                   <Shield />
@@ -120,51 +141,66 @@ export const LoginPage: React.FC = () => {
         <Reveal>
           <Panel title="Account">
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {shownError && (
-                <p role="alert" className="text-sm text-bad border-l-4 border-bad pl-3 py-1">
-                  {shownError}
-                </p>
-              )}
+              {shownError && <FormError testId="login-error">{shownError}</FormError>}
 
-              <label className="flex flex-col gap-1.5">
-                <span className="tf-label">Email</span>
-                <input
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  placeholder="you@club.com"
-                  className="tf-input"
-                />
-              </label>
+              <Field label="Email">
+                {a11y => (
+                  <input
+                    {...a11y}
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    placeholder="you@club.com"
+                    className="tf-input"
+                    data-testid="login-email"
+                  />
+                )}
+              </Field>
 
-              <label className="flex flex-col gap-1.5">
-                <span className="tf-label">Password</span>
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  className="tf-input"
-                />
-              </label>
+              <Field label="Password">
+                {a11y => (
+                  <PasswordInput
+                    {...a11y}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    data-testid="login-password"
+                  />
+                )}
+              </Field>
 
-              <button type="submit" disabled={loading || !isConfigured} className="tf-btn tf-btn-primary tf-btn-lg w-full mt-1">
+              <button
+                type="submit"
+                disabled={loading || !isConfigured}
+                aria-busy={loading || undefined}
+                className="tf-btn tf-btn-primary tf-btn-lg w-full mt-1"
+                data-testid="login-submit"
+              >
                 {loading ? (
-                  <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" aria-hidden />
+                  <Spinner />
                 ) : (
                   <>
                     Sign in <ArrowRight />
                   </>
                 )}
               </button>
-              <p className="text-xs text-muted text-center">
-                {BACKEND === 'cloudflare'
-                  ? 'Captains: open the private invite link the organiser sent you (no password needed).'
-                  : 'Need an account? Ask your tournament admin.'}
-              </p>
+              {canSignUp ? (
+                <p className="text-sm text-muted text-center">
+                  New organiser?{' '}
+                  <Link to="/signup" state={location.state} className="text-ink font-semibold underline underline-offset-4">
+                    Create an account
+                  </Link>
+                </p>
+              ) : (
+                <p className="text-xs text-muted text-center">
+                  {BACKEND === 'cloudflare'
+                    ? 'Captains: open the private invite link the organiser sent you (no password needed).'
+                    : 'Need an account? Ask your tournament admin.'}
+                </p>
+              )}
             </form>
           </Panel>
         </Reveal>

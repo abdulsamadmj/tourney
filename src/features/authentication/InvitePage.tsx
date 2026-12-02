@@ -4,13 +4,15 @@ import { AlertCircle } from 'lucide-react';
 import { BACKEND } from '@/lib/backend';
 import { workerAuth } from '@/lib/cloudflare/auth';
 import { buttonClass } from '@/components/ui/Button';
+import { tPath } from '@/lib/tournament/paths';
 
 /**
  * /invite#<token>: captain sign-in with a private invite link. The token lives in the URL
  * fragment, so it is never sent to the server in the page request, never logged and never
  * leaks in a Referer. This page takes it, removes it from the address bar and history at
  * once, POSTs it to /api/auth/invite (which sets the session cookie), then replaces itself
- * with the captain console (full load, so the app boots with the new session).
+ * with the page the server names in `redirect` (the captain console of their tournament), or
+ * `/` when it names none (full load, so the app boots with the new session).
  */
 export const InvitePage: React.FC = () => {
   // Read the fragment once (StrictMode runs effects twice; the first run clears it).
@@ -41,7 +43,10 @@ export const InvitePage: React.FC = () => {
     }
     workerAuth
       .invite(t)
-      .then(res => window.location.replace(res.redirect || '/captain/auction'))
+      .then(res => {
+        const slug = res.captainTournament?.slug;
+        window.location.replace(res.redirect || (slug ? tPath(slug, '/captain/auction') : '/'));
+      })
       .catch((e: Error) => setError(e.message));
   }, []);
 
@@ -53,7 +58,7 @@ export const InvitePage: React.FC = () => {
             <AlertCircle className="w-8 h-8 text-bad mx-auto" />
             <h1 className="tf-display text-xl">Can't sign you in</h1>
             <p className="text-sm text-muted" role="alert" data-testid="invite-error">{error}</p>
-            <Link to="/" className={buttonClass('secondary', 'sm')}>Go to the tournament</Link>
+            <Link to="/" className={buttonClass('secondary', 'sm')}>Go to the home page</Link>
           </>
         ) : (
           <>
