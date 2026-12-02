@@ -6,6 +6,7 @@ import { Panel } from '@/components/ui/Panel';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { Loader } from '@/components/ui/Loader';
 import { BACKEND } from '@/lib/backend';
+import { PUBLIC_DEMO } from '@/lib/demoFlags';
 
 export const LoginPage: React.FC = () => {
   const { signIn, profile, role, isLoading, isConfigured, isDemoMode, authError, switchDemoRole } = useAuth();
@@ -103,8 +104,14 @@ export const LoginPage: React.FC = () => {
                 </button>
               </div>
               <p className="mt-3 text-xs text-muted leading-relaxed">
-                Shown only because <code className="font-mono text-ink">VITE_DEMO_MODE=true</code> is set in your local
-                .env. It never appears in production builds.
+                {PUBLIC_DEMO ? (
+                  'This is a demo: everything runs in your browser and resets when you like. Try each role.'
+                ) : (
+                  <>
+                    Shown only because <code className="font-mono text-ink">VITE_DEMO_MODE=true</code> is set in your local
+                    .env. It never appears in production builds.
+                  </>
+                )}
               </p>
             </Panel>
           </Reveal>

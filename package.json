@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:demo": "tsc && VITE_BACKEND=demo VITE_PUBLIC_DEMO=true vite build --outDir dist-demo",
+    "demo:deploy": "npm run build:demo && wrangler deploy -c wrangler.demo.jsonc",
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p . && tsc -p worker/tsconfig.json && tsc -p scripts/tsconfig.json",
