@@ -31,6 +31,17 @@ function qs(params: Record<string, string | undefined>): string {
 
 const id = (v: string) => encodeURIComponent(v);
 
+export interface PlatformAuditQuery {
+  action?: AuditAction;
+  /** Target id or label. */
+  target?: string;
+  /** Actor email. */
+  actor?: string;
+  since?: string;
+  until?: string;
+  cursor?: string;
+}
+
 export const platformApi = {
   overview: () => get<PlatformOverview>('/api/platform/overview'),
 
@@ -57,7 +68,11 @@ export const platformApi = {
   settings: () => get<PlatformSettingsResponse>('/api/platform/settings'),
   updateSettings: (changes: PlatformSettingsPatch) => patch<PlatformSettingsResponse>('/api/platform/settings', changes),
 
-  audit: (q: { action?: AuditAction; target?: string; cursor?: string } = {}) => get<AuditPage>(`/api/platform/audit${qs(q)}`),
+  /**
+   * `actor` (email), `since` and `until` (ISO) go beyond the 3.3 contract (`action`, `target`, `cursor`);
+   * the console also applies them in the browser, so a server that ignores them still shows the right rows.
+   */
+  audit: (q: PlatformAuditQuery = {}) => get<AuditPage>(`/api/platform/audit${qs({ ...q })}`),
   abuse: () => get<AbuseReport>('/api/platform/abuse'),
   disableIp: (ip: string) => post<DisableIpResult>('/api/platform/abuse/disable-ip', { ip }),
 };
