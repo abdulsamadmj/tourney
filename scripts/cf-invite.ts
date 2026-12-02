@@ -128,7 +128,7 @@ if (mode === 'create') {
   const userId = crypto.randomUUID();
   const invite = await makeInvite(userId, now);
   d1File(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at)
-  VALUES (${q(userId)}, ${q(email ?? placeholderEmail(userId))}, ${q(NO_PASSWORD)}, ${q(iso)}, ${q(iso)});
+  VALUES (${q(userId)}, ${q(placeholderEmail(userId))}, ${q(NO_PASSWORD)}, ${q(iso)}, ${q(iso)});
 INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at)
   VALUES (${q(userId)}, ${q(name)}, ${email ? q(email) : 'NULL'}, 'captain', ${q(team.tournament_id)}, ${q(iso)}, ${q(iso)});
 UPDATE teams SET captain_user_id = ${q(userId)}, updated_at = ${q(iso)} WHERE id = ${q(team.id)} AND captain_user_id IS NULL;

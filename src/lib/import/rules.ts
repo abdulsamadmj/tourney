@@ -176,7 +176,7 @@ export function checkTeams(headers: string[], records: CsvRecord[], ctx: TeamChe
     if (rawEmail) {
       if (!EMAIL_RE.test(rawEmail) || rawEmail.length > 254) errors.push({ line, field: 'captain_email', message: 'captain_email is not a valid email address' });
       else if (!captainName) errors.push({ line, field: 'captain_email', message: 'captain_email needs a captain_name' });
-      else if (emails.has(rawEmail)) errors.push({ line, field: 'captain_email', message: `${rawEmail} already has an account` });
+      else if (emails.has(rawEmail)) errors.push({ line, field: 'captain_email', message: `${rawEmail} is already a captain in this tournament` });
       else captainEmail = rawEmail;
     }
 

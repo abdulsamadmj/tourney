@@ -78,7 +78,13 @@ export async function teams(c: Ctx): Promise<Response> {
   const emails = records.map(r => (r.values.captain_email ?? '').trim().toLowerCase()).filter(Boolean);
   const [existing, taken] = await db.batch([
     db.prepare('SELECT name, slug FROM teams WHERE tournament_id = ?').bind(tournamentId),
-    db.prepare('SELECT email FROM auth_users WHERE email IN (SELECT value FROM json_each(?))').bind(JSON.stringify(emails)),
+    // Captain emails are contact details scoped to this tournament (the sign-in email of a
+    // captain account is always a placeholder), so only this tournament's captains can clash.
+    db
+      .prepare(
+        `SELECT email FROM profiles WHERE role = 'captain' AND tournament_id = ? AND email IN (SELECT value FROM json_each(?))`,
+      )
+      .bind(tournamentId, JSON.stringify(emails)),
   ]);
   const check = checkTeams(headers, records, {
     existing: existing.results as { name: string; slug: string }[],
@@ -108,7 +114,7 @@ export async function teams(c: Ctx): Promise<Response> {
     let captainId: string | null = null;
     if (row.captain_name) {
       captainId = crypto.randomUUID();
-      users.push({ id: captainId, email: row.captain_email ?? placeholderEmail(captainId), password_hash: NO_PASSWORD, created_at: at, updated_at: at });
+      users.push({ id: captainId, email: placeholderEmail(captainId), password_hash: NO_PASSWORD, created_at: at, updated_at: at });
       profiles.push({ id: captainId, display_name: row.captain_name, email: row.captain_email, role: 'captain', tournament_id: tournamentId, created_at: at, updated_at: at });
       const invite = await makeInvite(captainId, now);
       invites.push(invite);

@@ -136,8 +136,18 @@ export async function create(c: Ctx): Promise<Response> {
   if (!team) throw notFound('Team not found');
   requireTournamentRole(c, team.tournament_id, 'admin');
   if (team.captain_user_id) throw conflict(`Team "${team.name}" already has a captain.`);
-  if (rawEmail && (await db.prepare('SELECT 1 FROM auth_users WHERE email = ?').bind(rawEmail).first())) {
-    throw conflict(`An account for ${rawEmail} already exists.`);
+  // The email is contact information for this tournament only: the captain signs in with the
+  // invite link and the account's sign-in email is a placeholder. Checking it against every
+  // account would leak other tournaments' captains and let one organiser squat an address
+  // (blocking that person's own sign-up), so only this tournament's captains can clash.
+  if (
+    rawEmail &&
+    (await db
+      .prepare(`SELECT 1 FROM profiles WHERE role = 'captain' AND tournament_id = ? AND email = ?`)
+      .bind(team.tournament_id, rawEmail)
+      .first())
+  ) {
+    throw conflict(`${rawEmail} is already a captain in this tournament.`);
   }
 
   const userId = crypto.randomUUID();
@@ -146,7 +156,7 @@ export async function create(c: Ctx): Promise<Response> {
   const res = await db.batch([
     db
       .prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(userId, rawEmail || placeholderEmail(userId), NO_PASSWORD, now, now),
+      .bind(userId, placeholderEmail(userId), NO_PASSWORD, now, now),
     db
       .prepare(`INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, 'captain', ?, ?, ?)`)
       .bind(userId, displayName, rawEmail || null, team.tournament_id, now, now),
