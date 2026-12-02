@@ -62,7 +62,8 @@ interface OverlayProps<E> { event: E; live: LiveAuctionState; onDone: () => void
 interface AuctionExperience { meta; Stage; BidFlash: FC<OverlayProps<BidEvent>>;
   SoldCeremony: FC<OverlayProps<SoldEvent>>; UnsoldStamp: FC<OverlayProps<UnsoldEvent>>;
   NominatedIntro?: FC<OverlayProps<NominatedEvent>>;
-  sfx?: Partial<SfxPack> }          // optional custom sounds: see Sound below
+  sfx?: Partial<SfxPack>;           // optional custom sounds: see Sound below
+  announcer?: Partial<AnnouncerScript & { rate?; pitch?; soldDelayMs? }> }  // optional narrator flavour: see Narrator
 ```
 
 ### `live: LiveAuctionState` (from `useLiveAuction`, `src/features/auction/live/`)
@@ -177,6 +178,86 @@ Toolkit (`@/lib/sfx`; every call no-ops when muted or locked; `at` = start offse
 keep peaks under ~0.8 and layer 2-4 short voices rather than one loud one. Aim for premium and
 punchy, not 8-bit (unless that is your direction). Haptics (`@/lib/haptics`, `haptic('bid')`)
 are wired by the screens; experiences don't call them.
+
+## Narrator (auctioneer voice)
+
+Every experience also gets an **energetic auctioneer voice** for free (`src/lib/announcer/`).
+`useAnnouncer(live, experience, { context })` is mounted once per page: `/auction`
+(`context: 'screen'`, **on** by default) and the captain console (`'console'`, **off** by default,
+toggle in the team strip). The admin console never narrates. It reads the same event stream as
+the sound.
+
+**Voice.** A neural voice, Kokoro-82M (default voice `am_fenrir`), runs **in the browser**
+(`kokoro-js` in a Web Worker: WebGPU fp32 when available, else WASM q8). No server and no API key,
+so it works on the static Cloudflare Pages deploy. The worker and model are lazy chunks: they load
+only while the narrator is on in a visible tab (not in hidden tabs, not in the admin console).
+The model (~90MB q8 / ~330MB fp32) comes from the Hugging Face CDN once; the browser's Cache API
+keeps it (later loads ~1.3s). Until it is ready, and if it fails, the browser voice (Web Speech,
+best male English voice) speaks.
+
+Lines are built from **clip parts** (`|` in the script): the price ("Seventy!") and price-free
+team phrases ("Blue Thunder in!", "To Red Titans!") are rendered once and reused every lot. In idle
+time the narrator renders, most likely first: the next prices, the hammer and countdown at the
+current price, the next lot's nomination, the whole price ladder, the next team calls, then every
+team's phrases (an LRU of ~480 AudioBuffers). A bid whose team phrase isn't ready is called by its
+price alone ("One-twenty!"); a bid whose price isn't ready within 700ms is skipped (never a stale
+bid). Nominate / sold wait up to 1.5s, then sold uses its short form ("Sold! One-twenty!") or the
+browser voice. On a slow device (WASM slower than 1.5x realtime, or any device slower than 0.6x)
+bids are planned as prices only. Clips play through the sfx AudioContext with an "auction hall"
+chain (presence EQ, light compression, short room) and duck the SFX to ~45%.
+
+| moment | default line (one of 2-4 variants, never the same twice in a row) |
+|---|---|
+| nominate (calm) | "Lot three. Lucas Silva, midfielder. We start at sixty." |
+| first bid | "Sixty! Red Titans get us going!" |
+| bid | "Seventy! Blue Thunder in!" / "Eighty! Shadow Wolves take the lead!" |
+| bidding war (4th+ bid) | "Ninety! Shadow Wolves, the bidding's alive!" |
+| jump (≥ 3 increments) | "One-twenty! What a jump from Apex Predators!" |
+| burst (3+ bids in 2s) | "One-sixty! Golden Hawks!" (latest only) |
+| ~6s left, bid stands, no bid since | "Going once…" (no bid yet: "Any bid at fifty? Last call!") |
+| ~3s left, same rules | "Going twice! Last chance!" |
+| sold (450ms after the event, on the impact) | "Sold! Red Titans! One-fifty! What a signing!" |
+| unsold | "No takers! Lucas Silva passes." |
+| pause / resume | "We'll take a short pause." / "And we're back!" |
+| no players left | "That's the end of the auction! Thank you, all!" |
+
+Delivery: a calm nomination, brisk bid calls and hammer (`MOMENT_SPEED`), urgency in the words.
+Rules (in `narrator.ts`, unit-tested): never a backlog; a new bid cuts the bid line speaking
+(at most one bid line per 900ms, always the latest); sold / unsold / nominate cut bid lines;
+countdown calls never speak over a ceremony; only the visible tab (the last one focused) speaks.
+Don't speak from your components.
+
+Controls: the mic button next to the speaker (`<NarratorToggle />`, same size as the
+SoundToggle, on the `/auction` chrome, the DemoDock and the captain console). Click toggles the
+narrator (persisted; off stops speech and pre-rendering at once); a ring shows the model download;
+hover / long-press opens the popover: provider status ("Neural · Kokoro · WebGPU",
+"Narrator voice loading… 42%", browser fallback), neural voice picker, neural on/off, fallback
+browser voice, "Test voice". Prefs persist in localStorage `tinker_announcer`
+(`{ screen, console, neural, neuralVoice, voice, rate, pitch, volume }`); `?narrate=0|1` forces it
+for a page load. Audio starts after the first click / key on the page. Debug (dev, or `?narrlog=1`):
+`window.__tinkerNarration` logs every line (provider, cached, waitMs, cut / skipped / partial /
+dropped), `window.__tinkerKokoro.stats` has the model load time and per-clip synthesis times.
+
+**Flavour per track** (optional): add `announcer` to your export. Override any moment (each
+returns an array of variants; every context carries the number and its spoken words as `price`),
+nudge the voice, and time the sold line to your ceremony's impact:
+
+```tsx
+import type { AuctionExperience } from '../types';
+
+// e.g. tinker: warmer, community copy
+const announcer: AuctionExperience['announcer'] = {
+  rate: 0.97,                     // a touch slower (pitch only affects the browser fallback voice)
+  soldDelayMs: 1000,              // lands with the SOLD word reveal (~1.0s)
+  // Keep the price as its own "|" part and team phrases price-free: those clips are shared
+  // and rendered ahead, so the neural voice is instant.
+  firstBid: ({ team, price }) => [`${price}!|${team} kick us off!`, `${price}!|Here we go, ${team}!`],
+  sold: ({ team, name, price }) => [`Sold!|${name} joins ${team}!|${price}!`, `Sold!|${team} get their player!|${price}!`],
+  unsold: ({ name }) => [`No takers for ${name}…|for now.`],
+};
+// floodlit: soldDelayMs: 700 so "Sold!" follows the full-time whistle instead of covering it.
+// deadline-day: the default 450ms lands on the DONE DEAL slam (380ms).
+```
 
 ## Responsive rules
 

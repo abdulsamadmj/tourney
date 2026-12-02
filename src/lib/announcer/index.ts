@@ -1,0 +1,10 @@
+export { announcerEngine, type AnnouncerSnapshot, type NarrationLogEntry, type AnnouncerVoiceInfo, type NarratorProvider } from './engine';
+export { planLines, type PlanInput } from './plan';
+export { KOKORO_VOICES, DEFAULT_KOKORO_VOICE } from './neural/protocol';
+export { Narrator, type LineKind, type SpeechPort, type NarratorClock, type NarratorOptions, type SayOptions } from './narrator';
+export * from './prefs';
+export * from './script';
+export { numberWords } from './numbers';
+export { rankVoices, pickVoice, voiceScore, MALE_VOICE_ORDER, type VoiceLike } from './voices';
+export { useAnnouncer, useAnnouncerState, SOLD_DELAY_MS, type UseAnnouncerOptions } from './useAnnouncer';
+export { NarratorToggle, TEST_LINE, type NarratorToggleProps } from './NarratorToggle';

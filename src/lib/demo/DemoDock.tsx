@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { SoundToggle } from '@/lib/sfx/SoundToggle';
+import { NarratorToggle } from '@/lib/announcer/NarratorToggle';
 import {
   isAutopilotRunning,
   isDemoMode,
@@ -92,8 +93,9 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
           onClick={e => e.stopPropagation()}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Demo auction</span>
-            <SoundToggle size={24} label className="ml-auto mr-2" />
+            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Demo</span>
+            <NarratorToggle size={24} label className="ml-auto mr-1.5" />
+            <SoundToggle size={24} label className="mr-2" />
             <button type="button" className="text-xs text-muted hover:text-ink cursor-pointer" onClick={() => setOpen(false)} aria-label="Close demo dock">
               ✕
             </button>

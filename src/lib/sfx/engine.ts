@@ -149,7 +149,7 @@ class SfxEngine {
     ctx.onstatechange = () => this.refresh();
 
     const master = ctx.createGain();
-    master.gain.value = this.pref.on ? gainFor(this.pref.volume) : 0;
+    master.gain.value = this.pref.on ? gainFor(this.pref.volume) * this.duck : 0;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16;
     comp.knee.value = 10;
@@ -209,12 +209,26 @@ class SfxEngine {
     this.out = { ctx, dry, verb: send, noise };
   }
 
-  private applyVolume() {
+  private applyVolume(timeConstant = 0.03) {
     if (!this.ctx || !this.master) return;
-    const target = this.pref.on ? gainFor(this.pref.volume) : 0;
+    const target = this.pref.on ? gainFor(this.pref.volume) * this.duck : 0;
     const now = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(now);
-    this.master.gain.setTargetAtTime(target, now, 0.03);
+    this.master.gain.setTargetAtTime(target, now, timeConstant);
+  }
+
+  /** Master-volume multiplier for ducking under the narrator (0..1, 1 = normal). */
+  private duck = 1;
+
+  /**
+   * Duck the whole SFX mix while the auctioneer narrator speaks (e.g. `setDuck(0.45)`), and
+   * restore it with `setDuck(1)`. Smooth ramp; never persisted; safe before the first gesture.
+   */
+  setDuck(factor: number) {
+    const f = Math.min(1, Math.max(0, Number.isFinite(factor) ? factor : 1));
+    if (f === this.duck) return;
+    this.duck = f;
+    this.applyVolume(f < 1 ? 0.04 : 0.15);
   }
 
   /** Output nodes when sound can actually play right now, else null (voices then no-op). */

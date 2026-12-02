@@ -1,0 +1,238 @@
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { claimOnce } from '@/lib/sfx/once';
+import type { AuctionExperience } from '@/features/auction/experiences/types';
+import type { AuctionEvent, LiveAuctionState } from '@/features/auction/live/types';
+import { eventCueKey } from '@/features/auction/live/useAuctionSfx';
+import { walletLeft } from '@/features/auction/live/teamIdentity';
+import { announcerEngine, type AnnouncerSnapshot } from './engine';
+import type { AnnouncerContext } from './prefs';
+import { planLines } from './plan';
+import {
+  GOING_ONCE_AT,
+  GOING_TWICE_AT,
+  LinePicker,
+  bidLine,
+  countdownLine,
+  countdownMoment,
+  nominateLine,
+  resolveScript,
+  scriptLine,
+  soldLine,
+} from './script';
+
+/** Default delay before "Sold!" so it lands on the ceremony's impact, after any whistle / wipe. */
+export const SOLD_DELAY_MS = 450;
+/** Unsold line: a beat after the stamp. */
+const UNSOLD_DELAY_MS = 250;
+/** A nomination right after a sale waits until the ceremony has had this long (matches the overlay hand-over). */
+const NOMINATE_AFTER_CEREMONY_MS = 4200;
+/** A sold / unsold ceremony counts as "on" this long (or until the next nomination). */
+const CEREMONY_MS = 7000;
+const BURST_WINDOW_MS = 2000;
+
+/** Narrator state for UI (re-renders on change). */
+export function useAnnouncerState(): AnnouncerSnapshot {
+  const e = announcerEngine();
+  useEffect(() => e.install(), [e]);
+  return useSyncExternalStore(e.subscribe, e.getSnapshot, e.getSnapshot);
+}
+
+export interface UseAnnouncerOptions {
+  /** 'screen' (the /auction projector; default ON) or 'console' (captain; default OFF). */
+  context?: AnnouncerContext;
+}
+
+/**
+ * Auctioneer narrator wiring. Mount ONCE per page (LiveAuctionScreen, captain console). Driven by
+ * the same event stream as the SFX: nominate, bids (latest only, burst / jump aware), sold
+ * (timed to the ceremony impact), unsold, pause / resume, end of auction, plus "going once" at
+ * ~6s and "going twice" at ~3s left on the bid clock. Events present on mount are not replayed;
+ * every line is claimed once (StrictMode / remount safe); only the visible tab speaks.
+ */
+export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperience | null | undefined, options: UseAnnouncerOptions = {}) {
+  const ctx = options.context ?? 'screen';
+  const engine = announcerEngine();
+  const flavour = experience?.announcer ?? null;
+  const script = useMemo(() => resolveScript(flavour), [flavour]);
+  const picker = useMemo(() => new LinePicker(), []);
+  const soldDelay = flavour?.soldDelayMs ?? SOLD_DELAY_MS;
+
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const scriptRef = useRef(script);
+  scriptRef.current = script;
+  const soldDelayRef = useRef(soldDelay);
+  soldDelayRef.current = soldDelay;
+
+  const lastSeq = useRef<number | null>(null);
+  const bidTimes = useRef<number[]>([]);
+  const lastBidAt = useRef(0);
+  const ceremonyAt = useRef(0);
+  /** Start of the last sold / unsold ceremony (not cleared by a nomination). */
+  const lastCeremonyAt = useRef(0);
+  const holdTimers = useRef<number[]>([]);
+
+  useEffect(() => engine.attach(ctx), [engine, ctx]);
+  useEffect(
+    () => () => {
+      holdTimers.current.forEach(t => window.clearTimeout(t));
+      holdTimers.current = [];
+    },
+    []
+  );
+  useEffect(() => engine.setFlavour(flavour), [engine, flavour]);
+
+  const { events } = live;
+  useEffect(() => {
+    const maxSeq = events.length ? events[events.length - 1].seq : 0;
+    if (lastSeq.current === null) {
+      lastSeq.current = maxSeq;
+      return;
+    }
+    const fresh = events.filter(e => e.seq > (lastSeq.current ?? 0));
+    lastSeq.current = Math.max(lastSeq.current, maxSeq);
+    if (!fresh.length) return;
+    narrateBatch(fresh);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events]);
+
+  function narrateBatch(fresh: AuctionEvent[]) {
+    const l = liveRef.current;
+    const sc = scriptRef.current;
+    const increment = l.settings?.bid_increment || 10;
+    // Bookkeeping first (burst window, last bid, ceremony) so the countdown rules see every bid.
+    for (const ev of fresh) {
+      if (ev.type === 'bid') {
+        bidTimes.current = [...bidTimes.current, ev.at].filter(t => ev.at - t <= BURST_WINDOW_MS);
+        lastBidAt.current = Math.max(lastBidAt.current, ev.at);
+      } else if (ev.type === 'sold' || ev.type === 'unsold') ceremonyAt.current = lastCeremonyAt.current = ev.at;
+      else if (ev.type === 'nominated') ceremonyAt.current = 0;
+    }
+    const claim = (ev: AuctionEvent) => claimOnce(`narr:${eventCueKey(ev)}`, 15000);
+    const ceremony = [...fresh].reverse().find(e => e.type === 'sold' || e.type === 'unsold');
+    // Order within an update: status → bids → sold/unsold → nominated.
+    for (const ev of fresh) {
+      if (ev.type !== 'status' || !claim(ev)) continue;
+      if (ev.to === 'paused') engine.say(scriptLine(sc, picker, 'pause'), 'major');
+      else if (ev.from === 'paused' && ev.to === 'active') engine.say(scriptLine(sc, picker, 'resume'), 'major');
+      else if (ev.to === 'completed' && claimOnce('narr:end', 60000)) engine.say(scriptLine(sc, picker, 'end'), 'major');
+    }
+    if (!ceremony) {
+      // Bids: only the latest matters (the queue also throttles and cuts).
+      const bid = [...fresh].reverse().find(e => e.type === 'bid');
+      if (bid && bid.type === 'bid' && claim(bid)) {
+        engine.say(
+          bidLine(sc, picker, {
+            amount: bid.amount,
+            team: bid.team?.name ?? null,
+            previousTeam: bid.previousTeam?.name ?? null,
+            delta: bid.delta,
+            increment,
+            burst: bidTimes.current.length,
+            count: Math.max(1, l.currentBids.length),
+          }),
+          'bid'
+        );
+      }
+    } else if (claim(ceremony)) {
+      if (ceremony.type === 'sold') {
+        engine.say(soldLine(sc, picker, { name: ceremony.player.full_name, team: ceremony.team?.name ?? null, amount: ceremony.price }, increment), 'major', {
+          delayMs: soldDelayRef.current,
+        });
+      } else if (ceremony.type === 'unsold') {
+        engine.say(scriptLine(sc, picker, 'unsold', { name: ceremony.player.full_name }), 'major', { delayMs: UNSOLD_DELAY_MS });
+      }
+    }
+    const nom = [...fresh].reverse().find(e => e.type === 'nominated');
+    if (nom && nom.type === 'nominated' && claim(nom)) {
+      const lot = l.sold.length + l.unsold.length + 1;
+      const line = nominateLine(sc, picker, { lot, name: nom.player.full_name, position: nom.player.position ?? null, amount: nom.startingBid });
+      // Straight after a sale ("next player" shortcut): let the ceremony breathe, like the overlay host does.
+      const hold = lastCeremonyAt.current ? NOMINATE_AFTER_CEREMONY_MS - (Date.now() - lastCeremonyAt.current) : 0;
+      if (hold > 0) holdTimers.current.push(window.setTimeout(() => engine.say(line, 'major'), hold));
+      else engine.say(line, 'major');
+    } else if (ceremony && !l.currentPlayer && l.upcoming.length === 0 && claimOnce('narr:end', 60000)) {
+      // Ring empty, nobody left: queued behind the ceremony line.
+      engine.say(scriptLine(sc, picker, 'end'), 'major');
+    }
+  }
+
+  // Neural voice: render the likely next lines in idle time (after each change in the ring, and
+  // when the model becomes ready). Runs after the events effect, so the rotation is current.
+  const planNow = () => {
+    const l = liveRef.current;
+    if (!l.auction || l.auction.status === 'completed') return;
+    const inc = l.settings?.bid_increment || 10;
+    const nextAp = l.upcoming[0];
+    const lotBase = l.sold.length + l.unsold.length;
+    const weak = engine.weak;
+    const hasLeader = !!l.auction.current_bidder_team_id;
+    engine.prefetch(
+      planLines({
+        script: scriptRef.current,
+        picker,
+        increment: inc,
+        teams: l.teams.map(t => t.name),
+        leader: hasLeader ? l.currentBidderTeam?.name ?? null : null,
+        amount: hasLeader ? l.auction.current_bid : l.currentAuctionPlayer?.starting_bid ?? l.auction.current_bid ?? 0,
+        bidCount: l.currentBids.length,
+        player: l.currentPlayer ? { name: l.currentPlayer.full_name } : null,
+        next: nextAp?.player
+          ? { lot: lotBase + (l.currentPlayer ? 2 : 1), name: nextAp.player.full_name, position: nextAp.player.position ?? null, amount: nextAp.starting_bid }
+          : null,
+        depth: weak ? 2 : 4,
+        ladder: {
+          from: Math.min(l.currentAuctionPlayer?.starting_bid ?? Infinity, ...l.upcoming.map(u => u.starting_bid), inc * 5),
+          to: Math.max(0, ...l.teams.map(t => walletLeft(t, 1000))),
+        },
+        bids: weak ? 'amounts' : true,
+      })
+    );
+  };
+  const planRef = useRef(planNow);
+  planRef.current = planNow;
+  useEffect(() => engine.onNeuralReady(() => planRef.current()), [engine]);
+  const planSig = `${live.currentPlayer?.id ?? ''}|${live.auction?.current_bid ?? ''}|${live.auction?.current_bidder_team_id ?? ''}|${live.teams.length}|${live.upcoming[0]?.id ?? ''}`;
+  useEffect(() => {
+    // Let the line for this change start first; plan right after.
+    const t = window.setTimeout(() => planRef.current(), 30);
+    return () => window.clearTimeout(t);
+  }, [planSig]);
+
+  // Countdown calls: "going once" at ~6s, "going twice" at ~3s left.
+  const endsAt = live.timerEndsAt;
+  const running = live.auction?.status === 'active' && !!live.currentPlayer;
+  useEffect(() => {
+    if (!running || endsAt == null) return;
+    const timers: number[] = [];
+    const now = Date.now();
+    const calls: Array<['once' | 'twice', number]> = [
+      ['once', GOING_ONCE_AT],
+      ['twice', GOING_TWICE_AT],
+    ];
+    for (const [call, s] of calls) {
+      const due = endsAt - s * 1000;
+      if (due < now - 250) continue;
+      timers.push(
+        window.setTimeout(() => {
+          const l = liveRef.current;
+          const t = Date.now();
+          const moment = countdownMoment({
+            call,
+            auctionActive: l.auction?.status === 'active',
+            hasPlayer: !!l.currentPlayer,
+            inCeremony: ceremonyAt.current > 0 && t - ceremonyAt.current < CEREMONY_MS,
+            hasLeader: !!l.auction?.current_bidder_team_id,
+            sinceLastBidMs: lastBidAt.current ? t - lastBidAt.current : Infinity,
+            lateMs: Math.max(0, t - due),
+          });
+          if (!moment || l.timerEndsAt !== endsAt || !claimOnce(`narr:${call}:${endsAt}`, 30000)) return;
+          const amount = l.auction?.current_bid || l.currentAuctionPlayer?.starting_bid || 0;
+          const line = countdownLine(scriptRef.current, picker, moment, { team: l.currentBidderTeam?.name ?? 'the room', amount }, l.settings?.bid_increment || 10);
+          engine.say(line, 'timer');
+        }, Math.max(0, due - now))
+      );
+    }
+    return () => timers.forEach(t => window.clearTimeout(t));
+  }, [endsAt, running, engine, picker]);
+}

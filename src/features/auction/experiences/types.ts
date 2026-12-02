@@ -1,5 +1,6 @@
 import type React from 'react';
 import type { SfxPack } from '@/lib/sfx/types';
+import type { AnnouncerScript } from '@/lib/announcer/script';
 import type {
   AuctionEvent,
   BidEvent,
@@ -66,4 +67,12 @@ export interface AuctionExperience {
    * only the cues you want to change. Played centrally by the overlay host; see README "Sound".
    */
   sfx?: Partial<SfxPack>;
+  /**
+   * Optional auctioneer-narrator flavour (text-to-speech, `src/lib/announcer/`): override any
+   * script moment (each returns 1-4 line variants; "|" splits clip parts for the neural voice),
+   * nudge the pace (`rate` ~0.9-1.1; `pitch` affects the browser fallback voice only) and time the
+   * "Sold!" line to your ceremony's impact (`soldDelayMs`, default 450). Everything else uses the
+   * shared default script; see README "Narrator".
+   */
+  announcer?: Partial<AnnouncerScript & { rate?: number; pitch?: number; soldDelayMs?: number }>;
 }

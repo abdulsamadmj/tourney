@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { SoundToggle, SoundUnlockHint, claimOnce } from '@/lib/sfx';
+import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { canVibrate, haptic } from '@/lib/haptics';
 import {
   AuctionOverlayHost,
@@ -65,6 +66,8 @@ export const LiveAuctionScreen: React.FC = () => {
   const queue = useOverlayQueue(live.events, { hasNominatedIntro: Boolean(experience.NominatedIntro) });
   const Stage = experience.Stage;
   usePublicHaptics(live.events);
+  // Auctioneer narrator (TTS), default ON here; only the visible tab speaks.
+  useAnnouncer(live, experience, { context: 'screen' });
   const chrome = useChromeActive();
 
   return (
@@ -93,9 +96,10 @@ export const LiveAuctionScreen: React.FC = () => {
         <SoundUnlockHint />
       ) : (
         <div
-          className={`absolute right-2 top-2 z-[70] transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          className={`absolute right-2 top-2 z-[70] flex items-center gap-1.5 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
           data-chrome="sound"
         >
+          <NarratorToggle size={26} />
           <SoundToggle size={26} />
         </div>
       )}

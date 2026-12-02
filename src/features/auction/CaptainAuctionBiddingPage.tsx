@@ -6,6 +6,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Auction, Bid, Player, Team } from '@/types/database.types';
 import { SoundToggle, claimOnce, playSfx, resolveSfxPack, type SfxPack } from '@/lib/sfx';
+import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { haptic } from '@/lib/haptics';
 import {
   AuctionOverlayHost,
@@ -39,6 +40,8 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const live = useLiveAuction();
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
+  // Auctioneer narrator: default OFF in the console (toggle in the team strip).
+  useAnnouncer(live, experience, { context: 'console' });
 
   const myTeam: Team | null =
     live.teams.find(t => t.captain_user_id === profile?.id) ??
@@ -391,6 +394,7 @@ const TeamStrip: React.FC<{
         <Stat value={tkn(remaining)} label="Tokens" muted={!lead} />
         <Stat value={`${members}/${rules.maxSquad}`} label="Squad" muted={!lead} />
       </div>
+      <NarratorToggle size={28} className="shrink-0" />
       <SoundToggle size={28} className="shrink-0" />
     </div>
   );

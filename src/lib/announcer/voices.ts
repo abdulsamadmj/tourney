@@ -104,7 +104,7 @@ export function voiceScore(v: VoiceLike): number {
   const mi = maleIndex(v);
   if (mi >= 0) {
     // High-quality list voices first, then the list in order; within a name, better quality first.
-    const fredPenalty = MALE_VOICE_ORDER[mi] === 'fred' ? 5000 : 0; // Fred: last resort, after any male voice
+    const fredPenalty = MALE_VOICE_ORDER[mi] === 'fred' ? 4000 : 0; // Fred: after any other male voice, before non-male ones
     return (q > 0 ? 0 : 1000) + mi * 10 - q + fredPenalty;
   }
   if (isNovelty(v)) return 9000 + langRank(v);

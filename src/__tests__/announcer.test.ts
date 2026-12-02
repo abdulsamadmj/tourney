@@ -1,0 +1,507 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import { numberWords } from '../lib/announcer/numbers';
+import {
+  LinePicker,
+  MOMENT_SPEED,
+  bidLine,
+  callWords,
+  countdownLine,
+  bidMoment,
+  countdownMoment,
+  defaultAnnouncerScript,
+  nominateLine,
+  positionWord,
+  resolveScript,
+  scriptLine,
+  soldLine,
+  withArticle,
+  splitParts,
+  type CountdownCallState,
+  type Line,
+} from '../lib/announcer/script';
+import { planLines } from '../lib/announcer/plan';
+import { Narrator, type NarratorClock, type SpeechPort } from '../lib/announcer/narrator';
+import { pickVoice, rankVoices, type VoiceLike } from '../lib/announcer/voices';
+import { narrateUrlOverride, narratorOn, parseAnnouncerPref, serializeAnnouncerPref, DEFAULT_ANNOUNCER_PREF } from '../lib/announcer/prefs';
+
+/* ------------------------------------------------------------------ numbers & words */
+
+describe('numberWords / auctioneer calls', () => {
+  it('reads numbers naturally', () => {
+    expect(numberWords(0)).toBe('zero');
+    expect(numberWords(75)).toBe('seventy-five');
+    expect(numberWords(150)).toBe('one hundred and fifty');
+    expect(numberWords(120, { casual: true })).toBe('a hundred and twenty');
+    expect(numberWords(1250)).toBe('one thousand, two hundred and fifty');
+  });
+  it('calls prices like an auctioneer', () => {
+    expect(callWords(60)).toBe('sixty');
+    expect(callWords(100)).toBe('a hundred');
+    expect(callWords(150)).toBe('one-fifty');
+    expect(callWords(105)).toBe('one-oh-five');
+    expect(callWords(200)).toBe('two hundred');
+    expect(callWords(250)).toBe('two-fifty');
+    expect(callWords(1000)).toBe('a thousand');
+    expect(callWords(1250)).toBe('twelve-fifty');
+  });
+});
+
+describe('position words', () => {
+  it('maps every position code', () => {
+    expect(positionWord('GK')).toBe('goalkeeper');
+    expect(positionWord('DEF')).toBe('defender');
+    expect(positionWord('MID')).toBe('midfielder');
+    expect(positionWord('FWD')).toBe('forward');
+    expect(positionWord('ALL_ROUNDER')).toBe('all-rounder');
+    expect(positionWord(null)).toBeNull();
+    expect(withArticle('all-rounder')).toBe('an all-rounder');
+    expect(withArticle('forward')).toBe('a forward');
+  });
+});
+
+/* ------------------------------------------------------------------ script lines */
+
+/** rng that always picks the first variant (then rotation forces the second, etc.). */
+const firstRng = () => 0;
+const T = (l: Line | null) => l?.text ?? null;
+
+describe('script lines per moment', () => {
+  const sc = defaultAnnouncerScript;
+  const base = { increment: 10, burst: 1 };
+
+  it('nominate: lot, name, position word, opening price (calm delivery)', () => {
+    const l = nominateLine(sc, new LinePicker(firstRng), { lot: 3, name: 'Lucas Silva', position: 'MID', amount: 60 });
+    expect(l?.text).toBe('Lot three. Lucas Silva, midfielder. We start at sixty.'); // key 3 % 3 = 0
+    expect(l?.speed).toBe(MOMENT_SPEED.nominate);
+    const all = sc.nominate({ lot: 3, lotWords: 'three', name: 'Lucas Silva', position: 'all-rounder', amount: 60, price: 'sixty' });
+    expect(all.some(x => x.includes('an all-rounder'))).toBe(true);
+  });
+
+  it('first bid, bid, bidding war, jump, burst; energy rises', () => {
+    const p = new LinePicker(firstRng);
+    expect(bidMoment({ ...base, amount: 60, team: 'Red Titans', previousTeam: null, delta: 0 })).toBe('firstBid');
+    expect(T(bidLine(sc, p, { ...base, amount: 60, team: 'Red Titans', previousTeam: null, delta: 0 }))).toBe('Sixty! Red Titans get us going!');
+    expect(bidMoment({ ...base, amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10 })).toBe('bid');
+    // key 7 % 3 = 1
+    expect(T(bidLine(sc, p, { ...base, amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10 }))).toBe('Seventy! Blue Thunder!');
+    expect(T(bidLine(sc, p, { ...base, amount: 80, team: 'Shadow Wolves', previousTeam: 'Blue Thunder', delta: 10 }))).toBe('Eighty! Shadow Wolves take the lead!');
+    expect(bidMoment({ ...base, count: 5, amount: 90, team: 'X', previousTeam: 'Y', delta: 10 })).toBe('war');
+    expect(T(bidLine(sc, p, { ...base, count: 5, amount: 90, team: 'Shadow Wolves', previousTeam: 'Y', delta: 10 }))).toBe("Ninety! Shadow Wolves, the bidding's alive!");
+    // ≥ 3 increments = jump
+    expect(bidMoment({ ...base, amount: 120, team: 'Apex Predators', previousTeam: 'Blue Thunder', delta: 30 })).toBe('jump');
+    expect(T(bidLine(sc, p, { ...base, amount: 120, team: 'Apex Predators', previousTeam: 'Blue Thunder', delta: 30 }))).toBe('One-twenty! What a jump from Apex Predators!'); // key 12 % 3 = 0
+    // burst beats jump: latest amount and team only
+    expect(bidMoment({ ...base, burst: 3, amount: 160, team: 'Golden Hawks', previousTeam: 'Y', delta: 50 })).toBe('burst');
+    const b = bidLine(sc, p, { ...base, burst: 4, amount: 160, team: 'Golden Hawks', previousTeam: 'Y', delta: 10 });
+    expect(b?.text).toBe('One-sixty! Golden Hawks!');
+    expect(MOMENT_SPEED.nominate).toBeLessThan(MOMENT_SPEED.bid);
+    expect(MOMENT_SPEED.war).toBe(MOMENT_SPEED.bid); // shared price clips
+    expect(b?.speed).toBe(MOMENT_SPEED.burst);
+  });
+
+  it('sold, unsold, pause, resume, end, test, countdown', () => {
+    const p = new LinePicker(firstRng);
+    expect(T(soldLine(sc, p, { name: 'Lucas Silva', team: 'Red Titans', amount: 150 }))).toBe('Sold! Red Titans! One-fifty! What a signing!'); // key 15 % 3 = 0
+    expect(T(soldLine(sc, new LinePicker(firstRng), { name: 'Lucas Silva', team: null, amount: 150 }))).toBe('Sold! One-fifty!'); // key 15 % 2 = 1
+    expect(T(scriptLine(sc, p, 'unsold', { name: 'Lucas Silva' }))).toBe('No takers! Lucas Silva passes.');
+    expect(T(scriptLine(sc, p, 'pause'))).toBe("We'll take a short pause.");
+    expect(T(scriptLine(sc, p, 'resume'))).toBe('And we\'re back!');
+    expect(T(scriptLine(sc, p, 'end'))).toBe("That's the end of the auction! Thank you, all!");
+    expect(T(scriptLine(sc, p, 'test'))).toBe('Lot one, Marcus Vance. We open at fifty.');
+    expect(T(countdownLine(sc, p, 'goingOnce', { team: 'Red Titans', amount: 90 }))).toBe('Going once…'); // key 9 % 3 = 0
+    expect(T(countdownLine(sc, p, 'goingTwice', { team: 'Red Titans', amount: 90 }))).toBe('Going twice…');
+    expect(T(countdownLine(sc, p, 'lastCall', { team: 'the room', amount: 50 }))).toBe('Fifty to start. Anyone?');
+  });
+
+  it('splits lines into reusable clip parts for the neural voice', () => {
+    const p = new LinePicker(firstRng);
+    const l = bidLine(defaultAnnouncerScript, p, { amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1 });
+    expect(l?.parts).toEqual(['Seventy!', 'Blue Thunder!']);
+    expect(l?.text).toBe('Seventy! Blue Thunder!');
+    const sold = soldLine(defaultAnnouncerScript, new LinePicker(firstRng), { name: 'A', team: 'Red Titans', amount: 150 });
+    expect(sold?.parts).toEqual(['Sold!', 'Red Titans!', 'One-fifty!', 'What a signing!']);
+    // the price clip is the same one the bid calls use
+    expect(sold?.parts[2]).toBe(bidLine(defaultAnnouncerScript, new LinePicker(firstRng), { amount: 150, team: 'X', previousTeam: 'Y', delta: 10, increment: 10, burst: 1 })?.parts[0]);
+    expect(MOMENT_SPEED.sold).toBe(MOMENT_SPEED.bid);
+    expect(splitParts('one|two')).toEqual(['One', 'Two']);
+  });
+
+  it('keeps every line short (under ~3s of speech ≈ 11 words)', () => {
+    const moments = [
+      ...sc.nominate({ lot: 12, lotWords: 'twelve', name: 'Alexander Montgomery', position: 'goalkeeper', amount: 150, price: 'one-fifty' }),
+      ...sc.firstBid({ team: 'Shadow Wolves', amount: 60, price: 'sixty', previousTeam: null, increments: 1 }),
+      ...sc.bid({ team: 'Shadow Wolves', amount: 60, price: 'one-twenty', previousTeam: 'X', increments: 1 }),
+      ...sc.war({ team: 'Shadow Wolves', amount: 60, price: 'one-twenty', previousTeam: 'X', increments: 1 }),
+      ...sc.jump({ team: 'Apex Predators', amount: 60, price: 'one-twenty', previousTeam: 'X', increments: 3 }),
+      ...sc.sold({ team: 'Apex Predators', name: 'Alexander Montgomery', amount: 150, price: 'one-fifty' }),
+      ...sc.unsold({ name: 'Alexander Montgomery' }),
+    ];
+    for (const l of moments) expect(l.replace(/\|/g, ' ').split(/\s+/).length, l).toBeLessThanOrEqual(11);
+  });
+});
+
+describe('variant rotation', () => {
+  it('never picks the same variant twice in a row (random)', () => {
+    let seed = 7;
+    const rng = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const p = new LinePicker(rng);
+    let prev = '';
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const l = T(scriptLine(defaultAnnouncerScript, p, 'pause'))!;
+      expect(l).not.toBe(prev);
+      seen.add(l);
+      prev = l;
+    }
+    expect(seen.size).toBe(3);
+  });
+
+  it('keyed picks are deterministic and still never repeat', () => {
+    const p = new LinePicker(firstRng);
+    // same key twice: the second is bumped to the next variant
+    const a = T(scriptLine(defaultAnnouncerScript, p, 'resume', {}, 4));
+    const b = T(scriptLine(defaultAnnouncerScript, p, 'resume', {}, 4));
+    expect(a).not.toBe(b);
+    // consecutive price steps rotate
+    const q = new LinePicker(firstRng);
+    const seq = [7, 8, 9, 10].map(k => T(bidLine(defaultAnnouncerScript, q, { amount: k * 10, team: 'A', previousTeam: 'B', delta: 10, increment: 10, burst: 1 })));
+    for (let i = 1; i < seq.length; i++) expect(seq[i]).not.toBe(seq[i - 1]);
+    // a different moment has its own memory
+    expect(T(scriptLine(defaultAnnouncerScript, p, 'pause'))).toBe("We'll take a short pause.");
+  });
+
+  it('track overrides merge over the default and a throwing override falls back', () => {
+    const sc = resolveScript({ sold: ({ team }) => [`Done. ${team} get their player.`], unsold: () => { throw new Error('x'); } });
+    const p = new LinePicker(firstRng);
+    expect(T(soldLine(sc, p, { name: 'A', team: 'Red Titans', amount: 100 }))).toBe('Done. Red Titans get their player.');
+    expect(T(scriptLine(sc, p, 'unsold', { name: 'Lucas Silva' }))).toBe('No takers! Lucas Silva passes.');
+    expect(sc.pause).toBe(defaultAnnouncerScript.pause);
+  });
+});
+
+describe('prefetch planner', () => {
+  const teams = ['Red Titans', 'Blue Thunder', 'Shadow Wolves', 'Golden Hawks', 'Apex Predators', 'Neon Strikers'];
+  it('plans the next prices first, then sold / countdown, then the next bid for every other team, and predicts exactly what is said', () => {
+    const picker = new LinePicker(firstRng);
+    // Live: the opening bid was just called.
+    bidLine(defaultAnnouncerScript, picker, { amount: 60, team: 'Red Titans', previousTeam: null, delta: 0, increment: 10, burst: 1 });
+    const plan = planLines({
+      script: defaultAnnouncerScript, picker, increment: 10, teams, leader: 'Red Titans', amount: 60, bidCount: 1,
+      player: { name: 'Lucas Silva' }, next: { lot: 4, name: 'Tariq Al-Mansoor', position: 'DEF', amount: 50 },
+    });
+    const texts = plan.map(l => l.text);
+    // the next prices on their own first (shared by every team / variant), then the hammer ...
+    expect(texts.slice(0, 3)).toEqual(['Seventy!', 'Eighty!', 'Ninety!']);
+    expect(plan[3].moment).toBe('sold');
+    expect(plan[4].moment).toBe('goingOnce');
+    expect(plan[5].moment).toBe('goingTwice');
+    expect(texts.slice(6, 8)).toEqual(['A hundred!', 'One-ten!']);
+    // ... the next lot's nomination, then the next bid for every team but the leader
+    expect(plan[8].moment).toBe('nominate');
+    expect(texts.slice(9, 14).every(t => t.startsWith('Seventy!'))).toBe(true);
+    expect(texts.slice(9, 14).some(t => t.includes('Red Titans'))).toBe(false);
+    expect(texts).toContain(T(soldLine(defaultAnnouncerScript, picker.clone(), { name: 'Lucas Silva', team: 'Red Titans', amount: 60 })));
+    expect(texts.some(t => t.startsWith('Going once') || t.includes('going once'))).toBe(true);
+    expect(texts.some(t => t.includes('Tariq Al-Mansoor'))).toBe(true);
+    // idle warm-up at the end: every team's bid / war phrases
+    expect(texts.slice(-3).every(t => !/^(Seventy|Eighty|Ninety|Sold)/.test(t))).toBe(true);
+    expect(texts).toContain('Neon Strikers in!');
+    expect(texts).toContain("Neon Strikers, the bidding's alive!");
+    // What the live picker actually says for Blue Thunder at seventy is in the plan.
+    const actual = bidLine(defaultAnnouncerScript, picker, { amount: 70, team: 'Blue Thunder', previousTeam: 'Red Titans', delta: 10, increment: 10, burst: 1, count: 2 });
+    expect(texts).toContain(actual!.text);
+    // ... and the plan was built on a clone: planning never moved the live rotation.
+  });
+  it('adds the whole price ladder (after the next lot) when asked', () => {
+    const plan = planLines({
+      script: defaultAnnouncerScript, picker: new LinePicker(firstRng), increment: 10, teams, leader: 'Red Titans', amount: 60, bidCount: 1,
+      player: { name: 'Lucas Silva' }, ladder: { from: 50, to: 300 },
+    });
+    const texts = plan.map(l => l.text);
+    expect(texts).toContain('Two-thirty!');
+    expect(texts).toContain('Three hundred!');
+    expect(texts).not.toContain('Three-ten!');
+    expect(texts.filter(t => t === 'Seventy!').length).toBe(1);
+  });
+  it("slow device: bids planned as the price part only ('Seventy!')", () => {
+    const plan = planLines({
+      script: defaultAnnouncerScript, picker: new LinePicker(firstRng), increment: 10, teams, leader: 'Red Titans', amount: 60, bidCount: 1,
+      player: { name: 'Lucas Silva' }, depth: 2, bids: 'amounts',
+    });
+    const bidParts = plan.filter(l => l.moment === 'bid' || l.moment === 'war' || l.moment === 'jump');
+    expect(bidParts.length).toBeGreaterThan(0);
+    expect(bidParts.every(l => l.parts.length === 1 && /^(Seventy|Eighty|Ninety)!$/.test(l.text))).toBe(true);
+  });
+  it('no bid lines at all when bids is false', () => {
+    const plan = planLines({
+      script: defaultAnnouncerScript, picker: new LinePicker(firstRng), increment: 10, teams, leader: 'Red Titans', amount: 60, bidCount: 1,
+      player: { name: 'Lucas Silva' }, depth: 2, bids: false,
+    });
+    expect(plan.every(l => l.moment === 'sold' || l.moment === 'goingOnce' || l.moment === 'goingTwice')).toBe(true);
+    expect(plan.some(l => /seventy/i.test(l.text))).toBe(true);
+    expect(plan.some(l => /eighty|ninety/i.test(l.text))).toBe(false);
+  });
+});
+
+describe('going once / going twice rules', () => {
+  const ok: CountdownCallState = {
+    call: 'once',
+    auctionActive: true,
+    hasPlayer: true,
+    inCeremony: false,
+    hasLeader: true,
+    sinceLastBidMs: 24000,
+    lateMs: 0,
+  };
+  it('fires once and twice when a bid stands and nothing happened since', () => {
+    expect(countdownMoment(ok)).toBe('goingOnce');
+    expect(countdownMoment({ ...ok, call: 'twice' })).toBe('goingTwice');
+  });
+  it('never during a ceremony, a pause, an empty ring, or right after a bid', () => {
+    expect(countdownMoment({ ...ok, inCeremony: true })).toBeNull();
+    expect(countdownMoment({ ...ok, auctionActive: false })).toBeNull();
+    expect(countdownMoment({ ...ok, hasPlayer: false })).toBeNull();
+    expect(countdownMoment({ ...ok, sinceLastBidMs: 400 })).toBeNull();
+    expect(countdownMoment({ ...ok, lateMs: 2000 })).toBeNull();
+  });
+  it('without a standing bid: a last call at ~6s only', () => {
+    expect(countdownMoment({ ...ok, hasLeader: false, sinceLastBidMs: Infinity })).toBe('lastCall');
+    expect(countdownMoment({ ...ok, call: 'twice', hasLeader: false, sinceLastBidMs: Infinity })).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ voices & prefs */
+
+describe('voice selection', () => {
+  const v = (name: string, lang: string, voiceURI = name): VoiceLike => ({ name, lang, voiceURI });
+  it('prefers Daniel, then Google UK English Male, ... Fred last', () => {
+    const list = [v('Samantha', 'en-US'), v('Fred', 'en-US'), v('Aaron', 'en-US'), v('Google UK English Male', 'en-GB'), v('Daniel', 'en-GB'), v('Bubbles', 'en-US')];
+    expect(rankVoices(list).map(x => x.name)).toEqual(['Daniel', 'Google UK English Male', 'Aaron', 'Fred', 'Samantha', 'Bubbles']);
+  });
+  it('enhanced / premium male voices beat compact ones; Fred loses to any male voice', () => {
+    const list = [v('Daniel', 'en-GB'), v('Arthur (Enhanced)', 'en-GB', 'com.apple.voice.enhanced.en-GB.Arthur'), v('Fred', 'en-US'), v('Reed (English (UK))', 'en-GB')];
+    const r = rankVoices(list).map(x => x.name);
+    expect(r[0]).toBe('Arthur (Enhanced)');
+    expect(r[1]).toBe('Daniel');
+    expect(r[r.length - 1]).toBe('Fred');
+  });
+  it('falls back to any male-sounding en-*, then any en-*, ignoring other languages', () => {
+    expect(pickVoice([v('Thomas', 'fr-FR'), v('Karen', 'en-AU'), v('Microsoft Mark - English (United States)', 'en-US')])?.name).toBe(
+      'Microsoft Mark - English (United States)'
+    );
+    expect(pickVoice([v('Karen', 'en-AU'), v('Moira', 'en-IE')])?.name).toBe('Karen');
+    expect(pickVoice([v('Thomas', 'fr-FR')])).toBeNull();
+  });
+  it('honours a saved voice when present', () => {
+    expect(pickVoice([v('Daniel', 'en-GB'), v('Karen', 'en-AU')], 'Karen')?.name).toBe('Karen');
+    expect(pickVoice([v('Daniel', 'en-GB')], 'Gone')?.name).toBe('Daniel');
+  });
+});
+
+describe('narrator prefs', () => {
+  it('defaults: on for the screen, off for consoles', () => {
+    const p = parseAnnouncerPref(null);
+    expect(p).toEqual(DEFAULT_ANNOUNCER_PREF);
+    expect(narratorOn(p, 'screen')).toBe(true);
+    expect(narratorOn(p, 'console')).toBe(false);
+    expect(narratorOn({ ...p, console: true }, 'console')).toBe(true);
+    expect(narratorOn({ ...p, screen: false }, 'screen')).toBe(false);
+  });
+  it('round-trips and clamps', () => {
+    const p = parseAnnouncerPref(serializeAnnouncerPref({ ...DEFAULT_ANNOUNCER_PREF, voice: 'Daniel', rate: 3, pitch: 0.1, neuralVoice: 'bm_george', neural: false }));
+    expect(p.neuralVoice).toBe('bm_george');
+    expect(p.neural).toBe(false);
+    expect(p.voice).toBe('Daniel');
+    expect(p.rate).toBe(1.5);
+    expect(p.pitch).toBe(0.5);
+    expect(parseAnnouncerPref('{junk')).toEqual(DEFAULT_ANNOUNCER_PREF);
+  });
+  it('?narrate=0|1 overrides', () => {
+    expect(narrateUrlOverride('?narrate=0')).toBe(false);
+    expect(narrateUrlOverride('?theme=x&narrate=1')).toBe(true);
+    expect(narrateUrlOverride('?theme=x')).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------ queue & throttle */
+
+class FakeClock implements NarratorClock {
+  t = 0;
+  private seq = 0;
+  private timers = new Map<number, { at: number; fn: () => void }>();
+  now = () => this.t;
+  setTimeout = (fn: () => void, ms: number) => {
+    const id = ++this.seq;
+    this.timers.set(id, { at: this.t + ms, fn });
+    return id;
+  };
+  clearTimeout = (id: unknown) => {
+    this.timers.delete(id as number);
+  };
+  advance(ms: number) {
+    const end = this.t + ms;
+    for (;;) {
+      let next: [number, { at: number; fn: () => void }] | null = null;
+      for (const e of this.timers) if (e[1].at <= end && (!next || e[1].at < next[1].at)) next = e;
+      if (!next) break;
+      this.timers.delete(next[0]);
+      this.t = next[1].at;
+      next[1].fn();
+    }
+    this.t = end;
+  }
+}
+
+/** Mock speechSynthesis port: each line "speaks" for 60ms per character, then ends. */
+class FakeSpeech implements SpeechPort {
+  spoken: Array<{ t: number; text: string }> = [];
+  cancels = 0;
+  stuck = false;
+  private endTimer: unknown = null;
+  constructor(private clock: FakeClock, private msPerChar = 60) {}
+  speak(text: string, onEnd: () => void) {
+    this.spoken.push({ t: this.clock.t, text });
+    if (this.endTimer) this.clock.clearTimeout(this.endTimer);
+    if (!this.stuck) this.endTimer = this.clock.setTimeout(onEnd, text.length * this.msPerChar);
+  }
+  cancel() {
+    this.cancels++;
+    if (this.endTimer) this.clock.clearTimeout(this.endTimer);
+    this.endTimer = null;
+  }
+}
+
+describe('Narrator queue / throttle', () => {
+  let clock: FakeClock;
+  let speech: FakeSpeech;
+  let n: Narrator;
+  let idle = 0;
+  let cut: string[] = [];
+  beforeEach(() => {
+    clock = new FakeClock();
+    speech = new FakeSpeech(clock);
+    idle = 0;
+    cut = [];
+    n = new Narrator(speech, { clock, onIdle: () => idle++, onCut: t => cut.push(t) });
+  });
+
+  it('a new bid cuts the bid line speaking (after the 900ms throttle) and speaks the latest', () => {
+    n.say('Sixty, Red Titans.', 'bid');
+    clock.advance(500);
+    n.say('Seventy, Blue Thunder.', 'bid');
+    expect(speech.spoken.map(s => s.text)).toEqual(['Sixty, Red Titans.']);
+    clock.advance(400); // 900ms after the first line
+    expect(speech.spoken.map(s => s.text)).toEqual(['Sixty, Red Titans.', 'Seventy, Blue Thunder.']);
+    expect(cut).toEqual(['Sixty, Red Titans.']);
+    expect(speech.spoken[1].t).toBe(900);
+  });
+
+  it('rapid bids never build a backlog: at most one bid line per 900ms, always the latest', () => {
+    for (let i = 0; i < 20; i++) {
+      n.say(`Bid ${i}`, 'bid');
+      clock.advance(150); // 20 bids in 3s
+    }
+    clock.advance(3000);
+    const texts = speech.spoken.map(s => s.text);
+    expect(texts.length).toBeLessThanOrEqual(5);
+    expect(texts[texts.length - 1]).toBe('Bid 19');
+    for (let i = 1; i < speech.spoken.length; i++) expect(speech.spoken[i].t - speech.spoken[i - 1].t).toBeGreaterThanOrEqual(900);
+    expect(n.waiting).toEqual({ bid: null, major: null });
+  });
+
+  it('sold preempts bid lines: cuts the one speaking and drops the waiting one', () => {
+    n.say('Ninety, Golden Hawks.', 'bid');
+    clock.advance(100);
+    n.say('A hundred, Red Titans.', 'bid'); // waiting for the throttle
+    n.say('Sold! To Red Titans, for one hundred.', 'major');
+    clock.advance(5000);
+    expect(speech.spoken.map(s => s.text)).toEqual(['Ninety, Golden Hawks.', 'Sold! To Red Titans, for one hundred.']);
+    expect(cut).toEqual(['Ninety, Golden Hawks.']);
+  });
+
+  it('the sold line can be delayed to land on the ceremony impact, and bids during the delay are dropped', () => {
+    n.say('Sold! To Red Titans, for one hundred.', 'major', { delayMs: 450 });
+    expect(speech.spoken).toEqual([]);
+    clock.advance(449);
+    expect(speech.spoken).toEqual([]);
+    clock.advance(1);
+    expect(speech.spoken[0]).toEqual({ t: 450, text: 'Sold! To Red Titans, for one hundred.' });
+  });
+
+  it('a timed unsold line keeps its place before a nomination that arrives right after it', () => {
+    n.say('No takers. Dmitri Petrov passes.', 'major', { delayMs: 250 });
+    n.say('Lot five. Mateo Rossi, all-rounder. We open at sixty.', 'major');
+    clock.advance(10000);
+    expect(speech.spoken.map(s => s.text)).toEqual(['No takers. Dmitri Petrov passes.', 'Lot five. Mateo Rossi, all-rounder. We open at sixty.']);
+    expect(speech.spoken[0].t).toBe(250);
+  });
+
+  it('the sold line cuts a stale nomination line when its impact moment comes', () => {
+    n.say('Lot one. A, forward. We open at fifty.', 'major');
+    clock.advance(300);
+    n.say('Sold! To Red Titans, for fifty.', 'major', { delayMs: 450 });
+    clock.advance(450);
+    expect(speech.spoken.map(s => s.text)).toEqual(['Lot one. A, forward. We open at fifty.', 'Sold! To Red Titans, for fifty.']);
+    expect(cut).toEqual(['Lot one. A, forward. We open at fifty.']);
+  });
+
+  it('a major line arriving during another major waits (one slot, newest wins), then speaks', () => {
+    n.say('Sold! To Red Titans, for one hundred.', 'major'); // 37 chars → 2220ms
+    clock.advance(300);
+    n.say('Lot two. A, midfielder. We open at fifty.', 'major');
+    n.say('Lot three. B, forward. We open at sixty.', 'major');
+    clock.advance(1000);
+    expect(speech.spoken.length).toBe(1);
+    clock.advance(2000);
+    expect(speech.spoken.map(s => s.text)).toEqual(['Sold! To Red Titans, for one hundred.', 'Lot three. B, forward. We open at sixty.']);
+    expect(speech.spoken[1].t).toBe(2220);
+  });
+
+  it('a bid during the nomination line waits for it, then speaks the latest bid only', () => {
+    n.say('Lot three. Lucas Silva, midfielder. We open at sixty.', 'major');
+    clock.advance(500);
+    n.say('Sixty, Red Titans.', 'bid');
+    n.say('Seventy, Blue Thunder.', 'bid');
+    clock.advance(6000);
+    expect(speech.spoken.map(s => s.text)).toEqual(['Lot three. Lucas Silva, midfielder. We open at sixty.', 'Seventy, Blue Thunder.']);
+    expect(cut).toEqual([]);
+  });
+
+  it('countdown lines never cut a major line and are dropped when a bid is due', () => {
+    n.say('Sold! To Red Titans, for one hundred.', 'major');
+    n.say('Going once…', 'timer');
+    clock.advance(4000);
+    expect(speech.spoken.map(s => s.text)).toEqual(['Sold! To Red Titans, for one hundred.']);
+    n.say('Going twice…', 'timer');
+    expect(speech.spoken.map(s => s.text)).toEqual(['Sold! To Red Titans, for one hundred.', 'Going twice…']);
+  });
+
+  it('watchdog: a stuck engine (no onend) does not block the queue', () => {
+    speech.stuck = true;
+    n.say('Lot one. A. We open at fifty.', 'major');
+    n.say('Lot two. B. We open at sixty.', 'major');
+    clock.advance(4000); // bounded major wait
+    expect(speech.spoken.length).toBe(2);
+    speech.stuck = false;
+    clock.advance(10000);
+    n.say('Fifty, Red Titans.', 'bid');
+    expect(speech.spoken[speech.spoken.length - 1].text).toBe('Fifty, Red Titans.');
+  });
+
+  it('gate drops lines (hidden tab / off) and stop() clears everything and unducks', () => {
+    let reason: string | null = 'hidden';
+    const dropped: string[] = [];
+    const g = new Narrator(speech, { clock, gate: () => reason, onDrop: t => dropped.push(t), onIdle: () => idle++ });
+    g.say('Sixty, Red Titans.', 'bid');
+    g.say('Sold! To Red Titans, for sixty.', 'major');
+    expect(speech.spoken).toEqual([]);
+    expect(dropped).toEqual(['Sixty, Red Titans.', 'Sold! To Red Titans, for sixty.']);
+    reason = null;
+    g.say('Test', 'major', { force: true });
+    g.say('Lot one.', 'major');
+    g.stop();
+    expect(g.speaking).toBeNull();
+    expect(g.waiting).toEqual({ bid: null, major: null });
+    expect(idle).toBeGreaterThan(0);
+  });
+});

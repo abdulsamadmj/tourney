@@ -19,9 +19,13 @@ export interface AnnouncerPref {
   pitch: number;
   /** 0..1, default 1. */
   volume: number;
+  /** Neural voice (Kokoro, in-browser) when available; false = browser voice only. Default true. */
+  neural: boolean;
+  /** Kokoro voice id (null = default). */
+  neuralVoice: string | null;
 }
 
-export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1 };
+export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = { screen: null, console: null, voice: null, rate: 1, pitch: 0.85, volume: 1, neural: true, neuralVoice: null };
 
 /** Default on/off per context: ON for the projector screen, OFF in consoles. */
 export const defaultNarratorOn = (ctx: AnnouncerContext) => ctx === 'screen';
@@ -42,6 +46,8 @@ export function parseAnnouncerPref(raw: string | null | undefined): AnnouncerPre
       rate: num(v.rate, DEFAULT_ANNOUNCER_PREF.rate, 0.5, 1.5),
       pitch: num(v.pitch, DEFAULT_ANNOUNCER_PREF.pitch, 0.5, 1.5),
       volume: num(v.volume, DEFAULT_ANNOUNCER_PREF.volume, 0, 1),
+      neural: typeof v.neural === 'boolean' ? v.neural : DEFAULT_ANNOUNCER_PREF.neural,
+      neuralVoice: typeof v.neuralVoice === 'string' && /^[a-z]{2}_[a-z]+$/.test(v.neuralVoice) ? v.neuralVoice : null,
     };
   } catch {
     return { ...DEFAULT_ANNOUNCER_PREF };

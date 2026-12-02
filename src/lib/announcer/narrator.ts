@@ -19,8 +19,12 @@
 export type LineKind = 'bid' | 'timer' | 'major';
 
 export interface SpeechPort {
-  /** Start speaking now (the port cancels anything still speaking first). Call `onEnd` once when done or failed. */
-  speak(text: string, onEnd: () => void): void;
+  /**
+   * Start speaking now (the port cancels anything still speaking first). Call `onEnd` once when
+   * done, failed or skipped (e.g. a neural clip that wasn't ready in time). `kind` lets the port
+   * apply per-kind latency rules.
+   */
+  speak(text: string, onEnd: () => void, kind: LineKind): void;
   /** Stop speaking and drop anything the engine queued. */
   cancel(): void;
 }
@@ -93,6 +97,7 @@ export class Narrator {
   /** Major line scheduled with a delay (it owns the floor: bids wait, countdown lines drop). */
   private delayedMajor: { text: string; force: boolean } | null = null;
   private delayTimer: unknown = null;
+  private delayDueAt = 0;
 
   constructor(port: SpeechPort, opts: NarratorOptions = {}) {
     this.port = port;
@@ -178,33 +183,35 @@ export class Narrator {
     this.clearBid();
     if (this.current && this.current.kind !== 'major') this.cut();
     if (delayMs > 0) {
+      // A timed line (sold / unsold) supersedes whatever major line was waiting.
       this.clearDelay();
+      this.clearMajor();
       this.delayedMajor = { text, force };
+      this.delayDueAt = this.clock.now() + delayMs;
       this.delayTimer = this.clock.setTimeout(() => {
         const d = this.delayedMajor;
         this.delayedMajor = null;
         this.delayTimer = null;
-        if (d) this.startMajor(d.text, d.force);
+        if (!d) return;
+        this.cut(); // lands on the impact, even over a stale line
+        this.start(d.text, 'major', d.force);
       }, delayMs);
       return;
     }
-    this.startMajor(text, force);
-  }
-
-  private startMajor(text: string, force: boolean) {
-    if (this.current?.kind === 'major') {
-      // Wait for the major line speaking (one slot, newest wins), bounded.
+    if (this.current?.kind === 'major' || this.delayedMajor) {
+      // Wait behind the major line speaking or due (one slot, newest wins), bounded.
       this.clearMajor();
       this.pendingMajor = { text, force };
+      const extra = this.delayedMajor ? Math.max(0, this.delayDueAt - this.clock.now()) : 0;
       this.majorTimer = this.clock.setTimeout(() => {
         this.majorTimer = null;
         const p = this.pendingMajor;
         this.pendingMajor = null;
-        if (p) {
+        if (p && !this.delayedMajor) {
           this.cut();
           this.start(p.text, 'major', p.force);
         }
-      }, this.majorWaitMs);
+      }, this.majorWaitMs + extra);
       return;
     }
     this.start(text, 'major', force);
@@ -243,7 +250,7 @@ export class Narrator {
     this.opts.onStart?.(text, kind, at);
     this.watchdog = this.clock.setTimeout(() => this.ended(token), this.maxLineMs);
     try {
-      this.port.speak(text, () => this.ended(token));
+      this.port.speak(text, () => this.ended(token), kind);
     } catch {
       this.ended(token);
     }
@@ -272,13 +279,13 @@ export class Narrator {
 
   private afterLine() {
     if (this.current) return;
-    if (this.pendingMajor && this.majorTimer != null) {
+    if (this.delayedMajor) return; // its timer will start it (then the waiting major follows)
+    if (this.pendingMajor) {
       const p = this.pendingMajor;
       this.clearMajor();
       this.start(p.text, 'major', p.force);
       return;
     }
-    if (this.delayedMajor) return; // its timer will start it
     if (this.pendingBid) {
       this.scheduleBid();
       if (this.current) return;
