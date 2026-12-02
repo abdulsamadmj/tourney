@@ -147,80 +147,77 @@ export const T = {
 } as const;
 
 /**
- * Gavel poses (degrees; positive raises the head). The last-5s hover is 14 degrees, not the
- * spec's 55: in the rest shot anything above ~15 degrees hides the head behind the DOM plaque and
- * leader plate. The sold wind-up keeps 78 (the camera moves and the DOM fades for it).
+ * Gavel pose = [angle (degrees; positive raises the head), lift (0 = lying on the table, 1 = held
+ * at strike height, where angle 0 puts the head's face flat on the block)].
+ *
+ * At rest the gavel LIES on the rostrum: the butt of the handle on the baize and the head tilted
+ * back with the edge of its face on the sound block. REST_ANGLE is the angle at which, with the
+ * butt on the table, the head's lowest corner just touches the block top (3D dimensions:
+ * handle 0.46m, head half-length 0.11m, head radius 0.062m, butt radius 0.026m, block 0.05m).
  */
-export const POSE = { rest: 0, raised: 14, wind: 78, bidLift: 18, burstLift: 10 } as const;
+export const REST_ANGLE = (() => {
+  const f = (deg: number) => {
+    const r = (deg * Math.PI) / 180;
+    return 0.026 + (0.46 - 0.062) * Math.sin(r) - 0.11 * Math.cos(r) - 0.05;
+  };
+  let lo = 0;
+  let hi = 45;
+  for (let i = 0; i < 40; i++) {
+    const mid = (lo + hi) / 2;
+    if (f(mid) > 0) hi = mid;
+    else lo = mid;
+  }
+  return (lo + hi) / 2;
+})();
+
+export const POSE = { rest: REST_ANGLE, wind: 78 } as const;
+export type GavelPose = readonly [number, number];
+const REST: GavelPose = [REST_ANGLE, 0];
 
 /* ------------------------------------------------------------------------------------------
-   Gavel angle timelines
+   Gavel timelines (the gavel moves only for the sale and the Passed lowering)
    ------------------------------------------------------------------------------------------ */
 
 export type GavelClipKind = 'bid' | 'burst' | 'sold' | 'unsold' | 'raise' | 'settle';
 
-export function gavelKeys(kind: GavelClipKind, from: number): Key[] {
+export function gavelKeys(kind: GavelClipKind, from: GavelPose): KeyN[] {
   switch (kind) {
-    case 'bid': {
-      const tap = T.bidTap;
-      // Interrupt: a raised head (> 6 degrees) falls straight from where it is (heavier, quicker).
-      const heavy = from > 6;
-      const peak = heavy ? from + 3 : POSE.bidLift;
-      const fall = peak > 30 ? 110 : 70;
-      return [
-        [0, from],
-        [tap - fall, peak, ease.snap],
-        [tap, 0, ease.fall],
-        [tap + 60, 4, ease.out],
-        [tap + 180, 0, ease.inOut],
-      ];
-    }
-    case 'burst': {
-      const tap = T.burstTap;
-      const peak = Math.max(from, POSE.burstLift);
-      return [
-        [0, from],
-        [tap - 40, peak, ease.snap],
-        [tap, 0, ease.fall],
-        [tap + 35, 2, ease.out],
-        [tap + 120, 0, ease.inOut],
-      ];
-    }
     case 'sold':
       return [
         [0, from],
-        [T.soldWind, POSE.wind, ease.snap],
-        [T.soldHoldEnd, POSE.wind],
-        // 80ms, accelerating (5 frames at 60fps).
-        [T.soldImpact, 0, cubicBezier(0.7, 0, 1, 0.6)],
+        // Picked up off the table and wound up.
+        [T.soldWind, [POSE.wind, 1], ease.snap],
+        [T.soldHoldEnd, [POSE.wind, 1]],
+        // 80ms, accelerating (5 frames at 60fps): face flat on the block at impact.
+        [T.soldImpact, [0, 1], cubicBezier(0.7, 0, 1, 0.6)],
         // Hit-stop: frozen on contact.
-        [T.soldStopEnd, 0],
-        [780, 5, ease.out],
-        [960, 0, ease.in],
+        [T.soldStopEnd, [0, 1]],
+        [780, [5, 1], ease.out],
+        [960, [0, 1], ease.in],
+        // Held on the block a moment, then laid back down on the table (behind the crest).
+        [1500, [0, 1]],
+        [2050, REST, ease.inOut],
       ];
     case 'unsold':
+      // A soft lift and a slow lowering back to the resting pose. No rebound, no flash.
       return [
         [0, from],
-        [T.unsoldLower, 0, ease.inOut],
+        [260, [REST_ANGLE + 10, 0.12], ease.out],
+        [T.unsoldLower, REST, ease.inOut],
       ];
-    case 'raise':
-      return [
-        [0, from],
-        [600, POSE.raised, ease.snap],
-      ];
-    // (bid from the hover: `from` > 6, so it falls straight from the hover to the tap)
     case 'settle':
       return [
         [0, from],
-        [T.settle, 0, ease.out],
+        [T.settle, REST, ease.out],
       ];
+    default:
+      // Bids never move the gavel.
+      return [[0, from]];
   }
 }
 
 /** Tap time for a clip (block squash, strike light, knock). null = no tap. */
 export function tapTime(kind: GavelClipKind): number | null {
-  if (kind === 'bid') return T.bidTap;
-  if (kind === 'burst') return T.burstTap;
   if (kind === 'sold') return T.soldImpact;
   return null;
 }
@@ -229,21 +226,20 @@ export interface GavelClip {
   kind: GavelClipKind;
   /** Start time (ms, same clock as `now`). */
   t0: number;
-  keys: Key[];
+  keys: KeyN[];
   /** Fixed time (ms after t0) for deterministic screenshots (`?hmt=`). */
   frozen?: number | null;
 }
 
 /**
- * Gavel state machine: plays clips and otherwise sits in its base pose (rest, or hovering with a
- * 3Hz tremor in the last 5 seconds). Shared by the 3D gavel and the 2D SVG gavel.
+ * Gavel state machine, shared by the 3D gavel and the 2D SVG gavel: plays the sold / Passed /
+ * settle clips and otherwise lies at rest on the table.
  */
 export class GavelDirector {
   clip: GavelClip | null = null;
   tension = false;
   reduced = false;
-  /** After a sale the gavel stays down until the next lot (no hover). */
-  private last = 0;
+  private out: number[] = [REST[0], REST[1]];
 
   /** Time inside the current clip. */
   local(now: number): number {
@@ -252,49 +248,39 @@ export class GavelDirector {
   }
 
   start(kind: GavelClipKind, now: number, t0 = now, frozen: number | null = null) {
-    const from = this.angle(now);
-    this.clip = { kind, t0, keys: gavelKeys(kind, from), frozen };
+    const from = this.pose(now);
+    this.clip = { kind, t0, keys: gavelKeys(kind, [from[0], from[1]]), frozen };
   }
 
-  /** Enter / leave the last-5s hover. */
-  /**
-   * Owner direction: the gavel moves only for the sale (and the soft lowering for Passed). The
-   * last-5s state is kept for the camera / light push, but the gavel stays resting.
-   */
-  setTension(on: boolean, _now: number) {
+  /** The gavel never hovers any more (owner direction); kept for the callers' API. */
+  setTension(_on: boolean, _now: number) {
+    void _on;
     void _now;
-    this.tension = false;
-    void on;
   }
 
   /** True while a clip is moving (the frame loop must keep running). */
   moving(now: number): boolean {
-    if (this.reduced) return false;
-    if (this.tension) return true;
-    if (!this.clip) return false;
-    if (this.clip.frozen != null) return false;
+    if (this.reduced || !this.clip || this.clip.frozen != null) return false;
     return this.local(now) <= lastKey(this.clip.keys) + 20;
   }
 
-  angle(now: number): number {
-    if (this.reduced) return this.tension ? POSE.raised : POSE.rest;
-    const base = this.tension ? POSE.raised + 1.2 * Math.sin((now / 1000) * Math.PI * 2 * 3) : POSE.rest;
-    if (!this.clip) return (this.last = base);
-    const t = this.local(now);
-    const end = lastKey(this.clip.keys);
-    if (t <= end) {
-      let v = sample(this.clip.keys, t);
-      if (this.clip.kind === 'raise') v += 1.2 * Math.sin((now / 1000) * Math.PI * 2 * 3) * Math.min(1, t / 600);
-      return (this.last = v);
+  /** [angle, lift] now. */
+  pose(now: number): readonly number[] {
+    if (this.reduced || !this.clip) {
+      this.out[0] = REST[0];
+      this.out[1] = REST[1];
+      return this.out;
     }
-    if (this.clip.kind === 'raise') return (this.last = base);
-    // Clip finished: rest (bids reset the clock, so the hover only resumes via setTension).
-    if (this.tension && this.clip.kind !== 'sold' && this.clip.kind !== 'unsold') return (this.last = base);
-    return (this.last = POSE.rest);
+    sampleN(this.clip.keys, this.local(now), this.out);
+    return this.out;
   }
 
-  get lastAngle() {
-    return this.last;
+  angle(now: number): number {
+    return this.pose(now)[0];
+  }
+
+  lift(now: number): number {
+    return this.pose(now)[1];
   }
 }
 

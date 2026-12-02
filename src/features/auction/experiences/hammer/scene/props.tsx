@@ -294,6 +294,23 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
   const sets = useMemo(() => {
     // Goalkeeper gloves: the downloaded glove, stood up (fingers up, backhand to camera) as a
     // mirrored pair, re-skinned in keeper colours.
+    // Lying props: each piece is posed (tilt, then yaw), then dropped so its lowest point
+    // touches the baize (real contact, no floating); shadows come from the key light.
+    const lay = (obj: THREE.Object3D, yawDeg: number, x: number, z: number, tilt: [number, number] = [0, 0], lift = 0) => {
+      const tiltG = new THREE.Group();
+      tiltG.add(obj);
+      tiltG.rotation.set(tilt[0] * D2R, 0, tilt[1] * D2R);
+      const yawG = new THREE.Group();
+      yawG.add(tiltG);
+      yawG.rotation.y = yawDeg * D2R;
+      yawG.updateMatrixWorld(true);
+      const b = new THREE.Box3().setFromObject(yawG);
+      yawG.position.set(x, -b.min.y + lift, z);
+      return yawG;
+    };
+
+    // Goalkeeper gloves: the downloaded glove lying palm-down (as the source model lies), a
+    // splayed pair with fingers toward the camera and a charcoal + crimson keeper wrist strap.
     const mkGlove = (mirror: boolean) => {
       const raw = gloveSrc.scene.clone(true);
       raw.traverse(o => {
@@ -302,44 +319,50 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
           mesh.geometry = smoothed(mesh.geometry);
           mesh.material = m.ivory;
           mesh.castShadow = true;
+          mesh.receiveShadow = true;
         }
       });
-      // Padded keeper look: thicker than the source glove (thickness is its y before standing up).
-      raw.scale.set(1.12, 2.1, 1);
-      const holder = new THREE.Group();
-      holder.add(raw);
-      holder.rotation.x = -Math.PI / 2;
-      const { group, box } = fitModel(holder, 0.165);
-      // Keeper detail: a wide charcoal wrist cuff with a crimson strap over the glove's wrist.
+      // Padded keeper look: thicker than the source glove (its y is the thickness).
+      raw.scale.set(1.12, 1.7, 1);
+      const { group, box } = fitModel(raw, 0.17);
       const size = box.getSize(new THREE.Vector3());
-      const cuffW = size.x * 0.62;
-      const cuff = new THREE.Mesh(new RoundedBoxGeometry(cuffW, 0.04, 0.05, 3, 0.012), m.latex);
-      cuff.position.set(box.getCenter(new THREE.Vector3()).x * 0.4, 0.024, 0);
-      const strap = new THREE.Mesh(new RoundedBoxGeometry(cuffW * 1.04, 0.016, 0.054, 2, 0.006), m.accent);
-      strap.position.set(cuff.position.x, 0.03, 0);
+      const cx = box.getCenter(new THREE.Vector3()).x;
+      const cuffW = size.x * 0.66;
+      const cuffH = size.y * 0.9;
+      // The wrist is the source model's -z end.
+      const cuff = new THREE.Mesh(new RoundedBoxGeometry(cuffW, cuffH, 0.046, 3, 0.012), m.latex);
+      cuff.position.set(cx * 0.4, cuffH / 2, box.min.z + 0.026);
+      const strap = new THREE.Mesh(new RoundedBoxGeometry(cuffW * 1.03, cuffH * 1.06, 0.017, 2, 0.006), m.accent);
+      strap.position.set(cuff.position.x, cuffH * 0.53, box.min.z + 0.03);
       cuff.castShadow = strap.castShadow = true;
       group.add(cuff, strap);
       if (mirror) group.scale.x *= -1;
       return group;
     };
     const gloves = new THREE.Group();
-    const l = mkGlove(false);
-    l.position.set(-0.055, 0, 0);
-    l.rotation.set(-10 * D2R, 14 * D2R, 4 * D2R);
-    const r = mkGlove(true);
-    r.position.set(0.06, 0, -0.02);
-    r.rotation.set(-12 * D2R, -12 * D2R, -5 * D2R);
-    gloves.add(l, r);
+    // Slightly tilted toward the camera (wrist end resting a touch higher on its cuff) so the
+    // backhands read from the low main shot.
+    gloves.add(lay(mkGlove(false), -34, -0.058, 0.0, [15, 3]), lay(mkGlove(true), 28, 0.064, -0.02, [17, -4]));
     void buildGlove;
 
+    // Shin pads: lying on their backs (convex face up), one crossing slightly over the other.
+    const mkPad = () => {
+      const pad = buildShinPad(m);
+      pad.traverse(o => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) mesh.receiveShadow = true;
+      });
+      const holder = new THREE.Group();
+      holder.add(pad);
+      // Built upright (length +y, convex toward +z): lay it on its back.
+      holder.rotation.x = -Math.PI / 2;
+      return holder;
+    };
     const pads = new THREE.Group();
-    const p1 = buildShinPad(m);
-    p1.position.set(-0.05, 0, 0.01);
-    p1.rotation.set(-10 * D2R, 16 * D2R, 3 * D2R);
-    const p2 = buildShinPad(m);
-    p2.position.set(0.055, 0, -0.025);
-    p2.rotation.set(-10 * D2R, -12 * D2R, -3 * D2R);
-    pads.add(p1, p2);
+    const padA = lay(mkPad(), 74, -0.02, 0.03, [16, 0]);
+    // The second pad rests across the first: tilted so its far end lies on pad A, near end on the baize.
+    const padB = lay(mkPad(), 22, 0.055, -0.045, [22, 6], 0);
+    pads.add(padA, padB);
 
     const ballGeo = new THREE.SphereGeometry(BALL_R, 64, 32);
     const mkBall = (scale = 1) => {
@@ -454,6 +477,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
     const now = Date.now();
     const t = now - st.t0;
     let moving = false;
+    // Only the ball turns slowly in place; lying things (gloves, pads, boots) stay still.
     const sway = reduced || paused ? 0 : 0.07 * Math.sin((now / 7000) * Math.PI * 2);
     (Object.keys(sets) as PropKind[]).forEach(k => {
       const gr = sets[k];
@@ -472,7 +496,9 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
           t
         );
         gr.position.set(0, y, 0);
-        gr.rotation.set(0, sway, t < 740 ? 0.08 * Math.sin(t / 60) * (1 - t / 740) : 0);
+        const lying = k === 'gk' || k === 'def';
+        const wobble = t < 740 ? (lying ? 0.015 : 0.06) * Math.sin(t / 60) * (1 - t / 740) : 0;
+        gr.rotation.set(0, k === 'mid' ? sway : 0, wobble);
         if (t < 760) moving = true;
       } else if (k === st.out && t < 380) {
         gr.visible = true;
@@ -488,7 +514,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
   });
 
   return (
-    <group ref={root} position={[x, 0, 0.36]}>
+    <group ref={root} position={[x, 0, 0.42]}>
       {(Object.keys(sets) as PropKind[]).map(k => (
         <primitive key={k} object={sets[k]} />
       ))}

@@ -14,6 +14,7 @@ import { Environment, Lightformer, useTexture } from '@react-three/drei';
 import type { Team } from '@/types/database.types';
 import {
   GavelDirector,
+  POSE,
   T,
   ease,
   impactAt,
@@ -84,6 +85,11 @@ const BRASS = '#D4A94E';
 const BLOCK_TOP = BLOCK.h;
 /** Pivot height: the head's face rests flat on the block when the angle is 0. */
 const PIVOT_Y = BLOCK_TOP + GAVEL.headLen / 2;
+/** Pivot (butt) height when the gavel lies on the table: the butt's radius. */
+const REST_PIVOT_Y = 0.026;
+const pivotY = (lift: number) => REST_PIVOT_Y + (PIVOT_Y - REST_PIVOT_Y) * lift;
+/** The gavel's handle points back-right (away from the lens), clear of the position prop. */
+const GAVEL_YAW = 20 * D2R;
 /* Bid paddle poses: [lift (m), tilt back/forward about x (rad), sway about z (rad)]. */
 const PADDLE_R = 0.095;
 const PADDLE_HEAD_Y = 0.215 + PADDLE_R;
@@ -645,7 +651,10 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
 
     /* ---- gavel ---- */
     const a = st.gavel.angle(now);
-    if (pivot.current) pivot.current.rotation.z = -a * D2R;
+    if (pivot.current) {
+      pivot.current.rotation.z = -a * D2R;
+      pivot.current.position.y = pivotY(st.gavel.lift(now)) + 0.001;
+    }
     if (st.gavel.moving(now)) moving = true;
 
     /* ---- block squash + strike light ---- */
@@ -900,13 +909,15 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       <mesh ref={block} geometry={geo.block} material={wood.block} position={[BLOCK.x, 0.001, BLOCK.z]} castShadow receiveShadow />
 
       {/* Gavel: pivot at the butt; the head's face rests on the block at angle 0 */}
-      <group ref={pivot} position={[BLOCK.x + GAVEL.len, PIVOT_Y + 0.001, BLOCK.z]}>
+      <group position={[BLOCK.x, 0, BLOCK.z]} rotation={[0, GAVEL_YAW, 0]}>
+      <group ref={pivot} position={[GAVEL.len, REST_PIVOT_Y + 0.001, 0]} rotation={[0, 0, -POSE.rest * D2R]}>
         <mesh geometry={geo.handle} material={wood.lacquer} castShadow />
         <group position={[-GAVEL.len, 0, 0]}>
           <mesh geometry={geo.head} material={wood.lacquer} castShadow />
           <mesh geometry={geo.band} material={brass} position={[0, GAVEL.headLen / 2 - 0.021, 0]} />
           <mesh geometry={geo.band} material={brass} position={[0, -GAVEL.headLen / 2 + 0.021, 0]} />
         </group>
+      </group>
       </group>
 
       {/* Bid paddle: pivots at the grip; the leading club's crest is printed on the head */}
@@ -920,7 +931,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       </group>
 
       {/* Position prop (gloves / shin pads / ball / boot / boot + ball) where the ball used to sit */}
-      <PositionProps kind={idle ? 'mid' : propKindOf(props.position)} x={Math.max(0.58, RIG.ball * W)} reduced={reduced} paused={paused} />
+      <PositionProps kind={idle ? 'mid' : propKindOf(props.position)} x={Math.max(0.64, 0.205 * W)} reduced={reduced} paused={paused} />
 
       {/* Player card: photo (unlit-ish, honest colour), brass edge and foot */}
       <group ref={card} position={[cx, 0, CARD.z]} rotation={[0, -5 * D2R, 0]} visible={false}>
@@ -1009,7 +1020,10 @@ const MiniWorld: React.FC<SceneProps> = props => {
     const ceremony = c && (c.kind === 'sold' || c.kind === 'unsold') && tC < T.soldDone;
     st.gavel.setTension(!p.paused && !p.idle && !!p.player && left != null && left <= 5 && !ceremony, now);
     const a = st.gavel.angle(now);
-    if (pivot.current) pivot.current.rotation.z = -a * D2R;
+    if (pivot.current) {
+      pivot.current.rotation.z = -a * D2R;
+      pivot.current.position.y = pivotY(st.gavel.lift(now)) + 0.001;
+    }
     let sq = 1;
     if (c && !p.reduced && c.kind === 'sold') sq = squashAt(tC, T.soldImpact, 0.94, 50);
     if (block.current) block.current.scale.y = sq;
@@ -1038,13 +1052,15 @@ const MiniWorld: React.FC<SceneProps> = props => {
         <boxGeometry args={[3.6, 0.012, 0.012]} />
       </mesh>
       <mesh ref={block} geometry={geo.block} material={wood.block} position={[BLOCK.x, 0.001, BLOCK.z]} />
-      <group ref={pivot} position={[BLOCK.x + GAVEL.len, PIVOT_Y + 0.001, BLOCK.z]}>
+      <group position={[BLOCK.x, 0, BLOCK.z]} rotation={[0, GAVEL_YAW, 0]}>
+      <group ref={pivot} position={[GAVEL.len, REST_PIVOT_Y + 0.001, 0]} rotation={[0, 0, -POSE.rest * D2R]}>
         <mesh geometry={geo.handle} material={wood.lacquer} />
         <group position={[-GAVEL.len, 0, 0]}>
           <mesh geometry={geo.head} material={wood.lacquer} />
           <mesh geometry={geo.band} material={brass} position={[0, GAVEL.headLen / 2 - 0.021, 0]} />
           <mesh geometry={geo.band} material={brass} position={[0, -GAVEL.headLen / 2 + 0.021, 0]} />
         </group>
+      </group>
       </group>
     </>
   );

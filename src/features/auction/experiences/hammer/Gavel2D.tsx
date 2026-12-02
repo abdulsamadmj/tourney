@@ -36,7 +36,9 @@ export const Gavel2D: React.FC<{
     const d = dir.current;
     const now = Date.now();
     const a = d.angle(now);
-    gRef.current?.setAttribute('transform', `rotate(${a.toFixed(2)} 186 62)`);
+    // Lying on the table at rest (butt down, head tilted onto the block); picked up for the strike.
+    const py = 102 - 40 * d.lift(now);
+    gRef.current?.setAttribute('transform', `translate(0 ${(py - 62).toFixed(2)}) rotate(${a.toFixed(2)} 186 62)`);
     const c = cueRef.current;
     const t = c ? (c.frozen ?? now - c.t0) : -1;
     const tap = c ? tapTime(c.kind) : null;
