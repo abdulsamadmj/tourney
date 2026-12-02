@@ -5,11 +5,12 @@
 import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
 import { dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, passwordProblem, verifyPassword } from '../auth/password';
 import { clearSessionCookie, clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
+import { turnstileMode } from '../auth/turnstile';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
 import { HttpError, badRequest, json, readJson, str } from '../http';
-import { APP_LIMITS, isLocalRequest } from '../limits';
+import { APP_LIMITS } from '../limits';
 
 const WINDOW_MINUTES = 15;
 const MAX_FAILS_PER_EMAIL = 8;
@@ -25,13 +26,12 @@ export function signupMode(env: Env): AppConfig['signup'] {
 /**
  * Platform configuration for the SPA (inside every SessionPayload). Sign-up is reported `closed`
  * when the mode is closed, or when no Turnstile secret is set outside localhost (sign-up would 503).
- * WP2 owns this function after WP0.
+ * On localhost without a secret Turnstile is skipped, so sign-up follows the mode.
  */
-export function appConfig(c: Ctx): AppConfig {
+export function appConfig(c: Pick<Ctx, 'env' | 'url'>): AppConfig {
   const mode = signupMode(c.env);
-  const turnstileReady = Boolean(c.env.TURNSTILE_SECRET) || isLocalRequest(c);
   return {
-    signup: turnstileReady ? mode : 'closed',
+    signup: turnstileMode(c) === 'unavailable' ? 'closed' : mode,
     turnstile_site_key: c.env.TURNSTILE_SITE_KEY?.trim() || null,
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
@@ -47,7 +47,6 @@ export function signedOutPayload(c: Ctx): SessionPayload {
 /**
  * Session payload for /api/auth/me, /login, /signup and /invite: profile, captain team and
  * tournament, memberships (owner first, then newest) and the platform config.
- * WP2 owns this function after WP0.
  */
 export async function sessionPayload(c: Ctx, userId: string, email: string, mustChangePassword: boolean): Promise<SessionPayload> {
   const db = c.env.DB;
@@ -161,11 +160,14 @@ const INVITE_ERRORS = {
 } as const;
 
 /**
- * Where a signed-in user lands after an invite link. The SPA's LegacyRedirect maps these to
- * /t/<slug>/... for now. WP2: `/t/<slug>/captain/auction` (the captain's tournament), or
- * `/dashboard` for an organiser.
+ * Where a signed-in user lands after an invite link: the captain's tournament auction
+ * (`/t/<slug>/captain/auction`), or `/dashboard` for an organiser account. A captain not bound
+ * to a tournament gets the old path, which the SPA's LegacyRedirect resolves.
  */
-const landing = (role: string | undefined) => (role === 'admin' ? '/admin' : '/captain/auction');
+export function inviteLanding(role: string | undefined, tournamentSlug: string | null | undefined): string {
+  if (role === 'admin') return '/dashboard';
+  return tournamentSlug ? `/t/${encodeURIComponent(tournamentSlug)}/captain/auction` : '/captain/auction';
+}
 
 /**
  * POST /api/auth/invite {token}: sign in with a captain invite link. The SPA route /invite
@@ -200,12 +202,24 @@ export async function invite(c: Ctx): Promise<Response> {
   const row = isInviteToken(token)
     ? await db
         .prepare(
-          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, u.must_change_password, p.role
+          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, u.must_change_password, p.role,
+                  t.slug AS tournament_slug
              FROM invites i JOIN auth_users u ON u.id = i.user_id JOIN profiles p ON p.id = u.id
+             LEFT JOIN tournaments t ON t.id = p.tournament_id
             WHERE i.token_hash = ?`,
         )
         .bind(await hashInviteToken(token))
-        .first<{ id: string; user_id: string; expires_at: string; revoked_at: string | null; email: string; disabled: number; must_change_password: number; role: string }>()
+        .first<{
+          id: string;
+          user_id: string;
+          expires_at: string;
+          revoked_at: string | null;
+          email: string;
+          disabled: number;
+          must_change_password: number;
+          role: string;
+          tournament_slug: string | null;
+        }>()
     : null;
   const state = !row || row.disabled === 1 ? 'invalid' : inviteState(row, Date.now());
   if (!row || state !== 'active') {
@@ -223,7 +237,7 @@ export async function invite(c: Ctx): Promise<Response> {
   ]);
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
-  const redirect = landing(row.role);
+  const redirect = inviteLanding(row.role, row.tournament_slug);
   if (isForm) {
     return new Response(null, { status: 303, headers: { location: redirect, 'set-cookie': cookie, 'cache-control': 'no-store' } });
   }
