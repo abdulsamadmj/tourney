@@ -1,43 +1,318 @@
 /**
  * Tournaments as tenants: list mine, slug check, create, delete, transfer ownership.
  *
- * WP2 owns this file. Contract: docs/design/MULTI_TENANT.md sections 2.4 (roles), 3.1 (endpoints,
- * behaviour) and 6.2 (caps and rate limits in worker/limits.ts). Shared types: src/types/tenancy.ts.
- * Slug rules: src/lib/tournament/slug.ts (slugProblem, suggestSlug).
+ * Contract: docs/design/MULTI_TENANT.md sections 2.4 (roles), 3.1 (endpoints, behaviour) and
+ * 6.2 (caps and rate limits, worker/limits.ts). Shared types: src/types/tenancy.ts.
+ * Slug rules: src/lib/tournament/slug.ts.
  */
-import type { Ctx } from '../context';
-import { notImplemented } from '../http';
+import type { Tournament, TournamentSettings } from '../../src/types/database.types';
+import type { CreateTournamentInput, SlugCheck, TournamentBundle, TournamentSummary } from '../../src/types/tenancy';
+import { SLUG_MAX, slugFromName, slugProblem, suggestSlug } from '../../src/lib/tournament/slug';
+import { notify, requireOrganiser, requireTournamentRole, requireUser, type Ctx } from '../context';
+import { findTournament } from '../db/queries';
+import { HttpError, badRequest, id, json, notFound, readJson } from '../http';
+import {
+  MAX_TEAMS_PER_TOURNAMENT,
+  MAX_TOURNAMENTS_PER_ACCOUNT,
+  TIMER_SECONDS_DEFAULT,
+  TIMER_SECONDS_MAX,
+  TIMER_SECONDS_MIN,
+  enforceRate,
+  tournamentCreateRateRule,
+} from '../limits';
+import { FORMATS, MEDIA_BUCKETS, TABLES, decodeRow, encodeValue } from '../schema';
 
 type Params = Record<string, string>;
 
+// ---------------------------------------------------------------- input validation
+
+/** Settings the wizard may set, with the bounds accepted on create. */
+export const CREATE_SETTINGS_BOUNDS = {
+  max_teams: [2, MAX_TEAMS_PER_TOURNAMENT],
+  token_budget_per_team: [1, 1_000_000],
+  min_squad_size: [5, 40],
+  max_squad_size: [5, 40],
+  min_starting_bid: [1, 1_000_000],
+  bid_increment: [1, 1_000_000],
+  max_players_per_team_auction: [1, 40],
+} as const satisfies Record<string, readonly [number, number]>;
+
+type CreateSettingsKey = keyof typeof CREATE_SETTINGS_BOUNDS | 'format';
+
+export interface ParsedCreateInput {
+  name: string;
+  slug: string;
+  tournament_date: string | null;
+  venue_name: string | null;
+  is_public: boolean;
+  timer_seconds: number;
+  settings: Partial<Record<CreateSettingsKey, string | number>>;
+}
+
+const NAME_MAX = 120;
+const VENUE_MAX = 200;
+
+/**
+ * Validates a POST /api/tournaments body (pure: no database). Throws 400 `bad_request` with
+ * `details: { field, reason? }` naming the first bad field.
+ */
+export function parseCreateInput(raw: Record<string, unknown>): ParsedCreateInput {
+  const fail = (field: string, message: string, reason?: string) => badRequest(message, reason ? { field, reason } : { field });
+  const allowed = new Set<keyof CreateTournamentInput>(['name', 'slug', 'tournament_date', 'venue_name', 'is_public', 'timer_seconds', 'settings']);
+  for (const key of Object.keys(raw)) if (!allowed.has(key as keyof CreateTournamentInput)) throw fail(key, `${key} is not a known field`);
+
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) throw fail('name', 'Give the tournament a name.');
+  if (name.length > NAME_MAX) throw fail('name', `The name can be at most ${NAME_MAX} characters.`);
+
+  const slug = raw.slug;
+  const problem = slugProblem(slug);
+  if (problem === 'reserved') throw fail('slug', `"${String(slug)}" is reserved. Pick another link.`, 'reserved');
+  if (problem) throw fail('slug', 'Links use 3-40 lowercase letters, digits and single hyphens, and start and end with a letter or digit.', 'invalid');
+
+  let tournament_date: string | null = null;
+  if (raw.tournament_date !== undefined && raw.tournament_date !== null && raw.tournament_date !== '') {
+    const r = encodeValue(TABLES.tournaments.tournament_date, raw.tournament_date);
+    if ('error' in r) throw fail('tournament_date', `tournament_date ${r.error}`);
+    else tournament_date = r.value as string;
+  }
+
+  let venue_name: string | null = null;
+  if (raw.venue_name !== undefined && raw.venue_name !== null) {
+    if (typeof raw.venue_name !== 'string') throw fail('venue_name', 'venue_name must be a string');
+    venue_name = (raw.venue_name as string).trim() || null;
+    if (venue_name && venue_name.length > VENUE_MAX) throw fail('venue_name', `The venue can be at most ${VENUE_MAX} characters.`);
+  }
+
+  if (raw.is_public !== undefined && typeof raw.is_public !== 'boolean') throw fail('is_public', 'is_public must be true or false');
+  const is_public = raw.is_public !== false;
+
+  let timer_seconds = TIMER_SECONDS_DEFAULT;
+  if (raw.timer_seconds !== undefined && raw.timer_seconds !== null) {
+    const t = raw.timer_seconds;
+    if (typeof t !== 'number' || !Number.isInteger(t) || t < TIMER_SECONDS_MIN || t > TIMER_SECONDS_MAX) {
+      throw fail('timer_seconds', `The bid timer must be ${TIMER_SECONDS_MIN}-${TIMER_SECONDS_MAX} seconds.`);
+    }
+    timer_seconds = t as number;
+  }
+
+  const settings: ParsedCreateInput['settings'] = {};
+  if (raw.settings !== undefined && raw.settings !== null) {
+    if (typeof raw.settings !== 'object' || Array.isArray(raw.settings)) throw fail('settings', 'settings must be an object');
+    for (const [key, value] of Object.entries(raw.settings as Record<string, unknown>)) {
+      if (value === undefined) continue;
+      if (key === 'format') {
+        if (typeof value !== 'string' || !(FORMATS as readonly string[]).includes(value)) throw fail('settings.format', `format must be one of ${FORMATS.join(', ')}`);
+        settings.format = value as string;
+        continue;
+      }
+      const bounds = CREATE_SETTINGS_BOUNDS[key as keyof typeof CREATE_SETTINGS_BOUNDS];
+      if (!bounds) throw fail(`settings.${key}`, `settings.${key} cannot be set when creating a tournament`);
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < bounds[0] || value > bounds[1]) {
+        throw fail(`settings.${key}`, `${key} must be a whole number from ${bounds[0]} to ${bounds[1]}`);
+      }
+      settings[key as keyof typeof CREATE_SETTINGS_BOUNDS] = value as number;
+    }
+    const min = (settings.min_squad_size as number | undefined) ?? 7;
+    const max = (settings.max_squad_size as number | undefined) ?? 10;
+    if (max < min) throw fail('settings.max_squad_size', 'The largest squad must be at least the smallest squad.');
+  }
+
+  return { name, slug: slug as string, tournament_date, venue_name, is_public, timer_seconds, settings };
+}
+
+/** Existing slugs that a suggestion for `slug` could collide with (same 36-char root). */
+async function takenSlugs(db: D1Database, slug: string): Promise<string[]> {
+  const root = (slugFromName(slug) || 'tournament').slice(0, SLUG_MAX - 4);
+  const { results } = await db
+    .prepare('SELECT slug FROM tournaments WHERE slug = ?1 OR slug LIKE ?2 LIMIT 1000')
+    .bind(slug, `${root}%`)
+    .all<{ slug: string }>();
+  return results.map(r => r.slug);
+}
+
+const slugTaken = (suggestion: string) =>
+  new HttpError(409, 'That link is already taken. Pick another one.', 'slug_taken', { field: 'slug', reason: 'taken', suggestion });
+
+// ---------------------------------------------------------------- routes
+
 /** GET /api/tournaments (user) -> TournamentSummary[], owner first then newest. */
-export async function list(_c: Ctx, _p: Params): Promise<Response> {
-  // WP2: requireUser; memberships of the session (platform admin: own memberships only).
-  throw notImplemented('Listing tournaments');
+export async function list(c: Ctx, _p: Params): Promise<Response> {
+  const actor = requireUser(c);
+  if (actor.role !== 'admin') return json([]);
+  const { results } = await c.env.DB
+    .prepare(
+      `SELECT m.tournament_id, t.slug, t.name, m.role, t.status, t.tournament_date, t.logo_url, t.is_public, t.created_at,
+              (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
+              (SELECT COUNT(*) FROM players WHERE tournament_id = t.id) AS player_count,
+              (SELECT status FROM auctions WHERE tournament_id = t.id) AS auction_status
+         FROM tournament_members m JOIN tournaments t ON t.id = m.tournament_id
+        WHERE m.user_id = ?
+        ORDER BY m.role = 'owner' DESC, t.created_at DESC, t.id`,
+    )
+    .bind(actor.userId)
+    .all<Omit<TournamentSummary, 'is_public'> & { is_public: number }>();
+  const out: TournamentSummary[] = results.map(r => ({ ...r, is_public: r.is_public === 1 }));
+  return json(out);
 }
 
 /** GET /api/slug-check?slug= (organiser) -> SlugCheck */
-export async function slugCheck(_c: Ctx, _p: Params): Promise<Response> {
-  // WP2: requireOrganiser; slugProblem() then a lookup; suggestion via suggestSlug().
-  throw notImplemented('Slug check');
+export async function slugCheck(c: Ctx, _p: Params): Promise<Response> {
+  requireOrganiser(c);
+  const slug = (c.url.searchParams.get('slug') ?? '').slice(0, 200);
+  const problem = slugProblem(slug);
+  const lookup = problem ? slugFromName(slug) || 'tournament' : slug;
+  const taken = await takenSlugs(c.env.DB, lookup);
+  let out: SlugCheck;
+  if (problem) out = { slug, available: false, reason: problem, suggestion: suggestSlug(lookup, taken) };
+  else if (taken.includes(slug)) out = { slug, available: false, reason: 'taken', suggestion: suggestSlug(slug, taken) };
+  else out = { slug, available: true };
+  return json(out);
 }
 
 /** POST /api/tournaments (organiser) CreateTournamentInput -> 201 TournamentBundle (viewer owner) */
-export async function create(_c: Ctx, _p: Params): Promise<Response> {
-  // WP2: quota MAX_TOURNAMENTS_PER_ACCOUNT, tournamentCreateRateRule, one D1 batch:
-  // tournaments + tournament_settings + auctions + tournament_members (owner).
-  throw notImplemented('Creating a tournament');
+export async function create(c: Ctx, _p: Params): Promise<Response> {
+  const actor = requireOrganiser(c);
+  const input = parseCreateInput(await readJson(c.request, 8192));
+  const db = c.env.DB;
+
+  const [owned, clash] = await db.batch([
+    db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(actor.userId),
+    db.prepare('SELECT 1 AS hit FROM tournaments WHERE slug = ?').bind(input.slug),
+  ]);
+  if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= MAX_TOURNAMENTS_PER_ACCOUNT) {
+    throw new HttpError(403, `An account can own at most ${MAX_TOURNAMENTS_PER_ACCOUNT} tournaments. Delete one to create another.`, 'quota_tournaments', {
+      limit: MAX_TOURNAMENTS_PER_ACCOUNT,
+    });
+  }
+  if (clash.results.length) throw slugTaken(suggestSlug(input.slug, await takenSlugs(db, input.slug)));
+  await enforceRate(c, [tournamentCreateRateRule(actor.userId)]);
+
+  const now = new Date().toISOString();
+  const tournamentId = crypto.randomUUID();
+  const settingsCols = Object.keys(input.settings);
+  let results: D1Result[];
+  try {
+    results = await db.batch([
+      db
+        .prepare(
+          `INSERT INTO tournaments (id, name, slug, venue_name, venue_address, tournament_date, status, is_public, created_at, updated_at)
+           VALUES (?, ?, ?, ?, NULL, ?, 'registration', ?, ?, ?)`,
+        )
+        .bind(tournamentId, input.name, input.slug, input.venue_name, input.tournament_date, input.is_public ? 1 : 0, now, now),
+      db
+        .prepare(
+          `INSERT INTO tournament_settings (id, tournament_id, ${settingsCols.map(k => `${k}, `).join('')}created_at, updated_at)
+           VALUES (?, ?, ${settingsCols.map(() => '?, ').join('')}?, ?)`,
+        )
+        .bind(crypto.randomUUID(), tournamentId, ...Object.values(input.settings), now, now),
+      db
+        .prepare(`INSERT INTO auctions (id, tournament_id, status, timer_seconds, updated_at) VALUES (?, ?, 'pending', ?, ?)`)
+        .bind(crypto.randomUUID(), tournamentId, input.timer_seconds, now),
+      db
+        .prepare(`INSERT INTO tournament_members (tournament_id, user_id, role, invited_by, created_at) VALUES (?, ?, 'owner', NULL, ?)`)
+        .bind(tournamentId, actor.userId, now),
+      db.prepare('SELECT * FROM tournaments WHERE id = ?').bind(tournamentId),
+      db.prepare('SELECT * FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
+    ]);
+  } catch (e) {
+    // Lost a race for the slug between the check above and the insert.
+    if (/UNIQUE constraint failed:\s*tournaments\.slug/i.test(String(e))) {
+      throw slugTaken(suggestSlug(input.slug, await takenSlugs(db, input.slug)));
+    }
+    throw e;
+  }
+  const bundle: TournamentBundle = {
+    tournament: decodeRow<Tournament>('tournaments', results[4].results[0] as Record<string, unknown>),
+    settings: decodeRow<TournamentSettings>('tournament_settings', results[5].results[0] as Record<string, unknown>),
+    viewer: { role: 'owner', team_id: null },
+  };
+  return json(bundle, 201);
+}
+
+/**
+ * Deletes every R2 object under `<bucket>/<tournamentId>/` in the three media buckets.
+ * At most MAX_MEDIA_OBJECTS_PER_TOURNAMENT objects, so a handful of list + delete calls.
+ */
+export async function purgeTournamentMedia(media: Pick<R2Bucket, 'list' | 'delete'>, tournamentId: string): Promise<number> {
+  let removed = 0;
+  for (const bucket of MEDIA_BUCKETS) {
+    const prefix = `${bucket}/${tournamentId}/`;
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const listed = await media.list({ prefix, cursor, limit: 1000 });
+      const keys = listed.objects.map(o => o.key);
+      if (keys.length) {
+        await media.delete(keys);
+        removed += keys.length;
+      }
+      if (!listed.truncated) break;
+      cursor = listed.cursor;
+    }
+  }
+  return removed;
 }
 
 /** DELETE /api/tournaments/:id {confirm_name} (owner) -> {success: true} */
-export async function remove(_c: Ctx, _p: Params): Promise<Response> {
-  // WP2: name_mismatch, auction_live; delete captain accounts + tournament in one batch;
-  // R2 prefix cleanup in waitUntil.
-  throw notImplemented('Deleting a tournament');
+export async function remove(c: Ctx, p: Params): Promise<Response> {
+  requireTournamentRole(c, p.id, 'owner');
+  const body = await readJson(c.request, 2048);
+  const db = c.env.DB;
+  const t = await findTournament(db, { id: p.id });
+  if (!t) throw notFound('Tournament not found');
+  const confirm = typeof body.confirm_name === 'string' ? body.confirm_name.trim() : '';
+  if (confirm !== t.name.trim()) {
+    throw new HttpError(400, 'Type the tournament name exactly to delete it.', 'name_mismatch', { field: 'confirm_name' });
+  }
+  const auction = await db.prepare('SELECT status FROM auctions WHERE tournament_id = ?').bind(p.id).first<{ status: string }>();
+  if (auction?.status === 'active') {
+    throw new HttpError(409, 'The auction is live. Pause or finish it before deleting the tournament.', 'auction_live');
+  }
+  // Captain accounts first (their sessions and invite links cascade), then the tournament:
+  // every other row (teams, players, auction, matches, members, invites) cascades from it.
+  const [captains] = await db.batch([
+    db.prepare(`DELETE FROM auth_users WHERE id IN (SELECT id FROM profiles WHERE role = 'captain' AND tournament_id = ?)`).bind(p.id),
+    db.prepare('DELETE FROM tournaments WHERE id = ?').bind(p.id),
+  ]);
+  c.exec.waitUntil(
+    purgeTournamentMedia(c.env.MEDIA, p.id)
+      .then(n => console.log(JSON.stringify({ event: 'tournament_deleted', tournamentId: p.id, captains: captains.meta.changes, media: n })))
+      .catch(e => console.error(JSON.stringify({ event: 'media_purge_failed', tournamentId: p.id, message: String(e) }))),
+  );
+  // Open screens (auction stage, fixtures) refetch and find the tournament gone.
+  notify(c, p.id, 'auction', 'tournament_deleted');
+  notify(c, p.id, 'matches', 'tournament_deleted');
+  return json({ success: true });
 }
 
 /** POST /api/tournaments/:id/transfer {user_id} (owner) -> {success: true} */
-export async function transfer(_c: Ctx, _p: Params): Promise<Response> {
-  // WP2: target must be an admin member (400 not_a_member); demote first, then promote, one batch.
-  throw notImplemented('Transferring ownership');
+export async function transfer(c: Ctx, p: Params): Promise<Response> {
+  const actor = requireTournamentRole(c, p.id, 'owner');
+  const body = await readJson(c.request, 1024);
+  const target = id(body, 'user_id')!;
+  const db = c.env.DB;
+  const [member, owned] = await db.batch([
+    db.prepare('SELECT role FROM tournament_members WHERE tournament_id = ? AND user_id = ?').bind(p.id, target),
+    db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(target),
+  ]);
+  const role = (member.results[0] as { role: string } | undefined)?.role;
+  if (role === 'owner') throw badRequest(target === actor.userId ? 'You already own this tournament.' : 'That member already owns this tournament.');
+  if (role !== 'admin') throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
+  if (((owned.results[0] as { n: number } | undefined)?.n ?? 0) >= MAX_TOURNAMENTS_PER_ACCOUNT) {
+    throw new HttpError(403, `That account already owns ${MAX_TOURNAMENTS_PER_ACCOUNT} tournaments.`, 'quota_tournaments', { limit: MAX_TOURNAMENTS_PER_ACCOUNT });
+  }
+  // Demote first, then promote, so the one-owner index holds at every step. Both are guarded on
+  // the target still being a co-admin, so a concurrent removal leaves the owner in place.
+  const [, promoted] = await db.batch([
+    db
+      .prepare(
+        `UPDATE tournament_members SET role = 'admin'
+          WHERE tournament_id = ?1 AND role = 'owner'
+            AND EXISTS (SELECT 1 FROM tournament_members WHERE tournament_id = ?1 AND user_id = ?2 AND role = 'admin')`,
+      )
+      .bind(p.id, target),
+    db.prepare(`UPDATE tournament_members SET role = 'owner' WHERE tournament_id = ? AND user_id = ? AND role = 'admin'`).bind(p.id, target),
+  ]);
+  if (!promoted.meta.changes) throw new HttpError(400, 'Ownership can only go to a co-admin of this tournament.', 'not_a_member', { field: 'user_id' });
+  return json({ success: true });
 }
