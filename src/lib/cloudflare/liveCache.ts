@@ -39,9 +39,19 @@ export function getLiveSnapshot(tournamentId: string): LiveSnapshot | null {
   return entries.get(tournamentId)?.data ?? null;
 }
 
-/** Snapshot for getTournament() without an id (single-tournament app). */
-export function anyLiveSnapshot(slug?: string): LiveSnapshot | null {
-  for (const e of entries.values()) if (!slug || e.data.tournament.slug === slug) return e.data;
+/**
+ * Snapshot of the tournament with this slug (getTournament(slug)). Without a slug: null. This tab
+ * may hold snapshots of several tournaments, so "any" snapshot could be the wrong one.
+ */
+export function anyLiveSnapshot(slug?: string | null): LiveSnapshot | null {
+  if (!slug) return null;
+  for (const e of entries.values()) if (e.data.tournament.slug === slug) return e.data;
+  return null;
+}
+
+/** Snapshot whose auction has this id (getBids(auctionId)), or null. */
+export function liveSnapshotForAuction(auctionId: string): LiveSnapshot | null {
+  for (const e of entries.values()) if (e.data.auction?.id === auctionId) return e.data;
   return null;
 }
 

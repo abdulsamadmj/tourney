@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { anyLiveSnapshot, dropLiveSnapshot, getLiveSnapshot, invalidateLiveSnapshots, putLiveSnapshot, type LiveSnapshot } from '../lib/cloudflare/liveCache';
+import {
+  anyLiveSnapshot,
+  dropLiveSnapshot,
+  getLiveSnapshot,
+  invalidateLiveSnapshots,
+  liveSnapshotForAuction,
+  putLiveSnapshot,
+  type LiveSnapshot,
+} from '../lib/cloudflare/liveCache';
 
-const snap = (n: number) => ({ tournament: { id: 't', slug: 'cup' }, bids: [], bidLimit: 30, marker: n }) as unknown as LiveSnapshot;
+const snap = (n: number, id = 't', slug = 'cup') =>
+  ({ tournament: { id, slug }, auction: { id: `auc-${id}` }, bids: [], bidLimit: 30, marker: n }) as unknown as LiveSnapshot;
 const marker = (s: LiveSnapshot | null) => (s as unknown as { marker: number } | null)?.marker;
 
 describe('live snapshot cache', () => {
@@ -26,5 +35,27 @@ describe('live snapshot cache', () => {
     putLiveSnapshot('t', 'e2', 5, snap(5));
     invalidateLiveSnapshots();
     expect(getLiveSnapshot('t')).toBeNull();
+  });
+
+  it('without a slug answers null, even when exactly one snapshot is cached', () => {
+    invalidateLiveSnapshots();
+    putLiveSnapshot('t', 'e1', 1, snap(1));
+    expect(anyLiveSnapshot()).toBeNull();
+    expect(anyLiveSnapshot(null)).toBeNull();
+    expect(anyLiveSnapshot('')).toBeNull();
+  });
+
+  it('with two tournaments in one tab, a slug only ever finds its own tournament', () => {
+    invalidateLiveSnapshots();
+    putLiveSnapshot('ta', 'e1', 1, snap(1, 'ta', 'alpha-cup'));
+    putLiveSnapshot('tb', 'e1', 1, snap(2, 'tb', 'bravo-cup'));
+    expect(marker(anyLiveSnapshot('alpha-cup'))).toBe(1);
+    expect(marker(anyLiveSnapshot('bravo-cup'))).toBe(2);
+    expect(anyLiveSnapshot()).toBeNull();
+    // Bids are looked up by the auction id, never by "whichever snapshot is cached".
+    expect(marker(liveSnapshotForAuction('auc-tb'))).toBe(2);
+    expect(marker(liveSnapshotForAuction('auc-ta'))).toBe(1);
+    expect(liveSnapshotForAuction('auc-other')).toBeNull();
+    invalidateLiveSnapshots();
   });
 });

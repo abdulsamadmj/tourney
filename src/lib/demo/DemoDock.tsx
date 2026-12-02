@@ -3,6 +3,8 @@ import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { SoundToggle } from '@/lib/sfx/SoundToggle';
 import { NarratorToggle } from '@/lib/announcer/NarratorToggle';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
+import { useOptionalTournament } from '@/features/tournament/TournamentContext';
+import { DEFAULT_TOURNAMENT_ID } from './seed';
 import {
   isAutopilotEnabled,
   isAutopilotRunning,
@@ -44,9 +46,14 @@ export interface DemoDockProps {
  * Floating demo control panel (demo/offline mode only). Toggle with the ` key or the small button.
  * URL: ?dock=1 opens it, ?autopilot=1 switches the shared autopilot on for every open auction tab; the tab you are looking at drives it.
  * ?autopilot=0 switches it off. The public demo build starts it by itself unless it was switched off in this browser.
+ *
+ * The simulator always drives the seeded tournament, so the dock (and this tab's share of the
+ * autopilot) shows only on the seeded tournament's screens; other tournaments' auction screens
+ * get no dock and never drive the autopilot.
  */
 export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
-  const enabled = isDemoMode();
+  const shown = useOptionalTournament()?.tournament.id;
+  const enabled = isDemoMode() && (shown === undefined || shown === DEFAULT_TOURNAMENT_ID);
   const [open, setOpen] = useState(() => truthy(param('dock')));
   const [auto, setAuto] = useState(isAutopilotRunning);
   const [status, setStatus] = useState<string>('');

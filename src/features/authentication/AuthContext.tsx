@@ -1,9 +1,9 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
 import { BACKEND } from '@/lib/backend';
 import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { workerAuth } from '@/lib/cloudflare/auth';
-import { dataService, setLegacySessionAccount } from '@/lib/supabase/dataService';
+import { dataService, localDemoMemberships, setLegacySessionAccount, subscribeLocalStore } from '@/lib/supabase/dataService';
 import { DEFAULT_TOURNAMENT_ID, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import { NotSupported } from '@/lib/tournament/errors';
@@ -35,6 +35,26 @@ const DEMO_ADMIN_PROFILE: Profile = {
   updated_at: new Date().toISOString(),
 };
 
+/**
+ * Demo co-admin (`?as=coadmin`): an organiser account that is co-admin (not owner) of every demo
+ * tournament, so the non-owner screens (read-only members, no danger zone) can be checked offline.
+ */
+const DEMO_COADMIN_PROFILE: Profile = {
+  id: '00000000-0000-0000-0000-000000000098',
+  display_name: 'Demo Co-admin',
+  email: 'demo-coadmin@tourney.dev',
+  avatar_url: null,
+  role: 'admin',
+  phone: null,
+  tournament_id: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+};
+
+/** Demo roles: `?as=`, the saved `tinker_demo_role`, and switchDemoRole(). */
+export type DemoRole = UserRole | 'coadmin' | 'spectator';
+const DEMO_ROLES: readonly string[] = ['admin', 'coadmin', 'captain', 'spectator'];
+
 const DEMO_CAPTAIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000001',
   display_name: 'Demo Captain',
@@ -59,16 +79,7 @@ const FALLBACK_CONFIG: AppConfig = {
 /** Demo backend (section 5): no sign-up; old links go to the seeded tournament. */
 const DEMO_CONFIG: AppConfig = { ...FALLBACK_CONFIG, default_tournament_slug: INITIAL_TOURNAMENT.slug };
 
-/** The seeded tournament as a membership (demo admin owns it). WP3: one per demo slice. */
-const DEMO_MEMBERSHIP: Membership = {
-  tournament_id: INITIAL_TOURNAMENT.id,
-  slug: INITIAL_TOURNAMENT.slug,
-  name: INITIAL_TOURNAMENT.name,
-  role: 'owner',
-  status: INITIAL_TOURNAMENT.status,
-  tournament_date: INITIAL_TOURNAMENT.tournament_date ?? null,
-  logo_url: INITIAL_TOURNAMENT.logo_url ?? null,
-};
+/** Demo captain: captains a team of the seeded tournament only (section 5). */
 const DEMO_CAPTAIN_TOURNAMENT = { id: INITIAL_TOURNAMENT.id, slug: INITIAL_TOURNAMENT.slug, name: INITIAL_TOURNAMENT.name };
 
 // ============================================================================
@@ -100,8 +111,8 @@ interface AuthContextType {
   /** Re-read /api/auth/me (after creating, deleting or joining a tournament). */
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
-  /** Only available in demo mode (dev demo or the public demo build). No-op otherwise. */
-  switchDemoRole: (role: UserRole | 'spectator') => void;
+  /** Only available in demo mode (dev demo or the public demo build). No-op otherwise. `coadmin`: co-admin, not owner. */
+  switchDemoRole: (role: DemoRole) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -125,9 +136,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [workerCaptainTournament, setWorkerCaptainTournament] = useState<SessionPayload['captainTournament']>(null);
   const [remoteConfig, setRemoteConfig] = useState<AppConfig | null>(null);
   const [supabaseMemberships, setSupabaseMemberships] = useState<Membership[]>([]);
+  // Demo: one membership per tournament in the offline store (the demo admin owns them all).
+  const [demoMemberships, setDemoMemberships] = useState<Membership[]>(() => (CLOUDFLARE ? [] : localDemoMemberships()));
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const isConfigured = useMemo(() => CLOUDFLARE || isSupabaseConfigured(), []);
+
+  // Demo store: follow created / deleted / renamed tournaments (this tab and others). The store
+  // also changes on every bid, so state is only set when the membership list itself changed.
+  const demoKey = useRef(JSON.stringify(demoMemberships));
+  const syncDemoMemberships = () => {
+    const next = localDemoMemberships();
+    const key = JSON.stringify(next);
+    if (key === demoKey.current) return;
+    demoKey.current = key;
+    setDemoMemberships(next);
+  };
+  useEffect(() => {
+    if (isConfigured) return;
+    syncDemoMemberships();
+    return subscribeLocalStore(syncDemoMemberships);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isConfigured]);
 
   /** Apply a Worker session payload (Cloudflare backend). */
   const applyWorkerSession = (s: SessionPayload) => {
@@ -197,14 +227,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     if (DEMO_ACTIVE && !isConfigured) {
       // Dev demo mode — load persisted role from localStorage
-      // Dev demo only: ?as=admin|captain|spectator sets this tab's role without touching other tabs
+      // Dev demo only: ?as=admin|coadmin|captain|spectator sets this tab's role without touching other tabs
       const asParam = new URLSearchParams(window.location.search).get('as');
-      const saved =
-        asParam === 'admin' || asParam === 'captain' || asParam === 'spectator'
-          ? asParam
-          : localStorage.getItem('tinker_demo_role');
+      const saved = asParam && DEMO_ROLES.includes(asParam) ? asParam : localStorage.getItem('tinker_demo_role');
       if (saved === 'captain') {
         setProfile(DEMO_CAPTAIN_PROFILE);
+      } else if (saved === 'coadmin') {
+        setProfile(DEMO_COADMIN_PROFILE);
       } else if (saved === 'spectator') {
         setProfile(null);
       } else {
@@ -359,7 +388,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return;
     }
-    if (isConfigured && profile?.role === 'admin') {
+    if (!isConfigured) {
+      syncDemoMemberships();
+      return;
+    }
+    if (profile?.role === 'admin') {
       setSupabaseMemberships(await legacyListMyTournaments().catch(() => []));
     }
   };
@@ -385,12 +418,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ------------------------------------------------------------------
   // switchDemoRole — no-op in production
   // ------------------------------------------------------------------
-  const switchDemoRole = (newRole: UserRole | 'spectator') => {
+  const switchDemoRole = (newRole: DemoRole) => {
     if (!DEMO_ACTIVE) return; // disabled in production
-    if (newRole === 'admin') {
-      setProfile(DEMO_ADMIN_PROFILE);
+    if (newRole === 'admin' || newRole === 'coadmin') {
+      setProfile(newRole === 'admin' ? DEMO_ADMIN_PROFILE : DEMO_COADMIN_PROFILE);
       setCaptainTeam(null);
-      localStorage.setItem('tinker_demo_role', 'admin');
+      localStorage.setItem('tinker_demo_role', newRole);
     } else if (newRole === 'captain') {
       setProfile(DEMO_CAPTAIN_PROFILE);
       localStorage.setItem('tinker_demo_role', 'captain');
@@ -410,14 +443,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Demo / Supabase: the data layer answers viewer roles from this account (set before children render).
   if (!CLOUDFLARE) {
     setLegacySessionAccount(
-      profile ? { userId: profile.id, role: profile.role, displayName: profile.display_name, email: profile.email } : null,
+      profile
+        ? {
+            userId: profile.id,
+            role: profile.role,
+            displayName: profile.display_name,
+            email: profile.email,
+            // Demo co-admin: admin (not owner) of every demo tournament.
+            ...(profile.id === DEMO_COADMIN_PROFILE.id ? { tournamentRole: 'admin' as const } : {}),
+          }
+        : null,
     );
   }
 
   const memberships: Membership[] = CLOUDFLARE
     ? workerMemberships
     : offlineDemo
-      ? (isOrganiser ? [DEMO_MEMBERSHIP] : [])
+      ? (isOrganiser
+          ? profile?.id === DEMO_COADMIN_PROFILE.id
+            ? demoMemberships.map(m => ({ ...m, role: 'admin' as const }))
+            : demoMemberships
+          : [])
       : supabaseMemberships;
   const captainTournament = CLOUDFLARE
     ? workerCaptainTournament

@@ -19,17 +19,21 @@ import type {
 import type {
   AcceptedInvite,
   CreateTournamentInput,
+  Member,
+  Membership,
   MemberInviteLink,
   MemberInvitePreview,
   MembersList,
   SlugCheck,
   TournamentBundle,
+  TournamentRole,
   TournamentSummary,
   TournamentViewer,
 } from '@/types/tenancy';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { NotSupported, TournamentNotFound } from '@/lib/tournament/errors';
 import { slugProblem, suggestSlug } from '@/lib/tournament/slug';
+import { APP_LIMITS, TIMER_SECONDS_DEFAULT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '@/lib/tournament/limits';
 
 import {
   DEFAULT_TOURNAMENT_ID,
@@ -54,17 +58,36 @@ import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
 
 // ============================================================================
-// LOCAL DEMO STORE
+// LOCAL DEMO STORE (docs/design/MULTI_TENANT.md section 5)
 // ============================================================================
 /**
  * Bump whenever the local demo seed changes shape or content. A saved
  * localStorage snapshot with a different version is discarded and replaced
  * with the fresh seed on load.
+ *
+ * 4: one slice per tournament (`{ seedVersion, slices }`); version 3 held one tournament's fields
+ *    at the top level and is replaced by the seed.
  */
-export const LOCAL_SEED_VERSION = 3;
-const LOCAL_STORE_KEY = 'tinker_tournament_store';
+export const LOCAL_SEED_VERSION = 4;
+export const LOCAL_STORE_KEY = 'tinker_tournament_store';
 /** Same-tab broadcast fired (coalesced, async) after every local store write. */
 export const LOCAL_STORE_EVENT = 'tinker-store-update';
+
+/** One tournament's data in the offline demo store (the fields of the single-tournament store). */
+export interface LocalSlice {
+  tournament: Tournament;
+  settings: TournamentSettings;
+  teams: Team[];
+  wallets: Record<string, TeamWallet>;
+  players: Player[];
+  teamMembers: TeamMember[];
+  auction: Auction;
+  auctionPlayers: AuctionPlayer[];
+  bids: Bid[];
+  matches: Match[];
+  matchEvents: MatchEvent[];
+  transactions: TokenTransaction[];
+}
 
 /** Fresh copy of the seed auction with "now" timestamps (player 1 in the ring, active). */
 function freshAuction(): Auction {
@@ -72,21 +95,67 @@ function freshAuction(): Auction {
   return { ...clone(INITIAL_AUCTION), timer_started_at: now, started_at: now, updated_at: now };
 }
 
-// In-memory / localStorage state container.
-// Every field starts as a deep copy so runtime mutations never leak into the seed constants.
-class LocalTournamentStore {
-  tournament: Tournament = clone(INITIAL_TOURNAMENT);
-  settings: TournamentSettings = clone(INITIAL_SETTINGS);
-  teams: Team[] = clone(INITIAL_TEAMS);
-  wallets: Record<string, TeamWallet> = clone(INITIAL_WALLETS);
-  players: Player[] = clone(INITIAL_PLAYERS);
-  teamMembers: TeamMember[] = clone(INITIAL_TEAM_MEMBERS);
-  auction: Auction = freshAuction();
-  auctionPlayers: AuctionPlayer[] = clone(INITIAL_AUCTION_PLAYERS);
-  bids: Bid[] = [];
-  matches: Match[] = clone(INITIAL_MATCHES);
-  matchEvents: MatchEvent[] = clone(INITIAL_MATCH_EVENTS);
-  transactions: TokenTransaction[] = [];
+/** The seeded tournament. Every field is a deep copy so runtime mutations never leak into the seed constants. */
+function seedSlice(): LocalSlice {
+  return {
+    tournament: clone(INITIAL_TOURNAMENT),
+    settings: clone(INITIAL_SETTINGS),
+    teams: clone(INITIAL_TEAMS),
+    wallets: clone(INITIAL_WALLETS),
+    players: clone(INITIAL_PLAYERS),
+    teamMembers: clone(INITIAL_TEAM_MEMBERS),
+    auction: freshAuction(),
+    auctionPlayers: clone(INITIAL_AUCTION_PLAYERS),
+    bids: [],
+    matches: clone(INITIAL_MATCHES),
+    matchEvents: clone(INITIAL_MATCH_EVENTS),
+    transactions: [],
+  };
+}
+
+/** A saved slice, with the list fields defaulted. Null when it is not a slice at all. */
+function readSlice(v: unknown): LocalSlice | null {
+  const s = v as Partial<LocalSlice> | null;
+  if (!s || typeof s !== 'object') return null;
+  if (!s.tournament || typeof s.tournament.id !== 'string' || typeof s.tournament.slug !== 'string') return null;
+  if (!s.settings || !s.auction) return null;
+  return {
+    tournament: s.tournament,
+    settings: s.settings,
+    teams: Array.isArray(s.teams) ? s.teams : [],
+    wallets: s.wallets && typeof s.wallets === 'object' ? s.wallets : {},
+    players: Array.isArray(s.players) ? s.players : [],
+    teamMembers: Array.isArray(s.teamMembers) ? s.teamMembers : [],
+    auction: s.auction,
+    auctionPlayers: Array.isArray(s.auctionPlayers) ? s.auctionPlayers : [],
+    bids: Array.isArray(s.bids) ? s.bids : [],
+    matches: Array.isArray(s.matches) ? s.matches : [],
+    matchEvents: Array.isArray(s.matchEvents) ? s.matchEvents : [],
+    transactions: Array.isArray(s.transactions) ? s.transactions : [],
+  };
+}
+
+/** `window.localStorage`, or null (Node, private mode, blocked storage). */
+function storage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * In-memory / localStorage state container: one slice per tournament, keyed by tournament id.
+ * The seeded tournament (DEFAULT_TOURNAMENT_ID) always exists. The active slice is the one of
+ * the tab's active slug (the `/t/:slug` in the URL, module state in active.ts, so it is per tab
+ * and never persisted); outside a tournament it is the seeded one. Methods that receive a
+ * tournament id (or a row id) work on that tournament's slice whatever the active one is, so
+ * the demo autopilot can drive the seeded auction from a tab that shows another tournament.
+ *
+ * Exported for tests only (demoTenancy.test.ts); the app uses the module instance below.
+ */
+export class LocalTournamentStore {
+  slices: Record<string, LocalSlice> = { [DEFAULT_TOURNAMENT_ID]: seedSlice() };
 
   private notifyScheduled = false;
 
@@ -94,58 +163,110 @@ class LocalTournamentStore {
     this.loadFromStorage();
   }
 
-  loadFromStorage() {
+  /** The seeded tournament's slice (recreated if it is somehow missing). */
+  get seeded(): LocalSlice {
+    return (this.slices[DEFAULT_TOURNAMENT_ID] ??= seedSlice());
+  }
+
+  /** The slice of this tab's active slug, else the seeded one. */
+  get active(): LocalSlice {
+    const slug = getActiveSlug();
+    return (slug ? this.bySlug(slug) : null) ?? this.seeded;
+  }
+
+  /** A tournament's slice; an unknown or missing id falls back to the active slice. */
+  slice(tournamentId?: string | null): LocalSlice {
+    return (tournamentId ? this.slices[tournamentId] : undefined) ?? this.active;
+  }
+
+  bySlug(slug: string): LocalSlice | null {
+    for (const s of Object.values(this.slices)) if (s.tournament.slug === slug) return s;
+    return null;
+  }
+
+  /** The slice holding a row (team, player, match, auction): the active one is tried first. */
+  sliceWith(has: (s: LocalSlice) => boolean): LocalSlice {
+    const active = this.active;
+    if (has(active)) return active;
+    for (const s of Object.values(this.slices)) if (has(s)) return s;
+    return active;
+  }
+
+  list(): LocalSlice[] {
+    return Object.values(this.slices);
+  }
+
+  /**
+   * Read the saved snapshot. On first load a snapshot of another seed version is replaced by
+   * the seed. When another tab wrote it (`fromOtherTab`) a different version is ignored instead:
+   * an old tab still running the previous build must not start a reset ping-pong with this one.
+   */
+  loadFromStorage(fromOtherTab = false) {
+    const ls = storage();
+    if (!ls) return;
     try {
-      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-        const saved = window.localStorage.getItem(LOCAL_STORE_KEY);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (parsed?.seedVersion !== LOCAL_SEED_VERSION) {
-            // Stale snapshot from an older seed: replace it with the current seed.
-            this.resetToDefault();
-            return;
-          }
-          this.tournament = parsed.tournament || this.tournament;
-          this.settings = parsed.settings || this.settings;
-          this.teams = parsed.teams || this.teams;
-          this.wallets = parsed.wallets || this.wallets;
-          this.players = parsed.players || this.players;
-          this.teamMembers = parsed.teamMembers || this.teamMembers;
-          this.auction = parsed.auction || this.auction;
-          this.auctionPlayers = parsed.auctionPlayers || this.auctionPlayers;
-          this.bids = parsed.bids || this.bids;
-          this.matches = parsed.matches || this.matches;
-          this.matchEvents = parsed.matchEvents || this.matchEvents;
-        }
+      const saved = ls.getItem(LOCAL_STORE_KEY);
+      if (!saved) return;
+      const parsed = JSON.parse(saved) as { seedVersion?: unknown; slices?: Record<string, unknown> } | null;
+      if (parsed?.seedVersion !== LOCAL_SEED_VERSION || !parsed.slices || typeof parsed.slices !== 'object') {
+        // Stale snapshot from an older seed: replace it with the current seed.
+        if (!fromOtherTab) this.resetToDefault();
+        return;
       }
+      const next: Record<string, LocalSlice> = {};
+      for (const [id, raw] of Object.entries(parsed.slices)) {
+        const s = readSlice(raw);
+        if (s && s.tournament.id === id) next[id] = s;
+      }
+      if (!next[DEFAULT_TOURNAMENT_ID]) next[DEFAULT_TOURNAMENT_ID] = seedSlice();
+      this.slices = next;
     } catch (e) {
       // ignore
     }
   }
 
-  saveToStorage() {
+  /**
+   * Persist after a write to `changed` (one tournament's slice). The other tournaments are taken
+   * from the saved snapshot, not from this tab's memory: another tab may have created, deleted or
+   * written a tournament a moment ago and its `storage` event may not have reached this tab yet,
+   * so writing the whole in-memory store back would undo that (e.g. the autopilot's next bid
+   * would delete a tournament just created in another tab). Last writer wins per tournament.
+   * Without `changed` the whole in-memory store is written (reset).
+   */
+  saveToStorage(changed?: LocalSlice) {
+    this.write(changed ? this.mergeStored(changed, null) : this.slices);
+  }
+
+  /** Saved slices (current version only) with `changed` put in and `removedId` taken out. */
+  private mergeStored(changed: LocalSlice | null, removedId: string | null): Record<string, LocalSlice> {
+    let base: Record<string, LocalSlice> = this.slices;
     try {
-      if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-        window.localStorage.setItem(
-          LOCAL_STORE_KEY,
-          JSON.stringify({
-            seedVersion: LOCAL_SEED_VERSION,
-            tournament: this.tournament,
-            settings: this.settings,
-            teams: this.teams,
-            wallets: this.wallets,
-            players: this.players,
-            teamMembers: this.teamMembers,
-            auction: this.auction,
-            auctionPlayers: this.auctionPlayers,
-            bids: this.bids,
-            matches: this.matches,
-            matchEvents: this.matchEvents,
-          })
-        );
+      const raw = storage()?.getItem(LOCAL_STORE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as { seedVersion?: unknown; slices?: Record<string, unknown> } | null) : null;
+      if (parsed?.seedVersion === LOCAL_SEED_VERSION && parsed.slices && typeof parsed.slices === 'object') {
+        base = {};
+        for (const [id, v] of Object.entries(parsed.slices)) {
+          // The saved copy is the newest one: this tab saves on every write, other tabs too.
+          const s = readSlice(v);
+          if (s && s.tournament.id === id) base[id] = s;
+        }
       }
+    } catch {
+      base = this.slices;
+    }
+    const next: Record<string, LocalSlice> = { ...base };
+    if (changed) next[changed.tournament.id] = changed;
+    if (removedId) delete next[removedId];
+    if (!next[DEFAULT_TOURNAMENT_ID]) next[DEFAULT_TOURNAMENT_ID] = this.slices[DEFAULT_TOURNAMENT_ID] ?? seedSlice();
+    return next;
+  }
+
+  private write(slices: Record<string, LocalSlice>) {
+    this.slices = slices;
+    try {
+      storage()?.setItem(LOCAL_STORE_KEY, JSON.stringify({ seedVersion: LOCAL_SEED_VERSION, slices }));
     } catch (e) {
-      // ignore
+      // ignore (quota, private mode)
     }
     this.notifySameTab();
   }
@@ -168,19 +289,23 @@ class LocalTournamentStore {
     });
   }
 
+  /** Restore the seed and remove every created tournament. */
   resetToDefault() {
-    this.tournament = clone(INITIAL_TOURNAMENT);
-    this.settings = clone(INITIAL_SETTINGS);
-    this.teams = clone(INITIAL_TEAMS);
-    this.wallets = clone(INITIAL_WALLETS);
-    this.players = clone(INITIAL_PLAYERS);
-    this.teamMembers = clone(INITIAL_TEAM_MEMBERS);
-    this.auction = freshAuction();
-    this.auctionPlayers = clone(INITIAL_AUCTION_PLAYERS);
-    this.bids = [];
-    this.matches = clone(INITIAL_MATCHES);
-    this.matchEvents = clone(INITIAL_MATCH_EVENTS);
+    this.slices = { [DEFAULT_TOURNAMENT_ID]: seedSlice() };
     this.saveToStorage();
+  }
+
+  /** Restore the seeded tournament only; created tournaments are kept (the autopilot's reseed). */
+  resetSeeded() {
+    const s = seedSlice();
+    this.slices[DEFAULT_TOURNAMENT_ID] = s;
+    this.saveToStorage(s);
+  }
+
+  /** Remove a tournament (other tabs' tournaments are kept, see saveToStorage). */
+  removeSlice(tournamentId: string) {
+    delete this.slices[tournamentId];
+    this.write(this.mergeStored(null, tournamentId));
   }
 }
 
@@ -191,11 +316,11 @@ const localStore = new LocalTournamentStore();
  * writes it (`storage`), and react to same-tab writes (LOCAL_STORE_EVENT, where the
  * in-memory store is already current). Returns an unsubscribe function.
  */
-function subscribeLocalStore(onUpdate: () => void): () => void {
+export function subscribeLocalStore(onUpdate: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
   const onStorage = (e: StorageEvent) => {
     if (e.key !== null && e.key !== LOCAL_STORE_KEY) return;
-    localStore.loadFromStorage();
+    localStore.loadFromStorage(true);
     onUpdate();
   };
   const onLocal = () => onUpdate();
@@ -207,20 +332,169 @@ function subscribeLocalStore(onUpdate: () => void): () => void {
   };
 }
 
+/**
+ * The demo autopilot, simulator and DemoDock always drive the seeded tournament, whichever
+ * tournament the tab shows (section 5). Demo backend only.
+ */
+export function seededDemoTournament(): { tournament: Tournament; settings: TournamentSettings } {
+  const s = localStore.seeded;
+  return { tournament: s.tournament, settings: s.settings };
+}
+
+/** Error of the offline demo store, shaped like the Worker's ApiError (`status`, `code`). */
+export class LocalDemoError extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'LocalDemoError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+/** Dashboard summary of one slice (the demo organiser has the same role in every tournament here). */
+function sliceSummary(s: LocalSlice, role: TournamentRole): TournamentSummary {
+  const t = s.tournament;
+  return {
+    tournament_id: t.id,
+    slug: t.slug,
+    name: t.name,
+    role,
+    status: t.status,
+    tournament_date: t.tournament_date || null,
+    logo_url: t.logo_url ?? null,
+    is_public: t.is_public,
+    team_count: s.teams.length,
+    player_count: s.players.length,
+    auction_status: s.auction?.status ?? null,
+    created_at: t.created_at,
+  };
+}
+
+/** Owner first, then newest (the order of GET /api/tournaments). */
+const byOwnerThenNewest = (a: TournamentSummary, b: TournamentSummary) =>
+  (a.role === 'owner' ? 0 : 1) - (b.role === 'owner' ? 0 : 1) || b.created_at.localeCompare(a.created_at);
+
+/**
+ * Demo memberships for AuthContext: every slice of the offline store, with `role` (owner for the
+ * demo admin, admin for the demo co-admin). Synchronous, so the auth context can render them
+ * without waiting.
+ */
+export function localDemoMemberships(role: TournamentRole = 'owner'): Membership[] {
+  return localStore
+    .list()
+    .map(s => sliceSummary(s, role))
+    .sort(byOwnerThenNewest)
+    .map(({ tournament_id, slug, name, role, status, tournament_date, logo_url }) => ({
+      tournament_id, slug, name, role, status, tournament_date, logo_url,
+    }));
+}
+
+/** Demo row id: unique even for several rows created in the same millisecond. */
+const rowId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+function newLocalId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch {
+    // fall through
+  }
+  return `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const clampInt = (v: unknown, min: number, max: number, fallback: number) =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : fallback;
+
+/** The wizard's settings keys (CreateTournamentInput.settings). */
+const CREATE_SETTING_KEYS = [
+  'max_teams', 'token_budget_per_team', 'min_squad_size', 'max_squad_size',
+  'min_starting_bid', 'bid_increment', 'max_players_per_team_auction', 'format',
+] as const;
+
+/** An empty tournament (status `registration`, auction `pending`), the offline twin of POST /api/tournaments. */
+function newSlice(input: CreateTournamentInput, name: string): LocalSlice {
+  const id = newLocalId();
+  const now = new Date().toISOString();
+  const picked: Partial<TournamentSettings> = {};
+  for (const k of CREATE_SETTING_KEYS) {
+    const v = input.settings?.[k];
+    if (v !== undefined && v !== null) (picked as Record<string, unknown>)[k] = v;
+  }
+  const settings: TournamentSettings = {
+    ...clone(INITIAL_SETTINGS),
+    ...picked,
+    id: `s-${id}`,
+    tournament_id: id,
+    created_at: now,
+    updated_at: now,
+  };
+  settings.max_teams = clampInt(settings.max_teams, 2, APP_LIMITS.teams_per_tournament, INITIAL_SETTINGS.max_teams);
+  if (settings.max_squad_size < settings.min_squad_size) settings.max_squad_size = settings.min_squad_size;
+  return {
+    tournament: {
+      id,
+      name,
+      slug: input.slug,
+      description: null,
+      logo_url: null,
+      banner_url: null,
+      venue_name: input.venue_name?.trim() || '',
+      venue_address: '',
+      tournament_date: input.tournament_date || '',
+      start_time: '09:00:00',
+      end_time: '20:00:00',
+      status: 'registration',
+      is_public: input.is_public ?? true,
+      created_at: now,
+      updated_at: now,
+    },
+    settings,
+    teams: [],
+    wallets: {},
+    players: [],
+    teamMembers: [],
+    auction: {
+      id: `auc-${id}`,
+      tournament_id: id,
+      status: 'pending',
+      current_player_id: null,
+      current_bid: 0,
+      current_bidder_team_id: null,
+      bid_count: 0,
+      timer_seconds: clampInt(input.timer_seconds, TIMER_SECONDS_MIN, TIMER_SECONDS_MAX, TIMER_SECONDS_DEFAULT),
+      timer_started_at: null,
+      started_at: null,
+      ended_at: null,
+      updated_at: now,
+    },
+    auctionPlayers: [],
+    bids: [],
+    matches: [],
+    matchEvents: [],
+    transactions: [],
+  };
+}
+
 // ============================================================================
 // SESSION ACCOUNT (demo and Supabase backends)
 // ============================================================================
 /**
  * The signed-in account, set by AuthContext on every render for the demo and Supabase backends
  * (the Cloudflare backend gets the viewer from the Worker). Used to answer
- * `getTournament().viewer` and `listMyTournaments()`.
- * WP3: move into the demo store refactor if a better home appears.
+ * `getTournament().viewer`, `listMyTournaments()` and the demo create / delete checks.
  */
 export interface LegacyAccount {
   userId: string;
   role: UserRole;
   displayName?: string;
   email?: string | null;
+  /**
+   * Demo only: the organiser's role in every tournament of the offline store. Default `owner`
+   * (the demo admin); `admin` is the demo co-admin (`?as=coadmin`), who runs tournaments but
+   * cannot change the link or visibility, delete, or create.
+   */
+  tournamentRole?: TournamentRole;
 }
 
 let legacyAccount: LegacyAccount | null = null;
@@ -229,10 +503,17 @@ export function setLegacySessionAccount(account: LegacyAccount | null): void {
   legacyAccount = account;
 }
 
-/** Viewer of `tournamentId` for the current demo / Supabase account. Organisers own everything here. */
+/** Role of the demo / Supabase organiser in every tournament (null: not an organiser). */
+function demoTournamentRole(): TournamentRole | null {
+  if (legacyAccount?.role !== 'admin') return null;
+  return isSupabaseConfigured() ? 'owner' : (legacyAccount.tournamentRole ?? 'owner');
+}
+
+/** Viewer of `tournamentId` for the current demo / Supabase account. Organisers own everything here (demo co-admin: admin). */
 async function legacyViewer(tournamentId: string): Promise<TournamentViewer> {
   if (!legacyAccount) return { role: null, team_id: null };
-  if (legacyAccount.role === 'admin') return { role: 'owner', team_id: null };
+  const organiserRole = demoTournamentRole();
+  if (organiserRole) return { role: organiserRole, team_id: null };
   if (isSupabaseConfigured()) {
     const { data } = await supabase
       .from('teams')
@@ -245,16 +526,36 @@ async function legacyViewer(tournamentId: string): Promise<TournamentViewer> {
   }
   // Demo: the demo captain captains the seeded tournament only (section 5).
   if (tournamentId !== DEFAULT_TOURNAMENT_ID) return { role: null, team_id: null };
-  const team = localStore.teams.find(t => t.captain_user_id === legacyAccount!.userId) ?? null;
+  const team = localStore.seeded.teams.find(t => t.captain_user_id === legacyAccount!.userId) ?? null;
   return { role: 'captain', team_id: team?.id ?? null };
 }
+
+/** The demo admin as seen by the demo co-admin on the Members page. */
+const DEMO_OWNER_MEMBER: Member = {
+  user_id: '00000000-0000-0000-0000-000000000099',
+  display_name: 'Demo Admin',
+  email: 'demo-admin@tourney.dev',
+  role: 'owner',
+  created_at: '',
+  is_you: false,
+};
 
 const notSupported = (what: string) => new NotSupported(what);
 const CO_ADMINS_LIVE_ONLY = 'Co-admins need the live site.';
 
+/** Demo create / delete / link and visibility changes: only the demo admin (owner of every demo tournament). */
+function requireDemoOwner(what: string): void {
+  const role = demoTournamentRole();
+  if (role === 'owner') return;
+  throw new LocalDemoError(
+    403,
+    'forbidden',
+    role === 'admin' ? `Only the owner can ${what}. Switch to the demo admin.` : `Sign in as an organiser to ${what}.`,
+  );
+}
+
 /** updateTournamentSettings payload: settings columns plus the auction bid clock. */
 export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number };
-
 // ============================================================================
 // DATA SERVICE IMPLEMENTATION (Supabase when configured, else the offline demo store)
 // ============================================================================
@@ -279,7 +580,11 @@ export interface ProvisionCaptainResult {
 
 const legacyDataService = {
   // 1. TOURNAMENT & SETTINGS
-  /** No slug: the tournament in the URL (active slug), else the first / only one. */
+  /**
+   * No slug: the tournament in the URL (active slug), else the first / only one (demo: the seeded
+   * one). Demo: an unknown slug, or a private tournament the account has no role in, throws
+   * TournamentNotFound.
+   */
   async getTournament(slug?: string): Promise<TournamentBundle> {
     slug = slug ?? getActiveSlug() ?? undefined;
     if (isSupabaseConfigured()) {
@@ -305,11 +610,15 @@ const legacyDataService = {
       const tournament = tourData as Tournament;
       return { tournament, settings: setData as TournamentSettings, viewer: await legacyViewer(tournament.id) };
     }
-    // Demo / offline mode only. WP3: select the slice by slug (section 5).
-    if (slug && slug !== localStore.tournament.slug) throw new TournamentNotFound();
-    return { tournament: localStore.tournament, settings: localStore.settings, viewer: await legacyViewer(localStore.tournament.id) };
+    // Demo / offline: the slice with that slug (section 5).
+    const s = slug ? localStore.bySlug(slug) : localStore.active;
+    if (!s) throw new TournamentNotFound();
+    const viewer = await legacyViewer(s.tournament.id);
+    if (!s.tournament.is_public && viewer.role === null) throw new TournamentNotFound();
+    return { tournament: s.tournament, settings: s.settings, viewer };
   },
 
+  /** Demo: a slug change follows the shared rules; the seeded tournament's link is fixed (old shared links point at it). */
   async updateTournament(id: string, updates: Partial<Tournament>): Promise<Tournament> {
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -321,9 +630,21 @@ const legacyDataService = {
       if (error) throw error;
       return data as Tournament;
     }
-    localStore.tournament = { ...localStore.tournament, ...updates, updated_at: new Date().toISOString() };
-    localStore.saveToStorage();
-    return localStore.tournament;
+    const s = localStore.slice(id);
+    const changesSlug = updates.slug !== undefined && updates.slug !== s.tournament.slug;
+    if (changesSlug || (updates.is_public !== undefined && updates.is_public !== s.tournament.is_public)) {
+      requireDemoOwner(changesSlug ? "change the tournament's link" : "change the tournament's visibility");
+    }
+    if (changesSlug && updates.slug !== undefined) {
+      if (s.tournament.id === DEFAULT_TOURNAMENT_ID) throw new NotSupported('The demo tournament keeps its link.');
+      const problem = slugProblem(updates.slug);
+      if (problem) throw new LocalDemoError(400, 'bad_request', problem === 'reserved' ? 'That link is reserved.' : 'Use 3-40 lowercase letters, digits and single hyphens.');
+      const owner = localStore.bySlug(updates.slug);
+      if (owner && owner !== s) throw new LocalDemoError(409, 'slug_taken', 'That link is taken.');
+    }
+    s.tournament = { ...s.tournament, ...updates, id: s.tournament.id, updated_at: new Date().toISOString() };
+    localStore.saveToStorage(s);
+    return s.tournament;
   },
 
   /** `timer_seconds` is the auction bid clock: written to auction.timer_seconds offline, ignored on Supabase. */
@@ -339,40 +660,32 @@ const legacyDataService = {
       if (error) throw error;
       return data as TournamentSettings;
     }
-    localStore.settings = { ...localStore.settings, ...updates, updated_at: new Date().toISOString() };
-    if (typeof timer_seconds === 'number') localStore.auction = { ...localStore.auction, timer_seconds };
-    localStore.saveToStorage();
-    return localStore.settings;
+    const s = localStore.slice(tournamentId);
+    s.settings = { ...s.settings, ...updates, updated_at: new Date().toISOString() };
+    if (typeof timer_seconds === 'number') {
+      s.auction = { ...s.auction, timer_seconds: clampInt(timer_seconds, TIMER_SECONDS_MIN, TIMER_SECONDS_MAX, s.auction.timer_seconds) };
+    }
+    localStore.saveToStorage(s);
+    return s.settings;
   },
 
   // 1b. TENANCY (docs/design/MULTI_TENANT.md sections 4.3 and 5)
-  /** Tournaments the account manages. Demo: the seeded one for the demo admin. Supabase: the single tournament for admins. */
+  /** Tournaments the account manages. Demo: every slice for the demo admin. Supabase: the single tournament for admins. */
   async listMyTournaments(): Promise<TournamentSummary[]> {
     if (!legacyAccount || legacyAccount.role !== 'admin') return [];
-    let tournament: Tournament;
-    let teamCount: number;
-    let playerCount: number;
-    let auctionStatus: Auction['status'] | null;
-    if (isSupabaseConfigured()) {
-      const { data, error } = await supabase.from('tournaments').select('*').order('created_at').limit(1);
-      if (error) throw error;
-      if (!data?.[0]) return [];
-      tournament = data[0] as Tournament;
-      const [teams, players, auction] = await Promise.all([
-        supabase.from('teams').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
-        supabase.from('players').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
-        supabase.from('auctions').select('status').eq('tournament_id', tournament.id).limit(1),
-      ]);
-      teamCount = teams.count ?? 0;
-      playerCount = players.count ?? 0;
-      auctionStatus = ((auction.data?.[0] as { status?: Auction['status'] } | undefined)?.status) ?? null;
-    } else {
-      // WP3: one summary per demo slice.
-      tournament = localStore.tournament;
-      teamCount = localStore.teams.length;
-      playerCount = localStore.players.length;
-      auctionStatus = localStore.auction.status;
+    if (!isSupabaseConfigured()) {
+      const role = demoTournamentRole() ?? 'owner';
+      return localStore.list().map(s => sliceSummary(s, role)).sort(byOwnerThenNewest);
     }
+    const { data, error } = await supabase.from('tournaments').select('*').order('created_at').limit(1);
+    if (error) throw error;
+    if (!data?.[0]) return [];
+    const tournament = data[0] as Tournament;
+    const [teams, players, auction] = await Promise.all([
+      supabase.from('teams').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
+      supabase.from('players').select('id', { count: 'exact', head: true }).eq('tournament_id', tournament.id),
+      supabase.from('auctions').select('status').eq('tournament_id', tournament.id).limit(1),
+    ]);
     return [
       {
         tournament_id: tournament.id,
@@ -383,9 +696,9 @@ const legacyDataService = {
         tournament_date: tournament.tournament_date ?? null,
         logo_url: tournament.logo_url ?? null,
         is_public: tournament.is_public,
-        team_count: teamCount,
-        player_count: playerCount,
-        auction_status: auctionStatus,
+        team_count: teams.count ?? 0,
+        player_count: players.count ?? 0,
+        auction_status: ((auction.data?.[0] as { status?: Auction['status'] } | undefined)?.status) ?? null,
         created_at: tournament.created_at,
       },
     ];
@@ -394,41 +707,69 @@ const legacyDataService = {
   /** Shared slug rules plus the slugs already in use offline. */
   async checkSlug(slug: string): Promise<SlugCheck> {
     if (isSupabaseConfigured()) throw notSupported('Creating tournaments needs the live site.');
-    const taken = [localStore.tournament.slug]; // WP3: every slice's slug
+    const taken = localStore.list().map(s => s.tournament.slug);
     const problem = slugProblem(slug);
     if (problem) return { slug, available: false, reason: problem, suggestion: suggestSlug(slug, taken) };
     if (taken.includes(slug)) return { slug, available: false, reason: 'taken', suggestion: suggestSlug(slug, taken) };
     return { slug, available: true };
   },
 
-  async createTournament(_input: CreateTournamentInput): Promise<TournamentBundle> {
-    // WP3: demo creates an empty slice (cap 3, section 5).
-    throw notSupported('Creating tournaments needs the live site.');
+  /**
+   * Demo: a new empty tournament in this browser (status `registration`, auction `pending`), owned
+   * by the demo admin. At most APP_LIMITS.tournaments_per_account, the seeded one included.
+   * Errors carry the Worker's codes (`bad_request`, `slug_taken`, `quota_tournaments`).
+   */
+  async createTournament(input: CreateTournamentInput): Promise<TournamentBundle> {
+    if (isSupabaseConfigured()) throw notSupported('Creating tournaments needs the live site.');
+    requireDemoOwner('create a tournament');
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    if (!name || name.length > 120) throw new LocalDemoError(400, 'bad_request', 'Give the tournament a name (1-120 characters).');
+    const problem = slugProblem(input.slug);
+    if (problem) throw new LocalDemoError(400, 'bad_request', problem === 'reserved' ? 'That link is reserved.' : 'Use 3-40 lowercase letters, digits and single hyphens.');
+    if (localStore.bySlug(input.slug)) throw new LocalDemoError(409, 'slug_taken', 'That link is taken.');
+    const max = APP_LIMITS.tournaments_per_account;
+    if (localStore.list().length >= max) {
+      throw new LocalDemoError(403, 'quota_tournaments', `You can own up to ${max} tournaments. Delete one to create another.`);
+    }
+    const s = newSlice(input, name);
+    localStore.slices[s.tournament.id] = s;
+    localStore.saveToStorage(s);
+    return { tournament: s.tournament, settings: s.settings, viewer: { role: 'owner', team_id: null } };
   },
 
-  async deleteTournament(_id: string, _confirmName: string): Promise<void> {
-    // WP3: demo removes a created slice; the seeded one cannot be deleted.
-    throw notSupported('Deleting tournaments needs the live site.');
+  /** Demo: removes a created tournament (exact name required). The seeded one cannot be deleted. */
+  async deleteTournament(id: string, confirmName: string): Promise<void> {
+    if (isSupabaseConfigured()) throw notSupported('Deleting tournaments needs the live site.');
+    requireDemoOwner('delete a tournament');
+    const s = localStore.slices[id];
+    if (!s) throw new TournamentNotFound();
+    if (id === DEFAULT_TOURNAMENT_ID) throw new NotSupported('The demo tournament cannot be deleted. Use "Reset demo data" instead.');
+    if ((confirmName ?? '').trim() !== s.tournament.name) {
+      throw new LocalDemoError(400, 'name_mismatch', 'Type the tournament name exactly to delete it.');
+    }
+    if (s.auction.status === 'active') throw new LocalDemoError(409, 'auction_live', 'Pause or finish the live auction first.');
+    localStore.removeSlice(id);
   },
 
+  /**
+   * Demo: the demo admin as owner; signed in as the demo co-admin, also the co-admin (is_you).
+   * Invites need the live site, so the list is always empty.
+   */
   async listMembers(tournamentId: string): Promise<MembersList> {
     if (isSupabaseConfigured()) throw notSupported(CO_ADMINS_LIVE_ONLY);
-    const owner = legacyAccount?.role === 'admin' ? legacyAccount : null;
-    return {
-      members: owner
-        ? [
-            {
-              user_id: owner.userId,
-              display_name: owner.displayName ?? 'Demo Admin',
-              email: owner.email ?? null,
-              role: 'owner',
-              created_at: localStore.tournament.id === tournamentId ? localStore.tournament.created_at : new Date().toISOString(),
-              is_you: true,
-            },
-          ]
-        : [],
-      invites: [],
+    const role = demoTournamentRole();
+    if (!role || !legacyAccount) return { members: [], invites: [] };
+    const joined = localStore.slices[tournamentId]?.tournament.created_at ?? new Date().toISOString();
+    const me: Member = {
+      user_id: legacyAccount.userId,
+      display_name: legacyAccount.displayName ?? (role === 'owner' ? 'Demo Admin' : 'Demo Co-admin'),
+      email: legacyAccount.email ?? null,
+      role,
+      created_at: joined,
+      is_you: true,
     };
+    const members: Member[] = role === 'owner' ? [me] : [{ ...DEMO_OWNER_MEMBER, created_at: joined }, me];
+    return { members, invites: [] };
   },
 
   async createMemberInvite(_tournamentId: string, _label?: string): Promise<MemberInviteLink> {
@@ -452,6 +793,7 @@ const legacyDataService = {
 
   // 2. TEAMS
   async getTeams(tournamentId: string): Promise<Team[]> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('teams')
@@ -465,14 +807,15 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as Team[];
     }
-    return localStore.teams.map(t => ({
+    return s.teams.map(t => ({
       ...t,
-      wallet: localStore.wallets[t.id],
-      members: localStore.teamMembers.filter(m => m.team_id === t.id),
+      wallet: s.wallets[t.id],
+      members: s.teamMembers.filter(m => m.team_id === t.id),
     }));
   },
 
   async getTeam(teamId: string): Promise<Team | null> {
+    const s = localStore.sliceWith(x => x.teams.some(t => t.id === teamId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('teams')
@@ -486,12 +829,12 @@ const legacyDataService = {
       if (error) throw error;
       return data as Team;
     }
-    const t = localStore.teams.find(item => item.id === teamId);
+    const t = s.teams.find(item => item.id === teamId);
     if (!t) return null;
     return {
       ...t,
-      wallet: localStore.wallets[t.id],
-      members: localStore.teamMembers.filter(m => m.team_id === t.id),
+      wallet: s.wallets[t.id],
+      members: s.teamMembers.filter(m => m.team_id === t.id),
     };
   },
 
@@ -510,6 +853,7 @@ const legacyDataService = {
   },
 
   async createTeam(teamData: { tournament_id: string; name: string; primary_color?: string; logo_url?: string; captain_user_id?: string | null }): Promise<Team> {
+    const s = localStore.slice(teamData.tournament_id);
     const slug = teamData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -528,7 +872,7 @@ const legacyDataService = {
       return data as Team;
     }
     const newTeam: Team = {
-      id: `team-${Date.now()}`,
+      id: rowId('team'),
       tournament_id: teamData.tournament_id,
       name: teamData.name,
       slug,
@@ -540,20 +884,21 @@ const legacyDataService = {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
-    localStore.teams.push(newTeam);
-    localStore.wallets[newTeam.id] = {
+    s.teams.push(newTeam);
+    s.wallets[newTeam.id] = {
       id: `w-${newTeam.id}`,
       tournament_id: teamData.tournament_id,
       team_id: newTeam.id,
-      allocated_tokens: localStore.settings.token_budget_per_team,
+      allocated_tokens: s.settings.token_budget_per_team,
       spent_tokens: 0,
       updated_at: new Date().toISOString(),
     };
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
     return newTeam;
   },
 
   async updateTeam(teamId: string, updates: Partial<Team>): Promise<Team> {
+    const s = localStore.sliceWith(x => x.teams.some(t => t.id === teamId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('teams')
@@ -564,29 +909,31 @@ const legacyDataService = {
       if (error) throw error;
       return data as Team;
     }
-    const idx = localStore.teams.findIndex(t => t.id === teamId);
+    const idx = s.teams.findIndex(t => t.id === teamId);
     if (idx !== -1) {
-      localStore.teams[idx] = { ...localStore.teams[idx], ...updates, updated_at: new Date().toISOString() };
-      localStore.saveToStorage();
-      return localStore.teams[idx];
+      s.teams[idx] = { ...s.teams[idx], ...updates, updated_at: new Date().toISOString() };
+      localStore.saveToStorage(s);
+      return s.teams[idx];
     }
     throw new Error('Team not found');
   },
 
   async deleteTeam(teamId: string): Promise<void> {
+    const s = localStore.sliceWith(x => x.teams.some(t => t.id === teamId));
     if (isSupabaseConfigured()) {
       const { error } = await supabase.from('teams').delete().eq('id', teamId);
       if (error) throw error;
       return;
     }
-    localStore.teams = localStore.teams.filter(t => t.id !== teamId);
-    delete localStore.wallets[teamId];
-    localStore.teamMembers = localStore.teamMembers.filter(m => m.team_id !== teamId);
-    localStore.saveToStorage();
+    s.teams = s.teams.filter(t => t.id !== teamId);
+    delete s.wallets[teamId];
+    s.teamMembers = s.teamMembers.filter(m => m.team_id !== teamId);
+    localStore.saveToStorage(s);
   },
 
   // 3. PLAYERS
   async getPlayers(tournamentId: string): Promise<Player[]> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('players')
@@ -596,10 +943,11 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as Player[];
     }
-    return localStore.players;
+    return s.players;
   },
 
   async createPlayer(playerData: Omit<Player, 'id' | 'created_at' | 'updated_at'>): Promise<Player> {
+    const s = localStore.slice(playerData.tournament_id);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('players')
@@ -619,18 +967,18 @@ const legacyDataService = {
       return data as Player;
     }
     const newPlayer: Player = {
-      id: `p-${Date.now()}`,
+      id: rowId('p'),
       ...playerData,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
-    localStore.players.push(newPlayer);
+    s.players.push(newPlayer);
     if (playerData.registration_status === 'auction_pool') {
-      localStore.auctionPlayers.push({
+      s.auctionPlayers.push({
         id: `ap-${newPlayer.id}`,
         tournament_id: playerData.tournament_id,
         player_id: newPlayer.id,
-        order_index: localStore.auctionPlayers.length + 1,
+        order_index: s.auctionPlayers.length + 1,
         status: 'upcoming',
         starting_bid: 50,
         final_price: null,
@@ -639,11 +987,12 @@ const legacyDataService = {
         player: newPlayer,
       });
     }
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
     return newPlayer;
   },
 
   async updatePlayer(playerId: string, updates: Partial<Player>): Promise<Player> {
+    const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('players')
@@ -654,25 +1003,26 @@ const legacyDataService = {
       if (error) throw error;
       return data as Player;
     }
-    const idx = localStore.players.findIndex(p => p.id === playerId);
+    const idx = s.players.findIndex(p => p.id === playerId);
     if (idx !== -1) {
-      localStore.players[idx] = { ...localStore.players[idx], ...updates, updated_at: new Date().toISOString() };
-      localStore.saveToStorage();
-      return localStore.players[idx];
+      s.players[idx] = { ...s.players[idx], ...updates, updated_at: new Date().toISOString() };
+      localStore.saveToStorage(s);
+      return s.players[idx];
     }
     throw new Error('Player not found');
   },
 
   async deletePlayer(playerId: string): Promise<void> {
+    const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
     if (isSupabaseConfigured()) {
       const { error } = await supabase.from('players').delete().eq('id', playerId);
       if (error) throw error;
       return;
     }
-    localStore.players = localStore.players.filter(p => p.id !== playerId);
-    localStore.auctionPlayers = localStore.auctionPlayers.filter(ap => ap.player_id !== playerId);
-    localStore.teamMembers = localStore.teamMembers.filter(tm => tm.player_id !== playerId);
-    localStore.saveToStorage();
+    s.players = s.players.filter(p => p.id !== playerId);
+    s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
+    s.teamMembers = s.teamMembers.filter(tm => tm.player_id !== playerId);
+    localStore.saveToStorage(s);
   },
 
   async uploadPlayerPhoto(file: File, tournamentId: string): Promise<string> {
@@ -712,6 +1062,7 @@ const legacyDataService = {
 
   // 4. AUCTION SYSTEM
   async getAuctionSession(tournamentId: string): Promise<Auction | null> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('auctions')
@@ -725,9 +1076,9 @@ const legacyDataService = {
       if (error) throw error;
       return data as Auction | null;
     }
-    const auc = localStore.auction;
-    const player = localStore.players.find(p => p.id === auc.current_player_id);
-    const team = localStore.teams.find(t => t.id === auc.current_bidder_team_id);
+    const auc = s.auction;
+    const player = s.players.find(p => p.id === auc.current_player_id);
+    const team = s.teams.find(t => t.id === auc.current_bidder_team_id);
     return {
       ...auc,
       current_player: player,
@@ -736,6 +1087,7 @@ const legacyDataService = {
   },
 
   async getAuctionPlayers(tournamentId: string): Promise<AuctionPlayer[]> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('auction_players')
@@ -749,14 +1101,15 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as AuctionPlayer[];
     }
-    return localStore.auctionPlayers.map(ap => ({
+    return s.auctionPlayers.map(ap => ({
       ...ap,
-      player: localStore.players.find(p => p.id === ap.player_id),
-      winning_team: localStore.teams.find(t => t.id === ap.winning_team_id),
+      player: s.players.find(p => p.id === ap.player_id),
+      winning_team: s.teams.find(t => t.id === ap.winning_team_id),
     }));
   },
 
   async getBids(auctionId: string, limit = 20): Promise<Bid[]> {
+    const s = localStore.sliceWith(x => x.auction.id === auctionId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('bids')
@@ -771,11 +1124,12 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as Bid[];
     }
-    return localStore.bids.slice(0, limit);
+    return s.bids.slice(0, limit);
   },
 
   // TRANSACTIONAL BIDDING: place_bid
   async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number): Promise<{ success: boolean; message?: string }> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase.rpc('place_bid', {
         p_tournament_id: tournamentId,
@@ -788,10 +1142,10 @@ const legacyDataService = {
     }
 
     // Local atomic validation
-    const team = localStore.teams.find(t => t.id === teamId);
+    const team = s.teams.find(t => t.id === teamId);
     if (!team) throw new Error('Team not found');
 
-    const wallet = localStore.wallets[teamId];
+    const wallet = s.wallets[teamId];
     if (!wallet) throw new Error('Team wallet not found');
 
     const availableTokens = wallet.allocated_tokens - wallet.spent_tokens;
@@ -799,26 +1153,26 @@ const legacyDataService = {
       throw new Error(`Insufficient tokens. Available: ${availableTokens}, Bid: ${amount}`);
     }
 
-    const currentSquadCount = localStore.teamMembers.filter(m => m.team_id === teamId).length;
-    if (currentSquadCount >= localStore.settings.max_squad_size) {
-      throw new Error(`Squad is full (max ${localStore.settings.max_squad_size} players)`);
+    const currentSquadCount = s.teamMembers.filter(m => m.team_id === teamId).length;
+    if (currentSquadCount >= s.settings.max_squad_size) {
+      throw new Error(`Squad is full (max ${s.settings.max_squad_size} players)`);
     }
 
-    if (localStore.auction.current_bidder_team_id === teamId) {
+    if (s.auction.current_bidder_team_id === teamId) {
       throw new Error('Your team already holds the highest bid');
     }
 
     // Update auction state
-    localStore.auction.current_bid = amount;
-    localStore.auction.current_bidder_team_id = teamId;
-    localStore.auction.bid_count += 1;
-    localStore.auction.timer_started_at = new Date().toISOString();
-    localStore.auction.updated_at = new Date().toISOString();
+    s.auction.current_bid = amount;
+    s.auction.current_bidder_team_id = teamId;
+    s.auction.bid_count += 1;
+    s.auction.timer_started_at = new Date().toISOString();
+    s.auction.updated_at = new Date().toISOString();
 
     const newBid: Bid = {
       id: `bid-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tournament_id: tournamentId,
-      auction_id: localStore.auction.id,
+      auction_id: s.auction.id,
       player_id: playerId,
       team_id: teamId,
       captain_user_id: team.captain_user_id,
@@ -826,14 +1180,15 @@ const legacyDataService = {
       created_at: new Date().toISOString(),
       team,
     };
-    localStore.bids.unshift(newBid);
-    localStore.saveToStorage();
+    s.bids.unshift(newBid);
+    localStore.saveToStorage(s);
 
     return { success: true };
   },
 
   // TRANSACTIONAL SALE: sell_player
   async sellPlayer(tournamentId: string, playerId: string): Promise<{ success: boolean; winning_team_name?: string }> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase.rpc('sell_player', {
         p_tournament_id: tournamentId,
@@ -843,22 +1198,22 @@ const legacyDataService = {
       return data;
     }
 
-    const auction = localStore.auction;
+    const auction = s.auction;
     if (!auction.current_bidder_team_id) {
       throw new Error('No bids have been placed for this player.');
     }
 
     const teamId = auction.current_bidder_team_id;
     const finalPrice = auction.current_bid;
-    const team = localStore.teams.find(t => t.id === teamId);
-    const player = localStore.players.find(p => p.id === playerId);
+    const team = s.teams.find(t => t.id === teamId);
+    const player = s.players.find(p => p.id === playerId);
 
     // 1. Deduct tokens
-    localStore.wallets[teamId].spent_tokens += finalPrice;
-    localStore.wallets[teamId].updated_at = new Date().toISOString();
+    s.wallets[teamId].spent_tokens += finalPrice;
+    s.wallets[teamId].updated_at = new Date().toISOString();
 
     // 2. Add squad member
-    localStore.teamMembers.push({
+    s.teamMembers.push({
       id: `tm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       tournament_id: tournamentId,
       team_id: teamId,
@@ -872,7 +1227,7 @@ const legacyDataService = {
     });
 
     // 3. Update auction player status
-    const ap = localStore.auctionPlayers.find(p => p.player_id === playerId);
+    const ap = s.auctionPlayers.find(p => p.player_id === playerId);
     if (ap) {
       ap.status = 'sold';
       ap.final_price = finalPrice;
@@ -881,19 +1236,20 @@ const legacyDataService = {
     }
 
     // 4. Clear ring
-    localStore.auction.current_player_id = null;
-    localStore.auction.current_bid = 0;
-    localStore.auction.current_bidder_team_id = null;
-    localStore.auction.bid_count = 0;
-    localStore.auction.timer_started_at = null;
-    localStore.auction.updated_at = new Date().toISOString();
+    s.auction.current_player_id = null;
+    s.auction.current_bid = 0;
+    s.auction.current_bidder_team_id = null;
+    s.auction.bid_count = 0;
+    s.auction.timer_started_at = null;
+    s.auction.updated_at = new Date().toISOString();
 
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
     return { success: true, winning_team_name: team?.name };
   },
 
   // TRANSACTIONAL UNSOLD
   async markPlayerUnsold(tournamentId: string, playerId: string): Promise<void> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { error } = await supabase.rpc('mark_player_unsold', {
         p_tournament_id: tournamentId,
@@ -902,23 +1258,24 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
-    const ap = localStore.auctionPlayers.find(p => p.player_id === playerId);
+    const ap = s.auctionPlayers.find(p => p.player_id === playerId);
     if (ap) {
       ap.status = 'unsold';
       ap.auctioned_at = new Date().toISOString();
     }
-    localStore.auction.current_player_id = null;
-    localStore.auction.current_bid = 0;
-    localStore.auction.current_bidder_team_id = null;
-    localStore.auction.bid_count = 0;
-    localStore.auction.timer_started_at = null;
-    localStore.auction.updated_at = new Date().toISOString();
-    localStore.saveToStorage();
+    s.auction.current_player_id = null;
+    s.auction.current_bid = 0;
+    s.auction.current_bidder_team_id = null;
+    s.auction.bid_count = 0;
+    s.auction.timer_started_at = null;
+    s.auction.updated_at = new Date().toISOString();
+    localStore.saveToStorage(s);
   },
 
   // NOMINATE PLAYER INTO RING
   async nominatePlayer(tournamentId: string, playerId: string, startingBid?: number): Promise<void> {
-    const startBid = startingBid || localStore.settings.min_starting_bid || 50;
+    const s = localStore.slice(tournamentId);
+    const startBid = startingBid || s.settings.min_starting_bid || 50;
     if (isSupabaseConfigured()) {
       const { error } = await supabase.rpc('nominate_player', {
         p_tournament_id: tournamentId,
@@ -929,22 +1286,22 @@ const legacyDataService = {
       return;
     }
 
-    const ap = localStore.auctionPlayers.find(p => p.player_id === playerId);
+    const ap = s.auctionPlayers.find(p => p.player_id === playerId);
     if (ap) {
       ap.status = 'in_ring';
       ap.starting_bid = startBid;
     }
 
-    localStore.auction.status = 'active';
-    localStore.auction.current_player_id = playerId;
-    localStore.auction.current_bid = startBid;
-    localStore.auction.current_bidder_team_id = null;
-    localStore.auction.bid_count = 0;
-    localStore.auction.timer_seconds = 30;
-    localStore.auction.timer_started_at = new Date().toISOString();
-    localStore.auction.updated_at = new Date().toISOString();
+    s.auction.status = 'active';
+    s.auction.current_player_id = playerId;
+    s.auction.current_bid = startBid;
+    s.auction.current_bidder_team_id = null;
+    s.auction.bid_count = 0;
+    s.auction.timer_seconds = s.auction.timer_seconds || TIMER_SECONDS_DEFAULT; // the tournament's bid clock
+    s.auction.timer_started_at = new Date().toISOString();
+    s.auction.updated_at = new Date().toISOString();
 
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
   },
 
   /**
@@ -953,9 +1310,10 @@ const legacyDataService = {
    * is given. Returns the drawn player id, or null when the pool is empty.
    */
   async nominateRandomPlayer(tournamentId: string, startingBid?: number): Promise<string | null> {
+    const s = localStore.slice(tournamentId);
     const pool = isSupabaseConfigured()
       ? (await this.getAuctionPlayers(tournamentId)).filter(ap => ap.status === 'upcoming')
-      : localStore.auctionPlayers.filter(ap => ap.status === 'upcoming');
+      : s.auctionPlayers.filter(ap => ap.status === 'upcoming');
     const drawn = fairPick(pool);
     if (!drawn) return null;
     await this.nominatePlayer(tournamentId, drawn.player_id, startingBid ?? (drawn.starting_bid || undefined));
@@ -963,6 +1321,7 @@ const legacyDataService = {
   },
 
   async updateAuctionStatus(tournamentId: string, status: 'pending' | 'active' | 'paused' | 'completed'): Promise<void> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { error } = await supabase
         .from('auctions')
@@ -971,13 +1330,14 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
-    localStore.auction.status = status;
-    localStore.auction.updated_at = new Date().toISOString();
-    localStore.saveToStorage();
+    s.auction.status = status;
+    s.auction.updated_at = new Date().toISOString();
+    localStore.saveToStorage(s);
   },
 
   // 5. FIXTURES & MATCH MANAGEMENT
   async getMatches(tournamentId: string): Promise<Match[]> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('matches')
@@ -993,29 +1353,30 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as Match[];
     }
-    return localStore.matches.map(m => ({
+    return s.matches.map(m => ({
       ...m,
-      home_team: localStore.teams.find(t => t.id === m.home_team_id),
-      away_team: localStore.teams.find(t => t.id === m.away_team_id),
-      winner_team: localStore.teams.find(t => t.id === m.winner_team_id),
-      events: localStore.matchEvents.filter(e => e.match_id === m.id),
+      home_team: s.teams.find(t => t.id === m.home_team_id),
+      away_team: s.teams.find(t => t.id === m.away_team_id),
+      winner_team: s.teams.find(t => t.id === m.winner_team_id),
+      events: s.matchEvents.filter(e => e.match_id === m.id),
     }));
   },
 
   async createMatch(matchData: Partial<Match>): Promise<Match> {
+    const s = localStore.slice(matchData.tournament_id);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase.from('matches').insert(matchData).select().single();
       if (error) throw error;
       return data as Match;
     }
     const newMatch: Match = {
-      id: `match-${Date.now()}`,
-      tournament_id: matchData.tournament_id || DEFAULT_TOURNAMENT_ID,
+      id: rowId('match'),
+      tournament_id: matchData.tournament_id || s.tournament.id,
       group_id: matchData.group_id || null,
       home_team_id: matchData.home_team_id || null,
       away_team_id: matchData.away_team_id || null,
       stage: matchData.stage || 'group',
-      match_number: matchData.match_number || localStore.matches.length + 1,
+      match_number: matchData.match_number || s.matches.length + 1,
       scheduled_at: matchData.scheduled_at || new Date().toISOString(),
       status: matchData.status || 'scheduled',
       venue: matchData.venue || 'Turf 1',
@@ -1031,8 +1392,8 @@ const legacyDataService = {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
-    localStore.matches.push(newMatch);
-    localStore.saveToStorage();
+    s.matches.push(newMatch);
+    localStore.saveToStorage(s);
     return newMatch;
   },
 
@@ -1045,6 +1406,7 @@ const legacyDataService = {
     breakMinutes: number = 10,
     venueName: string = 'Turf 1'
   ): Promise<Match[]> {
+    const s = localStore.slice(tournamentId);
     // Always fetch teams from Supabase when configured
     let teams: Team[];
     if (isSupabaseConfigured()) {
@@ -1056,7 +1418,7 @@ const legacyDataService = {
       if (error) throw error;
       teams = (data ?? []) as Team[];
     } else {
-      teams = localStore.teams;
+      teams = s.teams;
     }
     if (teams.length < 2) throw new Error('Need at least 2 teams to generate fixtures');
 
@@ -1250,12 +1612,13 @@ const legacyDataService = {
       fixtures.push(semi1, semi2, finalMatch);
     }
 
-    localStore.matches = fixtures;
-    localStore.saveToStorage();
+    s.matches = fixtures;
+    localStore.saveToStorage(s);
     return fixtures;
   },
 
   async updateMatchStatus(matchId: string, status: 'scheduled' | 'live' | 'completed' | 'postponed'): Promise<void> {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
     if (isSupabaseConfigured()) {
       const { error } = await supabase
         .from('matches')
@@ -1264,16 +1627,17 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
-    const m = localStore.matches.find(item => item.id === matchId);
+    const m = s.matches.find(item => item.id === matchId);
     if (m) {
       m.status = status;
       if (status === 'live' && !m.started_at) m.started_at = new Date().toISOString();
       m.updated_at = new Date().toISOString();
-      localStore.saveToStorage();
+      localStore.saveToStorage(s);
     }
   },
 
   async updateMatchScore(matchId: string, homeScore: number, awayScore: number, currentMinute?: number): Promise<void> {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
     if (isSupabaseConfigured()) {
       const { error } = await supabase
         .from('matches')
@@ -1287,33 +1651,34 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
-    const m = localStore.matches.find(item => item.id === matchId);
+    const m = s.matches.find(item => item.id === matchId);
     if (m) {
       m.home_score = homeScore;
       m.away_score = awayScore;
       if (currentMinute !== undefined) m.current_minute = currentMinute;
       m.updated_at = new Date().toISOString();
-      localStore.saveToStorage();
+      localStore.saveToStorage(s);
     }
   },
 
   async addMatchEvent(matchId: string, event: Omit<MatchEvent, 'id' | 'created_at'>): Promise<MatchEvent> {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase.from('match_events').insert(event).select().single();
       if (error) throw error;
       return data as MatchEvent;
     }
     const newEvent: MatchEvent = {
-      id: `me-${Date.now()}`,
+      id: rowId('me'),
       ...event,
       created_at: new Date().toISOString(),
-      player: localStore.players.find(p => p.id === event.player_id),
-      team: localStore.teams.find(t => t.id === event.team_id),
+      player: s.players.find(p => p.id === event.player_id),
+      team: s.teams.find(t => t.id === event.team_id),
     };
-    localStore.matchEvents.push(newEvent);
+    s.matchEvents.push(newEvent);
 
     // If goal, auto-increment match score
-    const m = localStore.matches.find(item => item.id === matchId);
+    const m = s.matches.find(item => item.id === matchId);
     if (m && (event.event_type === 'goal' || event.event_type === 'penalty_goal')) {
       if (m.home_team_id === event.team_id) {
         m.home_score += 1;
@@ -1321,12 +1686,13 @@ const legacyDataService = {
         m.away_score += 1;
       }
     }
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
     return newEvent;
   },
 
   // TRANSACTIONAL MATCH FINALIZATION & KNOCKOUT PROGRESSION
   async finalizeMatch(matchId: string, homeScore: number, awayScore: number, winnerTeamId?: string): Promise<void> {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
     if (isSupabaseConfigured()) {
       const { error } = await supabase.rpc('finalize_match', {
         p_match_id: matchId,
@@ -1338,7 +1704,7 @@ const legacyDataService = {
       return;
     }
 
-    const m = localStore.matches.find(item => item.id === matchId);
+    const m = s.matches.find(item => item.id === matchId);
     if (!m) throw new Error('Match not found');
 
     let winnerId = winnerTeamId;
@@ -1356,24 +1722,25 @@ const legacyDataService = {
 
     // Automatic Knockout advancement
     if (m.is_knockout && m.next_match_id && winnerId) {
-      const nextMatch = localStore.matches.find(item => item.id === m.next_match_id);
+      const nextMatch = s.matches.find(item => item.id === m.next_match_id);
       if (nextMatch) {
         if (m.next_match_slot === 'home') {
           nextMatch.home_team_id = winnerId;
-          nextMatch.home_team = localStore.teams.find(t => t.id === winnerId);
+          nextMatch.home_team = s.teams.find(t => t.id === winnerId);
         } else if (m.next_match_slot === 'away') {
           nextMatch.away_team_id = winnerId;
-          nextMatch.away_team = localStore.teams.find(t => t.id === winnerId);
+          nextMatch.away_team = s.teams.find(t => t.id === winnerId);
         }
         nextMatch.updated_at = new Date().toISOString();
       }
     }
 
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
   },
 
   // 6. STANDINGS CALCULATION (CONFIGURABLE RULES: PTS, GD, GS)
   async getStandings(tournamentId: string): Promise<StandingsRow[]> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('tournament_standings_view')
@@ -1384,14 +1751,14 @@ const legacyDataService = {
     }
 
     // Dynamic calculation from completed group matches
-    const completedMatches = localStore.matches.filter(
+    const completedMatches = s.matches.filter(
       m => m.tournament_id === tournamentId && m.status === 'completed' && m.stage === 'group'
     );
 
     const standingsMap = new Map<string, StandingsRow>();
 
     // Initialize map with all teams
-    localStore.teams.forEach(team => {
+    s.teams.forEach(team => {
       standingsMap.set(team.id, {
         tournament_id: tournamentId,
         group_id: null,
@@ -1410,9 +1777,9 @@ const legacyDataService = {
       });
     });
 
-    const ptsWin = localStore.settings.points_win ?? 3;
-    const ptsDraw = localStore.settings.points_draw ?? 1;
-    const ptsLoss = localStore.settings.points_loss ?? 0;
+    const ptsWin = s.settings.points_win ?? 3;
+    const ptsDraw = s.settings.points_draw ?? 1;
+    const ptsLoss = s.settings.points_loss ?? 0;
 
     completedMatches.forEach(match => {
       const home = match.home_team_id ? standingsMap.get(match.home_team_id) : null;
@@ -1531,8 +1898,9 @@ const legacyDataService = {
   // 9. CSV IMPORT (offline demo store; the Cloudflare backend does this in one D1 batch).
   // Validated with the same rules as the Worker, then applied all at once.
   async importTeams(tournamentId: string, headers: string[], records: CsvRecord[]): Promise<TeamImportResult> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) throw new Error('CSV import is available on the Cloudflare backend and in the offline demo.');
-    const check = checkTeams(headers, records, { existing: localStore.teams, maxTeams: localStore.settings.max_teams });
+    const check = checkTeams(headers, records, { existing: s.teams, maxTeams: s.settings.max_teams });
     if (check.errors.length) throw new ImportRejected(`${check.errors.length} problem(s) in the file; nothing was imported.`, check.errors, check.warnings);
     const now = new Date().toISOString();
     const warnings = [...check.warnings];
@@ -1551,31 +1919,32 @@ const legacyDataService = {
         created_at: now,
         updated_at: now,
       };
-      localStore.wallets[team.id] = {
+      s.wallets[team.id] = {
         id: `w-${team.id}`,
         tournament_id: tournamentId,
         team_id: team.id,
-        allocated_tokens: localStore.settings.token_budget_per_team,
+        allocated_tokens: s.settings.token_budget_per_team,
         spent_tokens: 0,
         updated_at: now,
       };
       return team;
     });
-    localStore.teams.push(...created);
-    localStore.saveToStorage();
+    s.teams.push(...created);
+    localStore.saveToStorage(s);
     return { created: created.length, captains: 0, teams: created.map(t => ({ id: t.id, name: t.name, slug: t.slug })), invites: [], warnings };
   },
 
   async importPlayers(tournamentId: string, headers: string[], records: CsvRecord[]): Promise<PlayerImportResult> {
+    const s = localStore.slice(tournamentId);
     if (isSupabaseConfigured()) throw new Error('CSV import is available on the Cloudflare backend and in the offline demo.');
     const check = checkPlayers(headers, records, {
-      teams: localStore.teams.map(t => ({ id: t.id, name: t.name, slug: t.slug, members: localStore.teamMembers.filter(m => m.team_id === t.id).length })),
-      existingNames: localStore.players.map(p => p.full_name),
-      maxSquadSize: localStore.settings.max_squad_size,
+      teams: s.teams.map(t => ({ id: t.id, name: t.name, slug: t.slug, members: s.teamMembers.filter(m => m.team_id === t.id).length })),
+      existingNames: s.players.map(p => p.full_name),
+      maxSquadSize: s.settings.max_squad_size,
     });
     if (check.errors.length) throw new ImportRejected(`${check.errors.length} problem(s) in the file; nothing was imported.`, check.errors, check.warnings);
     const now = new Date().toISOString();
-    let order = localStore.auctionPlayers.reduce((m, ap) => Math.max(m, ap.order_index), 0);
+    let order = s.auctionPlayers.reduce((m, ap) => Math.max(m, ap.order_index), 0);
     let pool = 0;
     check.rows.forEach((row, i) => {
       const player: Player = {
@@ -1593,23 +1962,23 @@ const legacyDataService = {
         created_at: now,
         updated_at: now,
       };
-      localStore.players.push(player);
+      s.players.push(player);
       if (row.registration_status === 'auction_pool') {
         pool++;
-        localStore.auctionPlayers.push({
+        s.auctionPlayers.push({
           id: `ap-${player.id}`,
           tournament_id: tournamentId,
           player_id: player.id,
           order_index: ++order,
           status: 'upcoming',
-          starting_bid: row.starting_bid ?? localStore.settings.min_starting_bid,
+          starting_bid: row.starting_bid ?? s.settings.min_starting_bid,
           final_price: null,
           winning_team_id: null,
           auctioned_at: null,
           player,
         });
       } else if (row.team_id) {
-        localStore.teamMembers.push({
+        s.teamMembers.push({
           id: `tm-${player.id}`,
           tournament_id: tournamentId,
           team_id: row.team_id,
@@ -1621,13 +1990,18 @@ const legacyDataService = {
         });
       }
     });
-    localStore.saveToStorage();
+    localStore.saveToStorage(s);
     return { created: check.rows.length, auction_pool: pool, pre_registered: check.rows.length - pool, warnings: check.warnings };
   },
 
-  // Reset demo state helper
-  resetDemoData() {
-    localStore.resetToDefault();
+  /**
+   * Reset the offline demo store: the seed is restored and created tournaments are removed.
+   * `seededOnly` (the autopilot's reseed when the pool runs out) restores the seeded tournament
+   * and keeps the created ones.
+   */
+  resetDemoData(options?: { seededOnly?: boolean }) {
+    if (options?.seededOnly) localStore.resetSeeded();
+    else localStore.resetToDefault();
   },
 };
 
@@ -1638,4 +2012,4 @@ export type DataService = typeof legacyDataService;
  * otherwise the Supabase/demo implementation above is used, exactly as before.
  */
 export const dataService: DataService =
-  BACKEND === 'cloudflare' ? createCloudflareDataService(() => localStore.resetToDefault()) : legacyDataService;
+  BACKEND === 'cloudflare' ? createCloudflareDataService(options => (options?.seededOnly ? localStore.resetSeeded() : localStore.resetToDefault())) : legacyDataService;

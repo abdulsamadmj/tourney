@@ -29,26 +29,28 @@ import type {
 } from '@/types/tenancy';
 import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
+import { TournamentNotFound } from '@/lib/tournament/errors';
 import { compressImageToWebp } from '@/lib/media/compress';
 import { ApiError, api, del, get, patch, post } from './api';
 import type { CsvRecord } from '@/lib/import/csv';
 import type { RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
-import { anyLiveSnapshot, getLiveSnapshot } from './liveCache';
+import { anyLiveSnapshot, getLiveSnapshot, liveSnapshotForAuction } from './liveCache';
 
 const enc = encodeURIComponent;
 
 /**
- * Viewer role per tournament slug, from the last GET /api/tournament. Pushed live snapshots
- * carry no viewer, so a snapshot answers getTournament() only once the viewer is known.
- * Sign-in / sign-out are POSTs, which clear the snapshots (api.ts), so the next call refetches.
+ * Viewer role per tournament slug, from the last GET /api/tournament (or POST /api/tournaments).
+ * Pushed live snapshots carry no viewer, so a snapshot answers getTournament() only once the
+ * viewer is known. Sign-in / sign-out / sign-up / invite clear it (auth.ts), so the next call
+ * refetches the viewer of the new session even if a snapshot arrived in between.
  */
 const viewers = new Map<string, TournamentViewer>();
 
-function anySnapshotForAuction(auctionId: string) {
-  const snap = anyLiveSnapshot();
-  return snap?.auction?.id === auctionId ? snap : null;
+/** Forget every cached viewer role (the session changed). */
+export function clearTournamentViewers(): void {
+  viewers.clear();
 }
 
 async function importCall<T>(path: string, tournamentId: string, headers: string[], records: CsvRecord[]): Promise<T> {
@@ -63,7 +65,7 @@ async function importCall<T>(path: string, tournamentId: string, headers: string
   }
 }
 
-export function createCloudflareDataService(resetLocalDemo: () => void): DataService {
+export function createCloudflareDataService(resetLocalDemo: (options?: { seededOnly?: boolean }) => void): DataService {
   return {
     // 1. TOURNAMENT & SETTINGS
     // Auction reads are answered from the pushed live snapshot when this tab has a fresh one
@@ -74,7 +76,13 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
       const snap = s ? anyLiveSnapshot(s) : null;
       const viewer = s ? viewers.get(s) : undefined;
       if (snap && viewer) return { tournament: snap.tournament, settings: snap.settings, viewer };
-      const bundle = await get<TournamentBundle>(`/api/tournament${s ? `?slug=${enc(s)}` : ''}`);
+      let bundle: TournamentBundle;
+      try {
+        bundle = await get<TournamentBundle>(`/api/tournament${s ? `?slug=${enc(s)}` : ''}`);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) throw new TournamentNotFound(e.message || undefined);
+        throw e;
+      }
       // A Worker from before multi-tenancy sends no viewer.
       const v: TournamentViewer = bundle.viewer ?? { role: null, team_id: null };
       viewers.set(bundle.tournament.slug, v);
@@ -102,6 +110,7 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
     },
     async deleteTournament(id: string, confirmName: string) {
       await api<{ success: boolean }>('DELETE', `/api/tournaments/${enc(id)}`, { confirm_name: confirmName });
+      viewers.clear();
     },
     async listMembers(tournamentId: string) {
       return get<MembersList>(`/api/tournaments/${enc(tournamentId)}/members`);
@@ -189,7 +198,7 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
       return get<AuctionPlayer[]>(`/api/tournaments/${enc(tournamentId)}/auction-players`);
     },
     async getBids(auctionId: string, limit = 20) {
-      const snap = anySnapshotForAuction(auctionId);
+      const snap = liveSnapshotForAuction(auctionId);
       if (snap && limit <= snap.bidLimit) return snap.bids.slice(0, limit);
       return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
     },
@@ -304,8 +313,8 @@ export function createCloudflareDataService(resetLocalDemo: () => void): DataSer
     },
 
     // Only touches the browser's offline demo store; server data is never reset from the UI.
-    resetDemoData() {
-      resetLocalDemo();
+    resetDemoData(options?: { seededOnly?: boolean }) {
+      resetLocalDemo(options);
     },
   };
 }

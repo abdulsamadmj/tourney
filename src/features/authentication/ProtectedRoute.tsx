@@ -8,7 +8,7 @@ import { tPath } from '@/lib/tournament/paths';
 
 /**
  * Guard by global account kind. Kept for compatibility; the route tree uses RequireOrganiser and
- * RequireTournamentRole (below). WP3 owns this file after WP0.
+ * RequireTournamentRole (below).
  */
 interface ProtectedRouteProps {
   children: React.ReactNode;
