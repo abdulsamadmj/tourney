@@ -407,7 +407,7 @@ describe('Narrator queue / throttle', () => {
     expect(texts.length).toBeLessThanOrEqual(5);
     expect(texts[texts.length - 1]).toBe('Bid 19');
     for (let i = 1; i < speech.spoken.length; i++) expect(speech.spoken[i].t - speech.spoken[i - 1].t).toBeGreaterThanOrEqual(900);
-    expect(n.waiting).toEqual({ bid: null, major: null });
+    expect(n.waiting).toEqual({ bid: null, major: null, color: null });
   });
 
   it('sold preempts bid lines: cuts the one speaking and drops the waiting one', () => {
@@ -502,8 +502,89 @@ describe('Narrator queue / throttle', () => {
     g.say('Lot one.', 'major');
     g.stop();
     expect(g.speaking).toBeNull();
-    expect(g.waiting).toEqual({ bid: null, major: null });
+    expect(g.waiting).toEqual({ bid: null, major: null, color: null });
     expect(idle).toBeGreaterThan(0);
+  });
+});
+
+describe('Narrator color lines and bid gap (intensity)', () => {
+  let clock: FakeClock;
+  let speech: FakeSpeech;
+  let n: Narrator;
+  let cut: string[] = [];
+  beforeEach(() => {
+    clock = new FakeClock();
+    speech = new FakeSpeech(clock, 20); // 20ms per character
+    cut = [];
+    n = new Narrator(speech, { clock, onCut: t => cut.push(t) });
+  });
+  const texts = () => speech.spoken.map(s => s.text);
+
+  it('waits for the bid line to end plus 400ms quiet, then speaks if not expired', () => {
+    n.say('Seventy! Blue Thunder!', 'bid'); // 22 chars → 440ms
+    n.say('Double the opening price!', 'color', { expiresAt: 2500 });
+    expect(n.waiting.color).toBe('Double the opening price!');
+    clock.advance(839);
+    expect(texts()).toEqual(['Seventy! Blue Thunder!']);
+    clock.advance(1);
+    expect(speech.spoken[1]).toEqual({ t: 840, text: 'Double the opening price!' });
+  });
+
+  it('expires instead of speaking late, and never starts while a bid is due', () => {
+    n.say('A long bid line that keeps going for a while.', 'bid'); // 46 chars → 920ms
+    n.say('Silence in the room…', 'color', { expiresAt: 1000 });
+    clock.advance(5000);
+    expect(texts()).toEqual(['A long bid line that keeps going for a while.']);
+    expect(n.waiting.color).toBeNull();
+  });
+
+  it('a bid, major or countdown line drops a waiting color line and cuts a speaking one', () => {
+    n.say('Silence in the room…', 'color', { expiresAt: 2000 });
+    expect(texts()).toEqual(['Silence in the room…']);
+    n.say('Eighty! Red Titans!', 'bid');
+    expect(cut).toEqual(['Silence in the room…']);
+    expect(texts()[1]).toBe('Eighty! Red Titans!');
+    n.say('Two-horse race!', 'color', { expiresAt: 5000 });
+    n.say('Going once…', 'timer');
+    clock.advance(5000);
+    expect(texts()).toEqual(['Silence in the room…', 'Eighty! Red Titans!', 'Going once…']);
+    n.say('Still no bid at fifty.', 'color', { expiresAt: 20000 });
+    n.say('Sold!', 'major');
+    expect(cut).toContain('Still no bid at fifty.');
+  });
+
+  it('never starts while a major line owns the floor', () => {
+    n.say('Lot three. Lucas Silva.', 'major');
+    n.say('Silence in the room…', 'color', { expiresAt: 10000 });
+    clock.advance(10000);
+    expect(texts()).toEqual(['Lot three. Lucas Silva.']);
+  });
+
+  it('one slot: newest wins unless the waiting one has a higher priority', () => {
+    n.say('Bid line here.', 'bid');
+    n.say('Low priority', 'color', { expiresAt: 3000, priority: 3 });
+    n.say('High priority', 'color', { expiresAt: 3000, priority: 1 });
+    n.say('Another low', 'color', { expiresAt: 3000, priority: 3 });
+    clock.advance(3000);
+    expect(texts()).toEqual(['Bid line here.', 'High priority']);
+  });
+
+  it('skipped when it cannot end 400ms before the next countdown call', () => {
+    n.say('Still no bid at fifty. Anyone?', 'color', { expiresAt: 1500, mustEndBy: 2000, durationMs: 1700 });
+    expect(texts()).toEqual([]);
+    n.say('Still no bid at fifty. Anyone?', 'color', { expiresAt: 1500, mustEndBy: 2000, durationMs: 1500 });
+    expect(texts()).toEqual(['Still no bid at fifty. Anyone?']);
+  });
+
+  it('setBidGap changes the bid throttle (clamped)', () => {
+    n.setBidGap(600);
+    n.say('Bid 1', 'bid');
+    clock.advance(100);
+    n.say('Bid 2', 'bid');
+    clock.advance(500);
+    expect(speech.spoken.map(s => s.t)).toEqual([0, 600]);
+    n.setBidGap(50);
+    expect(n.bidGap).toBe(300);
   });
 });
 
@@ -548,7 +629,7 @@ describe('fallback voice off (neural or silence)', () => {
     clock.advance(500);
     expect(started).toEqual(['Lot one. A. We start at fifty.', 'Fifty! Red Titans get us going!', 'Sold! Red Titans! Fifty!']);
     expect(n.speaking).toBeNull();
-    expect(n.waiting).toEqual({ bid: null, major: null });
+    expect(n.waiting).toEqual({ bid: null, major: null, color: null });
   });
 
   it('the popover says why the narrator is silent', () => {

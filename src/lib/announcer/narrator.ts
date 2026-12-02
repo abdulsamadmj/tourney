@@ -14,9 +14,14 @@
  *  - Bid lines that arrive while a major line speaks wait for it, then speak the latest.
  *  - Watchdog: if the engine never reports the end of a line (Chrome's stuck `speaking` state),
  *    the line is treated as finished after `maxLineMs`.
+ *  - Color lines (storyline callouts said in a gap, lowest priority): one slot, the newest wins
+ *    unless the waiting one has a higher priority. A color line starts only when nothing speaks,
+ *    no bid or major line is due, the last line ended at least `colorQuietMs` ago, it hasn't
+ *    expired (`expiresAt`) and it fits before `mustEndBy` (the next countdown call). Any bid,
+ *    major or countdown line drops a waiting color line and cuts a speaking one. Never queued.
  */
 
-export type LineKind = 'bid' | 'timer' | 'major';
+export type LineKind = 'bid' | 'timer' | 'major' | 'color';
 
 export interface SpeechPort {
   /**
@@ -53,6 +58,8 @@ export interface NarratorOptions extends NarratorHooks {
   bidGapMs?: number;
   majorWaitMs?: number;
   maxLineMs?: number;
+  /** Silence needed after the last line before a color line starts (default 400ms). */
+  colorQuietMs?: number;
 }
 
 export interface SayOptions {
@@ -60,6 +67,22 @@ export interface SayOptions {
   delayMs?: number;
   /** Bypass the gate (the "Test voice" button). */
   force?: boolean;
+  /** Color lines: clock time after which the line is stale (never spoken). */
+  expiresAt?: number;
+  /** Color lines: 1 highest (default 3). */
+  priority?: number;
+  /** Color lines: the line (plus `colorQuietMs`) must end by this clock time (the next countdown call). */
+  mustEndBy?: number;
+  /** Color lines: expected duration (ms), for the `mustEndBy` check. */
+  durationMs?: number;
+}
+
+interface PendingColor {
+  text: string;
+  expiresAt: number;
+  priority: number;
+  mustEndBy: number | null;
+  durationMs: number;
 }
 
 interface Current {
@@ -82,6 +105,7 @@ export class Narrator {
   private bidGapMs: number;
   private majorWaitMs: number;
   private maxLineMs: number;
+  private colorQuietMs: number;
 
   private current: Current | null = null;
   private token = 0;
@@ -99,6 +123,12 @@ export class Narrator {
   private delayTimer: unknown = null;
   private delayDueAt = 0;
 
+  /** Color line waiting for a gap (one slot). */
+  private pendingColor: PendingColor | null = null;
+  private colorTimer: unknown = null;
+  /** Clock time the last line ended or was cut. */
+  private lastEndAt = -Infinity;
+
   constructor(port: SpeechPort, opts: NarratorOptions = {}) {
     this.port = port;
     this.opts = opts;
@@ -106,6 +136,16 @@ export class Narrator {
     this.bidGapMs = opts.bidGapMs ?? 900;
     this.majorWaitMs = opts.majorWaitMs ?? 4000;
     this.maxLineMs = opts.maxLineMs ?? 6000;
+    this.colorQuietMs = opts.colorQuietMs ?? 400;
+  }
+
+  /** Throttle between bid line starts (intensity: 900ms calm down to 600ms in a frenzy). */
+  setBidGap(ms: number) {
+    if (Number.isFinite(ms)) this.bidGapMs = Math.min(2000, Math.max(300, Math.round(ms)));
+  }
+
+  get bidGap(): number {
+    return this.bidGapMs;
   }
 
   /** Line currently speaking (tests / debug). */
@@ -113,13 +153,17 @@ export class Narrator {
     return this.current ? { text: this.current.text, kind: this.current.kind } : null;
   }
 
-  /** Lines waiting (tests / debug). Never more than one bid and one major. */
-  get waiting(): { bid: string | null; major: string | null } {
-    return { bid: this.pendingBid, major: this.delayedMajor?.text ?? this.pendingMajor?.text ?? null };
+  /** Lines waiting (tests / debug). Never more than one bid, one major and one color line. */
+  get waiting(): { bid: string | null; major: string | null; color: string | null } {
+    return { bid: this.pendingBid, major: this.delayedMajor?.text ?? this.pendingMajor?.text ?? null, color: this.pendingColor?.text ?? null };
   }
 
   say(text: string | null | undefined, kind: LineKind, o: SayOptions = {}) {
     if (!text) return;
+    if (kind === 'color') return this.sayColor(text, o);
+    // Anything else makes a color line stale: drop the waiting one, cut the one speaking.
+    this.clearColor();
+    if (this.current?.kind === 'color') this.cut();
     if (kind === 'bid') return this.sayBid(text);
     if (kind === 'timer') return this.sayTimer(text, !!o.force);
     return this.sayMajor(text, o.delayMs ?? 0, !!o.force);
@@ -127,6 +171,7 @@ export class Narrator {
 
   /** Stop everything (narrator switched off, tab hidden, unmount). */
   stop() {
+    this.clearColor();
     this.clearBid();
     this.clearMajor();
     this.clearDelay();
@@ -174,6 +219,65 @@ export class Narrator {
   private sayTimer(text: string, force: boolean) {
     if (this.majorOwnsFloor() || this.pendingBid) return; // stale: something more important is due
     this.start(text, 'timer', force);
+  }
+
+  /* ------------------------------------------------------------------------ color */
+
+  private sayColor(text: string, o: SayOptions) {
+    const now = this.clock.now();
+    const p: PendingColor = {
+      text,
+      expiresAt: o.expiresAt ?? now + 2500,
+      priority: o.priority ?? 3,
+      mustEndBy: o.mustEndBy ?? null,
+      durationMs: Math.max(0, o.durationMs ?? 0),
+    };
+    if (now > p.expiresAt || this.majorOwnsFloor()) return;
+    const w = this.pendingColor;
+    if (w && now <= w.expiresAt && w.priority < p.priority) return; // a more important one waits
+    this.clearColor();
+    this.pendingColor = p;
+    this.tryColor();
+  }
+
+  /** Start the waiting color line if the floor is clear, else wait (bounded by its expiry). */
+  private tryColor() {
+    if (this.colorTimer != null) this.clock.clearTimeout(this.colorTimer);
+    this.colorTimer = null;
+    const p = this.pendingColor;
+    if (!p) return;
+    const now = this.clock.now();
+    if (now > p.expiresAt || this.majorOwnsFloor()) {
+      this.pendingColor = null;
+      if (!this.current && !this.pendingBid) this.opts.onIdle?.();
+      return;
+    }
+    if (this.current || this.pendingBid) return; // afterLine() retries
+    const wait = this.lastEndAt + this.colorQuietMs - now;
+    if (wait > 0) {
+      if (now + wait > p.expiresAt) {
+        this.pendingColor = null;
+        this.opts.onIdle?.();
+        return;
+      }
+      this.colorTimer = this.clock.setTimeout(() => {
+        this.colorTimer = null;
+        this.tryColor();
+      }, wait);
+      return;
+    }
+    this.pendingColor = null;
+    if (p.mustEndBy != null && now + p.durationMs + this.colorQuietMs > p.mustEndBy) {
+      this.opts.onIdle?.(); // would run into the countdown call: skip
+      return;
+    }
+    this.start(p.text, 'color', false);
+  }
+
+  private clearColor() {
+    this.pendingColor = null;
+    if (this.colorTimer != null) this.clock.clearTimeout(this.colorTimer);
+    this.colorTimer = null;
   }
 
   /* ------------------------------------------------------------------------ majors */
@@ -268,6 +372,7 @@ export class Narrator {
   private endCurrent() {
     if (this.watchdog != null) this.clock.clearTimeout(this.watchdog);
     this.watchdog = null;
+    if (this.current) this.lastEndAt = this.clock.now();
     this.current = null;
   }
 
@@ -290,6 +395,9 @@ export class Narrator {
       this.scheduleBid();
       if (this.current) return;
     }
-    if (!this.current && !this.pendingBid) this.opts.onIdle?.();
+    if (!this.current && !this.pendingBid) {
+      if (this.pendingColor) this.tryColor();
+      else this.opts.onIdle?.();
+    }
   }
 }

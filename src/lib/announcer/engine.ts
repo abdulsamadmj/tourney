@@ -111,7 +111,7 @@ export interface NarrationLogEntry {
 const DUCK = 0.45;
 const GESTURES = ['pointerdown', 'keydown', 'touchend', 'mousedown'] as const;
 /** Max wait for a neural clip, by line kind. */
-const NEURAL_WAIT_MS: Record<LineKind, number> = { bid: 700, timer: 700, major: 1500 };
+const NEURAL_WAIT_MS: Record<LineKind, number> = { bid: 700, timer: 700, major: 1500, color: 0 };
 
 function readPref(): AnnouncerPref {
   try {
