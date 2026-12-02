@@ -1,483 +1,579 @@
-import React, { useLayoutEffect, useRef } from 'react';
-import { AnimatePresence, motion, type TargetAndTransition } from 'motion/react';
-import type { Player } from '@/types/database.types';
-import type { StageProps } from '../types';
-import { walletLeft } from '../../live';
-import {
-  Crest,
-  EASE,
-  Grain,
-  HalftonePhoto,
-  nameLines,
-  nameStep,
-  nick,
-  pad2,
-  recordAnchor,
-  useFitText,
-  useIsPhone,
-  fillOf,
-  Fit,
-  InkStamp,
-} from './shared';
-import {
-  BidValue,
-  BigClock,
-  Footer,
-  Gutter,
-  HeldBy,
-  Kitty,
-  Ledger,
-  Masthead,
-  PhoneTimer,
-  Stats,
-  Tape,
-  ledgerRows,
-  statsOf,
-  useStageModel,
-  type StageModel,
-} from './parts';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useAnimate } from 'motion/react';
+import type { Player, Team } from '@/types/database.types';
+import type { AuctionEvent, BidEvent, LiveAuctionState, StageProps } from '../types';
+import { memberCount, useCountdown, useStageSize, walletLeft } from '../../live';
+import { preloadSamples } from '@/lib/sfx';
+import { PRESS_SAMPLES } from './sfx';
+import { Crest, EASE, Fit, Grain, HalftonePhoto, fillOf, inkOn, nameLines, nameStep, pad2, recordAnchor, shortName, useFitText } from './shared';
 
-/* ---------------------------------------------------------------------------
-   Photo figure: vermilion disc, halftone block rotated -2°, caption
-   --------------------------------------------------------------------------- */
-const Figure: React.FC<{ player: Player; m: StageModel; reduced: boolean; lotNo: number; wide?: boolean }> = ({ player, m, reduced, lotNo, wide }) => {
-  const blockRef = useRef<HTMLDivElement>(null);
-  const hold = m.ceremony;
-  const out = m.leaving;
-  const record = () => recordAnchor('photo', blockRef.current);
+/* ==========================================================================
+   Matchday Press, round 2: the printed programme, cut down to the data.
+   Shows only: photo, name, position, lot n/N, bid (hero), leader, timer,
+   earlier bids, six purses, one next-up line.
+   ========================================================================== */
+
+type Mode = 'live' | 'unsold' | 'idle';
+
+interface Row {
+  id: string;
+  team: Team | null;
+  amount: number;
+}
+
+const POS: Record<string, string> = { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD', ALL_ROUNDER: 'ALL-ROUND' };
+const posLabel = (p: string | null | undefined) => (p ? POS[p] ?? p.replace('_', '-') : '');
+
+/** Re-render once when `ts` (epoch ms) passes; true until then. */
+function useUntil(ts: number | null): boolean {
+  const [, force] = useState(0);
+  const on = ts != null && Date.now() < ts;
+  useEffect(() => {
+    if (!on || ts == null) return;
+    const t = window.setTimeout(() => force(n => n + 1), ts - Date.now() + 5);
+    return () => window.clearTimeout(t);
+  }, [on, ts]);
+  return on;
+}
+
+/** Latest bid event on this player, and how many landed back-to-back (≤ 2s apart). */
+function bidChain(events: AuctionEvent[], playerId: string | null) {
+  let last: BidEvent | null = null;
+  let chain = 0;
+  let prevAt = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.type !== 'bid' || !playerId || e.player?.id !== playerId) continue;
+    if (!last) {
+      last = e;
+      chain = 1;
+      prevAt = e.at;
+    } else if (prevAt - e.at <= 2000) {
+      chain++;
+      prevAt = e.at;
+    } else break;
+  }
+  return { last, chain };
+}
+
+function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
+  // Keep an unsold player on stage while the NO SALE stamp plays (bridging the one render
+  // between the ring clearing and the overlay activating).
+  const last = live.lastEvent;
+  const frozen = live.currentPlayer
+    ? null
+    : activeEvent?.type === 'unsold'
+      ? activeEvent.player
+      : last?.type === 'unsold' && Date.now() - last.at < 400
+        ? last.player
+        : null;
+  const player: Player | null = live.currentPlayer ?? frozen;
+  const mode: Mode = live.currentPlayer ? 'live' : frozen ? 'unsold' : 'idle';
+  const idx = player ? live.auctionPlayers.findIndex(a => a.player_id === player.id) : -1;
+  const ap = idx >= 0 ? live.auctionPlayers[idx] : null;
+  const leader = mode === 'live' && live.currentBidderTeam ? live.teamsById[live.currentBidderTeam.id] ?? live.currentBidderTeam : null;
+  const opening = live.currentAuctionPlayer?.starting_bid ?? ap?.starting_bid ?? 0;
+  const value = mode === 'live' ? (leader ? live.auction?.current_bid ?? opening : opening) : opening;
+  // The top bid is the hero and the leader slot: the ledger lists the bids under it.
+  const rows: Row[] =
+    mode === 'live'
+      ? live.currentBids.slice(1).map(b => ({ id: b.id, team: live.teamsById[b.team_id] ?? b.team ?? null, amount: b.amount }))
+      : [];
+  const next = live.upcoming.find(a => a.player_id !== player?.id)?.player ?? null;
+  return {
+    mode,
+    player,
+    lot: idx >= 0 ? idx + 1 : null,
+    total: live.auctionPlayers.length,
+    leader,
+    value,
+    zeroBid: mode === 'live' && !leader,
+    rows,
+    next,
+    paused: live.auction?.status === 'paused',
+    status: live.auction?.status ?? 'pending',
+    timerTotal: live.auction?.timer_seconds || 30,
+    complete: live.auctionPlayers.length > 0 && !live.upcoming.length && !live.currentPlayer,
+  };
+}
+type View = ReturnType<typeof useView>;
+
+/* --------------------------------------------------------------------------
+   Masthead: wordmark · lot · live
+   -------------------------------------------------------------------------- */
+const Masthead: React.FC<{ v: View; showLot: boolean; compact?: boolean }> = ({ v, showLot, compact }) => (
+  <header className="mp2-mast">
+    <span className="mp2-wordmark">TinkerFootball</span>
+    <span className="mp2-flex" />
+    {showLot && v.lot != null && v.mode !== 'idle' && (
+      <span className="mp2-label">
+        Lot {pad2(v.lot)}/{pad2(v.total)}
+      </span>
+    )}
+    <span className="mp2-status" data-s={v.paused ? 'paused' : v.status}>
+      <i />
+      {v.paused ? (compact ? 'Paused' : 'Suspended') : v.status === 'active' ? 'Live' : v.status === 'completed' ? 'Closed' : 'Off air'}
+    </span>
+  </header>
+);
+
+/* --------------------------------------------------------------------------
+   Timer: seconds numeral + ruler
+   -------------------------------------------------------------------------- */
+function useClock(endsAt: number | null, paused: boolean, total: number) {
+  const left = useCountdown(paused ? null : endsAt);
+  const frozen = useRef<number | null>(null);
+  if (!paused) frozen.current = left;
+  const l = paused ? frozen.current : left;
+  const secs = l == null ? null : Math.ceil(l);
+  const frac = l == null ? 0 : Math.max(0, Math.min(1, l / Math.max(1, total)));
+  const tier = paused ? 'paused' : secs == null ? 'off' : secs <= 5 ? 'crit' : secs <= 10 ? 'warn' : 'ok';
+  return { secs, frac, tier };
+}
+
+const Clock: React.FC<{ endsAt: number | null; paused: boolean; total: number; reduced: boolean }> = ({ endsAt, paused, total, reduced }) => {
+  const { secs, tier } = useClock(endsAt, paused, total);
+  const [scope, animate] = useAnimate();
+  useEffect(() => {
+    if (reduced || tier !== 'crit' || !scope.current) return;
+    animate(scope.current, { scale: [1.08, 1] }, { duration: 0.12, ease: 'easeOut' });
+  }, [secs, tier, reduced, animate, scope]);
+  return (
+    <div className="mp2-clock" data-tier={tier} aria-label={paused ? 'Paused' : `${secs ?? 0} seconds left`}>
+      <b ref={scope}>{secs == null ? '—' : pad2(secs)}</b>
+      <em className="mp2-serif">sec</em>
+    </div>
+  );
+};
+
+const Ruler: React.FC<{ endsAt: number | null; paused: boolean; total: number; horizontal?: boolean }> = ({ endsAt, paused, total, horizontal }) => {
+  const { frac, tier } = useClock(endsAt, paused, total);
+  return (
+    <div className="mp2-ruler" data-h={horizontal ? '' : undefined} data-tier={tier}>
+      <div className="mp2-ruler-fill" style={{ transform: horizontal ? `scaleX(${frac})` : `scaleY(${frac})` }} />
+      {paused && <div className="mp2-ruler-hatch" />}
+      {Array.from({ length: 30 }).map((_, i) => (
+        <i
+          key={i}
+          className="mp2-tick"
+          data-long={i % 5 === 0 ? '' : undefined}
+          style={horizontal ? { left: `${((i + 0.5) / 30) * 100}%` } : { top: `${((i + 0.5) / 30) * 100}%` }}
+        />
+      ))}
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Hero bid: reprint with a vermilion misregistration ghost and highlighter
+   -------------------------------------------------------------------------- */
+const BidValue: React.FC<{ value: number; reduced: boolean; struck?: boolean; hl: boolean }> = ({ value, reduced, struck, hl }) => {
+  const prev = useRef({ value, at: 0 });
+  let d = 0.3;
+  if (prev.current.value !== value) {
+    const now = performance.now();
+    d = now - prev.current.at < 650 ? 0.03 : 0.3;
+    prev.current = { value, at: now };
+  }
+  if (reduced) d = 0;
+  return (
+    <span className="mp2-bidbox">
+      <span className="mp2-bid" style={{ visibility: 'hidden' }} aria-hidden>
+        {value}
+      </span>
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={`hl-${value}-${hl}`}
+          className="mp2-hl"
+          initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)' }}
+          animate={reduced ? { opacity: hl ? 1 : 0 } : { clipPath: hl ? 'inset(0 0% 0 0)' : 'inset(0 100% 0 0)' }}
+          exit={{ opacity: 0, transition: { duration: 0.06, delay: d } }}
+          transition={reduced ? { duration: 0.15 } : { delay: d, duration: 0.2, ease: EASE }}
+        />
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={`g-${value}`}
+          className="mp2-bid mp2-bid-ghost"
+          aria-hidden
+          initial={reduced ? { opacity: 0 } : { opacity: 0, x: 7, y: 7 }}
+          animate={{ opacity: reduced ? 0 : 1, x: 0, y: 0 }}
+          exit={{ opacity: 0, transition: { duration: 0 } }}
+          transition={reduced ? { duration: 0 } : { opacity: { delay: d, duration: 0 }, x: { delay: d + 0.26, duration: 0.04 }, y: { delay: d + 0.26, duration: 0.04 } }}
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
+      <AnimatePresence initial={false}>
+        <motion.span
+          key={value}
+          className="mp2-bid mp2-bid-live"
+          data-struck={struck ? '' : undefined}
+          initial={reduced ? { opacity: 0 } : { y: '100%' }}
+          animate={reduced ? { opacity: 1 } : { y: '0%' }}
+          exit={reduced ? { opacity: 0, transition: { duration: 0.15 } } : { y: '-100%', transition: { delay: d, duration: 0.18, ease: EASE } }}
+          transition={reduced ? { duration: 0.15 } : { delay: d, duration: 0.18, ease: EASE }}
+        >
+          {value}
+        </motion.span>
+      </AnimatePresence>
+      {struck && <motion.i className="mp2-strike" initial={reduced ? false : { scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ delay: 0.2, duration: 0.16, ease: EASE }} />}
+    </span>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Leader: flat team-colour ticket stub (crest + name), knock-off on change
+   -------------------------------------------------------------------------- */
+const Leader: React.FC<{ v: View; burst: number; reduced: boolean }> = ({ v, burst, reduced }) => {
+  const key = v.mode === 'unsold' ? 'unsold' : v.leader?.id ?? 'none';
+  return (
+    <div className="mp2-leader">
+      <AnimatePresence initial={false}>
+        <motion.div
+          key={key}
+          className="mp2-leader-line"
+          initial={reduced ? { opacity: 0 } : { y: '-70%', opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          exit={reduced ? { opacity: 0, transition: { duration: 0.15 } } : { y: '80%', opacity: 0, transition: { delay: 0.14, duration: 0.16, ease: [0.5, 0, 0.9, 0.4] } }}
+          transition={reduced ? { duration: 0.15 } : { delay: 0.3, duration: 0.2, ease: EASE }}
+        >
+          {v.leader ? (
+            <div className="mp2-plate" style={{ background: fillOf(v.leader), color: inkOn(v.leader) }}>
+              <Crest team={v.leader} className="mp2-plate-crest" size="calc(var(--t-l2) * 1.35)" />
+              <Fit className="mp2-plate-name">{v.leader.name}</Fit>
+              {burst >= 3 && <span className="mp2-burst">×{burst}</span>}
+              <motion.i className="mp2-plate-strike" initial={{ scaleX: 0 }} exit={reduced ? undefined : { scaleX: 1, transition: { duration: 0.14, ease: EASE } }} />
+            </div>
+          ) : (
+            v.mode === 'unsold' ? <span /> : <span className="mp2-noleader mp2-serif">No bids yet</span>
+          )}
+        </motion.div>
+      </AnimatePresence>
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Ledger: earlier bids, newest first (team + amount)
+   -------------------------------------------------------------------------- */
+const Ledger: React.FC<{ rows: Row[]; count: number; reduced: boolean; anchor?: boolean }> = ({ rows, count: max, reduced, anchor }) => {
+  // The zone keeps its height (it is where the bid ticket lands); only bids that exist are drawn.
+  const count = Math.max(1, Math.min(max, rows.length));
+  const [scope, animate] = useAnimate();
+  const topId = rows[0]?.id ?? null;
+  const prevTop = useRef(topId);
+  useEffect(() => {
+    const prev = prevTop.current;
+    prevTop.current = topId;
+    if (reduced || !topId || !prev || prev === topId || !scope.current) return;
+    animate(scope.current, { y: [`${-100 / count}%`, '0%'] }, { delay: 0.06, duration: 0.2, ease: EASE });
+  }, [topId, count, reduced, animate, scope]);
+  return (
+    <div className="mp2-ledger-zone" style={{ ['--max' as string]: max }} data-mp-anchor={anchor ? 'ticket-zone' : undefined}>
+      {rows.length > 0 && (
+        <div className="mp2-ledger" style={{ ['--n' as string]: count }}>
+          <div ref={scope} className="mp2-ledger-list">
+            {rows.slice(0, count).map(r => (
+              <div key={r.id} className="mp2-stub">
+                <Crest team={r.team} className="mp2-stub-crest" size="calc(var(--t-l3) * 1.3)" />
+                <Fit className="mp2-stub-name">{r.team?.name ?? 'Team'}</Fit>
+                <span className="mp2-stub-amt">{r.amount}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Purses: crest · tokens left · squad n/N
+   -------------------------------------------------------------------------- */
+const Purses: React.FC<{ live: LiveAuctionState; leaderId: string | null; outbidId: string | null; compact?: boolean }> = ({ live, leaderId, outbidId, compact }) => {
+  const max = live.settings?.max_squad_size ?? 10;
+  return (
+    <div className="mp2-purses" data-compact={compact ? '' : undefined}>
+      {live.teams.map(t => (
+        <div key={t.id} className="mp2-purse" data-lead={t.id === leaderId ? '' : undefined}>
+          <Crest team={t} className="mp2-purse-crest" size="calc(var(--t-l3) * 1.4)" />
+          <span className="mp2-purse-tokens">{walletLeft(t)}</span>
+          {outbidId === t.id ? (
+            <span className="mp2-purse-squad mp2-outbid">Outbid</span>
+          ) : (
+            !compact && (
+              <span className="mp2-purse-squad">
+                {memberCount(t)}/{max}
+              </span>
+            )
+          )}
+        </div>
+      ))}
+    </div>
+  );
+};
+
+/* --------------------------------------------------------------------------
+   Photo: halftone on a vermilion disc (the one printed flourish)
+   -------------------------------------------------------------------------- */
+const Figure: React.FC<{ player: Player; reduced: boolean; hold: boolean; pitch?: number; className?: string }> = ({ player, reduced, hold, pitch = 5, className = '' }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const record = () => recordAnchor('photo', ref.current);
   useLayoutEffect(() => {
-    const el = blockRef.current;
+    const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(record);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const target = (rest: TargetAndTransition, _away: TargetAndTransition): TargetAndTransition => (hold && !out ? { x: '140%' } : rest);
   return (
-    <div className="mp-figure" style={wide ? { aspectRatio: '4 / 5' } : undefined}>
-      <div className="mp-figure-stage">
-        <motion.div
-          className="mp-disc"
-          initial={reduced ? { opacity: 0 } : { x: '140%' }}
-          animate={target({ x: 0, opacity: 1 }, reduced ? { opacity: 0 } : { x: '160%' })}
-          transition={{ duration: reduced ? 0.15 : 0.32, ease: EASE }}
-        />
-        <motion.div
-          ref={blockRef}
-          className="mp-block"
-          data-mp-anchor="photo"
-          initial={reduced ? { opacity: 0, rotate: -2 } : { x: '150%', rotate: 5 }}
-          animate={target({ x: 0, rotate: -2, opacity: 1 }, reduced ? { opacity: 0, rotate: -2 } : { x: '170%', rotate: 3 })}
-          transition={{ delay: reduced ? 0 : 0.08, duration: reduced ? 0.15 : 0.34, ease: EASE }}
-          onAnimationComplete={record}
-        >
-          <HalftonePhoto player={player} pitch={5} drift={!reduced} />
-        </motion.div>
-      </div>
-      <p className="mp-caption mp-serif">
-        <small className="mp-mono">fig. {lotNo}</small>
-        <span>{player.notes || `${player.full_name}, ${player.position}.`}</span>
-      </p>
+    <div className={`mp2-figure ${className}`}>
+      <motion.div
+        key={`d-${player.id}`}
+        className="mp2-disc"
+        initial={reduced ? { opacity: 0 } : { x: '140%' }}
+        animate={hold ? { x: '140%' } : { x: 0, opacity: 1 }}
+        transition={{ duration: reduced ? 0.15 : 0.32, ease: EASE }}
+      />
+      <motion.div
+        key={`p-${player.id}`}
+        ref={ref}
+        className="mp2-photo"
+        data-mp-anchor="photo"
+        initial={reduced ? { opacity: 0, rotate: -2 } : { x: '150%', rotate: 5 }}
+        animate={hold ? { x: '150%' } : { x: 0, rotate: -2, opacity: 1 }}
+        transition={{ delay: reduced ? 0 : 0.08, duration: reduced ? 0.15 : 0.34, ease: EASE }}
+        onAnimationComplete={record}
+      >
+        <HalftonePhoto player={player} pitch={pitch} />
+      </motion.div>
     </div>
   );
 };
 
-/* ---------------------------------------------------------------------------
-   Info column: name, nickname, position / number / OVR, stats
-   --------------------------------------------------------------------------- */
-const Info: React.FC<{ player: Player; m: StageModel; reduced: boolean }> = ({ player, m, reduced }) => {
-  const nameRef = useFitText<HTMLHeadingElement>([player.full_name]);
-  const stats = statsOf(player);
+const Name: React.FC<{ player: Player; className?: string; anchor?: boolean }> = ({ player, className = '', anchor = true }) => {
+  const ref = useFitText<HTMLHeadingElement>([player.full_name]);
   return (
-    <div className="mp-info" data-mp-anchor="info">
-      <div className="mp-lot mp-mono">
-        <b>In the ring</b>
-        <span style={{ color: 'var(--muted)' }}>{m.leaving ? 'no sale' : m.paused ? 'bidding suspended' : 'bidding open'}</span>
-      </div>
-      <h1 ref={nameRef} className="mp-name" style={{ ['--step' as string]: nameStep(player.full_name) }}>
+    <div className={`mp2-namebox ${className}`} data-mp-anchor={anchor ? 'info' : undefined}>
+      <span className="mp2-pos">{posLabel(player.position)}</span>
+      <h1 ref={ref} className="mp2-name" style={{ ['--step' as string]: nameStep(player.full_name) }}>
         {nameLines(player.full_name).map((l, i) => (
-          <span key={i} data-fit>{l}</span>
+          <span key={i} data-fit>
+            {l}
+          </span>
         ))}
       </h1>
-      {player.nickname && <div className="mp-nick mp-serif">“{nick(player.nickname)}”</div>}
-      <div data-mp-anchor="ticket-zone" className="mp-tzone">
-      <div className="mp-meta">
-        <div>
-          <b>{player.position}</b>
-        </div>
-        {player.player_number != null && (
-          <div>
-            <em className="mp-serif">No.</em>
-            <b>{player.player_number}</b>
-          </div>
-        )}
-        <div>
-          <small className="mp-mono">Ovr</small>
-          <b>{player.rating}</b>
-        </div>
-      </div>
-      {stats.length > 0 && <Stats stats={stats} reduced={reduced} playerKey={player.id} />}
-      </div>
     </div>
   );
 };
 
-/* ---------------------------------------------------------------------------
-   Idle: the contents page
-   --------------------------------------------------------------------------- */
-const ROT = [-2, 1.5, -1];
+const PauseTape: React.FC<{ reduced: boolean; style: React.CSSProperties }> = ({ reduced, style }) => (
+  <motion.div
+    className="mp2-tape"
+    style={style}
+    initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)' }}
+    animate={reduced ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0)' }}
+    transition={{ duration: reduced ? 0.15 : 0.26, ease: EASE }}
+  >
+    <span>{'Play suspended · '.repeat(10)}</span>
+  </motion.div>
+);
 
-const Contents: React.FC<{ live: StageProps['live']; m: StageModel; reduced: boolean }> = ({ live, m, reduced }) => {
-  const next = m.upcoming.slice(0, 3);
-  const later = m.upcoming.slice(3, 7);
-  const lastSold = live.sold[0];
-  const done = !m.upcoming.length;
-  const top = [...live.sold].sort((a, b) => (b.final_price ?? 0) - (a.final_price ?? 0)).slice(0, 5);
-  return (
-    <motion.section
-      className="mp-contents"
-      initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)' }}
-      animate={reduced ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0)' }}
-      transition={{ duration: reduced ? 0.15 : 0.3, ease: EASE }}
-    >
-      <div className="flex items-end justify-between gap-6" style={{ borderBottom: '1.5px solid var(--ink)', paddingBottom: '1.4vh' }}>
-        <div>
-          <div className="mp-serif" style={{ fontSize: 'clamp(16px, 3.2vh, 36px)', lineHeight: 1 }}>{done ? 'full time' : 'contents'}</div>
-          <h1 className="mp-contents-title">{done ? 'The book is closed' : 'Next in the ring'}</h1>
-        </div>
-        <div className="flex items-baseline gap-3" style={{ whiteSpace: 'nowrap' }}>
-          <b className="font-display mp-x" style={{ fontWeight: 900, fontSize: '5.6vh', lineHeight: 0.8, letterSpacing: '-0.03em' }}>{pad2(m.soldCount)}</b>
-          <em className="mp-serif" style={{ fontSize: '3.4vh', lineHeight: 1, color: 'var(--mp-verm)' }}>sold</em>
-          <span className="mp-mono" style={{ fontSize: 'clamp(12px, 1.5vh, 18px)' }}>· {m.toGo} to go</span>
-        </div>
-      </div>
-      {lastSold && (
-        <div className="mp-slug">
-          <InkStamp text="SOLD" color="var(--mp-verm)" style={{ height: '4.4vh', width: 'auto', rotate: '-6deg' }} seed={3} />
-          <span className="mp-mono">Lot {pad2(Math.max(1, live.auctionPlayers.findIndex(ap => ap.id === lastSold.id) + 1))}</span>
-          <b>{lastSold.player?.full_name}</b>
-          <em className="mp-serif">to</em>
-          <Crest team={lastSold.winning_team} size="3.4vh" />
-          <b>{lastSold.winning_team?.name}</b>
-          <em className="mp-serif">for</em>
-          <b className="mp-slug-price">{lastSold.final_price}</b>
-        </div>
-      )}
+/* ==========================================================================
+   Stage
+   ========================================================================== */
+export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
+  const ss = useStageSize();
+  const v = useView(live, activeEvent);
+  const hold = activeEvent?.type === 'sold';
 
-      {!done ? (
-        <div className="mp-next-row" style={{ height: lastSold ? '36vh' : '40vh' }}>
-          {next.map((ap, i) => (
-            <motion.div
-              key={ap.id}
-              className="mp-sticker"
-              style={{ rotate: ROT[i], height: '100%', display: 'flex', flexDirection: 'column' }}
-              initial={reduced ? { opacity: 0 } : { y: 40, opacity: 0 }}
-              animate={{ y: 0, opacity: 1 }}
-              transition={{ delay: reduced ? 0 : 0.12 + i * 0.06, duration: reduced ? 0.15 : 0.26, ease: EASE }}
-            >
-              <HalftonePhoto player={ap.player} pitch={4} misreg style={{ flex: 1, minHeight: 0 }} />
-              <div className="mp-sticker-strip">
-                <Fit className="mp-strip-name" style={{ fontSize: 'clamp(13px, 2.3vh, 26px)' }}>{ap.player?.full_name ?? ''}</Fit>
-                <span className="mp-mono" style={{ fontSize: 'clamp(12px, 1.35vh, 15px)' }}>{ap.player?.position?.replace('_', '-')} {ap.player?.rating}</span>
-              </div>
-              <span className="mp-num-dot" style={{ width: '6.4vh', height: '6.4vh', top: '-2.2vh', left: '-2.2vh', fontSize: '2.8vh' }}>{pad2(ap.order_index + 1)}</span>
-            </motion.div>
-          ))}
-        </div>
-      ) : (
-        <div />
-      )}
+  const { last, chain } = useMemo(() => bidChain(live.events, v.mode === 'live' ? v.player?.id ?? null : null), [live.events, v.mode, v.player?.id]);
+  const burstOn = useUntil(last && chain >= 3 ? last.at + 2000 : null);
+  const outbidOn = useUntil(last?.previousTeam ? last.at + 750 : null);
+  const outbidId = outbidOn && last?.previousTeam && last.previousTeam.id !== last.team?.id ? last.previousTeam.id : null;
+  const burst = burstOn ? chain : 0;
 
-      <div className="mp-toc">
-        <div className="mp-mono" style={{ fontSize: 'clamp(12px, 1.5vh, 16px)', color: 'var(--muted)', paddingBottom: '0.6vh' }}>
-          {done ? 'Record signings' : 'Later in the programme'}
-        </div>
-        {(done ? top : later).map(ap => (
-          <div key={ap.id} className="mp-toc-row">
-            <b>{pad2(ap.order_index + 1)}</b>
-            <span className="mp-x-name">{ap.player?.full_name}</span>
-            <i />
-            <span className="mp-mono" style={{ fontSize: '.75em' }}>
-              {done ? `${ap.winning_team?.name ?? ''} · ${ap.final_price ?? 0}` : `${ap.player?.position?.replace('_', '-')} · ${ap.player?.rating}`}
-            </span>
-          </div>
-        ))}
-        {!done && later.length === 0 && <div className="mp-serif" style={{ fontSize: '3vh', paddingTop: '1vh' }}>and that is the whole programme.</div>}
-      </div>
-    </motion.section>
-  );
-};
+  const portrait = ss.orientation === 'portrait';
+  const layout = ss.short ? 'short' : portrait ? 'portrait' : 'wide';
+  const h = ss.height;
+  const w = ss.width;
 
-/* ---------------------------------------------------------------------------
-   Desktop spread
-   --------------------------------------------------------------------------- */
-const DeskStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
-  const m = useStageModel(live, activeEvent);
-  const player = m.player;
-  const budget = live.settings?.token_budget_per_team ?? 1000;
-  const stats = statsOf(player);
-  return (
-    <div className={`mp-root mp-stage ${reduced ? 'mp-reduced' : ''}`} data-kiosk={kiosk ? '' : undefined}>
-      <Masthead m={m} title={live.tournament?.name} reduced={reduced} />
+  const nextLine = v.next ? `Next up: ${shortName(v.next.full_name)}` : null;
+  const struck = v.mode === 'unsold';
+  const hl = v.mode === 'live' && !v.zeroBid;
+  const timerEnds = v.mode === 'live' ? live.timerEndsAt : null;
 
-      <main className="mp-main">
-        <section className="mp-left" data-idle={player ? undefined : ''}>
-          {player ? (
+  // Decode the sold-cue recordings up front (and again after the audio unlocks).
+  useEffect(() => {
+    const urls = Object.values(PRESS_SAMPLES);
+    preloadSamples(urls);
+    const again = () => preloadSamples(urls);
+    window.addEventListener('pointerdown', again, { once: true });
+    window.addEventListener('keydown', again, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', again);
+      window.removeEventListener('keydown', again);
+    };
+  }, []);
+
+  // Warm the next photo so the nominate wipe lands on a loaded image.
+  useEffect(() => {
+    if (!v.next?.photo_url) return;
+    const img = new Image();
+    img.src = v.next.photo_url;
+  }, [v.next?.photo_url]);
+
+  const mast = !kiosk && <Masthead v={v} showLot={layout === 'wide' || w >= 420} compact={layout !== 'wide'} />;
+  const tapeOn = v.paused && v.mode === 'live';
+
+  /* ---------------- idle (between lots) ---------------- */
+  if (v.mode === 'idle') {
+    const showPurses = layout === 'wide' || (layout === 'portrait' && w >= 700);
+    return (
+      <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout={layout} data-kiosk={kiosk ? '' : undefined} data-mode="idle">
+        {mast || <span />}
+        <div className="mp2-idle">
+          {v.next ? (
             <>
-              <div className="mp-head">
-                <h2 className="mp-serif">the <b>Ledger</b></h2>
-                <span className="mp-mono">{m.bids.length ? `${m.bids.length} bid${m.bids.length === 1 ? '' : 's'}` : m.leaving ? 'no sale' : 'the form guide'}</span>
+              <div className="mp2-idle-copy">
+                <span className="mp2-label">Next up</span>
+                <Name player={v.next} anchor={false} />
               </div>
-              <Ledger m={m} reduced={reduced} />
-              <div className="mp-head" style={{ marginTop: '2.2vh' }}>
-                <h2 className="mp-serif">the <b>Kitty</b></h2>
-                <span className="mp-mono">tokens left</span>
-              </div>
-              <div style={{ height: kiosk ? '33vh' : '27vh' }}>
-                <Kitty teams={live.teams} leaderId={m.leader?.id} maxSquad={m.maxSquad} budget={budget} />
-              </div>
+              {layout !== 'short' && <Figure player={v.next} reduced={reduced} hold={hold} pitch={layout === 'wide' ? 5 : 4} className="mp2-idle-fig" />}
             </>
           ) : (
-            <>
-              <div className="mp-head">
-                <h2 className="mp-serif">the <b>Kitty</b></h2>
-                <span className="mp-mono">tokens left · squads</span>
-              </div>
-              <Kitty teams={live.teams} maxSquad={m.maxSquad} budget={budget} large />
-            </>
+            <div className="mp2-idle-copy">
+              <span className="mp2-done mp2-serif">{v.complete ? 'Auction complete' : 'Stand by'}</span>
+            </div>
           )}
+        </div>
+        {showPurses && (
+          <div className="mp2-idle-purses">
+            <Purses live={live} leaderId={null} outbidId={null} compact={layout === 'portrait'} />
+          </div>
+        )}
+        <Grain />
+      </div>
+    );
+  }
+
+  const player = v.player!;
+  const label = v.zeroBid ? 'Opening bid' : v.mode === 'unsold' ? 'No sale' : null;
+
+  /* ---------------- landscape phone / split screen ---------------- */
+  if (layout === 'short') {
+    return (
+      <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout="short" data-kiosk={kiosk ? '' : undefined}>
+        {mast || <span />}
+        <div className="mp2-short">
+          <div className="mp2-short-left">
+            {h >= 340 && <Figure player={player} reduced={reduced} hold={hold} pitch={3} className="mp2-thumb" />}
+            <Name player={player} />
+          </div>
+          <div className="mp2-short-right">
+            <div className="mp2-bidline">
+              {label && <span className="mp2-label">{label}</span>}
+              <span className="mp2-bidrow">
+                <BidValue value={v.value} reduced={reduced} struck={struck} hl={hl} />
+                <span className="mp2-unit mp2-serif">tkn</span>
+              </span>
+            </div>
+            <div className="mp2-lead-time">
+              <Leader v={v} burst={burst} reduced={reduced} />
+              {v.mode === 'live' && <Clock endsAt={timerEnds} paused={v.paused} total={v.timerTotal} reduced={reduced} />}
+            </div>
+            <Ruler endsAt={timerEnds} paused={v.paused} total={v.timerTotal} horizontal />
+          </div>
+        </div>
+        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '46%' }} />}
+        <Grain />
+      </div>
+    );
+  }
+
+  /* ---------------- portrait: one column ---------------- */
+  if (layout === 'portrait') {
+    const streamCount = h >= 900 ? 4 : h >= 800 ? 3 : h >= 700 ? 2 : 0;
+    const showPurses = w >= 700 && h >= 900;
+    return (
+      <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout="portrait" data-kiosk={kiosk ? '' : undefined}>
+        {mast || <span />}
+        <div className="mp2-p-hero">
+          <Figure player={player} reduced={reduced} hold={hold} pitch={4} />
+          <Name player={player} className="mp2-p-name" />
+        </div>
+        <div className="mp2-p-bid">
+          {label && <span className="mp2-label">{label}</span>}
+          <span className="mp2-bidrow">
+            <BidValue value={v.value} reduced={reduced} struck={struck} hl={hl} />
+            <span className="mp2-unit mp2-serif">tkn</span>
+          </span>
+        </div>
+        <div className="mp2-p-lead">
+          <div className="mp2-lead-time">
+            <Leader v={v} burst={burst} reduced={reduced} />
+            {v.mode === 'live' && <Clock endsAt={timerEnds} paused={v.paused} total={v.timerTotal} reduced={reduced} />}
+          </div>
+          <Ruler endsAt={timerEnds} paused={v.paused} total={v.timerTotal} horizontal />
+        </div>
+        <div className="mp2-p-lower">
+          {streamCount > 0 && <Ledger rows={v.rows} count={streamCount} reduced={reduced} anchor />}
+          {showPurses && <Purses live={live} leaderId={v.leader?.id ?? null} outbidId={outbidId} compact />}
+        </div>
+        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '58%' }} />}
+        <Grain />
+      </div>
+    );
+  }
+
+  /* ---------------- wide: the programme spread ---------------- */
+  const streamCount = h >= 900 ? 5 : 4;
+  const narrow = w / h < 1.5;
+  return (
+    <div className={`mp-root mp2 ${reduced ? 'mp-reduced' : ''}`} data-layout="wide" data-narrow={narrow ? '' : undefined} data-paused={tapeOn ? '' : undefined} data-kiosk={kiosk ? '' : undefined}>
+      {mast || <span />}
+      <main className="mp2-main">
+        <section className="mp2-left">
+          <h2 className="mp2-head" style={{ visibility: v.rows.length ? undefined : 'hidden' }}>
+            <em className="mp2-serif">the</em> Ledger
+          </h2>
+          <Ledger rows={v.rows} count={streamCount} reduced={reduced} anchor />
+          <h2 className="mp2-head">
+            <em className="mp2-serif">the</em> Kitty
+          </h2>
+          <Purses live={live} leaderId={v.leader?.id ?? null} outbidId={outbidId} />
         </section>
 
-        <Gutter endsAt={live.timerEndsAt} total={m.timerSeconds} paused={m.paused} idle={!live.currentPlayer} reduced={reduced} />
+        <div className="mp2-gutter">
+          <Ruler endsAt={timerEnds} paused={v.paused} total={v.timerTotal} />
+        </div>
 
-        {player ? (
-          <>
-            <div className="mp-hero" key={`hero-${player.id}`}>
-              <Info player={player} m={m} reduced={reduced} />
-              <Figure player={player} m={m} reduced={reduced} lotNo={m.lotNo} wide={stats.length === 0} />
-            </div>
-            <section className="mp-bid">
-              <div className="mp-bid-label mp-mono">
-                <span>{m.leaving ? 'No sale' : m.hasBids ? 'Current bid' : 'Opening price'}</span>
-                {m.hasBids && <span style={{ color: 'var(--muted)' }}>{m.bids.length} bid{m.bids.length === 1 ? '' : 's'}</span>}
-              </div>
-              {live.currentPlayer && <BigClock endsAt={live.timerEndsAt} paused={m.paused} reduced={reduced} />}
-              <div className="mp-bid-row">
-                <div className="mp-bid-val">
-                  <BidValue amount={m.leaving ? m.startingBid : m.amount} reduced={reduced} className="mp-bid-num" muted={m.leaving} hl={m.hasBids && !m.leaving} />
-                  {m.leaving && <motion.i className="mp-nosale-strike" initial={reduced ? false : { scaleX: 0 }} animate={{ scaleX: 1 }} transition={{ delay: 0.2, duration: 0.16, ease: EASE }} />}
-                </div>
-                <div className="mp-side">
-                  <div className="mp-side-top">
-                    <em className="mp-serif">tokens</em>
-                    {!m.leaving && m.hasBids && (
-                      <span className="mp-nextbid mp-mono">
-                        next bid <b>{m.amount + m.inc}</b>
-                      </span>
-                    )}
-                  </div>
-                  <HeldBy m={m} reduced={reduced} plate />
-                </div>
-              </div>
-            </section>
-          </>
-        ) : (
-          <Contents live={live} m={m} reduced={reduced} />
-        )}
+        <section className="mp2-hero" key={`hero-${player.id}`}>
+          <Name player={player} />
+          <Figure player={player} reduced={reduced} hold={hold} />
+        </section>
 
-        <AnimatePresence>
-          {m.paused && player && (
-            <motion.div key="tape" className="absolute inset-0 pointer-events-none" style={{ zIndex: 20 }} exit={{ opacity: 0, transition: { duration: 0.2 } }}>
-              <Tape reduced={reduced} level style={{ left: '33%', right: 0, bottom: 'calc(var(--mp-bidrow) - 3.4vh)', height: '4.4vh' }} />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </main>
-
-      <Footer m={m} />
-      <Grain />
-    </div>
-  );
-};
-
-/* ---------------------------------------------------------------------------
-   Phone: masthead, photo with disc, name over its edge, bid, ruler, 3 stubs, kitty chips
-   --------------------------------------------------------------------------- */
-const PhoneStage: React.FC<StageProps> = ({ live, activeEvent, reducedMotion: reduced, kiosk }) => {
-  const m = useStageModel(live, activeEvent);
-  const player = m.player;
-  const nameRef = useFitText<HTMLHeadingElement>([player?.full_name]);
-  const stubs = ledgerRows(m, 3);
-  return (
-    <div className={`mp-root mp-phone ${reduced ? 'mp-reduced' : ''}`} data-kiosk={kiosk ? '' : undefined}>
-      {!kiosk ? <Masthead m={m} reduced={reduced} phone /> : <div />}
-      {player ? (
-        <>
-          <div className="mp-p-hero" data-mp-anchor="info">
-            <motion.div
-              key={`d-${player.id}`}
-              className="mp-disc"
-              style={{ width: '62%', left: '58%', top: '44%', marginLeft: '-31%', marginTop: '-31%' }}
-              initial={reduced ? { opacity: 0 } : { x: '120%' }}
-              animate={{ x: 0, opacity: 1 }}
-              transition={{ duration: 0.3, ease: EASE }}
-            />
-            <motion.div
-              key={`p-${player.id}`}
-              className="mp-block"
-              data-mp-anchor="photo"
-              style={{ inset: '10px 18% 22px 26%' }}
-              initial={reduced ? { opacity: 0, rotate: -2 } : { x: '130%', rotate: 5 }}
-              animate={{ x: 0, rotate: -2, opacity: 1 }}
-              transition={{ delay: 0.08, duration: 0.32, ease: EASE }}
-              onAnimationComplete={() => recordAnchor('photo', document.querySelector('[data-mp-anchor="photo"]'))}
-            >
-              <HalftonePhoto player={player} pitch={4} drift={!reduced} />
-            </motion.div>
-            <div className="absolute mp-mono" style={{ left: 14, top: 12, fontSize: 12, lineHeight: 1.5 }}>
-                            <div className="font-display mp-x" style={{ fontWeight: 900, fontSize: 26, letterSpacing: '-0.02em' }}>{player.position}</div>
-              <div>Ovr <b className="font-display mp-x" style={{ fontWeight: 900, fontSize: 18 }}>{player.rating}</b></div>
-            </div>
-            <h1 ref={nameRef} className="mp-p-name" style={{ ['--step' as string]: nameStep(player.full_name) }}>
-              {nameLines(player.full_name).map((l, i) => (
-                <span key={i} data-fit>{l}</span>
-              ))}
-            </h1>
-          </div>
-          <div className="mp-p-bid">
-            {player.nickname && <div className="mp-serif mp-p-nick">“{nick(player.nickname)}”</div>}
-            <div className="mp-mono" style={{ fontSize: 12 }}>
-              {m.leaving ? 'No sale' : m.hasBids ? 'Current bid' : 'Opening price'}
-            </div>
-            <div className="flex items-end gap-3" style={{ minWidth: 0 }}>
-              <div className="relative overflow-hidden flex-none">
-                <BidValue amount={m.leaving ? m.startingBid : m.amount} reduced={reduced} className="mp-p-bidnum" muted={m.leaving} hl={m.hasBids && !m.leaving} />
-              </div>
-              <span className="mp-serif" style={{ fontSize: 24, lineHeight: 1, paddingBottom: 6 }}>tokens</span>
-            </div>
-            <div className="relative mp-p-held">
-              <HeldBy m={m} reduced={reduced} crest="30px" />
-            </div>
-          </div>
-          <PhoneTimer endsAt={live.timerEndsAt} total={m.timerSeconds} paused={m.paused} idle={!live.currentPlayer} reduced={reduced} />
-          <div className="mp-p-stubs" style={{ gridTemplateRows: 'repeat(3, minmax(0, 1fr))' }}>
-            {Array.from({ length: 3 }).map((_, i) => {
-              const r = stubs[i];
-              return (
-                <AnimatePresence key={i} initial={false} mode="popLayout">
-                  <motion.div
-                    key={r?.key ?? `e${i}`}
-                    className="mp-p-stub"
-                    style={i === 0 && r ? { boxShadow: `inset 6px 0 0 ${r.kind === 'bid' ? fillOf(r.bid?.team) : 'var(--ink)'}`, paddingLeft: 14 } : undefined}
-                    initial={reduced ? { opacity: 0 } : { y: -20, opacity: 0 }}
-                    animate={{ y: 0, opacity: 1 }}
-                    exit={{ opacity: 0, transition: { duration: 0.1 } }}
-                    transition={{ delay: reduced ? 0 : i === 0 ? 0.33 : 0.06, duration: reduced ? 0.15 : 0.2, ease: EASE }}
-                  >
-                    {r?.kind === 'bid' && r.bid ? (
-                      <>
-                        <b>{r.bid.amount}</b>
-                        <span className="flex items-center gap-2 mp-mono" style={{ fontSize: 12, minWidth: 0 }}>
-                          <span className="truncate">{r.bid.team?.name}</span>
-                          <Crest team={r.bid.team} size="24px" />
-                        </span>
-                      </>
-                    ) : r?.kind === 'info' ? (
-                      <>
-                        <span className="mp-mono" style={{ fontSize: 12 }}>{r.label}</span>
-                        <b>{r.value}</b>
-                      </>
-                    ) : r?.kind === 'purse' ? (
-                      <>
-                        <span className="flex items-center gap-2 mp-mono" style={{ fontSize: 12, minWidth: 0 }}>
-                          <Crest team={r.team} size="24px" />
-                          <span className="truncate">{r.team?.name}</span>
-                        </span>
-                        <b>{r.value}</b>
-                      </>
-                    ) : r?.kind === 'returned' ? (
-                      <span className="mp-mono" style={{ fontSize: 12, color: 'var(--mp-petrol)' }}>Returned to pool</span>
-                    ) : (
-                      <span />
-                    )}
-                  </motion.div>
-                </AnimatePresence>
-              );
-            })}
-          </div>
-        </>
-      ) : (
-        <PhoneIdle m={m} reduced={reduced} />
-      )}
-      <div className="mp-p-kitty">
-        {live.teams.map(t => (
-          <div key={t.id} className="mp-chip" data-lead={t.id === m.leader?.id ? '' : undefined}>
-            <Crest team={t} size="28px" />
-            <span className="flex flex-col">
-              <b>{walletLeft(t)}</b>
-              <span className="mp-mono" style={{ fontSize: 12 }}>{t.name}</span>
+        <section className="mp2-band">
+          <div className="mp2-bidline">
+            {label && <span className="mp2-label">{label}</span>}
+            <span className="mp2-bidrow">
+              <BidValue value={v.value} reduced={reduced} struck={struck} hl={hl} />
+              <span className="mp2-unit mp2-serif">tkn</span>
             </span>
           </div>
-        ))}
-      </div>
-      {m.paused && player && (
-        <div className="absolute pointer-events-none" style={{ left: 0, right: 0, top: '66%', height: 50, zIndex: 20 }}>
-          <Tape reduced={reduced} level style={{ left: 0, right: 0, top: 0, height: 40 }} />
-        </div>
-      )}
+          <div className="mp2-side">
+            {v.mode === 'live' ? <Clock endsAt={timerEnds} paused={v.paused} total={v.timerTotal} reduced={reduced} /> : <span />}
+            <Leader v={v} burst={burst} reduced={reduced} />
+          </div>
+        </section>
+
+        {tapeOn && <PauseTape reduced={reduced} style={{ left: '30%', right: 0, bottom: 'calc(var(--mp2-band) - 2.2vh)' }} />}
+      </main>
+      {nextLine ? <footer className="mp2-foot mp2-label">{nextLine}</footer> : <span />}
       <Grain />
     </div>
   );
 };
 
-const PhoneIdle: React.FC<{ m: StageModel; reduced: boolean }> = ({ m, reduced }) => {
-  const next = m.upcoming.slice(0, 3);
-  return (
-    <motion.div
-      className="flex flex-col"
-      style={{ gridRow: '2 / span 4', padding: '16px 14px', gap: 14, minHeight: 0 }}
-      initial={reduced ? { opacity: 0 } : { clipPath: 'inset(0 100% 0 0)' }}
-      animate={reduced ? { opacity: 1 } : { clipPath: 'inset(0 0% 0 0)' }}
-      transition={{ duration: 0.3, ease: EASE }}
-    >
-      <div style={{ borderBottom: '1.5px solid var(--ink)', paddingBottom: 8 }}>
-        <div className="mp-serif" style={{ fontSize: 22, lineHeight: 1 }}>{next.length ? 'contents' : 'full time'}</div>
-        <h1 className="mp-contents-title" style={{ fontSize: 42 }}>{next.length ? 'Next in the ring' : 'The book is closed'}</h1>
-      </div>
-      <div className="grid grid-cols-3 gap-3" style={{ flex: 'none', height: 230 }}>
-        {next.map((ap, i) => (
-          <div key={ap.id} className="mp-sticker flex flex-col" style={{ rotate: `${ROT[i]}deg`, padding: 4, boxShadow: '3px 3px 0 var(--ink)' }}>
-            <HalftonePhoto player={ap.player} pitch={3} style={{ flex: 1, minHeight: 0 }} />
-            <div className="mp-sticker-strip" style={{ padding: '4px 5px' }}>
-              <Fit className="mp-strip-name" max={12}>{ap.player?.full_name.split(' ').slice(-1)[0] ?? ''}</Fit>
-            </div>
-            <span className="mp-num-dot" style={{ width: 30, height: 30, top: -10, left: -10, fontSize: 13 }}>{pad2(ap.order_index + 1)}</span>
-          </div>
-        ))}
-      </div>
-      <div className="flex items-baseline gap-3">
-        <b className="font-display mp-x" style={{ fontWeight: 900, fontSize: 84, lineHeight: 0.8, letterSpacing: '-0.04em' }}>{pad2(m.soldCount)}</b>
-        <em className="mp-serif" style={{ fontSize: 30, color: 'var(--mp-verm)' }}>sold</em>
-        <span className="mp-mono" style={{ fontSize: 12 }}>{m.toGo} to go</span>
-      </div>
-      <div className="mp-toc" style={{ minHeight: 0, overflow: 'hidden' }}>
-        <div className="mp-mono" style={{ fontSize: 12, color: 'var(--muted)', paddingBottom: 4 }}>Later in the programme</div>
-        {m.upcoming.slice(3, 7).map(ap => (
-          <div key={ap.id} className="mp-toc-row" style={{ fontSize: 15, gridTemplateColumns: '3ch auto minmax(1ch, 1fr) auto' }}>
-            <b>{pad2(ap.order_index + 1)}</b>
-            <span className="mp-x-name">{ap.player?.full_name}</span>
-            <i />
-            <span className="mp-mono" style={{ fontSize: 12 }}>{ap.player?.position?.replace('_', '-')}</span>
-          </div>
-        ))}
-      </div>
-    </motion.div>
-  );
-};
-
-export const PressStage: React.FC<StageProps> = props => {
-  const phone = useIsPhone();
-  return phone ? <PhoneStage {...props} /> : <DeskStage {...props} />;
-};
-
-export { Crest };
+export default PressStage;

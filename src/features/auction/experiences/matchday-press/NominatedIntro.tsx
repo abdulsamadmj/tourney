@@ -5,7 +5,7 @@ import { nameLines, pad2, useAutoDone, useBox, useLiveAnchor } from './shared';
 
 /* ---------------------------------------------------------------------------
    NOMINATED: a print head wipes the info column left → right (300ms); the new
-   name, position and stats are already in place behind it.
+   name and position are already in place behind it.
    --------------------------------------------------------------------------- */
 export const PressNominatedIntro: React.FC<OverlayProps<NominatedEvent>> = ({ event, live, onDone, reducedMotion: reduced, compact }) => {
   const [ref, box] = useBox<HTMLDivElement>();
@@ -67,7 +67,7 @@ export const PressNominatedIntro: React.FC<OverlayProps<NominatedEvent>> = ({ ev
           {nameLines(event.player.full_name).join(' ')}
         </div>
         <div className="mp-mono" style={{ fontSize: 12, marginTop: 6 }}>
-          {event.player.position} · Ovr {event.player.rating} · opens at {event.startingBid}
+          {event.player.position.replace('_', '-')}
         </div>
       </motion.div>
     </div>

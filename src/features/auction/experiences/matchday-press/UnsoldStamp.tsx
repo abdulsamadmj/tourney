@@ -51,7 +51,7 @@ export const PressUnsoldStamp: React.FC<OverlayProps<UnsoldEvent>> = ({ event, o
         <div className="mp-hero-sticker" style={{ width: '100%', height: '100%', padding: ph * 0.035, boxShadow: '5px 5px 0 var(--ink)' }}>
           <HalftonePhoto player={event.player} pitch={4} />
           <div className="mp-hs-strip" style={{ height: ph * 0.13 }}>
-            <Fit className="mp-strip-name" max={ph * 0.065} style={{ textAlign: 'center', padding: '0 6px' }}>{event.player.full_name}</Fit>
+            <Fit className="mp-strip-name" max={ph * 0.065} style={{ display: 'flex', justifyContent: 'center' }}>{event.player.full_name}</Fit>
           </div>
         </div>
         <motion.div
