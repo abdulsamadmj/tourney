@@ -1,5 +1,9 @@
-/** /api/auth/*: email + password sign-in with cookie sessions (replaces Supabase Auth). */
-import { DUMMY_HASH, hashPassword, iterationsFrom, passwordProblem, verifyPassword } from '../auth/password';
+/**
+ * /api/auth/*: cookie sessions (replaces Supabase Auth). Admins sign in with email +
+ * password (PBKDF2, the only PBKDF2 on any request); captains with an invite link.
+ */
+import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
+import { dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, passwordProblem, verifyPassword } from '../auth/password';
 import { clearSessionCookie, clientIp, createSession, destroySession, sessionCookie } from '../auth/session';
 import { requireUser, type Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
@@ -13,7 +17,7 @@ export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 async function sessionPayload(c: Ctx, userId: string, email: string, mustChangePassword: boolean) {
   const [profile, captainTeam] = await Promise.all([getProfile(c.env.DB, userId), findCaptainTeam(c.env.DB, userId)]);
   return {
-    user: { id: userId, email, must_change_password: mustChangePassword },
+    user: { id: userId, email: isPlaceholderEmail(email) ? null : email, must_change_password: mustChangePassword },
     profile,
     captainTeam: profile?.role === 'captain' ? captainTeam : null,
   };
@@ -48,8 +52,11 @@ export async function login(c: Ctx): Promise<Response> {
     .prepare('SELECT id, email, password_hash, disabled, must_change_password FROM auth_users WHERE email = ?')
     .bind(email)
     .first<{ id: string; email: string; password_hash: string; disabled: number; must_change_password: number }>();
-  // Always run one PBKDF2 so unknown emails take as long as wrong passwords.
-  const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
+  // Always run one PBKDF2 at the configured cost, so unknown emails and password-less
+  // (invite-only) accounts take as long as wrong passwords.
+  const iterations = iterationsFrom(c.env.PASSWORD_HASH_ITERATIONS);
+  const stored = user && hashIterations(user.password_hash) !== null ? user.password_hash : null;
+  const valid = (await verifyPassword(password, stored ?? dummyHash(iterations))) && stored !== null;
   const profile = user && valid ? await getProfile(db, user.id) : null;
   if (!user || !valid || user.disabled === 1 || !profile) {
     await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(email, ip, new Date().toISOString()).run();
@@ -59,14 +66,97 @@ export async function login(c: Ctx): Promise<Response> {
   }
 
   const now = new Date().toISOString();
-  await db.batch([
+  const statements = [
     db.prepare('UPDATE auth_users SET last_sign_in_at = ? WHERE id = ?').bind(now, user.id),
     db.prepare('DELETE FROM login_attempts WHERE email = ?').bind(email),
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(user.id, now),
-  ]);
+  ];
+  // Cost changed since this hash was made (PASSWORD_HASH_ITERATIONS raised or lowered):
+  // re-hash now. This costs a second PBKDF2 on this one sign-in only.
+  if (needsRehash(user.password_hash, iterations)) {
+    statements.push(
+      db.prepare('UPDATE auth_users SET password_hash = ?, updated_at = ? WHERE id = ?').bind(await hashPassword(password, iterations), now, user.id),
+    );
+  }
+  await db.batch(statements);
   const { token, maxAge } = await createSession(c.env, user.id, c.request);
   const payload = await sessionPayload(c, user.id, user.email, user.must_change_password === 1);
   return json(payload, 200, { 'set-cookie': sessionCookie(c.request, token, maxAge) });
+}
+
+const INVITE_FAIL_KEY = '#invite';
+
+const INVITE_ERRORS = {
+  invalid: 'This invite link is not valid. Check that you opened the whole link, or ask the organiser for a new one.',
+  revoked: 'This invite link was turned off by the organiser. Ask them for a new one.',
+  expired: 'This invite link has expired. Ask the organiser for a new one.',
+} as const;
+
+/** Where a signed-in user lands after an invite link. */
+const landing = (role: string | undefined) => (role === 'admin' ? '/admin' : '/captain/auction');
+
+/**
+ * POST /api/auth/invite {token}: sign in with a captain invite link. The SPA route /invite
+ * reads the token from the URL fragment and posts it here as JSON; the response sets a
+ * 30-day session cookie and names the page to open (`redirect`). A classic form post
+ * (application/x-www-form-urlencoded) gets a 303 redirect instead, so it also works without
+ * the SPA. Costs one SHA-256 and a few D1 queries: no PBKDF2.
+ */
+export async function invite(c: Ctx): Promise<Response> {
+  const type = (c.request.headers.get('content-type') ?? '').toLowerCase();
+  const isForm = type.startsWith('application/x-www-form-urlencoded');
+  let token: unknown;
+  if (isForm) {
+    const text = await c.request.text();
+    if (text.length > 1024) throw badRequest('Request body too large');
+    token = new URLSearchParams(text).get('token');
+  } else {
+    token = (await readJson(c.request, 1024)).token;
+  }
+
+  const db = c.env.DB;
+  const ip = clientIp(c.request);
+  const since = new Date(Date.now() - WINDOW_MINUTES * 60_000).toISOString();
+  const fails = await db
+    .prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND attempted_at > ?')
+    .bind(ip, since)
+    .first<{ n: number }>();
+  if ((fails?.n ?? 0) >= MAX_FAILS_PER_IP) {
+    throw new HttpError(429, `Too many failed sign-in attempts. Try again in ${WINDOW_MINUTES} minutes.`, 'rate_limited');
+  }
+
+  const row = isInviteToken(token)
+    ? await db
+        .prepare(
+          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, u.must_change_password, p.role
+             FROM invites i JOIN auth_users u ON u.id = i.user_id JOIN profiles p ON p.id = u.id
+            WHERE i.token_hash = ?`,
+        )
+        .bind(await hashInviteToken(token))
+        .first<{ id: string; user_id: string; expires_at: string; revoked_at: string | null; email: string; disabled: number; must_change_password: number; role: string }>()
+    : null;
+  const state = !row || row.disabled === 1 ? 'invalid' : inviteState(row, Date.now());
+  if (!row || state !== 'active') {
+    await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(INVITE_FAIL_KEY, ip, new Date().toISOString()).run();
+    throw new HttpError(401, INVITE_ERRORS[state === 'active' ? 'invalid' : state], `invite_${state === 'active' ? 'invalid' : state}`);
+  }
+
+  // Replace whatever session this browser had (another captain, an old link).
+  if (c.session) await destroySession(c.env, c.request);
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare('UPDATE invites SET use_count = use_count + 1, last_used_at = ? WHERE id = ?').bind(now, row.id),
+    db.prepare('UPDATE auth_users SET last_sign_in_at = ? WHERE id = ?').bind(now, row.user_id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(row.user_id, now),
+  ]);
+  const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
+  const cookie = sessionCookie(c.request, sessionToken, maxAge);
+  const redirect = landing(row.role);
+  if (isForm) {
+    return new Response(null, { status: 303, headers: { location: redirect, 'set-cookie': cookie, 'cache-control': 'no-store' } });
+  }
+  const payload = await sessionPayload(c, row.user_id, row.email, row.must_change_password === 1);
+  return json({ ...payload, redirect }, 200, { 'set-cookie': cookie });
 }
 
 /** POST /api/auth/logout */

@@ -3,7 +3,8 @@
 // Runbook: docs/cloudflare/DEPLOY.md
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tinkerfootball",
+  "name": "tourney",
+  "account_id": "41a4ec479abec7959c5e7004ef851e5e",
   "main": "worker/index.ts",
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
@@ -20,10 +21,9 @@
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "tinkerfootball",
-      // Replace with the id printed by `npx wrangler d1 create tinkerfootball`.
-      // Local dev (wrangler dev / --local) works with this placeholder.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_name": "tourney",
+      // Created with `npx wrangler d1 create tourney --location apac`.
+      "database_id": "aff6a331-9515-423e-803f-fc2e2d332c77",
       "migrations_dir": "migrations"
     }
   ],
@@ -31,7 +31,7 @@
   "r2_buckets": [
     {
       "binding": "MEDIA",
-      "bucket_name": "tinkerfootball-media"
+      "bucket_name": "tourney-media"
     }
   ],
 
@@ -49,9 +49,10 @@
     "MEDIA_PUBLIC_BASE": "/media",
     // Session lifetime in days.
     "SESSION_TTL_DAYS": "14",
-    // PBKDF2 iterations for passwords set from now on (existing hashes keep their own
-    // count). 100000 is the Workers maximum; see DEPLOY.md "CPU limits" before lowering.
-    "PASSWORD_HASH_ITERATIONS": "100000"
+    // PBKDF2 iterations for admin passwords. 20000 costs ~4 ms CPU per sign-in, inside the
+    // Workers Free 10 ms limit. Stored in each hash; a changed value re-hashes on the next
+    // sign-in. Max 100000 (Workers limit, ~20 ms: Workers Paid only).
+    "PASSWORD_HASH_ITERATIONS": "20000"
   },
 
   // Daily cleanup of expired sessions and old sign-in attempts.

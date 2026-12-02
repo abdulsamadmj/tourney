@@ -3,6 +3,9 @@
  * token in an HttpOnly, Secure, SameSite=Strict cookie; D1 stores only its SHA-256.
  */
 import type { UserRole } from '../../src/types/database.types';
+import { randomToken, sha256Hex } from './invite';
+
+export { sha256Hex };
 
 export const SESSION_COOKIE = 'tf_session';
 
@@ -21,18 +24,6 @@ export interface SessionInfo {
 
 const TOUCH_INTERVAL_MS = 5 * 60 * 1000;
 
-export async function sha256Hex(input: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
-  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-function newToken(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 export function ttlDays(env: Env): number {
   const n = Number(env.SESSION_TTL_DAYS);
   return Number.isFinite(n) && n > 0 && n <= 90 ? n : 14;
@@ -42,13 +33,18 @@ export function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'local';
 }
 
-export async function createSession(env: Env, userId: string, request: Request): Promise<{ token: string; maxAge: number }> {
-  const token = newToken();
-  const maxAge = Math.round(ttlDays(env) * 86400);
+export async function createSession(
+  env: Env,
+  userId: string,
+  request: Request,
+  opts: { days?: number; inviteId?: string } = {},
+): Promise<{ token: string; maxAge: number }> {
+  const token = randomToken();
+  const maxAge = Math.round((opts.days ?? ttlDays(env)) * 86400);
   const now = new Date();
   const expires = new Date(now.getTime() + maxAge * 1000);
   await env.DB.prepare(
-    `INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, ip, user_agent) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, ip, user_agent, invite_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       await sha256Hex(token),
@@ -58,6 +54,7 @@ export async function createSession(env: Env, userId: string, request: Request):
       now.toISOString(),
       clientIp(request),
       (request.headers.get('user-agent') ?? '').slice(0, 300),
+      opts.inviteId ?? null,
     )
     .run();
   return { token, maxAge };

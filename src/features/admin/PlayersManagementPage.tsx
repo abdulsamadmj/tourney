@@ -8,6 +8,9 @@ import { PlayerCard } from '@/components/ui/PlayerCard';
 import { PositionBadge } from '@/components/ui/Badge';
 import { UserPlus, Search, Edit2, Trash2, AlertTriangle, Upload, X, Image as ImageIcon, LayoutList, LayoutGrid } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
+import { FileSpreadsheet, Images } from 'lucide-react';
+import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
+import { PhotoBulkUploadDialog } from '@/features/admin/import/PhotoBulkUploadDialog';
 
 const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
   label,
@@ -40,6 +43,9 @@ export const PlayersManagementPage: React.FC = () => {
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState<Player | null>(null);
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isPhotosOpen, setIsPhotosOpen] = useState(false);
+  const [tournamentId, setTournamentId] = useState('');
 
   // Form Fields
   const [fullName, setFullName] = useState('');
@@ -53,10 +59,12 @@ export const PlayersManagementPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
-  const loadPlayers = async () => {
+  /** quiet: refresh without the full-page loader (keeps open dialogs mounted). */
+  const loadPlayers = async (quiet = false) => {
     try {
-      setLoading(true);
+      if (!quiet) setLoading(true);
       const { tournament } = await dataService.getTournament();
+      setTournamentId(tournament.id);
       const [playersData, teamsData] = await Promise.all([
         dataService.getPlayers(tournament.id),
         dataService.getTeams(tournament.id),
@@ -223,11 +231,30 @@ export const PlayersManagementPage: React.FC = () => {
           </p>
         </div>
 
-        <Button variant="primary" onClick={handleOpenAdd}>
-          <UserPlus className="w-4 h-4" />
-          Register Player
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => setIsImportOpen(true)}>
+            <FileSpreadsheet className="w-4 h-4" />
+            Import CSV
+          </Button>
+          <Button variant="secondary" onClick={() => setIsPhotosOpen(true)} disabled={!players.length}>
+            <Images className="w-4 h-4" />
+            Upload photos
+          </Button>
+          <Button variant="primary" onClick={handleOpenAdd}>
+            <UserPlus className="w-4 h-4" />
+            Register Player
+          </Button>
+        </div>
       </div>
+
+      <CsvImportDialog kind="players" isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} onImported={() => loadPlayers(true)} />
+      <PhotoBulkUploadDialog
+        isOpen={isPhotosOpen}
+        onClose={() => setIsPhotosOpen(false)}
+        players={players}
+        tournamentId={tournamentId}
+        onUploaded={() => loadPlayers(true)}
+      />
 
       <section className="tf-panel">
         {/* Filter & Search Bar */}

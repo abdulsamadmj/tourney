@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { SoundToggle } from '@/lib/sfx/SoundToggle';
 import { NarratorToggle } from '@/lib/announcer/NarratorToggle';
+import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import {
+  isAutopilotEnabled,
   isAutopilotRunning,
   isDemoMode,
   nominateNext,
@@ -15,6 +17,7 @@ import {
   joinAutopilot,
   setAutopilotEnabled,
   togglePause,
+  wasAutopilotTurnedOff,
   type SimResult,
 } from './auctionSimulator';
 
@@ -35,6 +38,7 @@ export interface DemoDockProps {
 /**
  * Floating demo control panel (demo/offline mode only). Toggle with the ` key or the small button.
  * URL: ?dock=1 opens it, ?autopilot=1 switches the shared autopilot on for every open auction tab; the tab you are looking at drives it.
+ * ?autopilot=0 switches it off. The public demo build starts it by itself unless it was switched off in this browser.
  */
 export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
   const enabled = isDemoMode();
@@ -46,7 +50,11 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
   useEffect(() => {
     if (!enabled) return;
     const off = onAutopilotChange(setAuto);
-    if (truthy(param('autopilot'))) setAutopilotEnabled(true);
+    const ap = param('autopilot');
+    if (truthy(ap)) setAutopilotEnabled(true);
+    else if (ap === '0' || ap === 'false') setAutopilotEnabled(false);
+    // Public demo: a shared link is live at once, unless someone here switched it off.
+    else if (PUBLIC_DEMO && !isAutopilotEnabled() && !wasAutopilotTurnedOff()) setAutopilotEnabled(true);
     const leave = joinAutopilot();
     return () => {
       off();

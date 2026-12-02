@@ -1,17 +1,19 @@
 import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase/client';
 import { BACKEND } from '@/lib/backend';
+import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { workerAuth, type WorkerSession } from '@/lib/cloudflare/auth';
 import type { Profile, Team, UserRole } from '@/types/database.types';
 
 // ============================================================================
-// DEMO MODE — only active when BOTH conditions are true:
-//   1. Running in Vite dev mode (import.meta.env.DEV)
-//   2. VITE_DEMO_MODE=true is explicitly set in .env.local
-// This cannot be enabled in production builds (import.meta.env.DEV is false).
+// DEMO MODE (role switching without accounts) is active only when either:
+//   1. Vite dev mode (import.meta.env.DEV) with VITE_DEMO_MODE=true in .env.local, or
+//   2. the public demo build: VITE_PUBLIC_DEMO=true together with VITE_BACKEND=demo
+//      (offline store, no server; see src/lib/demoFlags.ts).
+// A normal production build (cloudflare or supabase backend) can never enable it, and
+// it also requires that no backend is configured (isConfigured false) below.
 // ============================================================================
-const DEMO_ACTIVE =
-  import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true';
+const DEMO_ACTIVE = DEMO_SWITCHING;
 
 /** VITE_BACKEND=cloudflare: Worker auth (email + password, HttpOnly session cookie). */
 const CLOUDFLARE = BACKEND === 'cloudflare';
@@ -54,7 +56,7 @@ interface AuthContextType {
   authError: string | null;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
-  /** Only available in demo mode (DEV + VITE_DEMO_MODE=true). No-op otherwise. */
+  /** Only available in demo mode (dev demo or the public demo build). No-op otherwise. */
   switchDemoRole: (role: UserRole | 'spectator') => void;
 }
 

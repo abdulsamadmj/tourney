@@ -5,6 +5,8 @@ import type { Team } from '@/types/database.types';
 import { UserPlus, CheckCircle2, AlertCircle, Eye, EyeOff, Copy } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Button } from '@/components/ui/Button';
+import { BACKEND } from '@/lib/backend';
+import { CaptainsInvitePage } from './CaptainsInvitePage';
 
 interface ProvisionResult {
   success: boolean;
@@ -22,7 +24,14 @@ const Field: React.FC<{ label: React.ReactNode; children: React.ReactNode }> = (
   </label>
 );
 
-export const CaptainProvisioningPage: React.FC = () => {
+/**
+ * Admin → Captains. On the Cloudflare backend captains sign in with invite links
+ * (CaptainsInvitePage); the Supabase backend keeps the edge-function password flow below.
+ */
+export const CaptainProvisioningPage: React.FC = () =>
+  BACKEND === 'cloudflare' ? <CaptainsInvitePage /> : <SupabaseCaptainProvisioning />;
+
+const SupabaseCaptainProvisioning: React.FC = () => {
   const { isConfigured } = useAuth();
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);

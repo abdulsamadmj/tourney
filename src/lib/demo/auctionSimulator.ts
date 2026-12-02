@@ -228,10 +228,26 @@ export function isAutopilotEnabled(): boolean {
   }
 }
 
+/** Set when someone switches the autopilot off, so the public demo does not restart it. */
+const OFF_KEY = 'tinker_autopilot_off';
+
+export function wasAutopilotTurnedOff(): boolean {
+  try {
+    return localStorage.getItem(OFF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function setAutopilotEnabled(on: boolean) {
   try {
-    if (on) localStorage.setItem(AUTO_KEY, '1');
-    else localStorage.removeItem(AUTO_KEY);
+    if (on) {
+      localStorage.setItem(AUTO_KEY, '1');
+      localStorage.removeItem(OFF_KEY);
+    } else {
+      localStorage.removeItem(AUTO_KEY);
+      localStorage.setItem(OFF_KEY, '1');
+    }
   } catch {
     // ignore
   }

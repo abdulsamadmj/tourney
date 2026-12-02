@@ -10,10 +10,16 @@
  * - One job at a time: "now" jobs (a line about to be spoken) before prefetch jobs. A prefetch
  *   list replaces the previous one (the auction moved on). Results are raw 24kHz mono PCM.
  */
-import { KokoroTTS } from 'kokoro-js';
+import { KokoroTTS, env } from 'kokoro-js';
 import type { WorkerIn, WorkerOut, Job } from './protocol';
 
 const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX';
+
+// onnxruntime-web's 21.6 MB wasm (and its .mjs glue) load from jsDelivr, pinned to the
+// installed @huggingface/transformers version (vite.config.ts defines the URL and leaves
+// the wasm out of dist/), so the static deployments stay small and under the 25 MiB
+// per-file limit. transformers.js picks the same URL by default; this keeps it explicit.
+env.wasmPaths = __ORT_WASM_BASE__;
 
 type Tts = {
   generate(text: string, o: { voice: string; speed: number }): Promise<{ audio: Float32Array; sampling_rate: number }>;

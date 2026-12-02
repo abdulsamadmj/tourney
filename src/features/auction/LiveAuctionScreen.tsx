@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
+import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { SoundToggle, SoundUnlockHint, claimOnce } from '@/lib/sfx';
 import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { canVibrate, haptic } from '@/lib/haptics';
@@ -102,6 +103,15 @@ export const LiveAuctionScreen: React.FC = () => {
           <NarratorToggle size={26} />
           <SoundToggle size={26} />
         </div>
+      )}
+      {PUBLIC_DEMO && (
+        <span
+          className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
+          data-demo-badge=""
+          aria-label="Demo: simulated auction"
+        >
+          Demo
+        </span>
       )}
       <DemoDock hideToggle={kiosk} />
     </div>
