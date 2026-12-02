@@ -256,10 +256,12 @@ export const Flap = memo(function Flap({
   const tileInk = landed && landedInk ? landedInk : ink;
   if (tileBg) style['--sf-bg'] = tileBg;
   if (tileInk) style['--sf-ink'] = tileInk;
+  // no seam through dark ink on a light team tile (reads as a strike-through)
+  const noSeam = landed && Boolean(landedInk) && /^#0/i.test(landedInk ?? '') ? '' : undefined;
 
   if (reduced) {
     return (
-      <span className={`sf-tile ${className ?? ''}`} style={style} data-w={weight} aria-hidden="true">
+      <span className={`sf-tile ${className ?? ''}`} style={style} data-w={weight} data-noseam={noSeam} aria-hidden="true">
         <span className="sf-h sf-t">
           <span key={`t${s.id}`} className="sf-g sf-fade">{s.cur}</span>
         </span>
@@ -273,7 +275,7 @@ export const Flap = memo(function Flap({
   const top = s.next ?? s.cur;
   const anim = { animationDuration: `${s.dur}ms` };
   return (
-    <span className={`sf-tile ${className ?? ''}`} style={style} data-w={weight} aria-hidden="true">
+    <span className={`sf-tile ${className ?? ''}`} style={style} data-w={weight} data-noseam={noSeam} aria-hidden="true">
       <span className="sf-h sf-t">
         <span className="sf-g">{top}</span>
       </span>
@@ -419,7 +421,6 @@ export const CrestTile: React.FC<{
     aria-hidden="true"
   >
     <span style={{ fontSize: '0.5em', letterSpacing: '0.02em', paddingTop: '0.06em' }}>{label}</span>
-    <span className="absolute left-0 right-0" style={{ top: 'calc(50% - 1px)', height: 2, background: 'rgba(0,0,0,.5)' }} />
   </span>
 );
 

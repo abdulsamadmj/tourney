@@ -6,20 +6,19 @@ import { CrestTile, FlapRow, ReducedCtx, boardName, later, tilesEm, useBox } fro
 import { AMBER, fillOf } from './parts';
 
 /**
- * The bid slat (spec 2): a solid team-colour bar wipes across the stage over the player's
- * lower info rows (snapped to the stage's `data-sf-slat` anchor, so it never slices a row).
- * On it, the board's own black tiles: a full-height crest chip, the team name resolving left to
- * right from blank, then the increment and the value. The value flips forward from the old
- * price on the changed digits only and locks within ~300ms. Burst: same slat, no entry, `x3`.
+ * The bid slat: the bidding team's colour wipes across the name block (never the photo, never
+ * the hero bid). On it, the board's black tiles: crest chip, team name, amount. Nothing else.
+ * The amount flips forward from the previous price on the changed digits only (~300ms).
  */
 
 let lastSlat: { value: string; until: number } = { value: '', until: 0 };
-
 const EASE: [number, number, number, number] = [0.3, 0, 0.1, 1];
 
 interface Geo {
   top: number;
   height: number;
+  left: number;
+  width: number;
   twoRow: boolean;
 }
 
@@ -28,20 +27,26 @@ function useSlatGeometry(compact: boolean | undefined, box: { w: number; h: numb
   useLayoutEffect(() => {
     if (!box.w) return;
     const read = () => {
-      const el = compact ? null : document.querySelector<HTMLElement>('[data-sf-slat]');
-      if (el) {
-        const r = el.getBoundingClientRect();
-        if (el.dataset.sfSlat === 'phone') {
-          const h = Math.max(r.height * 0.5, 104);
-          setGeo({ top: r.bottom - h, height: h, twoRow: true });
-        } else {
-          const pad = Math.round(window.innerHeight * 0.011);
-          setGeo({ top: Math.round(r.top - pad), height: Math.round(r.height + pad * 2), twoRow: false });
+      const W = window.innerWidth;
+      const anchor = compact ? null : document.querySelector<HTMLElement>('[data-sf-slat]');
+      if (anchor) {
+        const a = anchor.getBoundingClientRect();
+        const photo = document.querySelector<HTMLElement>('[data-sf-photo]')?.getBoundingClientRect();
+        const pad = Math.round(Math.min(window.innerHeight, W) * 0.012);
+        let left = 0;
+        let right = W;
+        if (photo && photo.width > 0) {
+          if (photo.left >= a.right - 1) right = photo.left; // photo to the right: run from the left edge
+          else if (photo.right <= a.left + 1) left = photo.right + pad; // photo to the left: run to the right edge
         }
+        const height = Math.max(a.height + pad * 2, 64);
+        const top = Math.max(0, a.bottom + pad - height);
+        const width = right - left;
+        setGeo({ top, height, left, width, twoRow: width < 640 });
         return;
       }
       const h = Math.max(56, box.h * 0.3);
-      setGeo({ top: box.h * 0.35 - h / 2, height: h, twoRow: box.w < 520 });
+      setGeo({ top: box.h * 0.35 - h / 2, height: h, left: 0, width: box.w, twoRow: box.w < 520 });
     };
     read();
     window.addEventListener('resize', read);
@@ -60,7 +65,6 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
   const valueStr = String(Math.max(0, Math.round(event.amount)));
   const fill = team ? fillOf(team) : 'var(--accent)';
 
-  // continuity with a slat still on screen; otherwise flip from the board's previous price
   const prev = useMemo(() => (performance.now() < lastSlat.until ? lastSlat : null), []);
   const inPlace = isBurst || Boolean(prev);
   const fromValue = prev?.value ?? (event.previousAmount != null ? String(event.previousAmount) : '');
@@ -81,35 +85,24 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
   const geo = useSlatGeometry(compact, box);
 
   const vLen = Math.max(valueStr.length, fromValue.length);
-  const delta = event.delta != null && event.delta > 0 ? `+${event.delta}` : '';
-  const burstTxt = isBurst ? `X${burst}` : '';
   const nameLen = Array.from(name).length;
 
-  // sizes: value tiles 1.6x the name tiles; the chip is the full content height
   let Fv = 0;
   let Fn = 0;
   if (geo) {
-    const W = box.w;
-    const padX = W * 0.03;
+    const padX = Math.min(48, geo.width * 0.04);
+    const avail = geo.width - padX * 2;
     if (geo.twoRow) {
-      Fv = geo.height * 0.42;
-      Fn = Fv * 0.72;
-      const row1 = Fn * (1 + 0.25) + tilesEm(nameLen) * Fn;
-      const row2 = tilesEm(Array.from(burstTxt + delta).length + (burstTxt ? 1 : 0)) * Fn + tilesEm(vLen) * Fv + Fv * 0.3;
-      const k = Math.min(1, (W - padX * 2) / Math.max(row1, row2));
+      Fv = geo.height * 0.4;
+      Fn = Fv * 0.66;
+      const k = Math.min(1, avail / Math.max(Fn * 1.3 + tilesEm(nameLen) * Fn, tilesEm(vLen) * Fv));
       Fv *= k;
       Fn *= k;
     } else {
-      Fv = geo.height * 0.74;
+      Fv = geo.height * 0.72;
       Fn = Fv / 1.6;
-      const need =
-        Fv * 1.25 +
-        tilesEm(nameLen) * Fn +
-        Fn * 1.2 +
-        (burstTxt ? tilesEm(burstTxt.length) * Fn + Fn * 0.4 : 0) +
-        (delta ? tilesEm(delta.length) * Fn + Fn * 0.4 : 0) +
-        tilesEm(vLen) * Fv;
-      const k = Math.min(1, (W - padX * 2) / need);
+      const need = Fv * 1.3 + tilesEm(nameLen) * Fn + Fn * 1.2 + tilesEm(vLen) * Fv;
+      const k = Math.min(1, avail / need);
       Fv *= k;
       Fn *= k;
     }
@@ -128,7 +121,7 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
 
   const tile = { bg: 'var(--flap)', ink: 'var(--ink)', fast: true, weight: 7 as const };
   const chip = team ? (
-    <span className="shrink-0 inline-flex" style={{ fontSize: geo?.twoRow ? Fn : Fv }}>
+    <span className="shrink-0 inline-flex" style={{ fontSize: geo?.twoRow ? Fn * 1.1 : Fv }}>
       <CrestTile label={monogram(team.name)} fill="var(--flap)" ink="var(--ink)" style={{ boxShadow: `inset 0.1em 0 0 ${fill}` }} />
     </span>
   ) : null;
@@ -137,32 +130,20 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
       <FlapRow text={name} length={nameLen} delay={inPlace ? 0 : 50} stagger={15} steps={0} {...tile} label={team?.name ?? 'Bid'} />
     </span>
   );
-  const right = (
-    <span className="flex items-center shrink-0" style={{ gap: Fn * 0.4 }}>
-      {burstTxt && (
-        <span style={{ fontSize: Fn }}>
-          <FlapRow text={burstTxt} length={burstTxt.length} steps={0} stagger={0} {...tile} ink={AMBER} label={`${burst} bids in a burst`} />
-        </span>
-      )}
-      {delta && (
-        <span style={{ fontSize: Fn }}>
-          <FlapRow text={delta} length={delta.length} delay={inPlace ? 0 : 120} steps={0} stagger={20} {...tile} label={`raised by ${event.delta}`} />
-        </span>
-      )}
-      <span style={{ fontSize: Fv }}>
-        <FlapRow
-          text={valueStr}
-          length={vLen}
-          align="right"
-          kind="digits"
-          from={fromValue}
-          delay={inPlace ? 0 : 40}
-          stagger={20}
-          {...tile}
-          ink={AMBER}
-          label={`${event.amount} tokens`}
-        />
-      </span>
+  const value = (
+    <span style={{ fontSize: Fv }}>
+      <FlapRow
+        text={valueStr}
+        length={vLen}
+        align="right"
+        kind="digits"
+        from={fromValue}
+        delay={inPlace ? 0 : 40}
+        stagger={20}
+        {...tile}
+        ink={AMBER}
+        label={`${event.amount} tokens`}
+      />
     </span>
   );
 
@@ -180,14 +161,16 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
         {geo && Fv > 0 && (
           <motion.div
             {...slatAnim}
-            className="absolute left-0 right-0"
+            className="absolute"
             style={{
               top: geo.top,
               height: geo.height,
+              left: geo.left,
+              width: geo.width,
               background: fill,
               borderTop: '2px solid #000',
               borderBottom: '2px solid #000',
-              padding: `0 ${box.w * 0.03}px`,
+              padding: `0 ${Math.min(48, geo.width * 0.04)}px`,
             }}
           >
             {geo.twoRow ? (
@@ -196,14 +179,14 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
                   {chip}
                   {nameRow}
                 </div>
-                <div className="flex justify-end">{right}</div>
+                <div className="flex justify-end">{value}</div>
               </div>
             ) : (
               <div className="h-full flex items-center" style={{ gap: Fn * 0.35 }}>
                 {chip}
                 {nameRow}
                 <span className="flex-1" />
-                {right}
+                {value}
               </div>
             )}
           </motion.div>
