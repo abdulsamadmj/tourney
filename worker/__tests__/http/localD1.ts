@@ -4,35 +4,22 @@
  * tokens at rest). Same mechanism as e2e/lib/db.ts: `wrangler d1 execute --local` while wrangler dev
  * runs on the same files.
  *
- * globalSetup does not provide the persist dir, so it is found by content: the temp dir whose
- * fixtures.sql holds this run's fixture ids (unique UUIDs; other sessions' runs have their own).
+ * The persist dir comes from globalSetup (`inject('apiPersist')`).
  * Slow (one wrangler process per call, ~1-2 s): batch statements into one call where possible.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fixtures } from './harness';
+import { inject } from 'vitest';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const WRANGLER = join(ROOT, 'node_modules/.bin/wrangler');
 const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' };
 
-let persist: string | null = null;
-
 /** The `--persist-to` directory of this run's Worker. */
 export function persistDir(): string {
-  if (persist) return persist;
-  const base = tmpdir();
-  for (const d of readdirSync(base)) {
-    if (!d.startsWith('tourney-api-')) continue;
-    try {
-      if (readFileSync(join(base, d, 'fixtures.sql'), 'utf8').includes(fixtures.A.userId)) return (persist = join(base, d, 'state'));
-    } catch {
-      // not ours or already removed
-    }
-  }
-  throw new Error(`no ${base}/tourney-api-*/fixtures.sql with this run's fixtures`);
+  const dir = inject('apiPersist');
+  if (!dir) throw new Error('globalSetup did not provide apiPersist');
+  return dir;
 }
 
 /** Runs `command` (one or more statements); rows of the last statement. */

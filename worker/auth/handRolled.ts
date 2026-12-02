@@ -108,13 +108,11 @@ export function googleIdentity(claims: Record<string, unknown> | null, clientId:
 }
 
 /**
- * The ID token's `nonce` claim matches the one sent on /authorize. Google always echoes it. The fake
- * Google of the tests (GOOGLE_OAUTH_MOCK, honoured on localhost only) does not, so a missing claim
- * is tolerated there only; a wrong one never is.
+ * The ID token's `nonce` claim is exactly the one sent on /authorize (Google always echoes it, and
+ * so does the tests' fake Google). Strict everywhere: a missing, empty or different claim fails.
  */
-export function nonceMatches(claim: unknown, expected: string | undefined, mocked: boolean): boolean {
-  if (claim === expected) return true;
-  return mocked && claim === undefined;
+export function nonceMatches(claim: unknown, expected: string | undefined): boolean {
+  return typeof expected === 'string' && expected.length > 0 && claim === expected;
 }
 
 /** A same-site path, or the fallback. */
@@ -397,7 +395,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
       }
       const claims = decodeJwtClaims(idToken);
       const g = googleIdentity(claims, clientId);
-      if (!g || !nonceMatches(claims?.nonce, st.nonce, googleMock !== null)) return fail(errorTarget, 'google_failed', [clearState]);
+      if (!g || !nonceMatches(claims?.nonce, st.nonce)) return fail(errorTarget, 'google_failed', [clearState]);
       const at = new Date().toISOString();
       const linked = await db
         .prepare(`SELECT user_id FROM auth_accounts WHERE provider_id = 'google' AND account_id = ?`)

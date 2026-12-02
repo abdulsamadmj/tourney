@@ -5,7 +5,8 @@
  *
  *   POST /__identity   claims of the next sign-in {sub, email, email_verified, name, picture},
  *                      or {error: 'access_denied'} to make the next authorization fail
- *   GET  /authorize    302 to redirect_uri with code + the received state (or error=access_denied)
+ *   GET  /authorize    302 to redirect_uri with code + the received state (or error=access_denied);
+ *                      the ID token for that code carries the received `nonce`
  *   POST /token        {access_token, id_token, ...}; id_token is an unsigned JWT of the claims
  *                      (on the redirect flow better-auth only decodes it)
  *   GET  /__requests   what was received: authorize query strings and token request bodies
@@ -20,6 +21,8 @@ export interface GoogleClaims {
   email_verified?: boolean;
   name?: string;
   picture?: string;
+  /** Overrides the nonce echoed from /authorize (tests of the Worker's check); null = no claim. */
+  nonce?: string | null;
 }
 
 export const FAKE_CLIENT_ID = 'tourney-test.apps.googleusercontent.com';
@@ -84,7 +87,9 @@ export function startFakeGoogle(port = 0, host = '127.0.0.1'): Promise<FakeGoogl
           back.searchParams.set('error', next.error);
         } else {
           const code = `code-${crypto.randomUUID()}`;
-          codes.set(code, next);
+          // Like Google: the ID token echoes the nonce sent here. An identity that names its own
+          // `nonce` (a wrong one, or null for none) overrides it, to test the Worker's check.
+          codes.set(code, { ...(q.nonce ? { nonce: q.nonce } : {}), ...next });
           back.searchParams.set('code', code);
         }
         if (q.state) back.searchParams.set('state', q.state);

@@ -3,9 +3,10 @@
  *   1. applies migrations/ to a fresh local D1 in a temp persist dir;
  *   2. writes the fixture rows (fixtures.ts) with `wrangler d1 execute --file`;
  *   3. starts the fake Google (fakeGoogle.ts) and `wrangler dev --local` on a free port with
- *      RATE_LIMITS=off, a test BETTER_AUTH_SECRET, test Google client keys and GOOGLE_OAUTH_MOCK;
- *   4. waits for GET /api/auth/me, then provides the base URL, fixtures, fake Google URL and the
- *      auth secret to the tests;
+ *      RATE_LIMITS=off, a test BETTER_AUTH_SECRET, test Google client keys, GOOGLE_OAUTH_MOCK and
+ *      STORAGE_TEST_LOOPBACK=on (tenant buckets on a local fake S3, worker/storage/loopback.ts);
+ *   4. waits for GET /api/auth/me, then provides the base URL, fixtures, fake Google URL, the
+ *      auth secret and the D1 persist dir (localD1.ts) to the tests;
  * and on teardown kills the wrangler process group it started, stops the fake Google and removes
  * the temp dir. Never touches the shared .wrangler/ state. Ports: API_PORT, API_INSPECTOR_PORT and
  * API_GOOGLE_PORT if set, else free ones.
@@ -25,6 +26,8 @@ declare module 'vitest' {
     apiFixtures: Fixtures;
     googleBase: string;
     authSecret: string;
+    /** `--persist-to` dir of the Worker's local D1 (worker/__tests__/http/localD1.ts). */
+    apiPersist: string;
   }
 }
 
@@ -91,6 +94,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
       '--persist-to', persist, '--var', 'RATE_LIMITS:off', '--var', `DEFAULT_TOURNAMENT_SLUG:${fixtures.TA.slug}`,
       '--var', `BETTER_AUTH_SECRET:${authSecret}`, '--var', `GOOGLE_CLIENT_ID:${FAKE_CLIENT_ID}`,
       '--var', `GOOGLE_CLIENT_SECRET:${FAKE_CLIENT_SECRET}`, '--var', `GOOGLE_OAUTH_MOCK:${google.base}`,
+      '--var', 'STORAGE_TEST_LOOPBACK:on',
       '--show-interactive-dev-session=false',
     ],
     { cwd: ROOT, env: ENV, detached: true, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -125,5 +129,6 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide('apiFixtures', fixtures);
   project.provide('googleBase', google.base);
   project.provide('authSecret', authSecret);
+  project.provide('apiPersist', persist);
   return stop;
 }

@@ -185,6 +185,10 @@ describe('appConfig', () => {
     expect(cfg('localhost', {}).turnstile_site_key).toBeNull();
   });
 
+  it('the tournaments-per-account cap follows the platform setting (same source as effectiveLimits)', () => {
+    expect(cfg('localhost', {}, { tournaments_per_account: 7 }).limits).toEqual({ ...APP_LIMITS, tournaments_per_account: 7 });
+  });
+
   it('sign-up is the stricter of the SIGNUP_MODE var and the signup_mode setting', () => {
     const mode = (v: string, setting: SignupMode) => cfg('localhost', { SIGNUP_MODE: v }, { signup_mode: setting }).signup;
     expect(mode('open', 'open')).toBe('open');
@@ -583,12 +587,13 @@ describe('Google sign-in routes and password/set (handlers on the real schema)',
     expect(safeNext('/loginhelp', '/dashboard')).toBe('/loginhelp');
   });
 
-  it('nonce: must match; a missing claim is tolerated only behind the localhost fake Google', () => {
-    expect(nonceMatches('abc', 'abc', false)).toBe(true);
-    expect(nonceMatches('abd', 'abc', false)).toBe(false);
-    expect(nonceMatches('abd', 'abc', true)).toBe(false);
-    expect(nonceMatches(undefined, 'abc', false)).toBe(false);
-    expect(nonceMatches(undefined, 'abc', true)).toBe(true);
+  it('nonce: must match exactly, everywhere (no localhost exception)', () => {
+    expect(nonceMatches('abc', 'abc')).toBe(true);
+    expect(nonceMatches('abd', 'abc')).toBe(false);
+    expect(nonceMatches(undefined, 'abc')).toBe(false);
+    expect(nonceMatches(null, 'abc')).toBe(false);
+    expect(nonceMatches('', '')).toBe(false);
+    expect(nonceMatches(undefined, undefined)).toBe(false);
   });
 
   it('start: 404 google_off unless both secrets are set and the setting is on', async () => {

@@ -4,8 +4,9 @@
  * Endpoints are validated like real ones (https, a public-looking host), then, only when
  *   - the request itself targets localhost / 127.0.0.1 (never true in production: Cloudflare routes
  *     by the real hostname), and
- *   - STORAGE_TEST_LOOPBACK is 'on', or GOOGLE_OAUTH_MOCK is set (the API-test harness marker; both
- *     are never in wrangler.jsonc),
+ *   - STORAGE_TEST_LOOPBACK is 'on' (passed only by worker/__tests__/http/globalSetup.ts and
+ *     e2e/run.ts with `--var`; never in wrangler.jsonc or wrangler.demo.jsonc, which
+ *     worker/__tests__/storage.test.ts asserts),
  * a host of the form `<label>.loop<port>.storage-fake.dev` is rewritten to
  * `http://127.0.0.1:<port>` (label `s3`) or `http://127.0.0.1:<port>/__<label>` (any other label,
  * e.g. `pub` for the public-read path of the fake). Every other host is left alone.
@@ -16,7 +17,7 @@ const HOST = /^([a-z0-9-]{1,20})\.loop(\d{4,5})\.storage-fake\.dev$/;
 
 export function loopbackEnabled(c: { env: Env; url: URL }): boolean {
   if (!isLocalRequest(c)) return false;
-  return (c.env.STORAGE_TEST_LOOPBACK ?? '').trim().toLowerCase() === 'on' || !!c.env.GOOGLE_OAUTH_MOCK;
+  return (c.env.STORAGE_TEST_LOOPBACK ?? '').trim().toLowerCase() === 'on';
 }
 
 /** The loopback URL for `url`, or `url` unchanged when its host is not a loopback test host. */

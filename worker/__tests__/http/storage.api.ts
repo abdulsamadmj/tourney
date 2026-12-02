@@ -3,7 +3,7 @@
  * uploads to a tenant bucket, serving modes, fail-closed with the capped fallback, copying.
  *
  * The tenant bucket is packages/storage's strict SigV4 fake S3, served over HTTP on 127.0.0.1 (a
- * port in 4950-4959) by this file. The Worker reaches it through the test-only loopback
+ * port in 4950-4959, or API_S3_PORT) by this file. The Worker reaches it through the test-only loopback
  * (worker/storage/loopback.ts): endpoints `https://s3.loop<port>.storage-fake.dev` pass the real
  * SSRF validation and are rewritten to the fake only for localhost requests in test mode.
  */
@@ -42,8 +42,13 @@ const canBind = (port: number) =>
     s.listen(port, '127.0.0.1', () => s.close(() => ok(true)));
   });
 
-/** A free port in 4950-4959 that the Worker and fake Google are not using. */
+/** API_S3_PORT, else a free port in 4950-4959 that the Worker and fake Google are not using. */
 async function pickPort(): Promise<number> {
+  const pinned = Number(process.env.API_S3_PORT);
+  if (pinned) {
+    if (portBusy(pinned) || !(await canBind(pinned))) throw new Error(`API_S3_PORT ${pinned} is busy`);
+    return pinned;
+  }
   const taken = new Set([process.env.API_PORT, process.env.API_INSPECTOR_PORT, process.env.API_GOOGLE_PORT, new URL(BASE).port].map(Number));
   for (let p = 4950; p <= 4959; p++) if (!taken.has(p) && !portBusy(p) && (await canBind(p))) return p;
   throw new Error('no free port in 4950-4959 for the fake S3');

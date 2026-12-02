@@ -3,6 +3,8 @@
  * the test-only loopback, the KEK rules and the console's storageInfo. No network: the S3 driver
  * talks to the in-process fake from packages/storage through a stubbed global fetch.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FakeS3 } from '../../packages/storage/test/fakes/s3';
 import { validateUpload } from '../routes/media';
@@ -117,9 +119,23 @@ describe('test-only loopback', () => {
   });
   it('is on only for localhost requests with the test flag', () => {
     expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: 'on' }), url: LOCAL })).toBe(true);
-    expect(loopbackEnabled({ env: env({ GOOGLE_OAUTH_MOCK: 'http://127.0.0.1:4952' }), url: LOCAL })).toBe(true);
+    expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: ' ON ' }), url: new URL('http://localhost:4970/api/x') })).toBe(true);
+    // The fake Google marker no longer switches the storage loopback on.
+    expect(loopbackEnabled({ env: env({ GOOGLE_OAUTH_MOCK: 'http://127.0.0.1:4952' }), url: LOCAL })).toBe(false);
     expect(loopbackEnabled({ env: env(), url: LOCAL })).toBe(false);
-    expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: 'on', GOOGLE_OAUTH_MOCK: 'x' }), url: PROD })).toBe(false);
+    expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: 'yes' }), url: LOCAL })).toBe(false);
+  });
+  it('can never be on in production: any non-localhost host refuses, whatever the flag', () => {
+    for (const host of ['https://tourney.samadmj4.workers.dev/api/x', 'https://tourney.example.org/api/x', 'http://localhost.evil.example/api/x', 'http://127.0.0.1.nip.io/api/x', 'http://10.0.0.1/api/x']) {
+      expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: 'on', GOOGLE_OAUTH_MOCK: 'x' }), url: new URL(host) })).toBe(false);
+    }
+    expect(loopbackEnabled({ env: env({ STORAGE_TEST_LOOPBACK: 'on' }), url: PROD })).toBe(false);
+  });
+  it('no deployed config sets the test flags', () => {
+    for (const file of ['wrangler.jsonc', 'wrangler.demo.jsonc']) {
+      const text = readFileSync(resolve(import.meta.dirname, '../..', file), 'utf8');
+      expect(text, file).not.toMatch(/STORAGE_TEST_LOOPBACK|GOOGLE_OAUTH_MOCK/);
+    }
   });
 });
 
