@@ -17,6 +17,7 @@ import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
 import * as platform from './routes/platform';
+import * as storage from './routes/storage';
 import * as tenants from './routes/tenants';
 import * as t from './routes/tournaments';
 
@@ -110,6 +111,15 @@ route('POST', '/api/players', t.createPlayer);
 route('PATCH', '/api/players/:id', t.updatePlayer);
 route('DELETE', '/api/players/:id', t.deletePlayer);
 route('POST', '/api/media/:bucket', media.upload);
+
+// Bring-your-own storage (WP-S): owner changes, co-admins read
+route('GET', '/api/tournaments/:id/storage', storage.get);
+route('PUT', '/api/tournaments/:id/storage', storage.save);
+route('PATCH', '/api/tournaments/:id/storage', storage.patch);
+route('DELETE', '/api/tournaments/:id/storage', storage.disconnect);
+route('POST', '/api/tournaments/:id/storage/verify', storage.verify);
+route('POST', '/api/tournaments/:id/storage/activate', storage.activate);
+route('POST', '/api/tournaments/:id/storage/migrate', storage.migrate);
 
 // CSV bulk import (admin, all-or-nothing)
 route('POST', '/api/admin/import/teams', imports.teams);

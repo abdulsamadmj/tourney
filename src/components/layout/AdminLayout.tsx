@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks } from 'lucide-react';
+import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks, HardDrive } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { RailLayout, type RailItem } from './RailLayout';
@@ -9,6 +9,7 @@ const ADMIN_ITEMS: RailItem[] = [
   { label: 'Setup', title: 'Setup checklist', path: '/admin/setup', icon: ListChecks },
   { label: 'Settings', title: 'Tournament settings', path: '/admin/settings', icon: Settings },
   { label: 'Members', title: 'Tournament members', path: '/admin/members', icon: UserCog },
+  { label: 'Storage', title: 'Photo and logo storage', path: '/admin/storage', icon: HardDrive },
   { label: 'Teams', title: 'Teams', path: '/admin/teams', icon: Users },
   { label: 'Players', title: 'Players roster', path: '/admin/players', icon: UserPlus },
   { label: 'Auction', title: 'Auction controller', path: '/admin/auction', icon: Gavel, auction: true, fill: true },

@@ -15,4 +15,18 @@ interface Env {
    * only when the request host is localhost. Never set in wrangler.jsonc.
    */
   GOOGLE_OAUTH_MOCK?: string;
+  /**
+   * Key-encryption keys for tenant storage credentials (bring-your-own storage, worker/storage):
+   * 32 random bytes, base64 (`wrangler secret put CRED_KEK_V1`). Add CRED_KEK_V2 to rotate: new
+   * seals use the highest version, old rows still open. Unset: connecting a bucket answers 503
+   * (localhost uses a fixed development key).
+   */
+  CRED_KEK_V1?: string;
+  CRED_KEK_V2?: string;
+  /**
+   * Tests only: 'on' maps `<label>.loop<port>.storage-fake.dev` storage endpoints to a fake S3
+   * server on 127.0.0.1 (worker/storage/loopback.ts). Honoured only when the request host is
+   * localhost. Never set in wrangler.jsonc.
+   */
+  STORAGE_TEST_LOOPBACK?: string;
 }
