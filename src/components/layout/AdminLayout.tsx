@@ -12,7 +12,7 @@ const ADMIN_ITEMS: RailItem[] = [
   { label: 'Fixtures', title: 'Fixtures and scheduler', path: '/admin/fixtures', icon: Calendar },
   { label: 'Match scorer', title: 'Live match scorer', path: '/admin/matches', icon: PlaySquare },
   { label: 'Standings', title: 'Standings', path: '/admin/standings', icon: BarChart3 },
-  { label: 'Captains', title: 'Provision captains', path: '/admin/captains', icon: Shield },
+  { label: 'Captains', title: 'Captains and invite links', path: '/admin/captains', icon: Shield },
 ];
 
 export const AdminLayout: React.FC = () => {

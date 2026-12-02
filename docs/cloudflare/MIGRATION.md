@@ -26,10 +26,10 @@ browser (React SPA)
 Worker  worker/index.ts ──────── auth, validation, RLS-equivalent checks
    │  reads/writes                    │ auction commands (RPC)     │ upgrade
    ▼                                  ▼                            ▼
-  D1 (tinkerfootball)  ◄──── AuctionRoom DO, one per tournament: serial command queue,
-   ▲                          D1 batch writes, broadcast "auction"/"matches" updates
+  D1 (tourney)  ◄──── AuctionRoom DO, one per tournament: serial command queue,
+   ▲                   D1 batch writes, pushes a live snapshot ("auction") / "matches" updates
    │
-  R2 (tinkerfootball-media) ◄── /api/media/:bucket uploads, /media/* reads (immutable, edge cached)
+  R2 (tourney-media) ◄── /api/media/:bucket uploads, /media/* reads (immutable, edge cached)
 Static assets (dist/) served before the Worker runs; index.html is the SPA fallback.
 ```
 
@@ -164,23 +164,30 @@ out loud in the room. If you want the hardened behaviour back, it is a filter in
 ### Realtime → Durable Object WebSockets
 
 Supabase channels (`postgres_changes` on auctions, bids, auction_players; matches,
-match_events) only triggered a refetch. The Cloudflare backend keeps that contract:
+match_events) only triggered a refetch. The Cloudflare backend keeps that contract, and for
+the auction it also ships the data so the refetch is free:
 
 - `GET /api/realtime/:tournamentId?topics=auction,matches` upgrades to a WebSocket on the
   tournament's AuctionRoom (hibernation API, so idle sockets cost nothing; `ping`/`pong`
   heartbeats are auto-answered without waking the object).
-- Every successful auction command broadcasts `{type:"update", topic:"auction"}`. Match, team,
+- Every successful auction command broadcasts `{type:"update", topic:"auction", epoch, seq,
+  snapshot}`: the room builds the live snapshot (tournament, settings, auction, catalogue,
+  teams, last 30 bids; the REST shapes) once and sends it to every socket. The browser serves
+  its reload from it (`src/lib/cloudflare/liveCache.ts`) instead of five requests per viewer,
+  which keeps a 100-viewer auction inside the Workers Free limits (FREE_TIER.md). Public
+  tournaments only; otherwise, or if the build fails, a plain notification. Match, team,
   player and settings writes call the room's `notify()` with the right topic.
 - `src/lib/cloudflare/realtime.ts` shares one socket per tournament per tab, reconnects with
   1 s → 30 s jittered backoff, reconnects on `online`/tab focus, and after a reconnect fires
   every subscriber once so missed updates resync. Bursts are coalesced (40 ms).
-- Reads stay authorised in one place (the REST endpoints); the socket carries no data.
+- The socket upgrade is authorised like the REST reads (`visibleTournament`), and snapshots
+  contain only what the public auction endpoints return.
 
 ### Storage → R2
 
 | Supabase Storage | R2 |
 |---|---|
-| buckets `player-photos`, `team-logos`, `tournament-assets` | one bucket `tinkerfootball-media`, keys prefixed `<bucket>/` |
+| buckets `player-photos`, `team-logos`, `tournament-assets` | one bucket `tourney-media`, keys prefixed `<bucket>/` |
 | public read | `GET /media/<key>`: `Cache-Control: public, max-age=31536000, immutable`, ETag/304, edge cache (Cache API, custom domains only), `nosniff`, a sandboxing CSP (so a migrated SVG cannot run script) |
 | admin write, 5 MB, jpeg/png/webp (+svg) | `POST /api/media/:bucket?tournament_id=`: admin only, 5 MB, jpeg/png/webp checked by declared type **and magic bytes**; SVG uploads are no longer accepted |
 | `getPublicUrl()` | returns `${MEDIA_PUBLIC_BASE}/<key>` (default `/media/...`, a same-origin, domain-independent URL) |
@@ -195,13 +202,14 @@ DEPLOY.md); existing `/media/...` values keep working through the Worker.
 
 | Supabase Auth | Worker |
 |---|---|
-| email + password | `POST /api/auth/login`; PBKDF2-HMAC-SHA256, 100,000 iterations (the Workers maximum), 16-byte salt, stored as `pbkdf2_sha256$iter$salt$hash` |
+| email + password (admins) | `POST /api/auth/login`; PBKDF2-HMAC-SHA256, 20,000 iterations by default (~4 ms CPU, inside the Workers Free 10 ms; `PASSWORD_HASH_ITERATIONS`, max 100,000), 16-byte salt, stored as `pbkdf2_sha256$iter$salt$hash`; a hash at another cost is re-hashed on the next sign-in |
+| — (captains) | **invite links** `https://<host>/invite#<token>`: 32-byte base64url token in the URL fragment, SHA-256 stored in `invites` (0003), reusable until revoked or expired (30 days); the SPA posts it to `POST /api/auth/invite`, which sets a 30-day session tied to the invite (`sessions.invite_id`), so revoking or regenerating the link signs those devices out. Admin: `/api/admin/captains` (list, create, regenerate, revoke), `/api/admin/invites/regenerate`; CLI `npm run cf:invite` |
 | JWT in localStorage, auto refresh | random 256-bit token in a `tf_session` cookie: `HttpOnly; Secure; SameSite=Strict; Path=/`, 14-day lifetime (`SESSION_TTL_DAYS`); D1 stores only its SHA-256 |
 | `getSession` / `onAuthStateChange` | `GET /api/auth/me` on load (200 with nulls when signed out) |
 | `signOut` | `POST /api/auth/logout` deletes the session row |
 | — | `POST /api/auth/password` (change password; signs out other sessions). No UI yet. |
 | roles from `profiles.role` | same; loaded with the session |
-| edge function `provision-captain` | `POST /api/admin/captains`: same request and response shape, team must have no captain, temporary password generated (or given), account flagged `must_change_password` |
+| edge function `provision-captain` | `POST /api/admin/captains {team_id, display_name, email?}`: captain account without a password, assigned to a team that has no captain, returns the invite link (once) |
 | first admin via dashboard / SQL | `scripts/cf-create-user.ts` (see DEPLOY.md) |
 
 Hardening: failed sign-ins are throttled (8 per email, 30 per IP, per 15 min); unknown emails
@@ -233,8 +241,9 @@ is built. `scripts/rehearsal/mock-supabase.ts` imitates the Supabase endpoints s
 
 - **One Durable Object per tournament** for auction writes and fan-out; D1 stays the source of
   truth (the DO keeps no auction state of its own, so it can be evicted or moved freely).
-- **Notifications, not data, over the socket**: one authorisation path, and the existing
-  `useLiveAuction` diffing works unchanged.
+- **Snapshots over the socket for the auction**, notifications for matches: the existing
+  `useLiveAuction` diffing works unchanged (it reads through dataService, which answers from
+  the pushed snapshot), and request volume no longer grows with viewers × changes.
 - **Hand-rolled email + password auth** instead of better-auth: the app needs two roles,
   admin-created accounts, no sign-up and no email verification: a few hundred lines on WebCrypto and D1, no dependency.
 - **Media through the Worker** (`/media/*`) by default: same origin, no extra DNS, and the
@@ -244,14 +253,15 @@ is built. `scripts/rehearsal/mock-supabase.ts` imitates the Supabase endpoints s
 
 ## Risks
 
-- **CPU on Workers Free.** A 100k-iteration PBKDF2 takes ~15–20 ms CPU; Free allows 10 ms per
-  request. Use Workers Paid, or lower `PASSWORD_HASH_ITERATIONS` (DEPLOY.md).
+- **CPU on Workers Free.** Resolved: PBKDF2 defaults to 20,000 iterations (~4 ms) and only
+  admins use passwords; captains use invite links (one SHA-256).
 - **Region.** D1 has one primary; every auction command does D1 round trips from the DO. Create
   D1 near the venue (`--location apac` for India) so the DO, which starts near its first user,
   and D1 are close. Locally a burst of 30 simultaneous bids completed in < 100 ms each.
 - **Behaviour differences** listed above (public wallets and bids, admin proxy bids, persisted
   fixture generation, score updates on goal events, nominate resetting a stranded player).
-- **Accounts after migration** need new passwords; there is no password-change screen yet
-  (the API exists).
+- **Fresh start**: production starts empty (0004_fresh_start.sql); the Supabase data copy
+  below is not part of the launch.
 - **Writes during cutover** to Supabase after the export are lost; freeze writes (see DEPLOY.md).
-- **Static asset limit** of 25 MiB per file: the narrator's ONNX runtime wasm is 21.6 MB.
+- **Static asset limit** of 25 MiB per file: resolved, the narrator's 21.6 MB ONNX runtime
+  wasm loads from jsDelivr (pinned) and is not deployed.

@@ -14,7 +14,7 @@
     "cf:types": "wrangler types --strict-vars=false",
     "cf:build": "VITE_BACKEND=cloudflare vite build",
     "cf:dev": "wrangler dev",
-    "cf:check": "npm run cf:types && npm run typecheck && npm test && npm run cf:build && wrangler deploy --dry-run",
+    "cf:check": "npm run cf:types && npm run typecheck && npm test && npm run cf:build && wrangler deploy --dry-run && npm run build:demo && wrangler deploy -c wrangler.demo.jsonc --dry-run",
     "cf:deploy": "npm run cf:build && wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply tourney --local",
     "db:migrate": "wrangler d1 migrations apply tourney --remote",
