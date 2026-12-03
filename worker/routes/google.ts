@@ -1,6 +1,6 @@
 /**
- * Google sign-in routes (docs/design/AUTH_PLATFORM_PLAN.md section 3.2). Handlers call the engine
- * (worker/auth/engine.ts), never an auth library.
+ * Google sign-in routes: the only way organisers sign in or sign up (docs/design/AUTH_PLATFORM.md).
+ * Handlers call the engine (worker/auth/engine.ts).
  *
  *   POST /api/auth/google/start  {intent:'continue'|'link', next?, invite_token?} -> {url} + state cookie.
  *        404 google_off unless googleConfigured(env) && setting google_signin === 'on'.
@@ -11,11 +11,10 @@
  *   GET  /api/auth/callback/google -> engine.callback (always a 302; errors go to /login?error= or
  *        /account?error= for link; new users land on /new). A sign-in also ends the browser's
  *        previous session of either kind (one identity per browser).
- *   POST /api/auth/google/unlink -> engine.unlinkGoogle (400 last_sign_in_method when Google is the
- *        only way in); audit user.google_unlinked.
  *
- * Account linking is never automatic into an unverified local email (the engine answers
- * account_not_linked); existing users connect Google from /account while signed in (intent link).
+ * There is no "disconnect Google" (it is the only method): `link` replaces the account's Google
+ * sign-in instead (/account, e.g. after a recovery link). Account linking is never automatic into
+ * an unverified local email (the engine answers account_not_linked).
  */
 import type { GoogleCallbackError, GoogleStartInput } from '../../src/types/tenancy';
 import { getEngine, googleConfigured, withCookies } from '../auth/engine';
@@ -23,7 +22,6 @@ import { clearOrganiserCookies, clearSessionCookie, clientIp, destroyOrganiserSe
 import { requireOrganiser, type Ctx } from '../context';
 import { HttpError, badRequest, json, readJson } from '../http';
 import { enforceRate, oauthStartRateRule } from '../limits';
-import { auditStatement } from '../platform/audit';
 import { effectiveSignupMode, getSettings } from '../platform/settings';
 import type { PlatformSettings } from '../../src/types/platform';
 import { findActiveMemberInvite } from './members';
@@ -133,12 +131,4 @@ export async function callback(c: Ctx, _p: Params): Promise<Response> {
   if (opensSession(res) && c.session?.kind === 'organiser') jobs.push(destroyOrganiserSession(c.env, c.request));
   await Promise.all(jobs);
   return new Response(null, { status: res.status, headers });
-}
-
-/** POST /api/auth/google/unlink */
-export async function unlink(c: Ctx, _p: Params): Promise<Response> {
-  const actor = requireOrganiser(c);
-  await (await getEngine(c)).unlinkGoogle(c);
-  await auditStatement(c, { action: 'user.google_unlinked', target_type: 'user', target_id: actor.userId, target_label: actor.email }).run();
-  return json({ success: true });
 }

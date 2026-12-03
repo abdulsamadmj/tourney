@@ -15,9 +15,9 @@
  * looked up. Captains created here have no password (NO_PASSWORD); an email is optional and
  * only recorded on the profile.
  */
-import { NO_PASSWORD } from '../auth/password';
 import {
   INSERT_INVITES_SQL,
+  NO_PASSWORD,
   inviteJson,
   inviteState,
   inviteUrl,

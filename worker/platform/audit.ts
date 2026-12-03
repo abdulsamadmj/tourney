@@ -14,6 +14,8 @@ export const AUDIT_ACTIONS = [
   'user.signup',
   'user.google_linked',
   'user.google_unlinked',
+  'user.recovery_link',
+  'user.recovery_login',
   'user.disable',
   'user.enable',
   'user.sign_out',

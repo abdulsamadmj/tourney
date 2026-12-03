@@ -80,13 +80,6 @@ export function canRevokeAdmin(actorId: string, target: GuardUser, adminCount: n
   return null;
 }
 
-/** Reset password: organisers only, and not yourself (change your own under Account). */
-export function canResetPassword(actorId: string, target: GuardUser): HttpError | null {
-  if (target.kind !== 'organiser') return refuse('captain_account', 'Captains sign in with invite links and have no password.');
-  if (target.id === actorId) return refuse('cannot_target_self', 'Change your own password under Account.');
-  return null;
-}
-
 /** View as: active organiser accounts that are not platform admins, never yourself. */
 export function canImpersonate(actorId: string, target: GuardUser): HttpError | null {
   if (target.id === actorId) return refuse('cannot_target_self', 'You cannot view the app as yourself.');
@@ -291,10 +284,8 @@ export interface UserSqlRow {
   created_at: string;
   last_sign_in_at: string | null;
   image: string | null;
-  /** Comma-separated provider ids of usable sign-in accounts. */
+  /** Comma-separated provider ids of the account's sign-in rows (auth_accounts). */
   providers: string | null;
-  /** auth_users.password_hash is a PBKDF2 hash (an account without a credential row yet). */
-  legacy_password: number;
   owned_count: number;
   co_admin_count: number;
 }
@@ -310,9 +301,9 @@ export function guardUser(row: UserSqlRow, now = Date.now()): GuardUser {
 export function decodeUserRow(row: UserSqlRow, now = Date.now()): PlatformUserRow {
   const kind = userKind(row);
   const providers = new Set((row.providers ?? '').split(',').filter(Boolean));
-  const methods: SignInMethod[] = [];
-  if (kind === 'organiser' && (providers.has('credential') || row.legacy_password === 1)) methods.push('password');
-  if (providers.has('google')) methods.push('google');
+  // Captains always sign in with their invite link; organisers with Google (none: locked out until
+  // a recovery link, docs/PLATFORM_ADMIN.md).
+  const methods: SignInMethod[] = kind === 'captain' ? ['invite_link'] : providers.has('google') ? ['google'] : [];
   const disabled = isDisabled(row.disabled, row.disabled_until, now);
   return {
     id: row.id,
@@ -376,10 +367,9 @@ export function decodeTournamentRow(row: TournamentSqlRow, storage: StorageBacke
 
 /** Every column decodeUserRow needs. Never selects a password hash. */
 export const USER_SELECT = `SELECT u.id, u.email, u.name, u.platform_role, u.disabled, u.disabled_until, u.disabled_reason,
-       u.created_at, u.last_sign_in_at, u.image, (u.password_hash LIKE 'pbkdf2_sha256$%') AS legacy_password,
+       u.created_at, u.last_sign_in_at, u.image,
        p.role AS profile_role, p.display_name,
-       (SELECT group_concat(a.provider_id) FROM auth_accounts a
-         WHERE a.user_id = u.id AND (a.provider_id <> 'credential' OR a.password IS NOT NULL)) AS providers,
+       (SELECT group_concat(a.provider_id) FROM auth_accounts a WHERE a.user_id = u.id) AS providers,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'owner') AS owned_count,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'admin') AS co_admin_count
   FROM auth_users u LEFT JOIN profiles p ON p.id = u.id`;

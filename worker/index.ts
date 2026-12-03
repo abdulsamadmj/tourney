@@ -7,7 +7,6 @@ import { loadSession } from './auth/session';
 import { impersonationGuard, type Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
 import { AUDIT_RETENTION_DAYS } from './platform/audit';
-import * as account from './routes/account';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
@@ -17,6 +16,7 @@ import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
 import * as platform from './routes/platform';
+import * as recovery from './routes/recovery';
 import * as storage from './routes/storage';
 import * as tenants from './routes/tenants';
 import * as t from './routes/tournaments';
@@ -34,18 +34,18 @@ function route(method: string, path: string, handler: Handler): void {
   ROUTES.push({ method, pattern: new RegExp(`^${source}$`), handler });
 }
 
-// Auth. Nothing else under /api/auth/ is routed: better-auth's own endpoints (sign-up/email,
-// sign-in/email, admin/*, get-session, ...) answer 404 (AUTH_PLATFORM_PLAN.md 3.2).
+// Auth. Organisers: Google only; captains: invite links; the break-glass recovery link. Nothing else
+// under /api/auth/ is routed (404). The password endpoints that existed before Google-only answer
+// 410 password_sign_in_removed.
 route('GET', '/api/auth/me', auth.me);
-route('POST', '/api/auth/login', auth.login);
 route('POST', '/api/auth/logout', auth.logout);
-route('POST', '/api/auth/password', auth.changePassword);
-route('POST', '/api/auth/password/set', auth.setPassword);
 route('POST', '/api/auth/invite', auth.invite);
-route('POST', '/api/auth/signup', account.signup);
+route('POST', '/api/auth/recover', recovery.redeem);
 route('POST', '/api/auth/google/start', google.start);
 route('GET', '/api/auth/callback/google', google.callback);
-route('POST', '/api/auth/google/unlink', google.unlink);
+for (const path of ['/api/auth/login', '/api/auth/signup', '/api/auth/password', '/api/auth/password/set', '/api/auth/google/unlink']) {
+  route('POST', path, auth.gone);
+}
 
 // Platform console (section 3.3): platform admins only (401 signed out, 404 otherwise)
 route('GET', '/api/platform/overview', platform.overview);
@@ -55,7 +55,6 @@ route('DELETE', '/api/platform/users/:id', platform.deleteUser);
 route('POST', '/api/platform/users/:id/disable', platform.disableUser);
 route('POST', '/api/platform/users/:id/enable', platform.enableUser);
 route('POST', '/api/platform/users/:id/sign-out', platform.signOutUser);
-route('POST', '/api/platform/users/:id/reset-password', platform.resetPassword);
 route('POST', '/api/platform/users/:id/platform-admin', platform.setPlatformAdmin);
 route('POST', '/api/platform/users/:id/impersonate', platform.impersonate);
 route('POST', '/api/platform/impersonation/stop', platform.stopImpersonation);
@@ -202,7 +201,7 @@ export default {
    * Daily cron: drop expired sessions (both tables), sign-in attempts older than a day, captain
    * invite links that expired or were revoked more than 90 days ago (newer ones stay for the status
    * list), rate events older than 2 days, co-admin invites expired or revoked more than 30 days ago,
-   * used or expired email tokens, expired better-auth verifications (OAuth state) and platform audit
+   * used or expired email tokens, expired verifications (OAuth state, recovery links) and platform audit
    * rows older than 365 days. Then log platform totals.
    */
   async scheduled(_controller, env): Promise<void> {

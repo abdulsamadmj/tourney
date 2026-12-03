@@ -4,12 +4,13 @@
  * Rules:
  *   - First line of every handler: requirePlatformAdmin(c) (401 signed out, 404 otherwise, also
  *     while viewing as someone), except stopImpersonation (needs a session with impersonatedBy).
- *   - Every write puts auditStatement(c, {...}) in the SAME db.batch as the change. The two writes
- *     the auth engine owns (impersonation sessions, the password hash of a reset) are audited
- *     right next to the engine call. `detail` never holds a password or token.
+ *   - Every write puts auditStatement(c, {...}) in the SAME db.batch as the change. The one write
+ *     the auth engine owns (impersonation sessions) is audited right next to the engine call.
+ *     `detail` never holds a token or secret. There is no password reset: organisers sign in with
+ *     Google only; a locked-out one gets a recovery link (scripts/cf-platform.ts).
  *   - Guards (worker/platform/queries.ts, unit-tested): nobody disables, deletes or unmakes
  *     themselves; platform admins are never disabled, deleted or viewed as; the last platform
- *     admin cannot be revoked; captains never get a password or the admin role.
+ *     admin cannot be revoked; captains never get the admin role.
  *   - Disabling a user and "sign out everywhere" delete their rows in auth_sessions AND sessions.
  *   - Platform admin grant/revoke writes platform_role AND is_platform_admin (rollback mirror).
  *   - Storage column: storageInfo(row) (worker/platform/storage.ts) with the full tournaments row.
@@ -28,12 +29,10 @@ import type {
   PlatformUserDetail,
   PlatformUserSession,
   PlatformUsersPage,
-  ResetPasswordResult,
 } from '../../src/types/platform';
 import type { TournamentRole } from '../../src/types/tenancy';
 import { getEngine, googleConfigured, withCookies } from '../auth/engine';
 import { isPlaceholderEmail } from '../auth/invite';
-import { generateTempPassword } from '../auth/password';
 import { notify, requirePlatformAdmin, requireUser, type Ctx } from '../context';
 import { HttpError, badRequest, id, json, notFound, readJson } from '../http';
 import { GLOBAL_MEDIA_CAP_BYTES, LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
@@ -57,7 +56,6 @@ import {
   canGrantAdmin,
   canImpersonate,
   canReceiveTournament,
-  canResetPassword,
   canRevokeAdmin,
   confirmMatches,
   decodeTournamentRow,
@@ -295,31 +293,6 @@ export async function signOutUser(c: Ctx, p: Params): Promise<Response> {
   const target = await loadUser(c, p.id);
   await write(c, endSessions(c, target.id), { action: 'user.sign_out', ...userTarget(target) });
   return json(OK);
-}
-
-/**
- * POST /api/platform/users/:id/reset-password -> ResetPasswordResult
- * The temporary password is returned once: never logged, never in the audit row.
- */
-export async function resetPassword(c: Ctx, p: Params): Promise<Response> {
-  const actor = requirePlatformAdmin(c);
-  const target = await loadUser(c, p.id);
-  const refused = canResetPassword(actor.userId, guardUser(target));
-  if (refused) throw refused;
-  const engine = await getEngine(c);
-  const temp = generateTempPassword();
-  // Sessions end and the change is forced first (with the audit row); then the new hash.
-  await write(
-    c,
-    [
-      c.env.DB.prepare('UPDATE auth_users SET must_change_password = 1, updated_at = ? WHERE id = ?').bind(new Date().toISOString(), target.id),
-      ...endSessions(c, target.id),
-    ],
-    { action: 'user.password_reset', ...userTarget(target) },
-  );
-  await engine.adminSetPassword(c, target.id, temp);
-  const out: ResetPasswordResult = { temp_password: temp };
-  return json(out);
 }
 
 /** POST /api/platform/users/:id/platform-admin {grant} -> OkResult */

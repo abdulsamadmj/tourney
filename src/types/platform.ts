@@ -42,11 +42,17 @@ export type PlatformSettingsPatch = Partial<PlatformSettings>;
 
 // ---------------------------------------------------------------- audit
 
-/** Fixed list (worker/platform/audit.ts AUDIT_ACTIONS holds the same values at runtime). */
+/**
+ * Fixed list (worker/platform/audit.ts AUDIT_ACTIONS holds the same values at runtime).
+ * `user.google_unlinked` and `user.password_reset` are no longer written (Google-only) but stay so
+ * older rows still read and filter.
+ */
 export type AuditAction =
   | 'user.signup'
   | 'user.google_linked'
   | 'user.google_unlinked'
+  | 'user.recovery_link'
+  | 'user.recovery_login'
   | 'user.disable'
   | 'user.enable'
   | 'user.sign_out'
@@ -114,7 +120,8 @@ export interface PlatformOverview {
 
 export type UserKind = 'organiser' | 'captain';
 export type UserStatus = 'active' | 'disabled';
-export type SignInMethod = 'password' | 'google';
+/** Organisers: Google (the only method; none when 0008 removed their password and no Google is linked). Captains: invite link. */
+export type SignInMethod = 'google' | 'invite_link';
 
 /** GET /api/platform/users?q=&kind=&status=&cursor= (50 per page, newest first). */
 export interface PlatformUserRow {
@@ -169,11 +176,6 @@ export interface PlatformUserDetail extends PlatformUserRow {
 /** POST /api/platform/users/:id/disable */
 export interface DisableInput {
   reason?: string;
-}
-
-/** POST /api/platform/users/:id/reset-password: shown once, never logged or audited. */
-export interface ResetPasswordResult {
-  temp_password: string;
 }
 
 /** POST /api/platform/users/:id/platform-admin */

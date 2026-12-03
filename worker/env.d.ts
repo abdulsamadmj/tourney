@@ -5,9 +5,10 @@
  * handle them being unset.
  */
 interface Env {
-  /** Turnstile server key (`wrangler secret put TURNSTILE_SECRET`). Unset: sign-up only on localhost. */
-  TURNSTILE_SECRET?: string;
-  /** Google OAuth client (docs/design/AUTH_PLATFORM_PLAN.md section 5). Both unset: Google sign-in is off. */
+  /**
+   * Google OAuth client (docs/cloudflare/GOOGLE_OAUTH.md). Google is the only organiser sign-in:
+   * both unset means no organiser can sign in (captains still can, with invite links).
+   */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   /**

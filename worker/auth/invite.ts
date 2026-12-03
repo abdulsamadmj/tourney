@@ -57,6 +57,13 @@ export function isInviteToken(value: unknown): value is string {
   return typeof value === 'string' && INVITE_TOKEN_RE.test(value);
 }
 
+/**
+ * auth_users.password_hash of every account (NOT NULL column): nobody signs in with a password
+ * (organisers use Google, captains invite links). Migration 0008 set it on every existing row;
+ * older rows may have carried '!invite-only' or '!better-auth', which meant the same.
+ */
+export const NO_PASSWORD = '!no-password';
+
 /** auth_users.email is NOT NULL UNIQUE; captains without an email get an unroutable placeholder. */
 export const placeholderEmail = (userId: string) => `${userId}@invite.invalid`;
 export const isPlaceholderEmail = (email: string | null | undefined) => !!email && email.endsWith('@invite.invalid');

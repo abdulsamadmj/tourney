@@ -13,18 +13,30 @@
  *   node scripts/cf-platform.ts revoke-platform-admin <email>   # refused by the SQL when it is the last one
  *   node scripts/cf-platform.ts signup-mode <open|invite|closed>
  *   node scripts/cf-platform.ts audit [rows]                # newest platform audit rows (default 50)
+ *   node scripts/cf-platform.ts recovery-link <email> [origin]  # break-glass sign-in link (below)
  *
  *   npx wrangler d1 execute tourney --remote --command "$(node scripts/cf-platform.ts disable spam@x.io)"
  *
  * Every change also writes a platform_audit row (actor_email 'cli'), as the console does.
  * A disabled account cannot sign in, its sessions (auth_sessions and sessions) end, and its
  * tournaments stay. Closing sign-up can also be done with the SIGNUP_MODE var (the kill switch).
+ *
+ * recovery-link: the lockout safety net (Google is the only organiser sign-in). Prints the SQL to
+ * stdout and the link to stderr, so `d1 "$(node scripts/cf-platform.ts recovery-link a@b.c)"` runs
+ * the SQL and leaves the link on the terminal. The token (32 random bytes) never reaches D1: the SQL
+ * stores its SHA-256 in auth_verifications (identifier 'recovery:<hex>'), valid 15 minutes, single
+ * use; it replaces any earlier unused link of that account and writes an audit row
+ * (`user.recovery_link`). Opening <origin>/recover#<token> signs that organiser in once (audit
+ * `user.recovery_login`) and lands on /account, where they connect a Google account. Organisers
+ * only (never captains). Origin: the second argument, else https://tourney.samadmj4.workers.dev.
  */
-const [command, arg] = process.argv.slice(2);
+import { createHash, randomBytes } from 'node:crypto';
+
+const [command, arg, arg2] = process.argv.slice(2);
 const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const USAGE =
   'usage: node scripts/cf-platform.ts list | tournaments | disable <email> | enable <email> | make-platform-admin <email> | ' +
-  'revoke-platform-admin <email> | signup-mode <open|invite|closed> | audit [rows]';
+  'revoke-platform-admin <email> | signup-mode <open|invite|closed> | audit [rows] | recovery-link <email> [origin]';
 const fail = (m: string): never => {
   console.error(`error: ${m}`);
   console.error(USAGE);
@@ -108,10 +120,49 @@ VALUES ('cli', 'setting.update', 'setting', 'signup_mode', 'signup_mode', '{"via
   }
 }
 
+/** Minutes a recovery link stays valid (worker/routes/recovery.ts RECOVERY_MINUTES). */
+const RECOVERY_MINUTES = 15;
+const DEFAULT_ORIGIN = 'https://tourney.samadmj4.workers.dev';
+
+/** SQL that stores a recovery token's hash for an organiser, and the link that redeems it. */
+function recoveryLink(e: string, origin: string, token = randomBytes(32).toString('base64url')): { sql: string; url: string } {
+  const identifier = `recovery:${createHash('sha256').update(token).digest('hex')}`;
+  const who = `(SELECT u.id FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.email = ${q(e)} AND p.role = 'admin')`;
+  const sql = `DELETE FROM auth_verifications WHERE identifier LIKE 'recovery:%' AND json_extract(value, '$.user_id') = ${who};
+INSERT INTO auth_verifications (id, identifier, value, expires_at, created_at, updated_at)
+SELECT lower(hex(randomblob(16))), '${identifier}', json_object('user_id', u.id),
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+${RECOVERY_MINUTES} minutes'), ${NOW}, ${NOW}
+  FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.email = ${q(e)} AND p.role = 'admin';
+INSERT INTO platform_audit (actor_email, action, target_type, target_id, target_label, detail)
+SELECT 'cli', 'user.recovery_link', 'user', u.id, u.email, '{"via":"cf-platform","minutes":${RECOVERY_MINUTES}}'
+  FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.email = ${q(e)} AND p.role = 'admin';
+SELECT COUNT(*) AS recovery_links_created FROM auth_verifications WHERE identifier = '${identifier}';`;
+  return { sql, url: `${origin.replace(/\/+$/, '')}/recover#${token}` };
+}
+
+function origin(): string {
+  const o = (arg2 ?? process.env.TOURNEY_ORIGIN ?? DEFAULT_ORIGIN).trim();
+  let u: URL;
+  try {
+    u = new URL(o);
+  } catch {
+    return fail(`invalid origin ${o}`);
+  }
+  if (u.protocol !== 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(u.hostname)) fail('origin must be https (or http on localhost)');
+  return u.origin;
+}
+
 function mode(): string {
   const m = arg?.trim().toLowerCase();
   if (m !== 'open' && m !== 'invite' && m !== 'closed') fail('signup-mode needs open, invite or closed');
   return m!;
 }
 
-console.log(platformSql(command, command === 'signup-mode' ? mode : email, arg));
+if (command === 'recovery-link') {
+  const { sql, url } = recoveryLink(email(), origin());
+  console.log(sql);
+  console.error(`\nRecovery link for ${email()} (valid ${RECOVERY_MINUTES} minutes once the SQL has run, single use; send it privately):\n${url}\n` +
+    'The last statement must show recovery_links_created = 1 (0: no organiser account with that email).');
+} else {
+  console.log(platformSql(command, command === 'signup-mode' ? mode : email, arg));
+}

@@ -1,22 +1,23 @@
 /**
  * WP2: accounts, tenants and members (docs/design/MULTI_TENANT.md sections 3.1 and 8.1).
- * Pure helpers, plus the sign-up handler run against the real migrations on an in-memory SQLite
- * (node:sqlite) behind a small D1 adapter, so the rate limits and Turnstile can be exercised on a
+ * Pure helpers, plus the Google routes and the recovery link run against the real migrations on an
+ * in-memory SQLite (node:sqlite) behind a small D1 adapter, so rate limits can be exercised on a
  * non-local host, which the API tests (wrangler dev on 127.0.0.1, RATE_LIMITS off) cannot do.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { spawnSync } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionPayload } from '../../src/types/tenancy';
-import { sha256Hex } from '../auth/invite';
-import { TURNSTILE_VERIFY_URL, turnstileMode, verifyTurnstile } from '../auth/turnstile';
+import type { RecoverResult } from '../../src/types/tenancy';
+import { getEngine } from '../auth/engine';
+import { randomToken, sha256Hex } from '../auth/invite';
 import type { Ctx } from '../context';
 import { HttpError } from '../http';
-import { APP_LIMITS, SIGNUPS_PER_IP_HOUR } from '../limits';
-import { parseSignup, signup } from '../routes/account';
-import { appConfig, buildAppConfig, inviteLanding, setPassword } from '../routes/auth';
-import { callback as googleCallback, googleEnabledWith, safeNext, start as googleStart, unlink as googleUnlink } from '../routes/google';
+import { APP_LIMITS } from '../limits';
+import { appConfig, buildAppConfig, gone, inviteLanding } from '../routes/auth';
+import { callback as googleCallback, googleEnabledWith, safeNext, start as googleStart } from '../routes/google';
+import { RECOVERY_GLOBAL_HOUR, RECOVERY_PER_IP_HOUR, recoveryIdentifier, redeem } from '../routes/recovery';
 import { nonceMatches } from '../auth/handRolled';
 import { loadSession } from '../auth/session';
 import { settingDefaults } from '../platform/settings';
@@ -73,7 +74,6 @@ function sqliteD1() {
   return {
     raw: db,
     prepare: (sql: string) => new Stmt(sql),
-    // better-auth detects D1 by prepare + batch + exec (phase 2 sign-up runs through it).
     exec: async (sql: string) => {
       db.exec(sql);
       return { count: 0, duration: 0 };
@@ -116,10 +116,8 @@ function makeCtx(opts: {
       DB: opts.db,
       SIGNUP_MODE: 'open',
       RATE_LIMITS: 'on',
-      PASSWORD_HASH_ITERATIONS: '10000',
       SESSION_TTL_DAYS: '14',
       DEFAULT_TOURNAMENT_SLUG: 'tourney-cup-2026',
-      TURNSTILE_SITE_KEY: '',
       BETTER_AUTH_SECRET: 'unit-test-better-auth-secret-0123456789',
       BETTER_AUTH_URL: 'https://tourney.example',
       ...opts.env,
@@ -158,34 +156,25 @@ describe('appConfig', () => {
   const cfg = (host: string, env: Record<string, string | undefined>, settings: Partial<PlatformSettings> = {}) =>
     buildAppConfig({ url: new URL(`https://${host}/`), env: { SIGNUP_MODE: 'open', ...env } as unknown as Env }, { ...settingDefaults(), ...settings });
 
-  it('reports sign-up closed without a Turnstile secret off localhost (sign-up would 503)', () => {
-    expect(cfg('tourney.example', {}).signup).toBe('closed');
-    expect(cfg('tourney.example', { TURNSTILE_SECRET: '  ' }).signup).toBe('closed');
-  });
-
-  it('follows SIGNUP_MODE on localhost without a secret, and anywhere with one', () => {
+  it('sign-up follows SIGNUP_MODE everywhere (no Turnstile: Google is the only way in)', () => {
     expect(cfg('localhost', {}).signup).toBe('open');
+    expect(cfg('tourney.example', {}).signup).toBe('open');
     expect(cfg('127.0.0.1', { SIGNUP_MODE: 'invite' }).signup).toBe('invite');
-    expect(cfg('tourney.example', { TURNSTILE_SECRET: 's3cret' }).signup).toBe('open');
-    expect(cfg('tourney.example', { TURNSTILE_SECRET: 's3cret', SIGNUP_MODE: 'invite' }).signup).toBe('invite');
+    expect(cfg('tourney.example', { SIGNUP_MODE: 'invite' }).signup).toBe('invite');
   });
 
   it('treats closed and unknown modes as closed', () => {
     expect(cfg('localhost', { SIGNUP_MODE: 'closed' }).signup).toBe('closed');
     expect(cfg('localhost', { SIGNUP_MODE: 'yes please' }).signup).toBe('closed');
-    expect(cfg('tourney.example', { TURNSTILE_SECRET: 's', SIGNUP_MODE: '' }).signup).toBe('closed');
+    expect(cfg('tourney.example', { SIGNUP_MODE: '' }).signup).toBe('closed');
   });
 
-  it('carries the site key, default slug and limits', () => {
-    const c = cfg('tourney.example', { TURNSTILE_SITE_KEY: ' 0xKEY ', TURNSTILE_SECRET: 'sec', DEFAULT_TOURNAMENT_SLUG: 'cup' });
-    expect(c.turnstile_site_key).toBe('0xKEY');
-    // The site key is only sent when the server checks tokens (secret set); otherwise no widget.
-    expect(cfg('localhost', { TURNSTILE_SITE_KEY: '0xKEY' }).turnstile_site_key).toBeNull();
-    expect(cfg('tourney.example', { TURNSTILE_SITE_KEY: '0xKEY' }).turnstile_site_key).toBeNull();
+  it('carries the default slug and limits, and no Turnstile key any more', () => {
+    const c = cfg('tourney.example', { TURNSTILE_SITE_KEY: '0xKEY', TURNSTILE_SECRET: 'sec', DEFAULT_TOURNAMENT_SLUG: 'cup' });
+    expect('turnstile_site_key' in c).toBe(false);
     expect(c.default_tournament_slug).toBe('cup');
     expect(c.email).toBe(false);
     expect(c.limits).toEqual(APP_LIMITS);
-    expect(cfg('localhost', {}).turnstile_site_key).toBeNull();
   });
 
   it('the tournaments-per-account cap follows the platform setting (same source as effectiveLimits)', () => {
@@ -232,74 +221,7 @@ describe('appConfig', () => {
   });
 });
 
-describe('Turnstile', () => {
-  it('mode: required with a secret, skipped on localhost, unavailable elsewhere', () => {
-    const m = (host: string, secret?: string) => turnstileMode({ url: new URL(`http://${host}/`), env: { TURNSTILE_SECRET: secret } as unknown as Env });
-    expect(m('tourney.example', 's')).toBe('required');
-    expect(m('localhost', 's')).toBe('required');
-    expect(m('127.0.0.1')).toBe('skip');
-    expect(m('tourney.example')).toBe('unavailable');
-  });
-
-  it('posts secret, token and IP to siteverify and trusts only success: true', async () => {
-    const calls: { url: string; form: FormData }[] = [];
-    const fetcher = (async (url: string, init: RequestInit) => {
-      calls.push({ url, form: init.body as FormData });
-      return Response.json({ success: (init.body as FormData).get('response') === 'good' });
-    }) as unknown as typeof fetch;
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: 'sek' }, 'good', '198.51.100.1', fetcher)).toBe(true);
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: 'sek' }, 'bad', 'local', fetcher)).toBe(false);
-    expect(calls[0].url).toBe(TURNSTILE_VERIFY_URL);
-    expect(calls[0].form.get('secret')).toBe('sek');
-    expect(calls[0].form.get('remoteip')).toBe('198.51.100.1');
-    expect(calls[1].form.get('remoteip')).toBeNull();
-  });
-
-  it('fails closed: no secret, no token, oversized token, HTTP error, network error', async () => {
-    const fetcher = vi.fn(async () => Response.json({ success: true }));
-    const f = fetcher as unknown as typeof fetch;
-    expect(await verifyTurnstile({}, 'tok', 'ip', f)).toBe(false);
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: 's' }, null, 'ip', f)).toBe(false);
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: 's' }, 'x'.repeat(2049), 'ip', f)).toBe(false);
-    expect(fetcher).not.toHaveBeenCalled();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: 's' }, 'tok', 'ip', (async () => new Response('', { status: 500 })) as unknown as typeof fetch)).toBe(false);
-    expect(
-      await verifyTurnstile({ TURNSTILE_SECRET: 's' }, 'tok', 'ip', (async () => {
-        throw new Error('offline');
-      }) as unknown as typeof fetch),
-    ).toBe(false);
-  });
-});
-
 // ---------------------------------------------------------------- input validation
-
-describe('parseSignup', () => {
-  it('normalises email and name', () => {
-    const p = parseSignup({ email: '  Me@Example.COM ', password: '12345678', display_name: '  Sam   Ad ' });
-    expect(p).toMatchObject({ email: 'me@example.com', display_name: 'Sam Ad', turnstile_token: null, invite_token: null });
-  });
-
-  it('rejects bad email, weak password, empty or long name, non-string tokens', () => {
-    const field = (body: Record<string, unknown>) => {
-      try {
-        parseSignup(body);
-        return 'ok';
-      } catch (e) {
-        return ((e as HttpError).details as { field: string }).field;
-      }
-    };
-    const ok = { email: 'a@b.co', password: '12345678', display_name: 'A' };
-    expect(field(ok)).toBe('ok');
-    expect(field({ ...ok, email: 'nope' })).toBe('email');
-    expect(field({ ...ok, email: `${'x'.repeat(250)}@b.co` })).toBe('email');
-    expect(field({ ...ok, password: 'short' })).toBe('password');
-    expect(field({ ...ok, password: 12345678 })).toBe('password');
-    expect(field({ ...ok, display_name: '   ' })).toBe('display_name');
-    expect(field({ ...ok, display_name: 'x'.repeat(81) })).toBe('display_name');
-    expect(field({ ...ok, turnstile_token: 5 })).toBe('turnstile_token');
-  });
-});
 
 describe('parseCreateInput', () => {
   const reason = (body: Record<string, unknown>) => {
@@ -417,120 +339,9 @@ describe('purgeTournamentMedia', () => {
   });
 });
 
-// ---------------------------------------------------------------- sign-up handler on SQLite
+// ---------------------------------------------------------------- Google routes, removed password routes, the recovery link
 
-describe('POST /api/auth/signup (handler on the real schema)', () => {
-  it('creates an organiser account and a session', async () => {
-    const db = sqliteD1();
-    const body = person({ email: 'New@Example.com' });
-    const res = await signup(makeCtx({ db, host: 'localhost', body }), {});
-    expect(res.status).toBe(201);
-    // Organiser sessions are better-auth's (phase 2): signed cookie, row in auth_sessions; tf_session is cleared.
-    expect(res.headers.getSetCookie().find(c => c.startsWith('tf.session_token='))).toMatch(/HttpOnly/);
-    const payload = (await res.json()) as SessionPayload;
-    expect(payload.user).toMatchObject({ email: 'new@example.com', must_change_password: false, email_verified: false, is_platform_admin: false });
-    expect(payload.profile).toMatchObject({ role: 'admin', display_name: body.display_name });
-    expect(payload.memberships).toEqual([]);
-    expect(payload.config.signup).toBe('open');
-    expect(db.count(`SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?`, payload.user!.id)).toBe(1);
-    expect(db.count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ? AND provider_id = 'credential'`, payload.user!.id)).toBe(1);
-    // Duplicate (any case) -> 409.
-    const dup = await errorOf(signup(makeCtx({ db, host: 'localhost', body: person({ email: 'NEW@example.com' }) }), {}));
-    expect([dup.status, dup.code]).toEqual([409, 'email_taken']);
-  });
-
-  it('fails closed with 503 off localhost without a Turnstile secret, and 403 when closed', async () => {
-    const db = sqliteD1();
-    const e = await errorOf(signup(makeCtx({ db, body: person() }), {}));
-    expect([e.status, e.code]).toEqual([503, 'signup_unavailable']);
-    const closed = await errorOf(signup(makeCtx({ db, host: 'localhost', body: person(), env: { SIGNUP_MODE: 'closed' } }), {}));
-    expect([closed.status, closed.code]).toEqual([403, 'signup_closed']);
-    expect(db.count('SELECT COUNT(*) AS n FROM auth_users')).toBe(0);
-    expect(db.count('SELECT COUNT(*) AS n FROM rate_events')).toBe(0);
-  });
-
-  it('with a secret, needs a token siteverify accepts', async () => {
-    const db = sqliteD1();
-    const fetcher = vi.fn(async (_url: string, init: RequestInit) => Response.json({ success: (init.body as FormData).get('response') === 'ok-token' }));
-    vi.stubGlobal('fetch', fetcher);
-    const env = { TURNSTILE_SECRET: 'sek' };
-    const missing = await errorOf(signup(makeCtx({ db, body: person(), env, ip: '198.51.100.20' }), {}));
-    expect([missing.status, missing.code]).toEqual([400, 'turnstile_failed']);
-    const wrong = await errorOf(signup(makeCtx({ db, body: person({ turnstile_token: 'bot' }), env, ip: '198.51.100.21' }), {}));
-    expect([wrong.status, wrong.code]).toEqual([400, 'turnstile_failed']);
-    expect(db.count('SELECT COUNT(*) AS n FROM auth_users')).toBe(0);
-    const res = await signup(makeCtx({ db, body: person({ turnstile_token: 'ok-token' }), env, ip: '198.51.100.22' }), {});
-    expect(res.status).toBe(201);
-    // Verified on a non-local host, so the cookie is Secure (and __Secure- prefixed).
-    expect(res.headers.getSetCookie().find(c => c.startsWith('__Secure-tf.session_token='))).toContain('Secure');
-    expect(fetcher).toHaveBeenCalledTimes(2); // the missing token never reached siteverify
-  });
-
-  it(`limits sign-ups to ${SIGNUPS_PER_IP_HOUR} per IP per hour (RATE_LIMITS=off is ignored off localhost)`, async () => {
-    const db = sqliteD1();
-    vi.stubGlobal('fetch', async () => Response.json({ success: true }));
-    const env = { TURNSTILE_SECRET: 'sek', RATE_LIMITS: 'off' };
-    const ip = '192.0.2.50';
-    for (let i = 0; i < SIGNUPS_PER_IP_HOUR; i++) {
-      expect((await signup(makeCtx({ db, body: person({ turnstile_token: 't' }), env, ip }), {})).status).toBe(201);
-    }
-    const e = await errorOf(signup(makeCtx({ db, body: person({ turnstile_token: 't' }), env, ip }), {}));
-    expect([e.status, e.code]).toEqual([429, 'rate_limited']);
-    // Another IP is not affected; the global counter saw every allowed sign-up.
-    expect((await signup(makeCtx({ db, body: person({ turnstile_token: 't' }), env, ip: '192.0.2.51' }), {})).status).toBe(201);
-    expect(db.count(`SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'signup_global'`)).toBe(SIGNUPS_PER_IP_HOUR + 1);
-    expect(db.count('SELECT COUNT(*) AS n FROM auth_users')).toBe(SIGNUPS_PER_IP_HOUR + 1);
-  });
-
-  it('honours RATE_LIMITS=off on localhost only', async () => {
-    const db = sqliteD1();
-    for (let i = 0; i < SIGNUPS_PER_IP_HOUR + 1; i++) {
-      expect((await signup(makeCtx({ db, host: '127.0.0.1', body: person(), env: { RATE_LIMITS: 'off' } }), {})).status).toBe(201);
-    }
-    expect(db.count('SELECT COUNT(*) AS n FROM rate_events')).toBe(0);
-  });
-
-  it('invite mode needs a usable co-admin invite token (not consumed)', async () => {
-    const db = sqliteD1();
-    const env = { SIGNUP_MODE: 'invite' };
-    const none = await errorOf(signup(makeCtx({ db, host: 'localhost', body: person(), env }), {}));
-    expect([none.status, none.code]).toEqual([403, 'signup_closed']);
-    const bogus = await errorOf(signup(makeCtx({ db, host: 'localhost', body: person({ invite_token: 'x'.repeat(43) }), env }), {}));
-    expect([bogus.status, bogus.code]).toEqual([401, 'invite_invalid']);
-
-    const tid = (db.raw.prepare(`SELECT id FROM tournaments LIMIT 1`).get() as { id: string }).id;
-    const token = 'A'.repeat(43);
-    const later = new Date(Date.now() + 86_400_000).toISOString();
-    db.raw
-      .prepare(`INSERT INTO member_invites (id, tournament_id, token_hash, created_at, expires_at) VALUES ('inv-1', ?, ?, ?, ?)`)
-      .run(tid, await sha256Hex(token), new Date().toISOString(), later);
-    const res = await signup(makeCtx({ db, host: 'localhost', body: person({ invite_token: token }), env }), {});
-    expect(res.status).toBe(201);
-    expect(db.count(`SELECT COUNT(*) AS n FROM member_invites WHERE accepted_at IS NULL`)).toBe(1);
-  });
-
-  it('stays inside the Workers Free CPU budget at the default PBKDF2 cost', async () => {
-    const db = sqliteD1();
-    const env = { PASSWORD_HASH_ITERATIONS: undefined, RATE_LIMITS: 'off' };
-    await signup(makeCtx({ db, host: 'localhost', body: person(), env }), {}); // warm up
-    const runs: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const ctx = makeCtx({ db, host: 'localhost', body: person(), env });
-      const t = process.cpuUsage();
-      const res = await signup(ctx, {});
-      const used = process.cpuUsage(t);
-      expect(res.status).toBe(201);
-      runs.push((used.user + used.system) / 1000);
-    }
-    runs.sort((a, b) => a - b);
-    // One PBKDF2 at 20k (~4 ms) plus a few queries; the budget is 10 ms per request.
-    expect(runs[2]).toBeLessThan(10);
-  });
-});
-
-// ---------------------------------------------------------------- Google routes and password/set (phase 2, WP-B)
-
-describe('Google sign-in routes and password/set (handlers on the real schema)', () => {
+describe('Google sign-in routes and the recovery link (handlers on the real schema)', () => {
   const GOOGLE_ENV = { GOOGLE_CLIENT_ID: 'unit.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'GOCSPX-unit', GOOGLE_OAUTH_MOCK: 'http://127.0.0.1:4999' };
 
   /** A Ctx for any route, with a cookie header and the session loaded like handleApi does. */
@@ -553,16 +364,22 @@ describe('Google sign-in routes and password/set (handlers on the real schema)',
       intent: string;
       nonce: string;
     };
-  /** Signs an organiser up through the handler; returns the user id and a Cookie header. */
-  const organiser = async (db: FakeD1, host = 'localhost') => {
-    const res = await signup(makeCtx({ db, host, body: person(), env: { RATE_LIMITS: 'off' } }), {});
-    const payload = (await res.json()) as SessionPayload;
-    const cookie = res.headers
-      .getSetCookie()
+  /** An organiser account (no sign-in method, as 0008 or a script leaves one) and a signed-in Cookie header for it. */
+  const organiser = async (db: FakeD1, host = 'localhost', o: { disabled?: boolean } = {}) => {
+    const p = person();
+    const userId = crypto.randomUUID();
+    const at = new Date().toISOString();
+    db.raw
+      .prepare(`INSERT INTO auth_users (id, email, password_hash, name, disabled, created_at, updated_at) VALUES (?, ?, '!no-password', ?, ?, ?, ?)`)
+      .run(userId, p.email, p.display_name, o.disabled ? 1 : 0, at, at);
+    db.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES (?, ?, ?, 'admin')`).run(userId, p.display_name, p.email);
+    const c = makeCtx({ db, host });
+    const { setCookies } = await (await getEngine(c)).signInUser(c, userId);
+    const cookie = setCookies
       .filter(x => /^(__Secure-)?tf\.session_token=[^;]/.test(x))
       .map(x => x.split(';')[0])
       .join('; ');
-    return { userId: payload.user!.id, email: payload.user!.email!, cookie };
+    return { userId, email: p.email, cookie };
   };
   /** A tf_session (sessions table) for an existing user. */
   const legacySession = async (db: FakeD1, userId: string) => {
@@ -577,7 +394,7 @@ describe('Google sign-in routes and password/set (handlers on the real schema)',
     const id = crypto.randomUUID();
     const at = new Date().toISOString();
     const tid = (db.raw.prepare(`SELECT id FROM tournaments LIMIT 1`).get() as { id: string }).id;
-    db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, '!invite-only', ?, ?)`).run(id, `${id}@invite.invalid`, at, at);
+    db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, '!no-password', ?, ?)`).run(id, `${id}@invite.invalid`, at, at);
     db.raw.prepare(`INSERT INTO profiles (id, display_name, role, tournament_id) VALUES (?, 'Cap', 'captain', ?)`).run(id, tid);
     return id;
   };
@@ -695,47 +512,128 @@ describe('Google sign-in routes and password/set (handlers on the real schema)',
     expect([noState.status, noState.headers.get('location')]).toEqual([302, '/login?error=state_mismatch']);
   });
 
-  it('password/set: first password of a Google-only account; refused when one exists', async () => {
+  it('the password routes are gone: 410 password_sign_in_removed', async () => {
     const db = sqliteD1();
-    const set = async (cookie: string | undefined, body: unknown) => setPassword(await routeCtx({ db, host: 'localhost', path: '/api/auth/password/set', body, cookie }));
-    expect((await errorOf(set(undefined, { new_password: 'a-long-password' }))).status).toBe(401);
-    const org = await organiser(db);
-    const already = await errorOf(set(org.cookie, { new_password: 'another-password-1' }));
-    expect([already.status, already.code]).toEqual([400, 'password_already_set']);
-    // A Google-only account: no credential row.
-    db.raw.prepare(`DELETE FROM auth_accounts WHERE user_id = ?`).run(org.userId);
-    // The placeholder written before the engine-neutral '!no-password' is still accepted.
-    db.raw.prepare(`UPDATE auth_users SET password_hash = '!better-auth' WHERE id = ?`).run(org.userId);
-    const short = await errorOf(set(org.cookie, { new_password: 'short' }));
-    expect([short.status, short.details]).toEqual([400, { field: 'new_password' }]);
-    expect((await set(org.cookie, { new_password: 'first-password-1' })).status).toBe(200);
-    expect(db.count(`SELECT COUNT(*) AS n FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'credential' WHERE u.id = ? AND a.password = u.password_hash`, org.userId)).toBe(1);
-    const again = await errorOf(set(org.cookie, { new_password: 'first-password-2' }));
-    expect(again.code).toBe('password_already_set');
-    // Captains have no password path.
-    const cap = await errorOf(set(await legacySession(db, captainAccount(db)), { new_password: 'first-password-1' }));
-    expect(cap.status).toBe(403);
+    const e = await errorOf(gone(await routeCtx({ db, host: 'localhost', path: '/api/auth/login', body: { email: 'a@b.c', password: 'x'.repeat(10) } })));
+    expect([e.status, e.code]).toEqual([410, 'password_sign_in_removed']);
+    expect(db.count('SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0);
   });
 
-  it('unlink: audited; refused (no audit) when Google is the last sign-in method', async () => {
+  // ---------------------------------------------------------------- recovery link
+
+  /** Stores a recovery token for `userId` the way the script's SQL does (hash only), expiring in `minutes`. */
+  const mint = async (db: FakeD1, userId: string, minutes = 15) => {
+    const token = randomToken();
+    const at = new Date();
+    db.raw
+      .prepare('INSERT INTO auth_verifications (id, identifier, value, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(crypto.randomUUID(), await recoveryIdentifier(token), JSON.stringify({ user_id: userId }), new Date(at.getTime() + minutes * 60_000).toISOString(), at.toISOString(), at.toISOString());
+    return token;
+  };
+  let ipSeq = 0;
+  /** POST /api/auth/recover from a fresh IP (unless given), on localhost with RATE_LIMITS=off (ignored here). */
+  const recover = async (db: FakeD1, token: unknown, o: { ip?: string; cookie?: string; host?: string } = {}) =>
+    redeem(await routeCtx({ db, host: o.host ?? 'localhost', path: '/api/auth/recover', body: { token }, ip: o.ip ?? `198.51.100.${++ipSeq}`, cookie: o.cookie, env: { RATE_LIMITS: 'off' } }), {});
+
+  it('recovery: a valid link signs the organiser in once, lands on /account, is audited and leaves no token behind', async () => {
     const db = sqliteD1();
     const org = await organiser(db);
-    const at = new Date().toISOString();
-    const addGoogle = () =>
-      db.raw
-        .prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, created_at, updated_at) VALUES (?, ?, 'google', ?, ?, ?)`)
-        .run(crypto.randomUUID(), `sub-${crypto.randomUUID()}`, org.userId, at, at);
-    const unlink = async (cookie?: string) => googleUnlink(await routeCtx({ db, host: 'localhost', path: '/api/auth/google/unlink', cookie }), {});
-    expect((await errorOf(unlink())).status).toBe(401);
-    expect((await errorOf(unlink(org.cookie))).code).toBe('google_not_linked');
-    addGoogle();
-    expect((await unlink(org.cookie)).status).toBe(200);
-    expect(db.count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ? AND provider_id = 'google'`, org.userId)).toBe(0);
-    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.google_unlinked' AND target_id = ? AND actor_user_id = ?`, org.userId, org.userId)).toBe(1);
-    addGoogle();
-    db.raw.prepare(`DELETE FROM auth_accounts WHERE user_id = ? AND provider_id = 'credential'`).run(org.userId);
-    const last = await errorOf(unlink(org.cookie));
-    expect([last.status, last.code]).toEqual([400, 'last_sign_in_method']);
-    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.google_unlinked'`)).toBe(1);
+    db.raw.prepare('DELETE FROM auth_sessions').run();
+    const token = await mint(db, org.userId);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE '%' || ? || '%'`, token)).toBe(0); // only the hash is stored
+    const res = await recover(db, token);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as RecoverResult;
+    expect(body.redirect).toBe('/account');
+    expect(body.user).toMatchObject({ id: org.userId, google_linked: false, google: null });
+    const cookie = res.headers.getSetCookie().find(x => x.startsWith('tf.session_token='))!;
+    expect(cookie).toMatch(/HttpOnly/);
+    expect(db.count('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?', org.userId)).toBe(1);
+    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_login' AND target_id = ? AND actor_user_id = ?`, org.userId, org.userId)).toBe(1);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(0);
+    // The session it opened is a real organiser session: it may start a Google link (the way back in).
+    googleOn(db);
+    const link = await googleStart(await routeCtx({ db, host: 'localhost', path: '/api/auth/google/start', body: { intent: 'link' }, cookie: cookie.split(';')[0] }), {});
+    expect(link.status).toBe(200);
+    // Reused: refused, nothing else written.
+    const again = await errorOf(recover(db, token));
+    expect([again.status, again.code]).toEqual([401, 'recovery_invalid']);
+    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_login'`)).toBe(1);
+  });
+
+  it('recovery: expired, wrong, malformed, captain, unknown user and disabled are refused, and the token is spent', async () => {
+    const db = sqliteD1();
+    const org = await organiser(db);
+    const expired = await mint(db, org.userId, -1);
+    const e1 = await errorOf(recover(db, expired));
+    expect([e1.status, e1.code]).toEqual([401, 'recovery_expired']);
+    expect((await errorOf(recover(db, expired))).code).toBe('recovery_invalid'); // spent even though it was refused
+    expect((await errorOf(recover(db, randomToken()))).code).toBe('recovery_invalid');
+    for (const bad of ['short', 'x'.repeat(200), 42, null, `${randomToken().slice(0, 42)}!`]) {
+      expect([bad, (await errorOf(recover(db, bad))).code]).toEqual([bad, 'recovery_invalid']);
+    }
+    expect((await errorOf(recover(db, await mint(db, captainAccount(db))))).code).toBe('recovery_invalid');
+    expect((await errorOf(recover(db, await mint(db, 'no-such-user')))).code).toBe('recovery_invalid');
+    const off = await organiser(db, 'localhost', { disabled: true });
+    const e2 = await errorOf(recover(db, await mint(db, off.userId)));
+    expect([e2.status, e2.code]).toEqual([403, 'account_disabled']);
+    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_login'`)).toBe(0);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(0);
+  });
+
+  it(`recovery: ${RECOVERY_PER_IP_HOUR} attempts per IP per hour and ${RECOVERY_GLOBAL_HOUR} platform-wide, also with RATE_LIMITS=off on localhost`, async () => {
+    const db = sqliteD1();
+    const org = await organiser(db);
+    const ip = '203.0.113.99';
+    for (let i = 0; i < RECOVERY_PER_IP_HOUR; i++) expect((await errorOf(recover(db, randomToken(), { ip }))).code).toBe('recovery_invalid');
+    // Even a valid token is refused once the IP is over the limit, and it stays usable.
+    const token = await mint(db, org.userId);
+    const limited = await errorOf(recover(db, token, { ip }));
+    expect([limited.status, limited.code]).toEqual([429, 'rate_limited']);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(1);
+    expect((await recover(db, token, { ip: '203.0.113.100' })).status).toBe(200);
+    // Platform-wide: once the hour's budget is used, every IP is refused.
+    const used = db.count(`SELECT COUNT(*) AS n FROM rate_events WHERE bucket = 'recovery_global'`);
+    for (let i = used; i < RECOVERY_GLOBAL_HOUR; i++) await errorOf(recover(db, randomToken()));
+    expect((await errorOf(recover(db, randomToken()))).code).toBe('rate_limited');
+  });
+
+  it('recovery: fails closed when the limiter cannot run (no table): nothing is redeemed', async () => {
+    const db = sqliteD1();
+    const org = await organiser(db);
+    const token = await mint(db, org.userId);
+    db.raw.exec('DROP TABLE rate_events');
+    await expect(recover(db, token)).rejects.toThrow();
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(1);
+    expect(db.count('SELECT COUNT(*) AS n FROM platform_audit')).toBe(0);
+  });
+
+  it('recovery: the SQL of `cf-platform.ts recovery-link` works on the real schema and its link redeems once', async () => {
+    const db = sqliteD1();
+    const org = await organiser(db);
+    const older = await mint(db, org.userId);
+    const script = resolve(import.meta.dirname, '../../scripts/cf-platform.ts');
+    const run = (email: string) => spawnSync(process.execPath, [script, 'recovery-link', email, 'http://localhost:4990'], { encoding: 'utf8' });
+    const r = run(org.email.toUpperCase());
+    expect(r.status).toBe(0);
+    expect(r.stdout).not.toMatch(/recover#/); // stdout is SQL only, safe to pipe into D1; the link is on stderr
+    const url = /http:\/\/localhost:4990\/recover#([A-Za-z0-9_-]{43})/.exec(r.stderr)?.[1] ?? '';
+    expect(url).toHaveLength(43);
+    expect(r.stdout).not.toContain(url);
+    db.raw.exec(r.stdout);
+    // One link per account: the script's SQL replaced the older one.
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(1);
+    expect((await errorOf(recover(db, older))).code).toBe('recovery_invalid');
+    expect(db.count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_link' AND actor_email = 'cli' AND target_id = ?`, org.userId)).toBe(1);
+    const exp = Date.parse((db.raw.prepare(`SELECT expires_at FROM auth_verifications WHERE identifier LIKE 'recovery:%'`).get() as { expires_at: string }).expires_at);
+    expect(exp - Date.now()).toBeGreaterThan(14 * 60_000);
+    expect(exp - Date.now()).toBeLessThanOrEqual(15 * 60_000 + 1000);
+    expect((await recover(db, url)).status).toBe(200);
+    expect((await errorOf(recover(db, url))).code).toBe('recovery_invalid');
+    // Captains never get one: the SQL inserts nothing.
+    const cap = captainAccount(db);
+    const capEmail = `${cap}@invite.invalid`;
+    db.raw.exec(run(capEmail).stdout);
+    expect(db.count(`SELECT COUNT(*) AS n FROM auth_verifications WHERE identifier LIKE 'recovery:%'`)).toBe(0);
   });
 });

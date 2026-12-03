@@ -1,14 +1,14 @@
 /**
- * /api/auth/*: cookie sessions. Organisers sign in with email + password through the auth engine
- * (worker/auth/engine.ts; PBKDF2 is the only expensive step; organiser sessions in auth_sessions);
- * captains with an invite link (own `sessions` table, no engine). docs/design/AUTH_PLATFORM_PLAN.md 3.2.
+ * /api/auth/*: cookie sessions. Organisers sign in with Google only (routes/google.ts, through the
+ * auth engine; organiser sessions in auth_sessions); captains with an invite link (own `sessions`
+ * table, no engine). The break-glass recovery link is routes/recovery.ts.
  *
- * Google sign-in: routes/google.ts. AppConfig.google and the effective sign-up mode come from the
- * platform settings (read in the same batch as the rest of the session payload).
+ * Password sign-in, sign-up and password changes were removed (Google-only): those paths answer
+ * 410 `password_sign_in_removed` (`gone`). AppConfig.google and the effective sign-up mode come
+ * from the platform settings (read in the same batch as the rest of the session payload).
  */
 import { getEngine, withCookies } from '../auth/engine';
 import { INVITE_SESSION_DAYS, hashInviteToken, inviteState, isInviteToken, isPlaceholderEmail } from '../auth/invite';
-import { passwordProblem } from '../auth/password';
 import {
   clearOrganiserCookies,
   clearSessionCookie,
@@ -20,17 +20,15 @@ import {
   ttlDays,
 } from '../auth/session';
 import { SETTINGS_SQL, getSettings, parseSettingRows, signupModeVar, stricterMode } from '../platform/settings';
-import { turnstileMode } from '../auth/turnstile';
 import type { PlatformSettings } from '../../src/types/platform';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
-import { requireUser, type Ctx } from '../context';
+import type { Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
-import { HttpError, badRequest, json, readJson, str } from '../http';
+import { HttpError, badRequest, json, readJson } from '../http';
 import { APP_LIMITS } from '../limits';
 import { googleEnabledWith } from './google';
 
 const WINDOW_MINUTES = 15;
-const MAX_FAILS_PER_EMAIL = 8;
 const MAX_FAILS_PER_IP = 30;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -40,18 +38,14 @@ export function signupMode(env: Env): AppConfig['signup'] {
 }
 
 /**
- * Platform configuration for the SPA, from already loaded settings (pure). Sign-up is the stricter of
- * the SIGNUP_MODE var (kill switch) and the signup_mode setting, and is reported `closed` when no
- * Turnstile secret is set outside localhost (password sign-up would 503). On localhost without a
- * secret Turnstile is skipped, so sign-up follows the mode. `google`: both Google secrets are set and
- * the setting google_signin is on.
+ * Platform configuration for the SPA, from already loaded settings (pure). Sign-up (a first Google
+ * sign-in creating an account) is the stricter of the SIGNUP_MODE var (kill switch) and the
+ * signup_mode setting. `google`: both Google secrets are set and the setting google_signin is on;
+ * when it is false no organiser can sign in (the SPA says so).
  */
 export function buildAppConfig(c: Pick<Ctx, 'env' | 'url'>, settings: PlatformSettings): AppConfig {
-  const mode = stricterMode(signupMode(c.env), settings.signup_mode);
   return {
-    signup: turnstileMode(c) === 'unavailable' ? 'closed' : mode,
-    // Only ask the browser for a Turnstile token when the server will check one (secret set).
-    turnstile_site_key: turnstileMode(c) === 'required' ? c.env.TURNSTILE_SITE_KEY?.trim() || null : null,
+    signup: stricterMode(signupMode(c.env), settings.signup_mode),
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
     // The owned-tournaments cap is a platform setting (effectiveLimits reads the same row), so the
@@ -75,7 +69,7 @@ export async function signedOutPayload(c: Ctx): Promise<SessionPayload> {
  * Session payload for /api/auth/me, /login, /signup and /invite: profile, captain team and
  * tournament, memberships (owner first, then newest) and the platform config.
  */
-export async function sessionPayload(c: Ctx, userId: string, email: string, mustChangePassword: boolean): Promise<SessionPayload> {
+export async function sessionPayload(c: Ctx, userId: string, email: string): Promise<SessionPayload> {
   const db = c.env.DB;
   const [profile, captainTeam, extra] = await Promise.all([
     getProfile(db, userId),
@@ -83,10 +77,11 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
     db.batch([
       db
         .prepare(
-          `SELECT u.email_verified, u.platform_role,
-                  EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'credential' AND a.password IS NOT NULL) AS has_password,
-                  EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'google') AS google_linked
-             FROM auth_users u WHERE u.id = ?`,
+          `SELECT u.email_verified, u.platform_role, u.image, a.id AS google_id, a.email AS google_email
+             FROM auth_users u
+             LEFT JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'google'
+            WHERE u.id = ?
+            ORDER BY a.updated_at DESC LIMIT 1`,
         )
         .bind(userId),
       db
@@ -107,18 +102,23 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
     ]),
   ]);
   const settings = parseSettingRows((extra[3].results ?? []) as { key: string; value: string }[]);
-  const user = (extra[0].results[0] ?? null) as { email_verified: number; platform_role: string; has_password: number; google_linked: number } | null;
+  const user = (extra[0].results[0] ?? null) as {
+    email_verified: number;
+    platform_role: string;
+    image: string | null;
+    google_id: string | null;
+    google_email: string | null;
+  } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
   return {
     user: {
       id: userId,
       email: isPlaceholderEmail(email) ? null : email,
-      must_change_password: mustChangePassword,
       email_verified: user?.email_verified === 1,
       is_platform_admin: user?.platform_role === 'admin',
-      has_password: user?.has_password === 1,
-      google_linked: user?.google_linked === 1,
+      google_linked: !!user?.google_id,
+      google: user?.google_id ? { email: user.google_email ?? null, image: user.image ?? null } : null,
     },
     impersonation:
       c.session?.impersonatedBy && c.session.actor.userId === userId
@@ -135,13 +135,13 @@ export async function sessionPayload(c: Ctx, userId: string, email: string, must
 /** GET /api/auth/me: current session (200 with nulls when signed out, so no console noise). */
 export async function me(c: Ctx): Promise<Response> {
   if (!c.session) return json(await signedOutPayload(c));
-  const { actor, mustChangePassword } = c.session;
+  const { actor } = c.session;
   // Sliding expiry for organiser sessions happens here only, and loads the engine only when due.
   const refreshed = sessionDueForRefresh(c) ? await (await getEngine(c)).refresh(c) : { setCookies: [] };
-  return json(await sessionPayload(c, actor.userId, actor.email, mustChangePassword), 200, withCookies(undefined, refreshed.setCookies));
+  return json(await sessionPayload(c, actor.userId, actor.email), 200, withCookies(undefined, refreshed.setCookies));
 }
 
-/** Organiser sessions are extended once older than a day (better-auth's updateAge); skip the engine otherwise. */
+/** Organiser sessions are extended once older than a day; skip the engine otherwise. */
 export function sessionDueForRefresh(c: Pick<Ctx, 'session' | 'env'>, now = Date.now()): boolean {
   const s = c.session;
   if (!s || s.kind !== 'organiser' || s.impersonatedBy) return false;
@@ -149,55 +149,13 @@ export function sessionDueForRefresh(c: Pick<Ctx, 'session' | 'env'>, now = Date
   return Date.parse(s.expiresAt) - ttlMs + 86_400_000 <= now;
 }
 
-/** POST /api/auth/login {email, password} */
-export async function login(c: Ctx): Promise<Response> {
-  const body = await readJson(c.request, 4096);
-  const email = (str(body, 'email', { required: true, max: 254 }) ?? '').trim().toLowerCase();
-  const password = str(body, 'password', { required: true, max: 256 }) ?? '';
-  if (!EMAIL_RE.test(email)) throw badRequest('Enter a valid email address.');
-
-  const db = c.env.DB;
-  const ip = clientIp(c.request);
-  const since = new Date(Date.now() - WINDOW_MINUTES * 60_000).toISOString();
-  const [byEmail, byIp] = await db.batch<{ n: number }>([
-    db.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE email = ? AND attempted_at > ?').bind(email, since),
-    db.prepare('SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND attempted_at > ?').bind(ip, since),
-  ]);
-  if ((byEmail.results[0]?.n ?? 0) >= MAX_FAILS_PER_EMAIL || (byIp.results[0]?.n ?? 0) >= MAX_FAILS_PER_IP) {
-    throw new HttpError(429, `Too many failed sign-in attempts. Try again in ${WINDOW_MINUTES} minutes.`, 'rate_limited');
-  }
-
-  // One PBKDF2 either way (unknown email, password-less account, wrong password); a disabled
-  // account gets the same 401 as a wrong password.
-  const engine = await getEngine(c);
-  let signedIn: Awaited<ReturnType<typeof engine.signInEmail>> = null;
-  try {
-    signedIn = await engine.signInEmail(c, email, password);
-  } catch (e) {
-    if (!(e instanceof HttpError && e.code === 'account_disabled')) throw e;
-  }
-  if (!signedIn) {
-    await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(email, ip, new Date().toISOString()).run();
-    // Opportunistic cleanup of old attempts.
-    c.exec.waitUntil(db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(since).run());
-    throw new HttpError(401, 'Invalid email or password.', 'invalid_credentials');
-  }
-
-  const user = await db
-    .prepare('SELECT id, email, must_change_password FROM auth_users WHERE id = ?')
-    .bind(signedIn.userId)
-    .first<{ id: string; email: string; must_change_password: number }>();
-  const now = new Date().toISOString();
-  await db.batch([
-    db.prepare('DELETE FROM login_attempts WHERE email = ?').bind(email),
-    db.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(signedIn.userId, now),
-  ]);
-  // One identity per browser: an organiser sign-in ends the tf_session one (and a previous
-  // organiser session of this browser, which the new cookie replaces).
-  if (c.session?.kind === 'legacy') await destroySession(c.env, c.request);
-  else if (c.session?.kind === 'organiser') await destroyOrganiserSession(c.env, c.request);
-  const payload = await sessionPayload(c, signedIn.userId, user?.email ?? email, user?.must_change_password === 1);
-  return json(payload, 200, withCookies({ 'set-cookie': clearSessionCookie(c.request) }, signedIn.setCookies));
+/**
+ * Removed with passwords (Google-only): POST /api/auth/login, /signup, /password, /password/set and
+ * /google/unlink. 410 so an old SPA tab gets a clear answer. (The console's reset-password route is
+ * simply gone: 404, like every unknown /api/platform path.)
+ */
+export async function gone(_c: Ctx): Promise<Response> {
+  throw new HttpError(410, 'Password sign-in was removed. Continue with Google instead.', 'password_sign_in_removed');
 }
 
 const INVITE_FAIL_KEY = '#invite';
@@ -251,7 +209,7 @@ export async function invite(c: Ctx): Promise<Response> {
   const row = isInviteToken(token)
     ? await db
         .prepare(
-          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, u.must_change_password, p.role,
+          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role,
                   t.slug AS tournament_slug
              FROM invites i JOIN auth_users u ON u.id = i.user_id JOIN profiles p ON p.id = u.id
              LEFT JOIN tournaments t ON t.id = p.tournament_id
@@ -265,7 +223,6 @@ export async function invite(c: Ctx): Promise<Response> {
           revoked_at: string | null;
           email: string;
           disabled: number;
-          must_change_password: number;
           role: string;
           tournament_slug: string | null;
         }>()
@@ -294,7 +251,7 @@ export async function invite(c: Ctx): Promise<Response> {
     return new Response(null, { status: 303, headers: cookies });
   }
   // The new captain session is not c.session: no impersonation, no organiser fields.
-  const payload = await sessionPayload({ ...c, session: null }, row.user_id, row.email, row.must_change_password === 1);
+  const payload = await sessionPayload({ ...c, session: null }, row.user_id, row.email);
   return json({ ...payload, redirect }, 200, cookies);
 }
 
@@ -304,33 +261,4 @@ export async function logout(c: Ctx): Promise<Response> {
   // deleting the auth_sessions row is all an engine sign-out does.
   await Promise.all([destroySession(c.env, c.request), destroyOrganiserSession(c.env, c.request)]);
   return json({ success: true }, 200, withCookies({ 'set-cookie': clearSessionCookie(c.request) }, clearOrganiserCookies(c.request)));
-}
-
-/** POST /api/auth/password {current_password, new_password}: also signs out other sessions. */
-export async function changePassword(c: Ctx): Promise<Response> {
-  const actor = requireUser(c);
-  const body = await readJson(c.request, 4096);
-  const current = str(body, 'current_password', { required: true, max: 256 }) ?? '';
-  const next = body.new_password;
-  const problem = passwordProblem(next);
-  if (problem) throw badRequest(problem);
-  if (actor.role !== 'admin') throw new HttpError(401, 'Current password is incorrect.', 'invalid_credentials');
-  const ok = await (await getEngine(c)).changePassword(c, current, next as string);
-  if (!ok) throw new HttpError(401, 'Current password is incorrect.', 'invalid_credentials');
-  await c.env.DB.prepare('UPDATE auth_users SET must_change_password = 0 WHERE id = ?').bind(actor.userId).run();
-  return json({ success: true });
-}
-
-/**
- * POST /api/auth/password/set {new_password}: first password of an account that has none (signed up
- * with Google). 400 password_already_set when it has one (use POST /api/auth/password instead).
- */
-export async function setPassword(c: Ctx): Promise<Response> {
-  const actor = requireUser(c);
-  if (actor.role !== 'admin') throw new HttpError(403, 'This needs an organiser account.', 'forbidden');
-  const body = await readJson(c.request, 4096);
-  const problem = passwordProblem(body.new_password);
-  if (problem) throw badRequest(problem, { field: 'new_password' });
-  await (await getEngine(c)).setOwnPassword(c, body.new_password as string);
-  return json({ success: true });
 }

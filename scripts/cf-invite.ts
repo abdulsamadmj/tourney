@@ -24,8 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { INSERT_INVITES_SQL, inviteJson, inviteUrl, makeInvite, placeholderEmail, randomToken, sha256Hex } from '../worker/auth/invite.ts';
-import { NO_PASSWORD } from '../worker/auth/password.ts';
+import { INSERT_INVITES_SQL, NO_PASSWORD, inviteJson, inviteUrl, makeInvite, placeholderEmail, randomToken, sha256Hex } from '../worker/auth/invite.ts';
 
 const argv = process.argv.slice(2);
 const flag = (n: string) => argv.includes(`--${n}`);

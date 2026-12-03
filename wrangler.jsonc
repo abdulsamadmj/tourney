@@ -49,32 +49,25 @@
     "MEDIA_PUBLIC_BASE": "/media",
     // Session lifetime in days.
     "SESSION_TTL_DAYS": "14",
-    // PBKDF2 iterations for admin passwords. 20000 costs ~4 ms CPU per sign-in, inside the
-    // Workers Free 10 ms limit. Stored in each hash; a changed value re-hashes on the next
-    // sign-in. Max 100000 (Workers limit, ~20 ms: Workers Paid only).
-    "PASSWORD_HASH_ITERATIONS": "20000",
     // Multi-tenant (docs/design/MULTI_TENANT.md section 3.3).
     // Target of old links (/auction, /admin/...) and of GET /api/tournament without ?slug.
     "DEFAULT_TOURNAMENT_SLUG": "tourney-cup-2026",
-    // Organiser sign-up: "open", "invite" (needs a co-admin invite token) or "closed".
+    // Organiser sign-up (a first Google sign-in creating an account): "open", "invite" (needs a
+    // co-admin invite token) or "closed". The console setting can only make it stricter.
     "SIGNUP_MODE": "open",
-    // Public Turnstile widget key. The server key is the secret TURNSTILE_SECRET
-    // (`wrangler secret put TURNSTILE_SECRET`). Without the secret, sign-up is skipped on
-    // localhost and closed (503) everywhere else.
-    "TURNSTILE_SITE_KEY": "0x4AAAAAAGej_EZU6mo_zTlD",
-    // D1 rate limits for sign-up, tournament creation and invites. "off" is honoured only on
-    // localhost (API tests).
+    // D1 rate limits for sign-up, Google starts, tournament creation and invites. "off" is honoured
+    // only on localhost (API tests); the recovery link is always limited.
     "RATE_LIMITS": "on",
-    // Public origin of the app, used by better-auth for organiser cookies and the Google
-    // redirect URI (<origin>/api/auth/callback/google). On localhost the request origin is used
-    // instead, so dev and tests need no override. docs/design/AUTH_PLATFORM_PLAN.md 3.4.
+    // Public origin of the app, used for organiser cookies and the Google redirect URI
+    // (<origin>/api/auth/callback/google); the BETTER_AUTH_* names are historical. On localhost
+    // the request origin is used instead, so dev and tests need no override.
     "BETTER_AUTH_URL": "https://tourney.samadmj4.workers.dev"
   },
 
   // Organiser sessions are signed with this secret (32 random bytes, base64). `wrangler deploy`
   // refuses to deploy while it is missing; locally wrangler dev only warns and the Worker uses a
-  // fixed dev secret on localhost. GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are optional secrets
-  // (Google sign-in stays off without them).
+  // fixed dev secret on localhost. GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET are the Google OAuth
+  // client: Google is the only organiser sign-in, so without them no organiser can sign in.
   // CRED_KEK_V1 is an optional secret too (32 random bytes, base64: `openssl rand -base64 32`): it
   // encrypts the keys of buckets that tournament owners connect (bring-your-own storage,
   // worker/storage). Without it, connecting a bucket answers 503 and everyone keeps using R2.

@@ -129,8 +129,8 @@ export function settingStatements(c: Pick<Ctx, 'env'>, patch: PlatformSettingsPa
 }
 
 /**
- * Sign-up mode in force: the stricter of the SIGNUP_MODE var (kill switch) and the signup_mode
- * setting. Turnstile availability is applied by appConfig / the sign-up route, not here.
+ * Sign-up mode in force (whether a first Google sign-in may create an account): the stricter of
+ * the SIGNUP_MODE var (kill switch) and the signup_mode setting.
  */
 export async function effectiveSignupMode(c: Pick<Ctx, 'env'>): Promise<SignupMode> {
   const settings = await getSettings(c);

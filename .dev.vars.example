@@ -4,9 +4,10 @@
 # All optional on localhost (docs/design/AUTH_PLATFORM_PLAN.md 3.4):
 # - BETTER_AUTH_SECRET signs organiser session cookies. Unset on localhost: a fixed dev secret is
 #   used (wrangler dev warns that the required secret is missing; that is fine locally).
-# - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET turn on "Continue with Google" (plus the platform
-#   setting google_signin = on). Real Google only works on the registered dev origins
-#   (http://localhost:5173 and http://localhost:8787); tests use a fake Google instead.
+# - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET turn on "Continue with Google", the only organiser
+#   sign-in (plus the platform setting google_signin = on). Real Google only works on the registered
+#   dev origins (http://localhost:5173 and http://localhost:8787); tests use a fake Google instead.
+#   Without them, sign in locally with a recovery link: docs/cloudflare/DEPLOY.md "Local development".
 # BETTER_AUTH_SECRET=
 # GOOGLE_CLIENT_ID=
 # GOOGLE_CLIENT_SECRET=

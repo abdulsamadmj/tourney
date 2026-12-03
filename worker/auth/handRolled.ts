@@ -1,23 +1,22 @@
 /**
- * AuthEngine without a library: the fallback of docs/design/AUTH_PLATFORM_PLAN.md section 1.4,
- * in use because gate G0 measured better-auth's first-use CPU far over the Workers Free 10 ms
- * limit (see the WP-A commit message). Same tables, same cookie format and the same behaviour as
- * worker/auth/betterAuth.ts, so loadSession (session.ts), the routes and the SPA do not change and
- * the two engines can be swapped in engine.ts.
+ * The auth engine (worker/auth/engine.ts), no auth library. Organisers sign in with Google only;
+ * captains use invite links (routes/auth.ts, no engine).
  *
  * - Organiser sessions: a row in auth_sessions (32-char random token stored raw) and the cookie
  *   `tf.session_token` (`__Secure-` on https) = token + '.' + base64(HMAC-SHA256(secret, token)),
- *   URL-encoded, HttpOnly, SameSite=Lax, Path=/, Max-Age = SESSION_TTL_DAYS; better-auth's format.
- * - Passwords: our PBKDF2 (password.ts), hash in auth_accounts.password (provider 'credential'),
- *   mirrored to auth_users.password_hash. One PBKDF2 per sign-in attempt, also for unknown emails.
+ *   URL-encoded, HttpOnly, SameSite=Lax, Path=/, Max-Age = SESSION_TTL_DAYS. Same format since
+ *   phase 2 (better-auth's), so sessions opened before Google-only stay valid.
  * - Google: authorization code flow with PKCE (S256), a nonce echoed in the ID token, and a state
  *   that is single use, expires in 10 minutes, lives in auth_verifications and is bound to this
  *   browser by a signed `tf.state` cookie. The ID token is decoded, not verified: it arrives over
  *   TLS straight from Google's token endpoint in exchange for our code + secret + verifier (OpenID
- *   Connect Core 3.1.3.7), as better-auth does on this flow. No Google token is stored.
+ *   Connect Core 3.1.3.7). No Google token is stored; the Google address is kept on the account row
+ *   (auth_accounts.email, 0008) and the picture on auth_users.image, both refreshed on each sign-in.
  * - Implicit linking (a Google sign-in whose email matches an existing account) only when the local
  *   email is verified and Google says the address is verified; otherwise `account_not_linked`.
- * - Every multi-row write is one D1 batch (atomic), unlike better-auth's sequential writes.
+ * - Linking while signed in (`intent: link`) replaces the account's Google sign-in: one Google
+ *   account per organiser (the way back in after a recovery link, scripts/cf-platform.ts).
+ * - Every multi-row write is one D1 batch (atomic).
  */
 import type { GoogleCallbackError } from '../../src/types/tenancy';
 import type { Ctx } from '../context';
@@ -25,10 +24,8 @@ import { HttpError, badRequest } from '../http';
 import { enforceRate, effectiveLimits, signupRateRules } from '../limits';
 import { auditStatement } from '../platform/audit';
 import { effectiveSignupMode } from '../platform/settings';
-import { endOtherSessions, readCredential, unlinkGoogleAccount, writeCredential } from './accounts';
 import { googleConfigured, type AuthCookies, type AuthEngine, type EngineConfig, type GoogleStartOptions } from './engine';
-import { isPlaceholderEmail } from './invite';
-import { NO_PASSWORD_ACCOUNT, dummyHash, hashIterations, hashPassword, iterationsFrom, needsRehash, verifyPassword } from './password';
+import { NO_PASSWORD, isPlaceholderEmail } from './invite';
 import { BA_COOKIE, clientIp, isDisabled, organiserCookie, organiserDisplayName, readCookie, signCookieValue, ttlDays, verifySignedCookie } from './session';
 
 export const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -135,7 +132,6 @@ interface OAuthState {
 export function createEngine(config: EngineConfig): AuthEngine {
   const { env, baseURL, secret, googleMock } = config;
   const db = env.DB;
-  const iterations = iterationsFrom(env.PASSWORD_HASH_ITERATIONS);
   const ttlSec = ttlDays(env) * 86_400;
   const https = baseURL.startsWith('https://');
   const cookieName = (name: string) => `${https ? '__Secure-' : ''}tf.${name}`;
@@ -149,8 +145,8 @@ export function createEngine(config: EngineConfig): AuthEngine {
 
   const sessionCookie = async (token: string, maxAge: number | null) => `${cookieName('session_token')}=${await signCookieValue(token, secret)}${attrs(maxAge)}`;
 
-  /** auth_sessions row + Set-Cookie. Sign-ins also stamp last_sign_in_at. */
-  const openSession = async (c: Ctx, userId: string, o: { impersonatedBy?: string; seconds?: number } = {}) => {
+  /** auth_sessions row + Set-Cookie. Sign-ins also stamp last_sign_in_at. `extra` joins the same batch. */
+  const openSession = async (c: Ctx, userId: string, o: { impersonatedBy?: string; seconds?: number; extra?: D1PreparedStatement[] } = {}) => {
     const token = randomAlnum(32);
     const now = new Date();
     const expires = new Date(now.getTime() + (o.seconds ?? ttlSec) * 1000);
@@ -174,7 +170,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
         ),
     ];
     if (!o.impersonatedBy) stmts.push(db.prepare('UPDATE auth_users SET last_sign_in_at = ? WHERE id = ?').bind(at, userId));
-    await db.batch(stmts);
+    await db.batch([...stmts, ...(o.extra ?? [])]);
     return { token, cookie: await sessionCookie(token, o.impersonatedBy ? null : ttlSec) };
   };
 
@@ -210,64 +206,6 @@ export function createEngine(config: EngineConfig): AuthEngine {
   };
 
   return {
-    async signUpEmail(c, input) {
-      const email = input.email.trim().toLowerCase();
-      if (isPlaceholderEmail(email)) throw badRequest('This address cannot be used.', { field: 'email' });
-      const hash = await hashPassword(input.password, iterations);
-      const userId = crypto.randomUUID();
-      const at = new Date().toISOString();
-      const name = organiserDisplayName(input.name, email);
-      try {
-        await db.batch([
-          db
-            .prepare(
-              `INSERT INTO auth_users (id, email, password_hash, name, email_verified, platform_role, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 0, 'user', ?, ?)`,
-            )
-            .bind(userId, email, hash, name, at, at),
-          db
-            .prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)`)
-            .bind(crypto.randomUUID(), userId, userId, hash, at, at),
-          db.prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'admin', ?, ?)`).bind(userId, name, email, at, at),
-          auditStatement(c, { action: 'user.signup', target_type: 'user', target_id: userId, target_label: email, detail: { method: 'password' }, actor: { userId, email } }),
-        ]);
-      } catch (e) {
-        if (/UNIQUE constraint failed:\s*auth_users\.email/i.test(String(e))) {
-          throw new HttpError(409, 'An account with this email already exists. Sign in instead.', 'email_taken', { field: 'email' });
-        }
-        throw e;
-      }
-      const s = await openSession(c, userId);
-      return { userId, setCookies: [s.cookie] };
-    },
-
-    async signInEmail(c, email, password) {
-      const row = await db
-        .prepare(
-          `SELECT u.id, u.disabled, u.disabled_until, u.password_hash, p.role, a.id AS account_id, a.password
-             FROM auth_users u
-             LEFT JOIN profiles p ON p.id = u.id
-             LEFT JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'credential'
-            WHERE u.email = ?`,
-        )
-        .bind(email.trim().toLowerCase())
-        .first<{ id: string; disabled: number; disabled_until: string | null; password_hash: string; role: string | null; account_id: string | null; password: string | null }>();
-      // The credential row; without one, a PBKDF2 auth_users.password_hash (an account written by
-      // a script or the previous Worker after 0006 ran) is accepted and the row is created below.
-      const candidate = row ? (row.account_id ? row.password : row.password_hash) : null;
-      const stored = candidate && hashIterations(candidate) !== null ? candidate : null;
-      // One PBKDF2 at the configured cost either way.
-      const valid = (await verifyPassword(password, stored ?? dummyHash(iterations))) && stored !== null;
-      if (!row || !valid || row.role === 'captain') return null;
-      if (isDisabled(row.disabled, row.disabled_until)) throw new HttpError(403, 'This account has been disabled.', 'account_disabled');
-      await liftExpiredDisable(row);
-      if (!row.account_id || needsRehash(stored!, iterations)) {
-        await writeCredential(db, row.id, needsRehash(stored!, iterations) ? await hashPassword(password, iterations) : stored!);
-      }
-      const s = await openSession(c, row.id);
-      return { userId: row.id, setCookies: [s.cookie] };
-    },
-
     async signOut(c) {
       const token = await cookieToken(c);
       if (token) await db.prepare('DELETE FROM auth_sessions WHERE token = ?').bind(token).run();
@@ -286,26 +224,6 @@ export function createEngine(config: EngineConfig): AuthEngine {
         .bind(new Date(now + ttlSec * 1000).toISOString(), new Date(now).toISOString(), s.sessionId)
         .run();
       return { setCookies: [await sessionCookie(token, ttlSec)] };
-    },
-
-    async changePassword(c, current, next) {
-      const s = requireSession(c);
-      const acc = await readCredential(db, s.actor.userId);
-      if (!acc?.password) throw new HttpError(400, 'This account has no password yet. Set one instead.', 'no_password');
-      if (!(await verifyPassword(current, acc.password))) return false;
-      await writeCredential(db, s.actor.userId, await hashPassword(next, iterations), endOtherSessions(db, s));
-      return true;
-    },
-
-    async setOwnPassword(c, next) {
-      const s = requireSession(c);
-      const acc = await readCredential(db, s.actor.userId);
-      if (acc?.password) throw new HttpError(400, 'This account already has a password. Change it instead.', 'password_already_set');
-      await writeCredential(db, s.actor.userId, await hashPassword(next, iterations));
-    },
-
-    async adminSetPassword(_c, userId, next) {
-      await writeCredential(db, userId, await hashPassword(next, iterations));
     },
 
     async googleStart(c, o: GoogleStartOptions) {
@@ -403,19 +321,39 @@ export function createEngine(config: EngineConfig): AuthEngine {
         .first<{ user_id: string }>();
       const accountInsert = (userId: string) =>
         db
-          .prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, scope, created_at, updated_at) VALUES (?, ?, 'google', ?, 'openid,email,profile', ?, ?)`)
-          .bind(crypto.randomUUID(), g.sub, userId, at, at);
-      const linkedAudit = (userId: string, email: string) =>
-        auditStatement(c, { action: 'user.google_linked', target_type: 'user', target_id: userId, target_label: email, actor: { userId, email } });
+          .prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, scope, email, created_at, updated_at) VALUES (?, ?, 'google', ?, 'openid,email,profile', ?, ?, ?)`)
+          .bind(crypto.randomUUID(), g.sub, userId, g.email, at, at);
+      const linkedAudit = (userId: string, email: string, detail: Record<string, unknown> | null = null) =>
+        auditStatement(c, { action: 'user.google_linked', target_type: 'user', target_id: userId, target_label: email, detail, actor: { userId, email } });
       const verifyIfSame = (userId: string) =>
         db.prepare('UPDATE auth_users SET email_verified = 1 WHERE id = ? AND email = ? AND ?').bind(userId, g.email, g.emailVerified ? 1 : 0);
+      /** Keeps the shown Google address and picture current (same batch as the session). */
+      const refreshProfile = (userId: string) => [
+        db.prepare(`UPDATE auth_accounts SET email = ?, updated_at = ? WHERE provider_id = 'google' AND account_id = ?`).bind(g.email, at, g.sub),
+        db.prepare('UPDATE auth_users SET image = COALESCE(?, image) WHERE id = ?').bind(g.picture, userId),
+      ];
 
-      // ---- connect Google to the signed-in account
+      // ---- connect Google to the signed-in account (replaces the Google account it had)
       if (st.intent === 'link') {
         const s = c.session;
         if (!s || s.kind !== 'organiser' || s.actor.userId !== st.linkUserId) return fail('/account', 'state_mismatch', [clearState]);
-        if (linked && linked.user_id !== s.actor.userId) return fail('/account', 'google_failed', [clearState]);
-        if (!linked) await db.batch([accountInsert(s.actor.userId), verifyIfSame(s.actor.userId), linkedAudit(s.actor.userId, s.actor.email)]);
+        if (linked && linked.user_id !== s.actor.userId) return fail('/account', 'google_in_use', [clearState]);
+        const userId = s.actor.userId;
+        if (linked) {
+          await db.batch(refreshProfile(userId));
+        } else {
+          const previous = await db
+            .prepare(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ? AND provider_id = 'google'`)
+            .bind(userId)
+            .first<{ n: number }>();
+          await db.batch([
+            db.prepare(`DELETE FROM auth_accounts WHERE user_id = ? AND provider_id = 'google'`).bind(userId),
+            accountInsert(userId),
+            verifyIfSame(userId),
+            db.prepare('UPDATE auth_users SET image = COALESCE(?, image) WHERE id = ?').bind(g.picture, userId),
+            linkedAudit(userId, s.actor.email, Number(previous?.n) > 0 ? { replaced: true } : null),
+          ]);
+        }
         const h = new Headers({ location: st.next, 'cache-control': 'no-store' });
         h.append('set-cookie', clearState);
         return new Response(null, { status: 302, headers: h });
@@ -446,7 +384,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
               db
                 .prepare(
                   `INSERT INTO auth_users (id, email, password_hash, name, email_verified, image, platform_role, created_at, updated_at)
-                   VALUES (?, ?, '${NO_PASSWORD_ACCOUNT}', ?, ?, ?, 'user', ?, ?)`,
+                   VALUES (?, ?, '${NO_PASSWORD}', ?, ?, ?, 'user', ?, ?)`,
                 )
                 .bind(userId, g.email, name, g.emailVerified ? 1 : 0, g.picture, at, at),
               db.prepare(`INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (?, ?, ?, 'admin', ?, ?)`).bind(userId, name, g.email, at, at),
@@ -465,15 +403,18 @@ export function createEngine(config: EngineConfig): AuthEngine {
       if (user.role === 'captain') return fail('/login', 'google_failed', [clearState]);
       if (isDisabled(user.disabled, user.disabled_until)) return fail('/login', 'banned', [clearState]);
       await liftExpiredDisable(user);
-      const s = await openSession(c, user.id);
-      const h = new Headers({ location: isNew ? '/new' : st.next, 'cache-control': 'no-store' });
+      const s = await openSession(c, user.id, { extra: isNew ? [] : refreshProfile(user.id) });
+      // New organisers go to the create wizard, unless they came to accept a co-admin invite: back to /join.
+      const landing = isNew ? (/^\/join(\?|#|$)/.test(st.next) ? '/join' : '/new') : st.next;
+      const h = new Headers({ location: landing, 'cache-control': 'no-store' });
       h.append('set-cookie', clearState);
       h.append('set-cookie', s.cookie);
       return new Response(null, { status: 302, headers: h });
     },
 
-    async unlinkGoogle(c) {
-      await unlinkGoogleAccount(db, requireSession(c).actor.userId);
+    async signInUser(c, userId, extra = []) {
+      const s = await openSession(c, userId, { extra });
+      return { setCookies: [s.cookie] };
     },
 
     async impersonate(c, userId) {

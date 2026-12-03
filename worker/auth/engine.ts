@@ -1,21 +1,19 @@
 /**
- * The auth engine seam (docs/design/AUTH_PLATFORM_PLAN.md section 3.1).
+ * The auth engine: organiser sessions and Google sign-in (docs/design/AUTH_PLATFORM.md section 2).
  *
- * Routes never import an auth library: they call this interface, loaded lazily, once per isolate,
- * only by the requests that need it (sign-in, sign-up, Google start and callback, link, password,
- * impersonation, and /me when the session is due for extension).
+ * Routes never touch cookies or the Google flow directly: they call this interface. One
+ * implementation, worker/auth/handRolled.ts (no auth library; better-auth was removed with
+ * passwords, which were its only reason to exist). It is built once per isolate and used only by
+ * the requests that need it (Google start and callback, recovery sign-in, sign-out, impersonation,
+ * and /me when the session is due for extension). A normal API request never touches it:
+ * loadSession (session.ts) reads the session with one query of its own.
  *
- * Two implementations, same tables, same cookie format, same contract tests
- * (worker/__tests__/session.test.ts):
- *   handRolled.ts  IN USE. The fallback of plan 1.4 (no dependency).
- *   betterAuth.ts  better-auth 1.7.29, dormant: gate G0 measured its first use in a fresh isolate
- *                  at ~50 ms CPU on workerd (sign-in 49, sign-up 52, Google callback 57; 18-25 ms
- *                  even with module-scope construction) against the 10 ms of Workers Free. It is not
- *                  in the Worker bundle while ENGINE below points elsewhere. Switch back (e.g. on
- *                  Workers Paid) by changing ENGINE; nothing else changes.
+ * Cookie and table formats are unchanged from phase 2 (better-auth's shapes), so sessions opened
+ * before Google-only stay valid.
  */
 import type { Ctx } from '../context';
 import { HttpError } from '../http';
+import { createEngine } from './handRolled';
 import { authSecret, isLocalUrl } from './session';
 
 export interface AuthCookies {
@@ -32,25 +30,21 @@ export interface GoogleStartOptions {
 }
 
 export interface AuthEngine {
-  /** Creates user + credential account + session. Throws HttpError 409 email_taken. */
-  signUpEmail(c: Ctx, input: { email: string; password: string; name: string }): Promise<AuthCookies & { userId: string }>;
-  /** null = wrong email or password (one PBKDF2 either way). Throws 403 account_disabled. */
-  signInEmail(c: Ctx, email: string, password: string): Promise<(AuthCookies & { userId: string }) | null>;
   signOut(c: Ctx): Promise<AuthCookies>;
   /** Extends the session when it is older than a day; returns the refreshed cookie, or none. */
   refresh(c: Ctx): Promise<AuthCookies>;
-  /** false = current password wrong. Also ends the user's other sessions (both tables). Throws 400 no_password. */
-  changePassword(c: Ctx, current: string, next: string): Promise<boolean>;
-  /** First password for a Google-only account (the caller's own). Throws 400 password_already_set. */
-  setOwnPassword(c: Ctx, next: string): Promise<void>;
-  /** Platform admin sets a password for someone else (creates the credential account if missing). */
-  adminSetPassword(c: Ctx, userId: string, next: string): Promise<void>;
   googleStart(c: Ctx, o: GoogleStartOptions): Promise<AuthCookies & { url: string }>;
-  /** GET /api/auth/callback/google. Always a redirect (302); `?error=` codes are normalised (GoogleCallbackError). */
+  /**
+   * GET /api/auth/callback/google. Always a redirect (302); `?error=` codes are normalised
+   * (GoogleCallbackError). `link` replaces the Google account the signed-in organiser had.
+   */
   callback(c: Ctx): Promise<Response>;
-  /** Throws 400 last_sign_in_method when Google is the only sign-in method. */
-  unlinkGoogle(c: Ctx): Promise<void>;
-  /** Needs the caller's own better-auth session (400 sign_in_again for a legacy session). */
+  /**
+   * Opens an organiser session for an account the caller has already checked (the break-glass
+   * recovery link, routes/recovery.ts). `extra` statements join the same D1 batch (the audit row).
+   */
+  signInUser(c: Ctx, userId: string, extra?: D1PreparedStatement[]): Promise<AuthCookies>;
+  /** Needs the caller's own organiser session (400 sign_in_again for a legacy session). */
   impersonate(c: Ctx, userId: string): Promise<AuthCookies>;
   stopImpersonating(c: Ctx): Promise<AuthCookies>;
 }
@@ -75,7 +69,7 @@ export function googleMockBase(c: Pick<Ctx, 'env' | 'url'>): string | null {
   }
 }
 
-/** Origin better-auth runs under: the request origin on localhost, else BETTER_AUTH_URL (request origin if unset). */
+/** Public origin for cookies and the Google redirect URI: the request origin on localhost, else BETTER_AUTH_URL (request origin if unset). */
 export function authBaseURL(c: Pick<Ctx, 'env' | 'url'>): string {
   if (isLocalUrl(c.url)) return c.url.origin;
   const configured = c.env.BETTER_AUTH_URL?.trim();
@@ -96,23 +90,15 @@ export interface EngineConfig {
   googleMock: string | null;
 }
 
-type EngineFactory = (config: EngineConfig) => AuthEngine;
-
 /**
  * One engine per (D1 binding, base URL, secret, mock): in production that is one per isolate. The
  * D1 binding is part of the key because unit tests build a fresh database per test.
  */
-const engines = new WeakMap<object, Map<string, Promise<AuthEngine>>>();
-let factory: Promise<EngineFactory> | null = null;
-/** The engine in use (see the header): one line to swap. */
-const ENGINE = () => import('./handRolled');
-/** Engines built in this isolate (G0 measurement and tests: proves the cache holds). */
+const engines = new WeakMap<object, Map<string, AuthEngine>>();
+/** Engines built in this isolate (tests: proves the cache holds). */
 export const engineStats = { builds: 0 };
 
-/**
- * Lazy import of the engine (ENGINE), one instance per isolate. Throws 503 auth_unavailable without
- * BETTER_AUTH_SECRET off localhost.
- */
+/** The engine for this request, built once per isolate. Throws 503 auth_unavailable without BETTER_AUTH_SECRET off localhost. */
 export function getEngine(c: Pick<Ctx, 'env' | 'url'>): Promise<AuthEngine> {
   const secret = authSecret(c.env, c.url);
   if (!secret) {
@@ -128,15 +114,11 @@ export function getEngine(c: Pick<Ctx, 'env' | 'url'>): Promise<AuthEngine> {
   }
   let engine = byKey.get(key);
   if (!engine) {
-    factory ??= ENGINE().then(m => m.createEngine);
-    engine = factory.then(create => {
-      engineStats.builds++;
-      return create(config);
-    });
-    engine.catch(() => byKey.delete(key));
+    engine = createEngine(config);
+    engineStats.builds++;
     byKey.set(key, engine);
   }
-  return engine;
+  return Promise.resolve(engine);
 }
 
 /** Appends Set-Cookie values to a Headers object. */

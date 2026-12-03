@@ -16,7 +16,7 @@ const HOUR = 3600;
 const DAY = 86_400;
 const MB = 1024 * 1024;
 
-// ---------------------------------------------------------------- sign-up (POST /api/auth/signup)
+// ---------------------------------------------------------------- sign-up (a first Google sign-in)
 export const SIGNUPS_PER_IP_HOUR = 3;
 export const SIGNUPS_PER_IP_DAY = 10;
 /** Circuit breaker for the whole platform. */
@@ -62,7 +62,7 @@ export const RATE_BUCKETS = {
 export const OAUTH_STARTS_PER_IP_HOUR = 20;
 
 /**
- * The rules POST /api/auth/signup (and a Google sign-up in the callback) applies, in order.
+ * The rules a Google sign-up (the callback creating an account) applies, in order.
  * `globalMax`: the platform setting signups_global_day (effectiveLimits), default SIGNUPS_GLOBAL_DAY.
  * A global maximum of 0 pauses sign-ups.
  */
@@ -132,10 +132,11 @@ export function rateLimitsOff(c: Pick<Ctx, 'url' | 'env'>): boolean {
 
 /**
  * Counts each rule in one batch; throws 429 `rate_limited` on the first exceeded rule; otherwise
- * records one event per rule (second batch). A no-op when rateLimitsOff(c).
+ * records one event per rule (second batch). A no-op when rateLimitsOff(c), unless `always` (the
+ * recovery link: no off switch).
  */
-export async function enforceRate(c: Ctx, rules: RateRule[]): Promise<void> {
-  if (!rules.length || rateLimitsOff(c)) return;
+export async function enforceRate(c: Ctx, rules: RateRule[], opts: { always?: boolean } = {}): Promise<void> {
+  if (!rules.length || (!opts.always && rateLimitsOff(c))) return;
   const db = c.env.DB;
   const now = Date.now();
   const counts = await db.batch<{ n: number }>(

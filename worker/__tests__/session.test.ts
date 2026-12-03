@@ -1,19 +1,16 @@
 /**
- * Phase 2 session bridge (docs/design/AUTH_PLATFORM_PLAN.md 2.5, 8.1): better-auth cookie parsing
- * for both names, signature accept / reject, tampered tokens, disabled_until, and loadSession over
- * the real migrations (node:sqlite behind a small D1 adapter) with a cookie the engine issued: the
- * unit-level twin of the contract test in http/bridge.api.ts. The engine contract runs against both
- * engines (hand-rolled, in use after gate G0; better-auth, kept dormant) with the fake Google, so
- * they stay interchangeable behind worker/auth/engine.ts.
+ * Organiser sessions (docs/design/AUTH_PLATFORM.md section 2): signed cookie parsing for both names,
+ * signature accept / reject, tampered tokens, disabled_until, and loadSession over the real
+ * migrations (node:sqlite behind a small D1 adapter) with a cookie the engine issued, also across
+ * migration 0008 (Google-only keeps existing sessions): the unit-level twin of http/bridge.api.ts.
+ * The engine (worker/auth/handRolled.ts, the only one) runs its contract against the fake Google.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createEngine as createBetterAuth, normaliseCallbackError } from '../auth/betterAuth';
 import { authBaseURL, getEngine, googleConfigured, googleMockBase, type AuthEngine, type EngineConfig } from '../auth/engine';
 import { createEngine as createHandRolled } from '../auth/handRolled';
-import { hashPassword } from '../auth/password';
 import {
   BA_COOKIE,
   BA_COOKIE_SECURE,
@@ -118,16 +115,10 @@ describe('engine helpers', () => {
     expect([e.status, e.code]).toEqual([503, 'auth_unavailable']);
   });
 
-  it('maps better-auth callback errors onto the five SPA codes', () => {
-    expect(normaliseCallbackError('account_not_linked')).toBe('account_not_linked');
-    expect(normaliseCallbackError('signup_disabled')).toBe('signup_disabled');
-    expect(normaliseCallbackError('BANNED_USER')).toBe('banned');
-    expect(normaliseCallbackError('state_mismatch')).toBe('state_mismatch');
-    expect(normaliseCallbackError('state_not_found')).toBe('state_mismatch');
-    expect(normaliseCallbackError('please_restart_the_process')).toBe('state_mismatch');
-    expect(normaliseCallbackError('access_denied')).toBe('access_denied');
-    expect(normaliseCallbackError('unable_to_get_user_info')).toBe('google_failed');
-    expect(normaliseCallbackError(null)).toBe('google_failed');
+  it('the engine has no password methods (Google-only)', async () => {
+    const e = (await getEngine(ctx('127.0.0.1:4890', {}))) as unknown as Record<string, unknown>;
+    for (const m of ['signInEmail', 'signUpEmail', 'changePassword', 'setOwnPassword', 'adminSetPassword', 'unlinkGoogle']) expect(e[m]).toBeUndefined();
+    for (const m of ['googleStart', 'callback', 'signInUser', 'signOut', 'refresh', 'impersonate', 'stopImpersonating']) expect(typeof e[m]).toBe('function');
   });
 });
 
@@ -144,7 +135,7 @@ describe('guards', () => {
     ...over,
   });
   const c = (a: ReturnType<typeof actor> | null, impersonatedBy: string | null = null) =>
-    ({ session: a ? { sessionId: 's', kind: 'organiser', mustChangePassword: false, impersonatedBy, expiresAt: '', actor: a } : null }) as unknown as Ctx;
+    ({ session: a ? { sessionId: 's', kind: 'organiser', impersonatedBy, expiresAt: '', actor: a } : null }) as unknown as Ctx;
 
   it('requirePlatformAdmin: 401 signed out, 404 for others and while impersonating', () => {
     const code = (fn: () => unknown) => {
@@ -276,35 +267,47 @@ function sqliteD1() {
   };
 }
 
-describe('loadSession with a cookie better-auth issued (contract, unit level)', () => {
+/** The data statements of 0008 (everything after its ALTER), as run on a database that already has the column. */
+const MIGRATION_0008_DATA = () =>
+  `--${readFileSync(join(MIGRATIONS, '0008_google_only.sql'), 'utf8').split('-- Password sign-in methods go.')[1]}`;
+
+describe('loadSession with a cookie the engine issued (contract, unit level)', () => {
   const setup = async () => {
     const db = sqliteD1();
     const now = new Date().toISOString();
-    const hash = await hashPassword('old-admin-password', 10_000);
-    // A pre-phase-2 admin: auth_users + profile only; 0006's backfill is re-run below as on deploy.
-    db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at, platform_role, is_platform_admin) VALUES ('u-admin', 'admin@tourney.app', ?, ?, ?, 'admin', 1)`).run(hash, now, now);
+    // admin@tourney.app as production had it before 0008: a PBKDF2 hash, its credential row and a linked Google account.
+    const hash = 'pbkdf2_sha256$20000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+    db.raw
+      .prepare(`INSERT INTO auth_users (id, email, password_hash, must_change_password, created_at, updated_at, platform_role, is_platform_admin) VALUES ('u-admin', 'admin@tourney.app', ?, 1, ?, ?, 'admin', 1)`)
+      .run(hash, now, now);
     db.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES ('u-admin', 'Admin', 'admin@tourney.app', 'admin')`).run();
-    db.raw.exec(readFileSync(join(MIGRATIONS, '0006_auth_platform.sql'), 'utf8').split('-- 2. Password hashes')[1].replace(/^.*\n/, ''));
-    const env = { DB: db, SESSION_TTL_DAYS: '14', PASSWORD_HASH_ITERATIONS: '10000', BETTER_AUTH_SECRET: SECRET, BETTER_AUTH_URL: 'https://tourney.example' } as unknown as Env;
-    const url = new URL('https://tourney.example/api/auth/login');
+    db.raw.prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES ('cred_u-admin', 'u-admin', 'credential', 'u-admin', ?, ?, ?)`).run(hash, now, now);
+    db.raw.prepare(`INSERT INTO auth_accounts (id, account_id, provider_id, user_id, scope, created_at, updated_at) VALUES ('g-admin', 'google-sub-admin', 'google', 'u-admin', 'openid,email,profile', ?, ?)`).run(now, now);
+    const env = { DB: db, SESSION_TTL_DAYS: '14', BETTER_AUTH_SECRET: SECRET, BETTER_AUTH_URL: 'https://tourney.example' } as unknown as Env;
+    const url = new URL('https://tourney.example/api/auth/recover');
     const c = { env, url, request: new Request(url, { method: 'POST' }), session: null, exec: { waitUntil() {} } } as unknown as Ctx;
     return { db, env, c };
   };
 
-  it('signs in with the migrated PBKDF2 hash and resolves the cookie to the organiser actor', async () => {
+  it('a session opened before 0008 still resolves after it; 0008 removes passwords and keeps Google', async () => {
     const { db, env, c } = await setup();
     const engine = await getEngine(c);
-    expect(await engine.signInEmail(c, 'admin@tourney.app', 'wrong-password')).toBeNull();
-    const signed = await engine.signInEmail(c, 'admin@tourney.app', 'old-admin-password');
-    expect(signed?.userId).toBe('u-admin');
-    const cookie = signed!.setCookies.find(x => x.startsWith(`${BA_COOKIE_SECURE}=`))!;
+    const { setCookies } = await engine.signInUser(c, 'u-admin');
+    const cookie = setCookies.find(x => x.startsWith(`${BA_COOKIE_SECURE}=`))!;
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/SameSite=Lax/i);
     const value = cookie.split(';')[0].slice(BA_COOKIE_SECURE.length + 1);
 
+    db.raw.exec(MIGRATION_0008_DATA());
     const info = await loadSession(env, req(`${BA_COOKIE_SECURE}=${value}`));
-    expect(info).toMatchObject({ kind: 'organiser', impersonatedBy: null, mustChangePassword: false });
+    expect(info).toMatchObject({ kind: 'organiser', impersonatedBy: null });
     expect(info!.actor).toMatchObject({ userId: 'u-admin', role: 'admin', isPlatformAdmin: true, displayName: 'Admin' });
+    expect(db.raw.prepare(`SELECT password_hash, must_change_password FROM auth_users WHERE id = 'u-admin'`).get()).toEqual({ password_hash: '!no-password', must_change_password: 0 });
+    expect(db.raw.prepare(`SELECT provider_id FROM auth_accounts WHERE user_id = 'u-admin'`).all()).toEqual([{ provider_id: 'google' }]);
+    expect((db.raw.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n).toBe(1);
+    // Running the data part again changes nothing.
+    db.raw.exec(MIGRATION_0008_DATA());
+    expect(await loadSession(env, req(`${BA_COOKIE_SECURE}=${value}`))).not.toBeNull();
 
     // A wrong secret or a tampered value: signed out.
     expect(await loadSession({ ...env, BETTER_AUTH_SECRET: 'another-secret-0123456789abcdefghijklmnop' } as Env, req(`${BA_COOKIE_SECURE}=${value}`))).toBeNull();
@@ -319,30 +322,23 @@ describe('loadSession with a cookie better-auth issued (contract, unit level)', 
   it('self-heals a missing organiser profile and refuses captains', async () => {
     const { db, env, c } = await setup();
     const engine = await getEngine(c);
-    const created = await engine.signUpEmail(c, { email: 'new@example.com', password: 'a-long-password', name: 'New Organiser' });
-    const value = created.setCookies.find(x => x.startsWith(`${BA_COOKIE_SECURE}=`))!.split(';')[0].slice(BA_COOKIE_SECURE.length + 1);
-    // The hook wrote the profile, the credential hash is mirrored to auth_users.password_hash.
-    const mirrored = db.raw.prepare(`SELECT u.password_hash = a.password AS same FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id WHERE u.id = ?`).get(created.userId) as { same: number };
-    expect(mirrored.same).toBe(1);
-    db.raw.prepare('DELETE FROM profiles WHERE id = ?').run(created.userId);
+    const now = new Date().toISOString();
+    db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('u-new', 'new@example.com', '!no-password', 'New Organiser', ?, ?)`).run(now, now);
+    const { setCookies } = await engine.signInUser(c, 'u-new');
+    const value = setCookies.find(x => x.startsWith(`${BA_COOKIE_SECURE}=`))!.split(';')[0].slice(BA_COOKIE_SECURE.length + 1);
     const info = await loadSession(env, req(`${BA_COOKIE_SECURE}=${value}`));
     expect(info?.actor).toMatchObject({ role: 'admin', displayName: 'New Organiser' });
-    expect(db.raw.prepare(`SELECT role FROM profiles WHERE id = ?`).get(created.userId)).toEqual({ role: 'admin' });
+    expect(db.raw.prepare(`SELECT role FROM profiles WHERE id = 'u-new'`).get()).toEqual({ role: 'admin' });
 
-    // A captain row can never get a better-auth session; an existing one would be dropped.
-    db.raw.prepare(`UPDATE profiles SET role = 'captain' WHERE id = ?`).run(created.userId);
+    // A captain row can never hold an organiser session; an existing one is dropped.
+    db.raw.prepare(`UPDATE profiles SET role = 'captain' WHERE id = 'u-new'`).run();
     expect(await loadSession(env, req(`${BA_COOKIE_SECURE}=${value}`))).toBeNull();
-    expect(await engine.signInEmail(c, 'new@example.com', 'a-long-password')).toBeNull();
   });
 });
 
-// ---------------------------------------------------------------- both engines, same contract
+// ---------------------------------------------------------------- the engine contract
 
-
-describe.each([
-  ['hand-rolled', createHandRolled],
-  ['better-auth', createBetterAuth],
-] as const)('engine contract: %s', (_name, create: (c: EngineConfig) => AuthEngine) => {
+describe('engine contract (hand-rolled)', () => {
   let google: FakeGoogle;
   beforeAll(async () => {
     google = await startFakeGoogle();
@@ -357,7 +353,6 @@ describe.each([
     const env = {
       DB: db,
       SESSION_TTL_DAYS: '14',
-      PASSWORD_HASH_ITERATIONS: '10000',
       SIGNUP_MODE: 'open',
       RATE_LIMITS: 'off',
       BETTER_AUTH_SECRET: SECRET,
@@ -365,7 +360,7 @@ describe.each([
       GOOGLE_CLIENT_SECRET: FAKE_CLIENT_SECRET,
       GOOGLE_OAUTH_MOCK: google.base,
     } as unknown as Env;
-    const engine = create({ env, baseURL: ORIGIN, secret: SECRET, googleMock: google.base });
+    const engine = createHandRolled({ env, baseURL: ORIGIN, secret: SECRET, googleMock: google.base });
     /** A Ctx for `path` with this cookie jar, session loaded like handleApi does. */
     const ctx = async (path: string, jar: Map<string, string>, method = 'POST'): Promise<Ctx> => {
       const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
@@ -383,6 +378,16 @@ describe.each([
       }
     };
     const count = (sql: string, ...args: (string | number)[]) => Number((db.raw.prepare(sql).get(...args) as { n: number }).n);
+    /** An organiser account written the way a script or 0008 leaves one: no sign-in method. */
+    const organiser = (email: string, o: { verified?: boolean; platformAdmin?: boolean } = {}) => {
+      const id = crypto.randomUUID();
+      const at = new Date().toISOString();
+      db.raw
+        .prepare(`INSERT INTO auth_users (id, email, password_hash, name, email_verified, platform_role, created_at, updated_at) VALUES (?, ?, '!no-password', ?, ?, ?, ?, ?)`)
+        .run(id, email, email.split('@')[0], o.verified ? 1 : 0, o.platformAdmin ? 'admin' : 'user', at, at);
+      db.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES (?, ?, ?, 'admin')`).run(id, email.split('@')[0], email);
+      return id;
+    };
     /** start -> fake /authorize -> callback; returns the callback's Location. */
     const google_ = async (jar: Map<string, string>, claims: Record<string, unknown>, o: { intent?: 'continue' | 'link'; allowSignUp?: boolean; next?: string; tamper?: boolean } = {}) => {
       await fetch(`${google.base}/__identity`, { method: 'POST', body: JSON.stringify(claims) });
@@ -396,52 +401,34 @@ describe.each([
       absorb(jar, res.headers.getSetCookie());
       return { status: res.status, location: res.headers.get('location'), url: new URL(started.url) };
     };
-    return { db, env, engine, ctx, absorb, count, google: google_ };
+    /** A signed-in organiser: a new Google account (sign-up). */
+    const googleUser = async (sub: string, email: string) => {
+      const jar = new Map<string, string>();
+      const r = await google_(jar, { sub, email, email_verified: true, name: email.split('@')[0] });
+      expect(r.location).toBe('/new');
+      const userId = (db.raw.prepare('SELECT id FROM auth_users WHERE email = ?').get(email) as { id: string }).id;
+      return { jar, userId };
+    };
+    return { db, env, engine, ctx, absorb, count, organiser, google: google_, googleUser };
   };
 
-  it('email sign-up and sign-in issue a cookie loadSession resolves; wrong password and captains get null', async () => {
-    const { engine, ctx, absorb, count } = setup();
+  it('signInUser issues a cookie loadSession resolves, with its audit row in the same batch', async () => {
+    const { engine, ctx, absorb, count, organiser, db } = setup();
+    const id = organiser('recover@example.com');
     const jar = new Map<string, string>();
-    const up = await engine.signUpEmail(await ctx('/api/auth/signup', jar), { email: 'Org@Example.com', password: 'a-long-password', name: '  Org   One ' });
-    absorb(jar, up.setCookies);
+    const c = await ctx('/api/auth/recover', jar);
+    const audit = db.prepare(`INSERT INTO platform_audit (action, target_type, target_id) VALUES ('user.recovery_login', 'user', ?)`).bind(id);
+    absorb(jar, (await engine.signInUser(c, id, [audit as unknown as D1PreparedStatement])).setCookies);
     expect(jar.has(BA_COOKIE)).toBe(true);
-    const me = await ctx('/api/auth/me', jar, 'GET');
-    expect(me.session).toMatchObject({ kind: 'organiser', actor: { userId: up.userId, email: 'org@example.com', role: 'admin', displayName: 'Org One' } });
-    expect(count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ? AND provider_id = 'credential'`, up.userId)).toBe(1);
-    expect(count(`SELECT COUNT(*) AS n FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id WHERE u.id = ? AND u.password_hash = a.password`, up.userId)).toBe(1);
-    expect(count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.signup' AND target_id = ?`, up.userId)).toBe(1);
-    await expect(engine.signUpEmail(await ctx('/api/auth/signup', new Map()), { email: 'org@example.com', password: 'a-long-password', name: 'Dup' })).rejects.toMatchObject({ status: 409, code: 'email_taken' });
-    expect(await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'org@example.com', 'nope-nope-nope')).toBeNull();
-    expect(await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'nobody@example.com', 'a-long-password')).toBeNull();
-    const ok = await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'ORG@example.com', 'a-long-password');
-    expect(ok?.userId).toBe(up.userId);
-  });
-
-  it.runIf(_name === 'hand-rolled')('an account with only auth_users.password_hash (script, old Worker) signs in and gets its credential row', async () => {
-    const { engine, ctx, db, count } = setup();
-    const at = new Date().toISOString();
-    db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES ('u-script', 'script@example.com', ?, ?, ?)`).run(await hashPassword('script-password-1', 10_000), at, at);
-    db.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES ('u-script', 'Script', 'script@example.com', 'admin')`).run();
-    expect(await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'script@example.com', 'wrong-password-1')).toBeNull();
-    expect(count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = 'u-script'`)).toBe(0);
-    expect((await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'script@example.com', 'script-password-1'))?.userId).toBe('u-script');
-    expect(count(`SELECT COUNT(*) AS n FROM auth_accounts a JOIN auth_users u ON u.id = a.user_id WHERE a.user_id = 'u-script' AND a.provider_id = 'credential' AND a.password = u.password_hash`)).toBe(1);
-  });
-
-  it('disabled accounts: 403 account_disabled; an expired disable is lifted', async () => {
-    const { engine, ctx, db } = setup();
-    const up = await engine.signUpEmail(await ctx('/api/auth/signup', new Map()), { email: 'd@example.com', password: 'a-long-password', name: 'D' });
-    db.raw.prepare(`UPDATE auth_users SET disabled = 1 WHERE id = ?`).run(up.userId);
-    await expect(engine.signInEmail(await ctx('/api/auth/login', new Map()), 'd@example.com', 'a-long-password')).rejects.toMatchObject({ status: 403, code: 'account_disabled' });
-    db.raw.prepare(`UPDATE auth_users SET disabled_until = ? WHERE id = ?`).run(new Date(Date.now() - 1000).toISOString(), up.userId);
-    expect((await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'd@example.com', 'a-long-password'))?.userId).toBe(up.userId);
-    expect(db.raw.prepare(`SELECT disabled FROM auth_users WHERE id = ?`).get(up.userId)).toEqual({ disabled: 0 });
+    expect((await ctx('/api/auth/me', jar, 'GET')).session).toMatchObject({ kind: 'organiser', actor: { userId: id, role: 'admin' } });
+    expect(count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_login' AND target_id = ?`, id)).toBe(1);
+    expect(count(`SELECT COUNT(*) AS n FROM auth_users WHERE id = ? AND last_sign_in_at IS NOT NULL`, id)).toBe(1);
   });
 
   it('refresh extends a session older than a day, not a fresh one; sign-out deletes the row', async () => {
-    const { engine, ctx, absorb, db, count } = setup();
+    const { engine, ctx, absorb, db, count, organiser } = setup();
     const jar = new Map<string, string>();
-    absorb(jar, (await engine.signUpEmail(await ctx('/api/auth/signup', jar), { email: 'r@example.com', password: 'a-long-password', name: 'R' })).setCookies);
+    absorb(jar, (await engine.signInUser(await ctx('/x', jar), organiser('r@example.com'))).setCookies);
     expect((await engine.refresh(await ctx('/api/auth/me', jar, 'GET'))).setCookies).toEqual([]);
     db.raw.prepare(`UPDATE auth_sessions SET expires_at = ?, updated_at = ?`).run(new Date(Date.now() + 12 * 86_400_000).toISOString(), new Date(Date.now() - 2 * 86_400_000).toISOString());
     const r = await engine.refresh(await ctx('/api/auth/me', jar, 'GET'));
@@ -450,31 +437,6 @@ describe.each([
     expect(exp).toBeGreaterThan(Date.now() + 13.9 * 86_400_000);
     absorb(jar, (await engine.signOut(await ctx('/api/auth/logout', jar))).setCookies);
     expect(count('SELECT COUNT(*) AS n FROM auth_sessions')).toBe(0);
-  });
-
-  it('password change: other sessions end, new hash mirrored; Google-only accounts set a first password', async () => {
-    const { engine, ctx, absorb, count, google } = setup();
-    const a = new Map<string, string>();
-    const up = await engine.signUpEmail(await ctx('/api/auth/signup', a), { email: 'p@example.com', password: 'a-long-password', name: 'P' });
-    absorb(a, up.setCookies);
-    await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'p@example.com', 'a-long-password');
-    expect(count('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?', up.userId)).toBe(2);
-    expect(await engine.changePassword(await ctx('/api/auth/password', a), 'wrong-password', 'another-password')).toBe(false);
-    expect(await engine.changePassword(await ctx('/api/auth/password', a), 'a-long-password', 'another-password')).toBe(true);
-    expect(count('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?', up.userId)).toBe(1);
-    expect((await ctx('/api/auth/me', a, 'GET')).session?.actor.userId).toBe(up.userId);
-    expect(await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'p@example.com', 'another-password')).not.toBeNull();
-
-    const g = new Map<string, string>();
-    const res = await google(g, { sub: 'g-only', email: 'gonly@gmail.example', email_verified: true, name: 'G Only' });
-    expect(res.location).toBe('/new');
-    const gc = await ctx('/api/auth/password', g);
-    await expect(engine.changePassword(gc, 'x', 'another-password')).rejects.toMatchObject({ code: 'no_password' });
-    await expect(engine.unlinkGoogle(gc)).rejects.toMatchObject({ status: 400, code: 'last_sign_in_method' });
-    await engine.setOwnPassword(gc, 'first-password-1');
-    await expect(engine.setOwnPassword(gc, 'first-password-2')).rejects.toMatchObject({ code: 'password_already_set' });
-    await engine.unlinkGoogle(gc);
-    expect(await engine.signInEmail(await ctx('/api/auth/login', new Map()), 'gonly@gmail.example', 'first-password-1')).not.toBeNull();
   });
 
   it('Google: PKCE + state on the authorize URL; the fake receives the verifier and secret; new user -> /new', async () => {
@@ -492,24 +454,35 @@ describe.each([
     expect(t.code_verifier).toMatch(/^[A-Za-z0-9_~.-]{43,128}$/);
     expect(t.client_secret).toBe(FAKE_CLIENT_SECRET);
     expect(t.redirect_uri).toBe(`${ORIGIN}/api/auth/callback/google`);
-    const u = db.raw.prepare(`SELECT id, email_verified, name FROM auth_users WHERE email = 'new.user@gmail.example'`).get() as { id: string; email_verified: number; name: string };
-    expect(u).toMatchObject({ email_verified: 1, name: 'New User' });
-    expect(count(`SELECT COUNT(*) AS n FROM profiles WHERE id = ? AND role = 'admin'`, u.id)).toBe(1);
-    // No Google token stored at rest.
+    const u = db.raw.prepare(`SELECT id, email_verified, name, password_hash, image FROM auth_users WHERE email = 'new.user@gmail.example'`).get() as Record<string, unknown>;
+    expect(u).toMatchObject({ email_verified: 1, name: 'New User', password_hash: '!no-password', image: 'https://lh3.example/p.png' });
+    expect(count(`SELECT COUNT(*) AS n FROM profiles WHERE id = ? AND role = 'admin'`, u.id as string)).toBe(1);
+    // The Google address is kept on the account row (shown on /account); no Google token at rest.
+    expect(db.raw.prepare(`SELECT email FROM auth_accounts WHERE provider_id = 'google' AND user_id = ?`).get(u.id as string)).toEqual({ email: 'new.user@gmail.example' });
     expect(count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE provider_id = 'google' AND (access_token IS NOT NULL OR id_token IS NOT NULL OR refresh_token IS NOT NULL)`)).toBe(0);
     expect(jar.has(BA_COOKIE)).toBe(true);
-    // Returning user lands on next.
-    const again = await google(new Map(), { sub: 'g-new', email: 'new.user@gmail.example', email_verified: true, name: 'New User' }, { next: '/t/x/admin' });
+    // Returning user lands on next; the address and picture follow Google.
+    const again = await google(new Map(), { sub: 'g-new', email: 'renamed@gmail.example', email_verified: true, name: 'New User', picture: 'https://lh3.example/q.png' }, { next: '/t/x/admin' });
     expect(again.location).toBe('/t/x/admin');
+    // A new organiser coming from a co-admin invite goes back to /join instead of the wizard.
+    expect((await google(new Map(), { sub: 'g-join', email: 'joiner@gmail.example', email_verified: true }, { next: '/join' })).location).toBe('/join');
+    expect(db.raw.prepare(`SELECT email FROM auth_accounts WHERE account_id = 'g-new'`).get()).toEqual({ email: 'renamed@gmail.example' });
+    expect(db.raw.prepare(`SELECT image FROM auth_users WHERE id = ?`).get(u.id as string)).toEqual({ image: 'https://lh3.example/q.png' });
   });
 
   it('Google refusals: sign-up not allowed, unverified local email, tampered state, cancelled, disabled', async () => {
-    const { engine, ctx, google, count, db } = setup();
+    const { google, count, db, organiser } = setup();
     expect((await google(new Map(), { sub: 'g-1', email: 'x1@gmail.example', email_verified: true }, { allowSignUp: false })).location).toBe('/login?error=signup_disabled');
     expect(count(`SELECT COUNT(*) AS n FROM auth_users WHERE email = 'x1@gmail.example'`)).toBe(0);
-    await engine.signUpEmail(await ctx('/api/auth/signup', new Map()), { email: 'victim@example.com', password: 'a-long-password', name: 'V' });
+    // An organiser whose address nobody verified (a pre-0008 password account) is never linked implicitly.
+    organiser('victim@example.com');
     expect((await google(new Map(), { sub: 'g-2', email: 'victim@example.com', email_verified: true })).location).toBe('/login?error=account_not_linked');
     expect(count(`SELECT COUNT(*) AS n FROM auth_accounts WHERE provider_id = 'google'`)).toBe(0);
+    // A verified one (cf-create-user) links on the first Google sign-in with that address, if Google verified it too.
+    const vouched = organiser('vouched@example.com', { verified: true });
+    expect((await google(new Map(), { sub: 'g-v', email: 'vouched@example.com', email_verified: false })).location).toBe('/login?error=account_not_linked');
+    expect((await google(new Map(), { sub: 'g-v', email: 'vouched@example.com', email_verified: true })).location).toBe('/dashboard');
+    expect(db.raw.prepare(`SELECT user_id FROM auth_accounts WHERE account_id = 'g-v'`).get()).toEqual({ user_id: vouched });
     expect((await google(new Map(), { sub: 'g-3', email: 'x3@gmail.example', email_verified: true }, { tamper: true })).location).toBe('/login?error=state_mismatch');
     expect((await google(new Map(), { error: 'access_denied' } as never)).location).toBe('/login?error=access_denied');
     const jar = new Map<string, string>();
@@ -518,38 +491,52 @@ describe.each([
     expect((await google(new Map(), { sub: 'g-4', email: 'x4@gmail.example', email_verified: true })).location).toBe('/login?error=banned');
   });
 
-  it('Google link while signed in (another address), then Google sign-in lands in that account', async () => {
-    const { engine, ctx, absorb, google, db } = setup();
+  it('link while signed in replaces the Google account; the old one stops working; a used one is refused', async () => {
+    const { engine, ctx, absorb, google, db, organiser, googleUser, count } = setup();
+    // A recovered organiser with no sign-in method connects Google (a different address).
     const jar = new Map<string, string>();
-    const up = await engine.signUpEmail(await ctx('/api/auth/signup', jar), { email: 'owner@example.com', password: 'a-long-password', name: 'Owner' });
-    absorb(jar, up.setCookies);
+    const id = organiser('owner@example.com');
+    absorb(jar, (await engine.signInUser(await ctx('/x', jar), id)).setCookies);
     const linked = await google(jar, { sub: 'g-link', email: 'owner.personal@gmail.example', email_verified: true }, { intent: 'link' });
     expect([linked.status, linked.location]).toEqual([302, '/account']);
-    expect(db.raw.prepare(`SELECT user_id FROM auth_accounts WHERE provider_id = 'google'`).get()).toEqual({ user_id: up.userId });
-    const later = await google(new Map(), { sub: 'g-link', email: 'owner.personal@gmail.example', email_verified: true });
-    expect(later.location).toBe('/dashboard');
+    expect(db.raw.prepare(`SELECT user_id, email FROM auth_accounts WHERE provider_id = 'google'`).all()).toEqual([{ user_id: id, email: 'owner.personal@gmail.example' }]);
+    expect((await google(new Map(), { sub: 'g-link', email: 'owner.personal@gmail.example', email_verified: true })).location).toBe('/dashboard');
+
+    // Switching to another Google account replaces it (audited with replaced: true).
+    const again = await google(jar, { sub: 'g-link-2', email: 'owner.new@gmail.example', email_verified: true }, { intent: 'link' });
+    expect(again.location).toBe('/account');
+    expect(db.raw.prepare(`SELECT account_id FROM auth_accounts WHERE user_id = ? AND provider_id = 'google'`).all(id)).toEqual([{ account_id: 'g-link-2' }]);
+    expect(count(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.google_linked' AND target_id = ? AND detail LIKE '%replaced%'`, id)).toBe(1);
+    // The old Google account no longer reaches this account (it would be a new sign-up).
+    expect((await google(new Map(), { sub: 'g-link', email: 'owner.personal@gmail.example', email_verified: true }, { allowSignUp: false })).location).toBe('/login?error=signup_disabled');
+    expect((await google(new Map(), { sub: 'g-link-2', email: 'owner.new@gmail.example', email_verified: true })).location).toBe('/dashboard');
+
+    // A Google account that signs in to someone else is refused, and nothing changes.
+    await googleUser('g-other', 'other@gmail.example');
+    expect((await google(jar, { sub: 'g-other', email: 'other@gmail.example', email_verified: true }, { intent: 'link' })).location).toBe('/account?error=google_in_use');
+    expect(db.raw.prepare(`SELECT account_id FROM auth_accounts WHERE user_id = ? AND provider_id = 'google'`).all(id)).toEqual([{ account_id: 'g-link-2' }]);
+
     // Same address, verified by Google: the local email becomes verified.
     const j2 = new Map<string, string>();
-    const u2 = await engine.signUpEmail(await ctx('/api/auth/signup', j2), { email: 'same@gmail.example', password: 'a-long-password', name: 'Same' });
-    absorb(j2, u2.setCookies);
+    const u2 = organiser('same@gmail.example');
+    absorb(j2, (await engine.signInUser(await ctx('/x', j2), u2)).setCookies);
     await google(j2, { sub: 'g-same', email: 'same@gmail.example', email_verified: true }, { intent: 'link' });
-    expect(db.raw.prepare(`SELECT email_verified FROM auth_users WHERE id = ?`).get(u2.userId)).toEqual({ email_verified: 1 });
+    expect(db.raw.prepare(`SELECT email_verified FROM auth_users WHERE id = ?`).get(u2)).toEqual({ email_verified: 1 });
   });
 
   it('impersonation: read-only target session with impersonatedBy, then stop returns the admin session', async () => {
-    const { engine, ctx, absorb, db } = setup();
+    const { engine, ctx, absorb, db, organiser } = setup();
     const admin = new Map<string, string>();
-    const a = await engine.signUpEmail(await ctx('/api/auth/signup', admin), { email: 'padmin@example.com', password: 'a-long-password', name: 'P Admin' });
-    absorb(admin, a.setCookies);
-    db.raw.prepare(`UPDATE auth_users SET platform_role = 'admin' WHERE id = ?`).run(a.userId);
-    const t = await engine.signUpEmail(await ctx('/api/auth/signup', new Map()), { email: 'target@example.com', password: 'a-long-password', name: 'Target' });
-    absorb(admin, (await engine.impersonate(await ctx(`/api/platform/users/${t.userId}/impersonate`, admin), t.userId)).setCookies);
+    const a = organiser('padmin@example.com', { platformAdmin: true });
+    absorb(admin, (await engine.signInUser(await ctx('/x', admin), a)).setCookies);
+    const t = organiser('target@example.com');
+    absorb(admin, (await engine.impersonate(await ctx(`/api/platform/users/${t}/impersonate`, admin), t)).setCookies);
     const viewing = await ctx('/api/auth/me', admin, 'GET');
-    expect(viewing.session).toMatchObject({ impersonatedBy: a.userId, impersonatorEmail: 'padmin@example.com', actor: { userId: t.userId, isPlatformAdmin: false } });
+    expect(viewing.session).toMatchObject({ impersonatedBy: a, impersonatorEmail: 'padmin@example.com', actor: { userId: t, isPlatformAdmin: false } });
     expect(Date.parse(viewing.session!.expiresAt)).toBeLessThanOrEqual(Date.now() + 30 * 60_000 + 1000);
     absorb(admin, (await engine.stopImpersonating(await ctx('/api/platform/impersonation/stop', admin))).setCookies);
     const back = await ctx('/api/auth/me', admin, 'GET');
-    expect(back.session).toMatchObject({ impersonatedBy: null, actor: { userId: a.userId, isPlatformAdmin: true } });
+    expect(back.session).toMatchObject({ impersonatedBy: null, actor: { userId: a, isPlatformAdmin: true } });
     expect(db.raw.prepare('SELECT COUNT(*) AS n FROM auth_sessions WHERE impersonated_by IS NOT NULL').get()).toEqual({ n: 0 });
   });
 

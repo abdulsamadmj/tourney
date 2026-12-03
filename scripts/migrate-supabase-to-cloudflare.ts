@@ -15,9 +15,10 @@
  *
  * Output (--out, default .migration/<source>):
  *   data.sql         D1 import: every table, FKs deferred, media URLs rewritten to R2
- *   credentials.csv  email,temporary_password for every migrated account (SECRET:
- *                    passwords cannot be exported from Supabase Auth, so each user gets
- *                    a new temporary password and must change it after signing in)
+ *   accounts.csv     email,role,sign_in for every migrated account. Nobody gets a password
+ *                    (Google-only): organisers sign in with "Continue with Google" using the
+ *                    same address (marked verified here, so it links itself), captains need a
+ *                    new invite link (scripts/cf-invite.ts).
  *   media/<key>      storage objects downloaded from Supabase (skipped with --dry-run)
  *   report.json      counts, rewritten URLs, dangling references that were fixed
  *
@@ -35,7 +36,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { generateTempPassword, hashPassword } from '../worker/auth/password.ts';
+import { NO_PASSWORD } from '../worker/auth/invite.ts';
 import { D1_ONLY_TABLES, MEDIA_BUCKETS, TABLE_ORDER, type TableName } from '../worker/schema.ts';
 import { buildSql, rewriteMediaUrls, sanitizeForeignKeys, type Row, type StorageRef, type Tables, type Warning } from './lib/transform.ts';
 
@@ -215,8 +216,10 @@ const exp = source === 'demo' ? await fromDemo() : source === 'psql' ? await fro
 const warnings: Warning[] = [];
 const tables: Tables = { ...exp.tables };
 
-// Auth users -> auth_users with fresh temporary passwords (only users that have a profile).
-const credentials: { email: string; password: string; role: string }[] = [];
+// Auth users -> auth_users without passwords (only users that have a profile). Organiser addresses
+// are marked verified: Supabase Auth delivered their invites, and a verified address is what lets
+// their first Google sign-in link itself to the account.
+const credentials: { email: string; role: string }[] = [];
 if (withUsers && exp.users.length) {
   const profiles = new Map((tables.profiles ?? []).map(p => [String(p.id), p]));
   const authRows: Row[] = [];
@@ -230,13 +233,13 @@ if (withUsers && exp.users.length) {
       warnings.push({ table: 'auth_users', id: u.id, message: 'no email, account not migrated' });
       continue;
     }
-    const password = generateTempPassword();
-    credentials.push({ email: u.email.toLowerCase(), password, role: String(profile.role) });
+    credentials.push({ email: u.email.toLowerCase(), role: String(profile.role) });
     authRows.push({
       id: u.id,
       email: u.email.toLowerCase(),
-      password_hash: dryRun ? 'pbkdf2_sha256$100000$dry-run$dry-run' : await hashPassword(password),
-      must_change_password: true,
+      password_hash: NO_PASSWORD,
+      email_verified: profile.role === 'admin',
+      must_change_password: false,
       disabled: false,
       last_sign_in_at: u.last_sign_in_at ?? null,
       created_at: u.created_at ?? new Date().toISOString(),
@@ -264,9 +267,9 @@ const sql = buildSql(clean, { wipe, header });
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'data.sql'), sql);
 if (credentials.length) {
-  const lines = credentials.map(c => `${c.email},${c.role},${dryRun ? '<generated on a real run>' : c.password}`);
-  const file = join(outDir, 'credentials.csv');
-  writeFileSync(file, ['email,role,temporary_password', ...lines].join('\n') + '\n');
+  const lines = credentials.map(c => `${c.email},${c.role},${c.role === 'admin' ? 'google' : 'invite_link'}`);
+  const file = join(outDir, 'accounts.csv');
+  writeFileSync(file, ['email,role,sign_in', ...lines].join('\n') + '\n');
   chmodSync(file, 0o600);
 }
 
@@ -310,7 +313,7 @@ writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n
 
 log('\nRows:');
 for (const [t, n] of Object.entries(counts)) log(`  ${t.padEnd(20)} ${n}`);
-log(`Accounts: ${credentials.length} (temporary passwords in ${credentials.length ? join(outDir, 'credentials.csv') : '-'})`);
+log(`Accounts: ${credentials.length} (${credentials.length ? join(outDir, 'accounts.csv') : '-'}; organisers sign in with Google, captains need invite links)`);
 log(`Media URLs rewritten: ${rewritten}; storage objects: ${objectByKey.size}; downloaded: ${downloaded.length}`);
 if (warnings.length) {
   log(`\n${warnings.length} warning(s):`);

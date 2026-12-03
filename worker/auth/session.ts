@@ -1,14 +1,14 @@
 /**
  * Sessions: two kinds, one Actor (docs/design/AUTH_PLATFORM_PLAN.md section 2.5).
  *
- *   organiser  created by better-auth (password or Google); row in `auth_sessions` (raw 32-char
- *              token); cookie `tf.session_token` (`__Secure-` on https) = token + '.' +
- *              base64(HMAC-SHA256(BETTER_AUTH_SECRET, token)), SameSite=Lax.
+ *   organiser  created by the auth engine (Google sign-in, a recovery link, "view as"); row in
+ *              `auth_sessions` (raw 32-char token); cookie `tf.session_token` (`__Secure-` on
+ *              https) = token + '.' + base64(HMAC-SHA256(BETTER_AUTH_SECRET, token)), SameSite=Lax.
  *   legacy     captains (invite links) and organiser sessions opened before phase 2; row in
  *              `sessions` (SHA-256 of the token); cookie `tf_session`, SameSite=Strict.
  *
- * loadSession reads either with ONE SQL query of our own: better-auth code never runs on a normal
- * API request. The better-auth cookie is checked first.
+ * loadSession reads either with ONE SQL query of our own: the engine never runs on a normal API
+ * request. The organiser cookie is checked first.
  */
 import type { UserRole } from '../../src/types/database.types';
 import type { TournamentRole } from '../../src/types/tenancy';
@@ -18,7 +18,7 @@ export { sha256Hex };
 export type { TournamentRole };
 
 export const SESSION_COOKIE = 'tf_session';
-/** better-auth session cookie (advanced.cookiePrefix 'tf'); `__Secure-` prefixed when baseURL is https. */
+/** Organiser session cookie (better-auth's naming, kept since phase 2); `__Secure-` prefixed when the origin is https. */
 export const BA_COOKIE = 'tf.session_token';
 export const BA_COOKIE_SECURE = `__Secure-${BA_COOKIE}`;
 
@@ -45,7 +45,6 @@ export interface SessionInfo {
   /** auth_sessions.id (organiser) or sessions.id = SHA-256 of the token (legacy). */
   sessionId: string;
   actor: Actor;
-  mustChangePassword: boolean;
   /** Which table the session lives in. */
   kind: 'organiser' | 'legacy';
   /** The platform admin's user id while they view the app as this user (read-only). */
@@ -53,7 +52,7 @@ export interface SessionInfo {
   /** The platform admin's email (impersonation banner). */
   impersonatorEmail?: string | null;
   expiresAt: string;
-  /** auth_sessions.updated_at (organiser): when better-auth last extended the session. */
+  /** auth_sessions.updated_at (organiser): when the session was last extended. */
   updatedAt?: string;
 }
 
@@ -80,7 +79,7 @@ export function isLocalUrl(url: URL): boolean {
  */
 export const DEV_AUTH_SECRET = 'tourney-local-dev-only-secret-0123456789abcdef';
 
-/** The better-auth signing secret for this request, or null (off localhost without the secret). */
+/** The organiser-cookie signing secret (BETTER_AUTH_SECRET) for this request, or null (off localhost without it). */
 export function authSecret(env: Pick<Env, 'BETTER_AUTH_SECRET'>, url: URL): string | null {
   const s = (env.BETTER_AUTH_SECRET ?? '').trim();
   if (s) return s;
@@ -125,7 +124,7 @@ export function readCookie(request: Request, name: string): string | null {
   return null;
 }
 
-/** Raw value of the better-auth session cookie (`__Secure-` name first), or null. */
+/** Raw value of the organiser session cookie (`__Secure-` name first), or null. */
 export function organiserCookie(request: Request): string | null {
   return readCookie(request, BA_COOKIE_SECURE) ?? readCookie(request, BA_COOKIE);
 }
@@ -163,7 +162,7 @@ export function parseSignedCookie(raw: string | null | undefined): { token: stri
   return { token, signature };
 }
 
-/** The session token of a signed better-auth cookie when its HMAC matches `secret`, else null. */
+/** The session token of a signed organiser cookie when its HMAC matches `secret`, else null. */
 export async function verifySignedCookie(raw: string | null | undefined, secret: string): Promise<string | null> {
   const parsed = parseSignedCookie(raw);
   if (!parsed) return null;
@@ -179,7 +178,7 @@ export async function verifySignedCookie(raw: string | null | undefined, secret:
   return ok ? parsed.token : null;
 }
 
-/** Signs a token the way better-auth does (tests, and the contract test of plan 1.3). */
+/** Signs a token in the organiser-cookie format (the engine, and the contract tests). */
 export async function signCookieValue(token: string, secret: string): Promise<string> {
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', await hmacKey(secret), new TextEncoder().encode(token)));
   let s = '';
@@ -230,10 +229,9 @@ interface ActorRow {
   email: string;
   disabled: number;
   disabled_until: string | null;
-  must_change_password: number;
   name: string;
   platform_role: string;
-  /** Null when the profile row is missing (better-auth sign-up without D1 transactions). */
+  /** Null when the profile row is missing (a partial write; loadSession self-heals it). */
   role: UserRole | null;
   display_name: string | null;
   captain_tournament_id: string | null;
@@ -268,7 +266,7 @@ interface LegacyRow extends ActorRow {
   last_seen_at: string;
 }
 
-const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u.must_change_password, u.name, u.platform_role,
+const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u.name, u.platform_role,
             p.role, p.display_name, p.tournament_id AS captain_tournament_id,
             (SELECT json_group_object(m.tournament_id, m.role) FROM tournament_members m WHERE m.user_id = u.id) AS memberships,
             (SELECT json_group_array(t.id) FROM tournaments t
@@ -305,7 +303,7 @@ export async function loadSession(env: Env, request: Request, ctx?: ExecutionCon
   return loadLegacySession(env, request, ctx);
 }
 
-/** Branch 1: better-auth cookie -> auth_sessions. Null (signed out) on a bad signature, expiry or a disabled account. */
+/** Branch 1: organiser cookie -> auth_sessions. Null (signed out) on a bad signature, expiry or a disabled account. */
 async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx?: ExecutionContext): Promise<SessionInfo | null> {
   const secret = authSecret(env, new URL(request.url));
   if (!secret) return null;
@@ -324,7 +322,7 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
     .first<OrganiserRow>();
   if (!row) return null;
   const now = Date.now();
-  // Captains never hold a better-auth session (session.create.before refuses them); drop any.
+  // Captains never hold an organiser session (the engine refuses them); drop any.
   const captainOrOrphan = row.role === 'captain' || (row.role === null && isPlaceholderEmail(row.email));
   if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now) || captainOrOrphan) {
     await later(ctx, env.DB.prepare('DELETE FROM auth_sessions WHERE id = ?').bind(row.id).run());
@@ -332,8 +330,8 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
   }
   let displayName = row.display_name ?? '';
   if (row.role === null) {
-    // better-auth wrote auth_users but the profile insert (user.create.after) did not land: no
-    // transactions on D1. Self-heal: an organiser profile from auth_users.
+    // An auth_users row without a profile (a script, or a partial write): self-heal with an
+    // organiser profile from auth_users.
     displayName = organiserDisplayName(row.name, row.email);
     const at = new Date(now).toISOString();
     await env.DB.prepare(
@@ -345,7 +343,6 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
   return {
     sessionId: row.id,
     kind: 'organiser',
-    mustChangePassword: row.must_change_password === 1,
     impersonatedBy: row.impersonated_by ?? null,
     impersonatorEmail: row.impersonator_email ?? null,
     expiresAt: row.expires_at,
@@ -381,7 +378,6 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
   return {
     sessionId,
     kind: 'legacy',
-    mustChangePassword: row.must_change_password === 1,
     impersonatedBy: null,
     expiresAt: row.expires_at,
     actor: toActor(row, row.role, row.display_name ?? ''),
@@ -410,7 +406,7 @@ export function clearSessionCookie(request: Request): string {
 }
 
 /**
- * Expires every better-auth cookie this app uses (session token, admin session stash of
+ * Expires every organiser cookie this app uses (session token, admin session stash of
  * impersonation, OAuth state), under both the plain and the `__Secure-` names.
  */
 export function clearOrganiserCookies(request: Request): string[] {
@@ -424,7 +420,7 @@ export function clearOrganiserCookies(request: Request): string[] {
   return out;
 }
 
-/** Ends this browser's better-auth session row (no better-auth code; used by invite sign-in and logout). */
+/** Ends this browser's organiser session row (no engine needed; used by invite sign-in, recovery and logout). */
 export async function destroyOrganiserSession(env: Env, request: Request): Promise<void> {
   const raw = organiserCookie(request);
   const secret = raw ? authSecret(env, new URL(request.url)) : null;

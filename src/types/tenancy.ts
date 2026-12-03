@@ -51,9 +51,8 @@ export interface AppLimits {
 
 /** Platform configuration, sent inside every SessionPayload (also when signed out). */
 export interface AppConfig {
-  /** `closed` also when Turnstile is not configured outside localhost. */
+  /** Whether a first Google sign-in may create an organiser account (invite: with a co-admin invite). */
   signup: 'open' | 'invite' | 'closed';
-  turnstile_site_key: string | null;
   /** True once a sending domain exists (WP9). */
   email: boolean;
   /** Target of old links and of GET /api/tournament without a slug. */
@@ -61,8 +60,9 @@ export interface AppConfig {
   limits: AppLimits;
   /**
    * "Continue with Google" is offered: both Google secrets are set and the platform setting
-   * `google_signin` is `on` (docs/design/AUTH_PLATFORM_PLAN.md section 3.2). Always false on the
-   * demo and Supabase backends.
+   * `google_signin` is `on`. It is the only organiser sign-in, so false means nobody can sign in
+   * (the SPA says "Sign-in is temporarily unavailable"). Always false on the demo and Supabase
+   * backends.
    */
   google: boolean;
 }
@@ -74,19 +74,21 @@ export interface ImpersonationInfo {
   expires_at: string;
 }
 
-/** GET /api/auth/me, POST /api/auth/login, /signup, /invite. */
+/** GET /api/auth/me, POST /api/auth/invite, /recover. */
 export interface SessionPayload {
   user: {
     id: string;
     email: string | null;
-    must_change_password: boolean;
     /** auth_users.email_verified (0006): set by a Google sign-in with the same address. */
     email_verified: boolean;
     is_platform_admin: boolean;
-    /** The account has a password ('credential' sign-in method). */
-    has_password: boolean;
-    /** A Google account is connected. */
+    /** A Google account is connected (the only organiser sign-in method). */
     google_linked: boolean;
+    /**
+     * The connected Google account: its address (null until the first Google sign-in after
+     * migration 0008 for accounts linked before it) and picture. Null when none is connected.
+     */
+    google: { email: string | null; image: string | null } | null;
   } | null;
   /** Non-null while a platform admin is viewing as this user (every write is refused). */
   impersonation: ImpersonationInfo | null;
@@ -95,15 +97,6 @@ export interface SessionPayload {
   captainTournament: { id: string; slug: string; name: string } | null;
   memberships: Membership[];
   config: AppConfig;
-}
-
-/** POST /api/auth/signup body. */
-export interface SignupInput {
-  email: string;
-  password: string;
-  display_name: string;
-  turnstile_token?: string;
-  invite_token?: string;
 }
 
 /** POST /api/tournaments body. */
@@ -181,7 +174,15 @@ export interface AcceptedInvite {
 // ---------------------------------------------------------------- phase 2 auth (AUTH_PLATFORM_PLAN.md 3.2)
 
 /** Error codes of GET /api/auth/callback/google, passed to the SPA as `?error=` on /login or /account. */
-export type GoogleCallbackError = 'account_not_linked' | 'signup_disabled' | 'banned' | 'state_mismatch' | 'access_denied' | 'google_failed';
+export type GoogleCallbackError =
+  | 'account_not_linked'
+  | 'signup_disabled'
+  | 'banned'
+  | 'state_mismatch'
+  | 'access_denied'
+  | 'google_failed'
+  /** link: that Google account already signs in to another Tourney account. */
+  | 'google_in_use';
 
 /** POST /api/auth/google/start body. */
 export interface GoogleStartInput {
@@ -197,7 +198,5 @@ export interface GoogleStartResult {
   url: string;
 }
 
-/** POST /api/auth/password/set body (first password of a Google-only account). */
-export interface SetPasswordInput {
-  new_password: string;
-}
+/** POST /api/auth/recover response (break-glass recovery link): the session, and where to go next (/account). */
+export type RecoverResult = SessionPayload & { redirect: string };

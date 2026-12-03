@@ -12,8 +12,7 @@
  * parameters per statement and 50 queries per invocation on Workers Free).
  * Errors come back as 422 {error, details: {errors, warnings}} with CSV line numbers.
  */
-import { INSERT_INVITES_SQL, inviteJson, inviteUrl, makeInvite, placeholderEmail } from '../auth/invite';
-import { NO_PASSWORD } from '../auth/password';
+import { INSERT_INVITES_SQL, NO_PASSWORD, inviteJson, inviteUrl, makeInvite, placeholderEmail } from '../auth/invite';
 import { notify, requireTournamentRole, requireUser, type Ctx } from '../context';
 import { findSettings } from '../db/queries';
 import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../http';

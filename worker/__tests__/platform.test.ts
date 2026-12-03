@@ -1,20 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decideWinner, generateFixtures, scoreDelta } from '../matches/rules';
 import { encodeWrite, decodeRow } from '../schema';
-import {
-  LEGACY_NO_PASSWORD,
-  NO_PASSWORD,
-  NO_PASSWORD_ACCOUNT,
-  dummyHash,
-  generateTempPassword,
-  hashIterations,
-  hashPassword,
-  isPasswordlessHash,
-  iterationsFrom,
-  needsRehash,
-  passwordProblem,
-  verifyPassword,
-} from '../auth/password';
+import { NO_PASSWORD } from '../auth/invite';
 import { validateUpload, MAX_UPLOAD_BYTES, mediaKey } from '../routes/media';
 import { resolveBackend } from '../../src/lib/backend';
 
@@ -95,67 +82,6 @@ describe('schema encode/decode', () => {
   });
 });
 
-describe('passwords', () => {
-  it('hashes with PBKDF2 and verifies only the right password', async () => {
-    const hash = await hashPassword('correct horse', 1000);
-    expect(hash).toMatch(/^pbkdf2_sha256\$1000\$/);
-    expect(await verifyPassword('correct horse', hash)).toBe(true);
-    expect(await verifyPassword('wrong horse', hash)).toBe(false);
-    expect(await verifyPassword('x', 'garbage')).toBe(false);
-  });
-
-  it('refuses iteration counts above the Workers limit and malformed hashes', async () => {
-    expect(await verifyPassword('a', 'pbkdf2_sha256$200000$AAAA$AAAA')).toBe(false);
-    expect(await verifyPassword('a', 'pbkdf2_sha256$1000$***$***')).toBe(false);
-  });
-
-  it('reads the iteration count from config: free-tier default 20k, Workers max 100k', () => {
-    expect(iterationsFrom(undefined)).toBe(20_000);
-    expect(iterationsFrom('50000')).toBe(50_000);
-    expect(iterationsFrom('100000')).toBe(100_000);
-    expect(iterationsFrom('500')).toBe(20_000);
-    expect(iterationsFrom('250000')).toBe(20_000);
-  });
-
-  it('new hashes use 20k iterations by default; the count is stored, so it can be raised later', async () => {
-    const hash = await hashPassword('correct horse');
-    expect(hashIterations(hash)).toBe(20_000);
-    expect(needsRehash(hash, 20_000)).toBe(false);
-    expect(needsRehash(hash, 50_000)).toBe(true);
-    const old = await hashPassword('correct horse', 100_000);
-    expect(await verifyPassword('correct horse', old)).toBe(true);
-    expect(needsRehash(old, 20_000)).toBe(true);
-  });
-
-  it('dummy and invite-only hashes never verify', async () => {
-    expect(hashIterations(dummyHash(20_000))).toBe(20_000);
-    expect(await verifyPassword('', dummyHash(1000))).toBe(false);
-    expect(await verifyPassword('anything', NO_PASSWORD)).toBe(false);
-    expect(hashIterations(NO_PASSWORD)).toBeNull();
-  });
-
-  it('PBKDF2 at the default cost stays well inside the Workers Free 10 ms CPU budget', async () => {
-    await hashPassword('warm up', 1000);
-    const runs: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const t = process.cpuUsage();
-      await hashPassword('correct horse battery staple');
-      const used = process.cpuUsage(t);
-      runs.push((used.user + used.system) / 1000);
-    }
-    runs.sort((a, b) => a - b);
-    // ~4 ms on a laptop; generous bound so slow CI machines do not flake.
-    expect(runs[2]).toBeLessThan(8);
-  });
-
-  it('generates strong temporary passwords and validates length', () => {
-    const p = generateTempPassword();
-    expect(p).toHaveLength(20);
-    expect(passwordProblem(p)).toBeNull();
-    expect(passwordProblem('short')).toMatch(/at least 8/);
-  });
-});
-
 describe('media upload validation', () => {
   const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56]);
   const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0]);
@@ -195,14 +121,10 @@ describe('VITE_BACKEND selection', () => {
   });
 });
 
-describe('passwordless placeholders', () => {
-  it('the engine-neutral value and the old better-auth one both mean "no password" and never verify', async () => {
-    expect(NO_PASSWORD_ACCOUNT).toBe('!no-password');
-    for (const h of [NO_PASSWORD, NO_PASSWORD_ACCOUNT, ...LEGACY_NO_PASSWORD]) {
-      expect(isPasswordlessHash(h)).toBe(true);
-      expect(hashIterations(h)).toBeNull();
-      expect(await verifyPassword('anything-at-all', h)).toBe(false);
-    }
-    expect(isPasswordlessHash(await hashPassword('a-real-password', 1000))).toBe(false);
+describe('passwordless placeholder', () => {
+  it('every account gets the engine-neutral "!no-password" (Google-only; migration 0008 sets it on old rows)', async () => {
+    expect(NO_PASSWORD).toBe('!no-password');
+    const sql = (await import('node:fs')).readFileSync(new URL('../../migrations/0008_google_only.sql', import.meta.url), 'utf8');
+    expect(sql).toContain(`password_hash = '${NO_PASSWORD}'`);
   });
 });

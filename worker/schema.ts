@@ -1,7 +1,7 @@
 /**
  * Column metadata for every D1 table (mirrors migrations/0001_schema.sql, 0005_multi_tenant.sql and
- * the auth_users / tournaments columns of 0006_auth_platform.sql; the better-auth and platform tables
- * of 0006 are not listed: only worker/auth/betterAuth.ts and worker/platform/* write them).
+ * the auth_users / tournaments columns of 0006_auth_platform.sql; the auth and platform tables
+ * of 0006 are not listed: only worker/auth/* and worker/platform/* write them).
  *
  * Used by the Worker to decode rows (0/1 -> boolean, JSON text -> value) and to
  * validate writes, and by scripts/migrate-supabase-to-cloudflare.ts to turn exported

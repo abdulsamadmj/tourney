@@ -22,7 +22,6 @@ import {
   canGrantAdmin,
   canImpersonate,
   canReceiveTournament,
-  canResetPassword,
   canRevokeAdmin,
   confirmMatches,
   decodeCursor,
@@ -84,10 +83,8 @@ describe('self-lockout and target guards', () => {
     expect(canGrantAdmin(organiser())).toBeNull();
   });
 
-  it('reset password: organisers only, not yourself', () => {
-    expect(code(canResetPassword(ME, organiser({ kind: 'captain' })))).toEqual([400, 'captain_account']);
-    expect(code(canResetPassword(ME, organiser({ id: ME })))).toEqual([400, 'cannot_target_self']);
-    expect(canResetPassword(ME, organiser({ platformRole: 'admin' }))).toBeNull();
+  it('there is no password reset guard any more (Google-only)', async () => {
+    expect('canResetPassword' in (await import('../platform/queries'))).toBe(false);
   });
 
   it('view as: active organisers that are not platform admins, never yourself', () => {
@@ -316,21 +313,23 @@ describe('row decoding', () => {
     created_at: '2026-12-01T00:00:00.000Z',
     last_sign_in_at: null,
     image: null,
-    providers: 'credential,google',
-    legacy_password: 1,
+    providers: 'google',
     owned_count: 2,
     co_admin_count: 1,
   };
 
   it('organiser: methods, counts, status', () => {
-    expect(decodeUserRow(base)).toMatchObject({ kind: 'organiser', email: 'ann@x.io', methods: ['password', 'google'], owned_count: 2, status: 'active' });
-    expect(decodeUserRow({ ...base, providers: 'google', legacy_password: 0 }).methods).toEqual(['google']);
-    expect(decodeUserRow({ ...base, providers: null, legacy_password: 1 }).methods).toEqual(['password']);
+    expect(decodeUserRow(base)).toMatchObject({ kind: 'organiser', email: 'ann@x.io', methods: ['google'], owned_count: 2, status: 'active' });
+    // A leftover credential row (before 0008) is not a sign-in method.
+    expect(decodeUserRow({ ...base, providers: 'credential,google' }).methods).toEqual(['google']);
+    // No Google: locked out until a recovery link.
+    expect(decodeUserRow({ ...base, providers: null }).methods).toEqual([]);
+    expect(decodeUserRow({ ...base, providers: 'credential' }).methods).toEqual([]);
   });
 
-  it('captain: no email, no password method', () => {
-    const cap = decodeUserRow({ ...base, email: 'u@invite.invalid', profile_role: 'captain', name: '', providers: null, legacy_password: 0 });
-    expect(cap).toMatchObject({ kind: 'captain', email: null, name: 'Ann D', methods: [] });
+  it('captain: no email, signs in with the invite link', () => {
+    const cap = decodeUserRow({ ...base, email: 'u@invite.invalid', profile_role: 'captain', name: '', providers: null });
+    expect(cap).toMatchObject({ kind: 'captain', email: null, name: 'Ann D', methods: ['invite_link'] });
   });
 
   it('a disable whose expiry passed reads as active (and hides the old reason)', () => {
