@@ -9,7 +9,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'Who runs this',
     body: [
-      'Tourney is a free, hobby-run site for organising football tournaments and running live player auctions. It is run by the platform admin, a private individual, not a company.',
+      'Tourney is a free, open-source site for organising football tournaments and running live player auctions. This copy is run by its platform admin, not a company.',
       'If anything here is unclear, or you want something changed or removed, contact the platform admin (see "Contact" below).',
     ],
   },
@@ -75,7 +75,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'Contact',
     body: [
-      'To ask a question or make a request, contact the platform admin of this site. The admin’s contact address will be published here.',
+      'Tourney is open source. To ask a question or make a request (for example, to delete your account or data), open an issue on the project’s GitHub repository: https://github.com/abdulsamadmj/tinkerspaceFootball/issues. Please don’t post personal details in a public issue; just say you’d like to be contacted privately.',
     ],
   },
 ];

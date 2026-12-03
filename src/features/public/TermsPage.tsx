@@ -67,7 +67,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'Contact',
     body: [
-      'For questions, removal requests or reports of misuse, contact the platform admin of this site. The admin’s contact address will be published here.',
+      'Tourney is open source. For questions, removal requests or reports of misuse, open an issue on the project’s GitHub repository: https://github.com/abdulsamadmj/tinkerspaceFootball/issues. Please don’t post personal details in a public issue.',
     ],
   },
 ];
