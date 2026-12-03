@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { type Browser, type Context, ErrorLog, type Frame, type Page, captureFrames, hold, launch, pageFetch, pathOf, waitFor } from '../lib/browser.ts';
+import { signIn } from '../lib/auth.ts';
 import { e2eContext } from '../lib/env.ts';
 import { captainBid, drawNext, latest, nameOf, ring, sell, startAuction } from '../lib/flows.ts';
 
@@ -66,13 +67,9 @@ describe('legacy URLs and links', () => {
   it('the migrated admin owns the tournament; old admin links land in it', async () => {
     admin = await newPage('admin');
     adminFrames = captureFrames(admin);
-    await admin.goto(`${WEB}/login`);
-    await admin.getByTestId('login-email').fill(ctx.prod.admin.email);
-    await admin.getByTestId('login-password').fill(ctx.prod.admin.password);
-    await admin.getByTestId('login-submit').click();
-    await waitFor('signed in', () => pathOf(admin) !== '/login');
-    // One membership: straight to its admin.
-    assert.equal(pathOf(admin), T('/admin'));
+    // Google is the only organiser sign-in: the admin's linked Google account (another address).
+    assert.equal(await signIn(admin, WEB, ctx.google, ctx.prod.admin.google), '/dashboard');
+    await admin.getByText(ctx.prod.tournamentName).first().waitFor();
     const me = (await pageFetch<{ memberships: { slug: string; role: string }[]; user: { is_platform_admin: boolean } }>(admin, 'GET', '/api/auth/me')).body;
     assert.deepEqual(me.memberships.map(m => [m.slug, m.role]), [[SLUG, 'owner']]);
     assert.equal(me.user.is_platform_admin, true);

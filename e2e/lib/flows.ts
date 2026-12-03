@@ -1,5 +1,5 @@
 /**
- * UI flows shared by the specs: sign-up, the create wizard, CSV imports, captain links, the
+ * UI flows shared by the specs: Google sign-up, the create wizard, CSV imports, captain links, the
  * auction console and the captain console. Each step goes through the screens (data-testid
  * hooks from docs/design/MULTI_TENANT.md section 4.4), not the API.
  */
@@ -7,21 +7,21 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Frame, type Page, hold, pathOf, waitFor } from './browser.ts';
+import { googleContinue } from './auth.ts';
 import { ROOT } from './env.ts';
 
 export interface Organiser {
   name: string;
   email: string;
-  password: string;
+  /** Their Google account id at the fake Google (Google is the only organiser sign-in). */
+  sub: string;
 }
 
-export async function signUp(page: Page, web: string, who: Organiser): Promise<void> {
-  await page.goto(`${web}/signup`);
-  await page.getByTestId('signup-name').fill(who.name);
-  await page.getByTestId('signup-email').fill(who.email);
-  await page.getByTestId('signup-password').fill(who.password);
-  await page.getByTestId('signup-submit').click();
-  await page.waitForURL(/\/new$/, { timeout: 20_000 });
+/** /signup: "Continue with Google" as a new Google user; lands on the create wizard (/new). */
+export async function signUp(page: Page, web: string, google: string, who: Organiser): Promise<void> {
+  const dest = await googleContinue(page, web, google, { sub: who.sub, email: who.email, email_verified: true, name: who.name }, { from: '/signup' });
+  assert.equal(dest, '/new', `Google sign-up of ${who.email}`);
+  await page.getByTestId('wizard-name').waitFor();
 }
 
 export interface WizardInput {

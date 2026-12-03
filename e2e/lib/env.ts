@@ -25,7 +25,8 @@ export const RESERVED_PORTS = new Set([8000, 8081, 4321, 5432, 8787, 9229]);
 export interface ProdSeed {
   slug: string;
   tournamentName: string;
-  admin: { email: string; password: string };
+  /** admin@tourney.app: platform admin and owner; signs in with its linked Google account (as in production). */
+  admin: { email: string; google: { sub: string; email: string } };
   captains: { name: string; team: string; token: string }[];
   players: string[];
 }

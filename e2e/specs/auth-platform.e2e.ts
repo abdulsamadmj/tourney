@@ -1,11 +1,15 @@
 /**
- * Phase 2 in the browser (docs/design/AUTH_PLATFORM_PLAN.md 8.4), against `wrangler dev` with local
- * D1, the fake Google and the fake S3 (lib/fakes.ts). Nothing real is called.
+ * Google-only sign-in and the platform console in the browser (docs/design/AUTH_PLATFORM.md),
+ * against `wrangler dev` with local D1, the fake Google and the fake S3 (lib/fakes.ts). Nothing
+ * real is called.
  *
- *   1. Email sign-up and Google: sign-up -> tournament; Google for a new user (-> /new) and for a
- *      linked one; link and unlink on /account; refusals (unverified email, captain, disabled).
- *   2. Platform console as the platform admin (the migrated admin@tourney.app): overview, users
- *      (disable, enable, reset password), view as, settings, tournaments, audit log.
+ *   1. Google is the only organiser sign-in: sign-up (-> /new) and sign-in, no password form,
+ *      /account (the Google account, switching it, no disconnect), refusals (unverified email,
+ *      captain, disabled), and the break-glass recovery link (minted with the operator script).
+ *   2. Platform console as the platform admin (the migrated admin@tourney.app, signing in with its
+ *      linked Google account): overview, users (sign-in method, disable, enable, no password
+ *      reset), view as, settings (sign-up modes; Google off = "Sign-in is temporarily
+ *      unavailable"), tournaments, audit log.
  *   3. Bring-your-own storage as the owner: connect (a failing step, then fixed), uploads land in
  *      the bucket and are served, copying, fail closed + capped fallback, disconnect + copy back,
  *      a co-admin's read-only view, other tournaments unaffected.
@@ -14,13 +18,15 @@
  * phase 1 specs that follow see the platform as the seed left it.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { PlatformOverview, PlatformSettingsResponse, AuditPage } from '../../src/types/platform.ts';
 import type { StorageView } from '../../src/types/storage.ts';
 import { googleContinue, me, noisePng, signIn } from '../lib/auth.ts';
 import { type Browser, type Context, ErrorLog, type Page, launch, pageFetch, waitFor } from '../lib/browser.ts';
 import { query } from '../lib/db.ts';
-import { e2eContext } from '../lib/env.ts';
+import { ROOT, e2eContext } from '../lib/env.ts';
 import { S3_FAKE, bucketObjects, restoreBucketKey, revokeBucketKey } from '../lib/fakes.ts';
 import { createWithWizard, signUp, type Organiser } from '../lib/flows.ts';
 
@@ -53,12 +59,14 @@ async function newPage(tag: string): Promise<Page> {
 }
 
 type Person = Organiser & { id: string; page: Page };
-const A = { name: 'Alpha Owner', email: `alpha-${run}@e2e.example`, password: 'alpha-password-1' } as Person;
-const B = { name: 'Bravo Organiser', email: `bravo-${run}@e2e.example`, password: 'bravo-password-1' } as Person;
+const A = { name: 'Alpha Owner', email: `alpha-${run}@e2e.example`, sub: `g-alpha-${run}` } as Person;
+const B = { name: 'Bravo Organiser', email: `bravo-${run}@e2e.example`, sub: `g-bravo-${run}` } as Person;
 const G = { sub: `g-new-${run}`, email: `gina-${run}@gmail.example`, name: 'Gina Google', id: '' };
-const A_GOOGLE = { sub: `g-alpha-${run}`, email: `alpha.personal-${run}@gmail.example`, email_verified: true, name: 'Alpha Owner' };
+/** A's second Google account (another address): "Use a different Google account". */
+const A_GOOGLE = { sub: `g-alpha-2-${run}`, email: `alpha.personal-${run}@gmail.example`, email_verified: true, name: 'Alpha Owner' };
 const TA = { name: `Auth Alpha Cup ${run}`, slug: `auth-alpha-${run}`, id: '' };
 const TB = { name: `Auth Bravo Cup ${run}`, slug: `auth-bravo-${run}`, id: '' };
+const claims = (p: { sub: string; email: string; name?: string }) => ({ sub: p.sub, email: p.email, email_verified: true, name: p.name ?? p.email });
 
 let P: Page; // the platform admin
 let original: PlatformSettingsResponse['settings'];
@@ -78,12 +86,37 @@ async function tournamentId(page: Page, slug: string): Promise<string> {
 
 const visible = (page: Page, testId: string) => page.getByTestId(testId).filter({ visible: true });
 
+/** The operator path: `node scripts/cf-platform.ts recovery-link <email>`, its SQL run on this D1. Returns the link. */
+function recoveryLink(email: string): string {
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/cf-platform.ts'), 'recovery-link', email, WEB], { cwd: ROOT, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  query(PERSIST, r.stdout);
+  const url = /(http\S+\/recover#[A-Za-z0-9_-]{43})/.exec(r.stderr)?.[1];
+  assert.ok(url, r.stderr);
+  return url;
+}
+
+/** An organiser account with no sign-in method (before 0008 it had only a password). */
+function lockedOut(label: string): { id: string; email: string } {
+  const id = crypto.randomUUID();
+  const email = `${label}-${run}@e2e.example`;
+  const at = new Date().toISOString();
+  query(
+    PERSIST,
+    `INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('${id}', '${email}', '!no-password', '${label}', '${at}', '${at}');
+     INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES ('${id}', '${label}', '${email}', 'admin', '${at}', '${at}');`,
+  );
+  return { id, email };
+}
+
 before(async () => {
   browser = await launch();
   P = await newPage('P');
-  await signIn(P, WEB, ctx.prod.admin.email, ctx.prod.admin.password);
+  // admin@tourney.app signs in with its linked Google account (another address, as in production).
+  await signIn(P, WEB, GOOGLE, ctx.prod.admin.google);
   original = (await api<PlatformSettingsResponse>(P, 'GET', '/api/platform/settings', undefined, 200)).body.settings;
-  await api(P, 'PATCH', '/api/platform/settings', { google_signin: 'on', signup_mode: 'open' }, 200);
+  assert.equal(original.google_signin, 'on', 'the seed switches Google on, as in production');
+  await api(P, 'PATCH', '/api/platform/settings', { signup_mode: 'open' }, 200);
 });
 
 after(async () => {
@@ -102,85 +135,91 @@ after(async () => {
   console.log(`timings (ms): ${JSON.stringify(timings)}`);
 });
 
-// ====================================================================== 1. sign-up and Google
+// ====================================================================== 1. Google-only sign-in
 
-describe('auth: email sign-up and Google', () => {
-  it('email sign-up, then create a tournament', async () => {
+describe('auth: Google is the only organiser sign-in', () => {
+  it('the sign-in and sign-up pages offer only "Continue with Google"', async () => {
+    const x = await newPage('pages');
+    for (const path of ['/login', '/signup']) {
+      await x.goto(`${WEB}${path}`);
+      await x.getByTestId('google-button').waitFor();
+      assert.equal(await x.locator('input[type="password"]').count(), 0, `no password field on ${path}`);
+      assert.equal(await x.locator('input[type="email"]').count(), 0, `no email field on ${path}`);
+      assert.match(await x.getByTestId('login-google-note').innerText(), /Tourney uses Google to sign in/);
+    }
+    assert.equal(await x.getByTestId('signup-page').count(), 1, '/signup is the same page with a sign-up heading');
+  });
+
+  it('Google sign-up, then create a tournament', async () => {
     A.page = await newPage('A');
-    await timed('A: sign-up', () => signUp(A.page, WEB, A));
+    await timed('A: Google sign-up', () => signUp(A.page, WEB, GOOGLE, A));
     await timed('A: wizard', () => createWithWizard(A.page, WEB, { name: TA.name, slug: TA.slug }));
     const m = await me(A.page);
     A.id = m.user!.id;
-    assert.equal(m.user!.has_password, true);
-    assert.equal(m.user!.google_linked, false);
+    assert.deepEqual([m.user!.google_linked, m.user!.google?.email], [true, A.email]);
     TA.id = await tournamentId(A.page, TA.slug);
   });
 
-  it('Google sign-in for a new user creates the account and lands on /new', async () => {
+  it('Google sign-in for a new user from /login creates the account and lands on /new; /account shows the Google account', async () => {
     const page = await newPage('G');
-    const dest = await timed('G: Google sign-up', () =>
-      googleContinue(page, WEB, GOOGLE, { sub: G.sub, email: G.email, email_verified: true, name: G.name }, { from: '/signup' }),
-    );
+    const dest = await timed('G: Google sign-up', () => googleContinue(page, WEB, GOOGLE, claims(G), { from: '/login' }));
     assert.equal(dest, '/new');
     await page.getByTestId('wizard-name').waitFor();
     const m = await me(page);
     assert.equal(m.user!.email, G.email);
-    assert.deepEqual([m.user!.google_linked, m.user!.has_password, m.user!.email_verified], [true, false, true]);
+    assert.deepEqual([m.user!.google_linked, m.user!.email_verified], [true, true]);
     G.id = m.user!.id;
     await page.goto(`${WEB}/account`);
-    assert.match(await page.getByTestId('account-google-status').innerText(), /Connected\. Set a password/);
-    assert.equal(await page.getByTestId('account-google-disconnect').isDisabled(), true, 'Google is the only sign-in method');
+    await waitFor('Google account shown', async () => (await page.getByTestId('account-google-status').innerText()).includes(G.email));
+    assert.equal(await page.getByTestId('account-google-disconnect').count(), 0, 'no "disconnect Google": it is the only method');
+    assert.equal(await page.locator('input[type="password"]').count(), 0, 'no password section');
+    assert.match(await page.getByTestId('account-google-connect').innerText(), /Use a different Google account/);
+    await page.getByTestId('account-signout').waitFor();
   });
 
-  it('Google sign-in for an existing linked user lands in the same account', async () => {
+  it('Google sign-in for an existing user lands in the same account; no token or password at rest', async () => {
     const page = await newPage('G2');
-    const dest = await timed('G: Google sign-in', () =>
-      googleContinue(page, WEB, GOOGLE, { sub: G.sub, email: G.email, email_verified: true, name: G.name }, { from: '/login' }),
-    );
+    const dest = await timed('G: Google sign-in', () => googleContinue(page, WEB, GOOGLE, claims(G), { from: '/login' }));
     assert.equal(dest, '/dashboard');
     assert.equal((await me(page)).user!.id, G.id);
-    // No Google token is kept, and the account has the engine-neutral placeholder instead of a password.
-    const [row] = query<{ tokens: number; hash: string }>(
+    const [row] = query<{ tokens: number; hash: string; methods: string }>(
       PERSIST,
       `SELECT (SELECT COUNT(*) FROM auth_accounts WHERE user_id = '${G.id}' AND (access_token IS NOT NULL OR refresh_token IS NOT NULL OR id_token IS NOT NULL)) AS tokens,
-              (SELECT password_hash FROM auth_users WHERE id = '${G.id}') AS hash`,
+              (SELECT password_hash FROM auth_users WHERE id = '${G.id}') AS hash,
+              (SELECT group_concat(provider_id) FROM auth_accounts WHERE user_id = '${G.id}') AS methods`,
     );
-    assert.deepEqual(row, { tokens: 0, hash: '!no-password' });
+    assert.deepEqual(row, { tokens: 0, hash: '!no-password', methods: 'google' });
   });
 
-  it('link and unlink Google from /account', async () => {
+  it('"Use a different Google account" on /account replaces it; the new one signs in to the same account', async () => {
     const page = A.page;
     await page.goto(`${WEB}/account`);
-    assert.match(await page.getByTestId('account-google-status').innerText(), /Not connected/);
-    const back = await timed('A: link Google', () => googleContinue(page, WEB, GOOGLE, A_GOOGLE, { testId: 'account-google-connect' }));
+    await waitFor('A\'s Google shown', async () => (await page.getByTestId('account-google-status').innerText()).includes(A.email));
+    const back = await timed('A: switch Google', () => googleContinue(page, WEB, GOOGLE, A_GOOGLE, { testId: 'account-google-connect' }));
     assert.equal(back, '/account');
-    await waitFor('Google connected on /account', async () => /Connected\. You can sign in with Google/.test(await page.getByTestId('account-google-status').innerText()));
-    assert.equal((await me(page)).user!.google_linked, true);
+    await waitFor('the new Google account shown', async () => (await page.getByTestId('account-google-status').innerText()).includes(A_GOOGLE.email));
+    assert.equal((await me(page)).user!.google?.email, A_GOOGLE.email);
 
-    // Sign out, then Google (a different address than the account's) lands in A's account.
+    // Sign out, then Google with the new account lands in A's account.
     await page.getByTestId('account-signout').click();
     await page.waitForURL((u: URL) => u.pathname !== '/account');
     assert.equal((await me(page)).user, null);
     const dest = await googleContinue(page, WEB, GOOGLE, A_GOOGLE, { from: '/login' });
     assert.ok(['/dashboard', '/account'].includes(dest), `back where they were, or the dashboard: ${dest}`);
     assert.equal((await me(page)).user!.id, A.id);
-
-    await page.goto(`${WEB}/account`);
-    await page.getByTestId('account-google-disconnect').click();
-    await waitFor('Google disconnected', async () => /Not connected/.test(await page.getByTestId('account-google-status').innerText()));
-    assert.equal((await me(page)).user!.google_linked, false);
   });
 
   it('refused: an existing unverified email, a captain, a disabled account', async () => {
-    // A Google identity with A's (unverified) address is not linked into A's account.
+    // An organiser whose address nobody verified (before 0008 it had only a password) is never
+    // linked implicitly: the page points to the recovery link.
+    const locked = lockedOut('unverified');
     const x = await newPage('X');
-    const dest = await googleContinue(x, WEB, GOOGLE, { sub: `g-conflict-${run}`, email: A.email, email_verified: true, name: 'Not Alpha' }, { from: '/login' });
+    const dest = await googleContinue(x, WEB, GOOGLE, { sub: `g-conflict-${run}`, email: locked.email, email_verified: true, name: 'Not Them' }, { from: '/login' });
     assert.equal(dest, '/login?error=account_not_linked');
     const err = x.getByTestId('google-error');
     assert.equal(await err.getAttribute('data-code'), 'account_not_linked');
-    assert.match(await err.innerText(), /already have an account with this email/);
+    assert.match(await err.innerText(), /recovery link/);
     await waitFor('?error= removed from the URL', () => !x.url().includes('error='));
-    assert.equal((await me(A.page)).user!.google_linked, false);
     assert.equal((await me(x)).user, null);
 
     // A captain (invite link) can never start a Google link and never gets an organiser session.
@@ -195,14 +234,41 @@ describe('auth: email sign-up and Google', () => {
 
     // A disabled account: its open session dies and Google answers "banned".
     const g = await newPage('G3');
-    await googleContinue(g, WEB, GOOGLE, { sub: G.sub, email: G.email, email_verified: true, name: G.name }, { from: '/login' });
+    await googleContinue(g, WEB, GOOGLE, claims(G), { from: '/login' });
     assert.equal((await me(g)).user!.id, G.id);
     await api(P, 'POST', `/api/platform/users/${G.id}/disable`, { reason: 'e2e banned check' }, 200);
     assert.equal((await me(g)).user, null, 'the open session ended');
-    const banned = await googleContinue(g, WEB, GOOGLE, { sub: G.sub, email: G.email, email_verified: true, name: G.name }, { from: '/login' });
+    const banned = await googleContinue(g, WEB, GOOGLE, claims(G), { from: '/login' });
     assert.equal(banned, '/login?error=banned');
     assert.equal(await g.getByTestId('google-error').getAttribute('data-code'), 'banned');
     await api(P, 'POST', `/api/platform/users/${G.id}/enable`, {}, 200);
+  });
+
+  it('lockout recovery: the operator mints a link, it signs the organiser in once on /account, they connect Google', async () => {
+    const locked = lockedOut('recovered');
+    const url = recoveryLink(locked.email);
+    const page = await newPage('recover');
+    await timed('recovery link', async () => {
+      await page.goto(url);
+      await page.waitForURL(/\/account$/, { timeout: 20_000 });
+    });
+    assert.ok(!page.url().includes('#'), 'the token left the address bar');
+    await waitFor('no Google yet', async () => /No Google account is connected/.test(await page.getByTestId('account-google-status').innerText()));
+    const m = await me(page);
+    assert.deepEqual([m.user!.id, m.user!.google_linked], [locked.id, false]);
+    const mine = { sub: `g-recovered-${run}`, email: `recovered-${run}@gmail.example`, email_verified: true, name: 'Recovered' };
+    assert.equal(await googleContinue(page, WEB, GOOGLE, mine, { testId: 'account-google-connect' }), '/account');
+    await waitFor('Google connected', async () => (await page.getByTestId('account-google-status').innerText()).includes(mine.email));
+    const g = await newPage('recovered-google');
+    assert.equal(await signIn(g, WEB, GOOGLE, mine), '/dashboard');
+    assert.equal((await me(g)).user!.id, locked.id);
+    // Single use: the same link again shows the error page, no session.
+    const again = await newPage('recover-again');
+    await again.goto(url);
+    await again.getByTestId('recover-error').waitFor();
+    assert.match(await again.getByTestId('recover-error').innerText(), /not valid or was already used/);
+    assert.equal((await me(again)).user, null);
+    assert.deepEqual(query(PERSIST, `SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.recovery_login' AND target_id = '${locked.id}'`), [{ n: 1 }]);
   });
 });
 
@@ -211,8 +277,8 @@ describe('auth: email sign-up and Google', () => {
 describe('platform console', () => {
   before(async () => {
     B.page = await newPage('B');
-    const su = await api<{ user: { id: string } }>(B.page, 'POST', '/api/auth/signup', { email: B.email, password: B.password, display_name: B.name }, 201);
-    B.id = su.body.user.id;
+    await signUp(B.page, WEB, GOOGLE, B);
+    B.id = (await me(B.page)).user!.id;
     TB.id = (await api<{ tournament: { id: string } }>(B.page, 'POST', '/api/tournaments', { name: TB.name, slug: TB.slug }, 201)).body.tournament.id;
   });
 
@@ -236,14 +302,19 @@ describe('platform console', () => {
     assert.ok(o.signups_today >= 3, `signups_today ${o.signups_today}`);
     assert.ok(o.signups_30d >= o.signups_7d && o.signups_7d >= o.signups_today);
     assert.ok(o.tournaments >= 3 && o.captains >= 3);
+    assert.equal(o.google, true);
   });
 
-  it('users: search, disable (the session dies), enable, reset the password (temp password, must change)', async () => {
+  it('users: sign-in method, search, disable (the session dies), enable; there is no password reset', async () => {
     await P.goto(`${WEB}/platform/users`);
     await P.getByTestId('platform-users-search').fill(B.email);
     await waitFor('one matching row', async () => (await visible(P, 'platform-user-row').count()) === 1 && /bravo/i.test(await visible(P, 'platform-user-row').first().innerText()));
+    assert.match(await visible(P, 'platform-user-row').first().innerText(), /Google/);
     await visible(P, 'platform-user-row').first().click();
     const drawer = P.getByTestId('platform-user-drawer');
+    await drawer.getByTestId('user-action-disable').waitFor();
+    assert.equal(await drawer.getByTestId('user-action-reset-password').count(), 0, 'no "Reset password"');
+    assert.match(await drawer.getByTestId('user-methods').innerText(), /^google$/i); // the tag is upper-cased by CSS
     await drawer.getByTestId('user-action-disable').click();
     await P.getByTestId('confirm-submit').click();
     await waitFor('status Disabled', async () => /disabled/i.test(await drawer.getByTestId('user-status').innerText()));
@@ -251,30 +322,15 @@ describe('platform console', () => {
     assert.equal((await me(B.page)).user, null, "B's session ended");
     await B.page.goto(`${WEB}/dashboard`);
     await B.page.waitForURL(/\/login/);
-    assert.equal((await api(B.page, 'POST', '/api/auth/login', { email: B.email, password: B.password })).status, 401);
+    assert.equal(await googleContinue(B.page, WEB, GOOGLE, claims(B), { from: '/login' }), '/login?error=banned');
 
     await drawer.getByTestId('user-action-enable').click();
     await waitFor('status Active', async () => /active/i.test(await drawer.getByTestId('user-status').innerText()));
+    assert.equal(await signIn(B.page, WEB, GOOGLE, B), '/dashboard');
 
-    await drawer.getByTestId('user-action-reset-password').click();
-    await P.getByTestId('confirm-submit').click();
-    const temp = (await P.getByTestId('temp-password').innerText()).trim();
-    assert.ok(temp.length >= 12, 'a temporary password is shown once');
-    await P.getByTestId('temp-password-done').click();
-    await waitFor('the temporary password is gone after closing', async () => (await P.getByTestId('temp-password').count()) === 0);
-
-    // The old password no longer works; the temporary one does, and Account asks for a new one.
-    assert.equal((await api(B.page, 'POST', '/api/auth/login', { email: B.email, password: B.password })).status, 401);
-    await signIn(B.page, WEB, B.email, temp);
-    await B.page.waitForURL(/\/account$/);
-    assert.equal((await me(B.page)).user!.must_change_password, true);
-    await B.page.getByText('You signed in with a temporary password').waitFor();
-    B.password = 'bravo-password-2';
-    await B.page.getByTestId('account-current').fill(temp);
-    await B.page.getByTestId('account-new').fill(B.password);
-    await B.page.getByTestId('account-confirm').fill(B.password);
-    await B.page.getByTestId('account-change-password').click();
-    await waitFor('must_change_password cleared', async () => (await me(B.page)).user?.must_change_password === false);
+    // Captains show their invite link as the sign-in method.
+    await P.getByTestId('platform-users-search').fill('Cappy');
+    await waitFor('captain row', async () => (await visible(P, 'platform-user-row').count()) === 1 && /Invite link/.test(await visible(P, 'platform-user-row').first().innerText()));
   });
 
   it('view as (read-only): a write is refused, the console is hidden, Stop returns to the console', async () => {
@@ -310,7 +366,7 @@ describe('platform console', () => {
     assert.equal(await P.getByTestId('impersonation-banner').count(), 0);
   });
 
-  it('settings: closing sign-up blocks both sign-up paths; Google off hides the button', async () => {
+  it('settings: closed sign-up refuses new Google users; Google off says "Sign-in is temporarily unavailable" (no fallback)', async () => {
     const save = async () => {
       await P.getByTestId('settings-save').click();
       await P.getByTestId('settings-confirm').getByTestId('confirm-submit').click();
@@ -318,35 +374,48 @@ describe('platform console', () => {
     };
     await P.goto(`${WEB}/platform/settings`);
     await P.getByTestId('platform-settings').waitFor();
+    assert.match(await P.getByTestId('settings-google-warning').innerText(), /blocks all organiser sign-in/);
     await P.getByTestId('settings-signup-closed').check();
     await save();
 
     const x = await newPage('closed');
     await x.goto(`${WEB}/signup`);
-    await x.getByTestId('signup-closed').waitFor();
+    await waitFor('closed note', async () => /New sign-ups are closed/.test(await x.getByTestId('login-google-note').innerText()));
     const pw = await api<{ code: string }>(x, 'POST', '/api/auth/signup', { email: `late-${run}@e2e.example`, password: 'late-password-1', display_name: 'Late' });
-    assert.deepEqual([pw.status, pw.body.code], [403, 'signup_closed']);
+    assert.deepEqual([pw.status, pw.body.code], [410, 'password_sign_in_removed']);
     const dest = await googleContinue(x, WEB, GOOGLE, { sub: `g-late-${run}`, email: `late-${run}@gmail.example`, email_verified: true, name: 'Late Google' }, { from: '/login' });
     assert.equal(dest, '/login?error=signup_disabled');
     assert.equal(await x.getByTestId('google-error').getAttribute('data-code'), 'signup_disabled');
     // Existing accounts still sign in with Google while sign-up is closed.
     const g = await newPage('G4');
-    assert.equal(await googleContinue(g, WEB, GOOGLE, { sub: G.sub, email: G.email, email_verified: true, name: G.name }, { from: '/login' }), '/dashboard');
+    assert.equal(await googleContinue(g, WEB, GOOGLE, claims(G), { from: '/login' }), '/dashboard');
 
     await P.getByTestId('settings-signup-open').check();
     await P.getByTestId('settings-google').click();
-    await save();
+    await waitFor('the warning says Google is off', async () => /no organiser can sign in/.test(await P.getByTestId('settings-google-warning').innerText()));
+    await P.getByTestId('settings-save').click();
+    await P.getByTestId('settings-google-off-confirm').waitFor();
+    await P.getByTestId('settings-confirm').getByTestId('confirm-submit').click();
+    await waitFor('settings saved', async () => (await P.getByTestId('settings-savebar').count()) === 0);
     assert.deepEqual(
       (({ signup_mode, google_signin }) => ({ signup_mode, google_signin }))((await api<PlatformSettingsResponse>(P, 'GET', '/api/platform/settings')).body.settings),
       { signup_mode: 'open', google_signin: 'off' },
     );
-    for (const path of ['/login', '/signup']) {
-      await x.goto(`${WEB}${path}`);
-      await x.getByTestId(path === '/login' ? 'login-email' : 'signup-email').waitFor();
-      assert.equal(await x.getByTestId('google-button').count(), 0, `no Google button on ${path}`);
+    try {
+      for (const path of ['/login', '/signup']) {
+        await x.goto(`${WEB}${path}`);
+        await x.getByTestId('signin-unavailable').waitFor();
+        assert.match(await x.getByTestId('signin-unavailable').innerText(), /Sign-in is temporarily unavailable/);
+        assert.equal(await x.getByTestId('google-button').count(), 0, `no Google button on ${path}`);
+        assert.equal(await x.locator('input[type="password"]').count(), 0, `no password fallback on ${path}`);
+      }
+      assert.equal((await me(x)).config.google, false);
+      assert.equal((await api<{ code: string }>(x, 'POST', '/api/auth/google/start', { intent: 'continue' })).status, 404);
+      // Signed-in organisers keep their session; captains keep their links.
+      assert.equal((await me(P)).user!.email, ctx.prod.admin.email);
+    } finally {
+      await api(P, 'PATCH', '/api/platform/settings', { google_signin: 'on' }, 200);
     }
-    assert.equal((await me(x)).config.google, false);
-    assert.equal((await api<{ code: string }>(x, 'POST', '/api/auth/google/start', { intent: 'continue' })).status, 404);
   });
 
   it('tournaments: disable (members see the disabled screen, outsiders not found), enable, transfer the owner', async () => {
@@ -386,15 +455,17 @@ describe('platform console', () => {
   });
 
   it('the audit log shows every console action, filtered on the server', async () => {
-    const want = ['setting.update', 'user.disable', 'user.enable', 'user.password_reset', 'impersonation.start', 'impersonation.stop', 'tournament.disable', 'tournament.enable', 'tournament.transfer'];
+    const want = ['setting.update', 'user.disable', 'user.enable', 'impersonation.start', 'impersonation.stop', 'tournament.disable', 'tournament.enable', 'tournament.transfer'];
     const mine = (await api<AuditPage>(P, 'GET', `/api/platform/audit?actor_email=${encodeURIComponent(ctx.prod.admin.email)}&since=${encodeURIComponent(startedAt)}`, undefined, 200)).body;
     const actions = new Set<string>(mine.items.map(e => e.action));
     for (const a of want) assert.ok(actions.has(a), `audit has ${a}: ${[...actions].join(', ')}`);
+    assert.ok(!actions.has('user.password_reset'), 'no password resets any more');
     const users = (await api<AuditPage>(P, 'GET', `/api/platform/audit?action=user&since=${encodeURIComponent(startedAt)}`, undefined, 200)).body.items;
-    for (const [action, id] of [['user.signup', A.id], ['user.signup', G.id], ['user.signup', B.id], ['user.google_linked', A.id], ['user.google_unlinked', A.id]] as const) {
+    for (const [action, id] of [['user.signup', A.id], ['user.signup', G.id], ['user.signup', B.id], ['user.google_linked', A.id]] as const) {
       assert.ok(users.some(e => e.action === action && e.target_id === id), `${action} for ${id}`);
     }
-    assert.ok(!JSON.stringify(mine).includes('bravo-password'), 'no password in the log');
+    assert.ok(users.some(e => e.action === 'user.recovery_link' && e.actor_email === 'cli'), 'the recovery link mint is audited');
+    assert.ok(users.some(e => e.action === 'user.recovery_login'), 'the recovery sign-in is audited');
 
     // The console sends the actor and date filters to the API (the whole log, not the loaded page).
     await P.goto(`${WEB}/platform/audit`);
@@ -410,7 +481,7 @@ describe('platform console', () => {
     assert.match(req.url(), new RegExp(`since=${today}T00%3A00%3A00.000Z`));
     await waitFor('audit rows', async () => (await visible(P, 'audit-row').count()) >= want.length);
     const text: string = await P.getByTestId('platform-audit').innerText();
-    for (const label of [/Disabled tournament/i, /Transferred ownership/i, /Started viewing as/i, /password/i]) assert.match(text, label);
+    for (const label of [/Disabled tournament/i, /Transferred ownership/i, /Started viewing as/i]) assert.match(text, label);
   });
 });
 
@@ -544,7 +615,7 @@ describe('bring-your-own storage', () => {
   it('a co-admin sees the storage page read-only', async () => {
     const inv = (await api<{ url: string }>(A.page, 'POST', `/api/tournaments/${TA.id}/member-invites`, {}, 201)).body;
     const c = await newPage('co-admin');
-    await api(c, 'POST', '/api/auth/signup', { email: `coadmin-${run}@e2e.example`, password: 'coadmin-password-1', display_name: 'Co Admin' }, 201);
+    await signUp(c, WEB, GOOGLE, { name: 'Co Admin', email: `coadmin-${run}@e2e.example`, sub: `g-coadmin-${run}` });
     await api(c, 'POST', '/api/member-invites/accept', { token: inv.url.split('#')[1] }, 200);
     await c.goto(`${WEB}/t/${TA.slug}/admin/storage`);
     await c.getByTestId('storage-readonly').waitFor();

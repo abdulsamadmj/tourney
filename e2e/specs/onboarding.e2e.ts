@@ -2,7 +2,7 @@
  * Multi-tenant scenario in the browser (docs/design/MULTI_TENANT.md section 8.3, part 2), against
  * `wrangler dev` with local D1 (Cloudflare build of the SPA):
  *
- *   two organisers sign up -> create a tournament with the wizard -> import the sample teams and
+ *   two organisers sign up with Google -> create a tournament with the wizard -> import the sample teams and
  *   players CSVs -> create captain links -> captains open them -> both auctions run at the same
  *   time (start, random draw, bids from the captain consoles, hold-to-sell) with a spectator on
  *   each stage. Then isolation and security spot checks, and a co-admin who joins A's
@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { type Browser, type Context, ErrorLog, type Frame, type Page, captureFrames, launch, pageFetch, pathOf, waitFor } from '../lib/browser.ts';
+import { signIn } from '../lib/auth.ts';
 import { e2eContext } from '../lib/env.ts';
 import {
   captainBid,
@@ -81,11 +82,11 @@ after(async () => {
 describe('two organisers, two tournaments, at the same time', () => {
   it('both sign up and create a tournament with the wizard', async () => {
     const make = async (key: 'A' | 'B', tag: 'Alpha' | 'Bravo', timer: number): Promise<void> => {
-      const who = { name: `${tag} Organiser`, email: `${tag.toLowerCase()}-${run}@e2e.example`, password: `${tag}-password-123` };
+      const who = { name: `${tag} Organiser`, email: `${tag.toLowerCase()}-${run}@e2e.example`, sub: `g-${tag.toLowerCase()}-${run}` };
       const slug = `${tag.toLowerCase()}-cup-${run}`;
       const { context, page } = await newPage(`${tag} admin`);
       const adminFrames = captureFrames(page);
-      await timed(`${tag}: sign-up`, () => signUp(page, WEB, who));
+      await timed(`${tag}: sign-up`, () => signUp(page, WEB, ctx.google, who));
       await timed(`${tag}: wizard`, () =>
         createWithWizard(page, WEB, { name: `${tag} Cup ${run}`, slug, date: '2027-03-14', rules: { timer, budget: 1000, minBid: 50, increment: 10 } }),
       );
@@ -360,11 +361,10 @@ describe('co-admin', () => {
       return page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight);
     };
     await page.goto(`${WEB}/login`);
-    await page.getByTestId('login-email').waitFor();
+    await page.getByTestId('google-button').waitFor();
+    assert.equal(await page.locator('input[type="password"]').count(), 0, 'no password field');
     const login = await overflow('login');
-    await page.getByTestId('login-email').fill(sides.A.who.email);
-    await page.getByTestId('login-password').fill(sides.A.who.password);
-    await page.getByTestId('login-submit').click();
+    await signIn(page, WEB, ctx.google, sides.A.who);
     await waitFor('signed in', () => pathOf(page) !== '/login');
     await page.goto(`${WEB}/new`);
     await page.getByTestId('wizard-name').fill(`Phone Cup ${run}`);

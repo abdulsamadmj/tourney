@@ -8,7 +8,6 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { makeInvite } from '../../worker/auth/invite.ts';
-import { NO_PASSWORD, hashPassword } from '../../worker/auth/password.ts';
 import { ROOT, WRANGLER, type ProdSeed } from './env.ts';
 
 const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' };
@@ -66,11 +65,17 @@ export function applyByHand(persist: string, dir: string, last: string): void {
 
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`);
 
+/** A PBKDF2 hash as the pre-0008 Worker stored them (the value never verifies; nothing checks passwords any more). */
+export const OLD_PASSWORD_HASH = 'pbkdf2_sha256$20000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+/** password_hash of captain accounts before 0008. */
+export const OLD_CAPTAIN_HASH = '!invite-only';
+
 /**
  * Data shaped like production before multi-tenant (schema 0001-0004): the "Tourney Cup 2026"
- * row from 0004, one admin account (admin@tourney.app), two "Sim" teams whose captains are
- * invite-link accounts with real emails (as the pre-0005 code stored them), wallets, invites,
- * and 8 auction-pool players. Uses only pre-0005 columns.
+ * row from 0004, one admin account (admin@tourney.app, with a password hash), two "Sim" teams
+ * whose captains are invite-link accounts with real emails (as the pre-0005 code stored them),
+ * wallets, invites, and 8 auction-pool players. Uses only pre-0005 columns. The admin's Google
+ * account (linked in production before 0008) is added after 0006 by `adminGoogleSql`.
  */
 export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
   const now = new Date();
@@ -81,10 +86,9 @@ export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
   const T = `(SELECT id FROM tournaments WHERE slug = 'tourney-cup-2026')`;
   const raw = (table: string, cols: string[], values: string[]) => lines.push(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${values.join(', ')});`);
 
-  const admin = { id: crypto.randomUUID(), email: 'admin@tourney.app', password: 'e2e-admin-password-1' };
+  const admin = { id: crypto.randomUUID(), email: 'admin@tourney.app' };
   const created = new Date(now.getTime() - 86_400_000).toISOString();
-  // A low PBKDF2 cost keeps the seed fast; the Worker verifies any stored iteration count.
-  insert('auth_users', { id: admin.id, email: admin.email, password_hash: await hashPassword(admin.password, 10_000), created_at: created, updated_at: created });
+  insert('auth_users', { id: admin.id, email: admin.email, password_hash: OLD_PASSWORD_HASH, created_at: created, updated_at: created });
   insert('profiles', { id: admin.id, display_name: 'Tourney Admin', email: admin.email, role: 'admin', created_at: created, updated_at: created });
 
   const captains: ProdSeed['captains'] = [];
@@ -96,7 +100,7 @@ export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
   for (const t of teams) {
     const userId = crypto.randomUUID();
     const teamId = crypto.randomUUID();
-    insert('auth_users', { id: userId, email: t.email, password_hash: NO_PASSWORD, created_at: at, updated_at: at });
+    insert('auth_users', { id: userId, email: t.email, password_hash: OLD_CAPTAIN_HASH, created_at: at, updated_at: at });
     insert('profiles', { id: userId, display_name: t.captain, email: t.email, role: 'captain', created_at: at, updated_at: at });
     raw('teams', ['id', 'tournament_id', 'name', 'slug', 'primary_color', 'captain_user_id', 'created_at', 'updated_at'], [q(teamId), T, q(t.name), q(t.slug), q(t.color), q(userId), q(at), q(at)]);
     raw('team_wallets', ['id', 'tournament_id', 'team_id', 'allocated_tokens', 'spent_tokens', 'updated_at'], [q(crypto.randomUUID()), T, q(teamId), '1000', '0', q(at)]);
@@ -119,8 +123,38 @@ export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
 
   return {
     sql: lines.join('\n') + '\n',
-    seed: { slug: 'tourney-cup-2026', tournamentName: 'Tourney Cup 2026', admin: { email: admin.email, password: admin.password }, captains, players },
+    seed: {
+      slug: 'tourney-cup-2026',
+      tournamentName: 'Tourney Cup 2026',
+      admin: { email: admin.email, google: { sub: 'google-sub-tourney-owner', email: 'owner.personal@gmail.example' } },
+      captains,
+      players,
+    },
   };
+}
+
+/**
+ * Production after 0006: the admin linked a Google account (another address) while signed in, and
+ * Google sign-in is switched on. Run after 0006 (before or after 0008).
+ */
+export function adminGoogleSql(seed: ProdSeed): string {
+  const at = new Date().toISOString();
+  return `INSERT INTO auth_accounts (id, account_id, provider_id, user_id, scope, created_at, updated_at)
+  SELECT 'google_admin', ${q(seed.admin.google.sub)}, 'google', id, 'openid,email,profile', ${q(at)}, ${q(at)} FROM auth_users WHERE email = ${q(seed.admin.email)};
+INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('google_signin', '"on"');
+`;
+}
+
+/**
+ * Applies migrations `first`..`last` (inclusive) by hand and records them in d1_migrations, on a
+ * database where the earlier ones are already recorded (a later `migrate` then starts after `last`).
+ */
+export function applyRange(persist: string, dir: string, first: string, last: string): void {
+  const files = MIGRATIONS.filter(f => f >= first && f <= last);
+  const sql = [...files.map(f => readFileSync(join(ROOT, 'migrations', f), 'utf8')), ...files.map(f => `INSERT INTO d1_migrations (name) VALUES ('${f}');`)].join('\n');
+  const file = join(dir, `range-${first}-${last}.sql`);
+  writeFileSync(file, sql);
+  execFile(persist, file);
 }
 
 /** Section 9.2 of the plan: the backfill checks, with the expected values for one tournament. */
