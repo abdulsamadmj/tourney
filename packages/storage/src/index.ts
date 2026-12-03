@@ -66,11 +66,13 @@ export { PROVIDER_FACTS, type ProviderFacts } from './provider-facts.js';
 export {
   sniffImageType,
   validateUpload,
+  validateUploadHead,
   makeObjectKey,
   safeImageHeaders,
   IMAGE_EXTENSIONS,
   DEFAULT_ALLOWED_TYPES,
   DEFAULT_MAX_UPLOAD_BYTES,
+  SNIFF_BYTES,
   type ImageType,
   type UploadPolicy,
   type ValidUpload,
@@ -89,4 +91,5 @@ export {
 } from './migrate.js';
 
 export { bucketedSignTime, MAX_PRESIGN_SECONDS } from './util.js';
+export { exactLength, teeExact, peekStream, bufferExact, hasNativeFixedLength, lengthMismatchError, type ExactStream, type PeekedStream } from './stream.js';
 export { redactUrl, scrubText, maskSecret } from './secrets.js';

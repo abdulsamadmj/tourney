@@ -115,8 +115,17 @@ readonly capabilities: { presignGet, presignPut, publicUrl, copy, bucketCorsApi,
 
 Keys are relative to `keyPrefix`. They may contain `+`, `%` and unicode. They may not contain
 whitespace, control characters or backslashes, start with `/`, or have `.`/`..` segments. A bad key
-throws `invalid` before any I/O. Drivers buffer bodies (50 MB cap by default), because R2 and S3
-PUTs need a known length and photos are small.
+throws `invalid` before any I/O.
+
+`put` streams when the body is a `ReadableStream` and `contentLength` says how long it is: nothing
+is buffered, the stream must be exactly that long (`upload_length_mismatch` otherwise, and nothing
+is stored), and the request is sent once (a stream cannot be replayed, so there are no retries).
+S3 signs a streamed body as `UNSIGNED-PAYLOAD`; Azure signs the declared length. The one
+exception is an S3 bucket with `aclPublicRead` (Spaces), which buffers so it can resend without the
+ACL. Any other body (bytes, a string, or a stream without `contentLength`) is buffered (50 MB cap
+by default), because R2 and S3 PUTs need a known length. On Workers the streaming path is native
+`FixedLengthStream` pipes, so the bytes never enter the isolate: see `peekStream` / `exactLength`
+in `src/stream.ts`.
 
 `presignPut` returns the headers the browser must send. They are signed, so the Content-Type has to
 match. `bucketedSignTime(now, 3600)` rounds the signing time down so that every viewer in the same
@@ -273,10 +282,21 @@ const plain = await openCredential(keyring, parseSealed(db.secret), { tenantId, 
 ### Uploads
 
 ```ts
-const v = validateUpload(bytes, request.headers.get('content-type'), { maxBytes: 2 * 1024 * 1024 });
+const v = validateUpload(bytes, request.headers.get('content-type')); // maxBytes default: DEFAULT_MAX_UPLOAD_BYTES (1 MB)
 if (!v.ok) return error(v.error.hintText);
 const key = makeObjectKey(tenantId, v.value.extension); // t/<tenant>/<uuid>.<ext>, never from the client
 await driver.put(key, bytes, { contentType: v.value.contentType, cacheControl: 'public, max-age=31536000, immutable' });
+```
+
+Streamed (what the Tourney Worker does: the body is never held in memory):
+
+```ts
+const size = Number(request.headers.get('content-length')); // refuse a missing or oversized one first
+const peeked = await peekStream(request.body!, SNIFF_BYTES); // reads only the first chunk
+const v = validateUploadHead(peeked.head, size, request.headers.get('content-type'));
+if (!v.ok) { await peeked.cancel(); return error(v.error.hintText); }
+const body = peeked.resume(size); // head + the rest, exactly `size` bytes
+await driver.put(key, body.stream, { contentType: v.value.contentType, contentLength: size });
 ```
 
 `sniffImageType` recognises JPEG, PNG, GIF, WebP and AVIF from magic bytes. SVG, HEIC, HTML and
@@ -380,8 +400,8 @@ row points to.
 
 ### Uploads: Worker proxy by default
 
-The browser posts the file to the Worker. The Worker runs `validateUpload` and `makeObjectKey`,
-then `driver.put`, and the D1 row becomes `active` only after the put succeeds. This needs no
+The browser posts the file to the Worker. The Worker runs `validateUploadHead` on the first bytes
+and `makeObjectKey`, then streams the body with `driver.put` (`contentLength`), and the D1 row becomes `active` only after the put succeeds. This needs no
 bucket CORS, works on Supabase, and checks the bytes before anything is stored. Presigned browser
 PUTs are an opt-in capability, offered only after the CORS probe (step 6) passes. They need a
 finalize call that HEADs the object, checks the size and magic bytes, and deletes anything bad.

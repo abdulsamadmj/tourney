@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeObjectKey, safeImageHeaders, sniffImageType, validateUpload } from '../src/index.js';
+import { DEFAULT_MAX_UPLOAD_BYTES, SNIFF_BYTES, makeObjectKey, safeImageHeaders, sniffImageType, validateUpload, validateUploadHead } from '../src/index.js';
 
 const b = (...parts: (number[] | string)[]) =>
   new Uint8Array(parts.flatMap((p) => (typeof p === 'string' ? [...p].map((c) => c.charCodeAt(0)) : p)));
@@ -76,10 +76,44 @@ describe('validateUpload', () => {
     }
   });
 
-  it('the too-large hint names the limit', () => {
-    const r = validateUpload(new Uint8Array(3 * 1024 * 1024).fill(0xff), 'image/jpeg');
+  it('the too-large hint names the limit (1 MB by default)', () => {
+    expect(DEFAULT_MAX_UPLOAD_BYTES).toBe(1024 * 1024);
+    const r = validateUpload(new Uint8Array(DEFAULT_MAX_UPLOAD_BYTES + 1).fill(0xff), 'image/jpeg');
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.hintText).toContain('2 MB');
+    if (!r.ok) expect(r.error.hintText).toContain('1 MB');
+    const atLimit = new Uint8Array(DEFAULT_MAX_UPLOAD_BYTES);
+    atLimit.set(JPEG);
+    expect(validateUpload(atLimit, 'image/jpeg')).toMatchObject({ ok: true, value: { size: DEFAULT_MAX_UPLOAD_BYTES } });
+  });
+});
+
+describe('validateUploadHead (streamed uploads)', () => {
+  it('accepts the first bytes of a body plus its declared size', () => {
+    expect(validateUploadHead(PNG, 500_000, 'image/png')).toEqual({ ok: true, value: { contentType: 'image/png', extension: 'png', size: 500_000 } });
+    expect(validateUploadHead(WEBP.slice(0, SNIFF_BYTES), 900_000, 'image/webp')).toMatchObject({ ok: true, value: { extension: 'webp' } });
+    // A file shorter than SNIFF_BYTES arrives whole.
+    expect(validateUploadHead(JPEG.slice(0, 20), 20, 'image/jpeg')).toMatchObject({ ok: true, value: { size: 20 } });
+  });
+
+  it.each([
+    ['declared empty', new Uint8Array(0), 0, 'upload_empty'],
+    ['bytes with a declared size of 0', PNG, 0, 'upload_length_mismatch'],
+    ['over the cap before anything is read', PNG, DEFAULT_MAX_UPLOAD_BYTES + 1, 'upload_too_large'],
+    ['a head longer than the declared size', PNG, 10, 'upload_length_mismatch'],
+    ['a body that ended before the sniff bytes', PNG.slice(0, 12), 5000, 'upload_length_mismatch'],
+    ['a negative size', PNG, -1, 'upload_length_mismatch'],
+    ['a fractional size', PNG, 10.5, 'upload_length_mismatch'],
+    ['svg', pad(b('<svg xmlns="http://www.w3.org/2000/svg"/>')), 4000, 'upload_type_not_allowed'],
+  ] as const)('rejects %s', (_n, head, size, hint) => {
+    const r = validateUploadHead(head, size, null);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.hint).toBe(hint);
+  });
+
+  it('checks the declared type against the sniffed one', () => {
+    const r = validateUploadHead(JPEG, 4000, 'image/webp');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.hint).toBe('upload_type_mismatch');
   });
 });
 

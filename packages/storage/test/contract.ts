@@ -113,6 +113,56 @@ export function describeDriverContract(
       expect(dec.decode(await bytesOf(await d.get(k('stream.txt'))))).toBe('streamed body');
     });
 
+    describe.skipIf(skip.has('stream'))('streaming put (ReadableStream + contentLength)', () => {
+      /** `parts` chunks of `size` bytes each (distinct values), as a pull stream. */
+      const chunked = (parts: number, size: number) => {
+        let i = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (i === parts) return c.close();
+            c.enqueue(new Uint8Array(size).fill(i + 1));
+            i++;
+          },
+        });
+        const all = new Uint8Array(parts * size);
+        for (let p = 0; p < parts; p++) all.fill(p + 1, p * size, (p + 1) * size);
+        return { stream, all };
+      };
+      const expectMismatch = async (p: Promise<unknown>) => {
+        const e = await p.then(() => null, (err: unknown) => err);
+        expect(e).toBeInstanceOf(StorageError);
+        expect((e as StorageError).code).toBe('invalid');
+        expect((e as StorageError).hint).toBe('upload_length_mismatch');
+      };
+
+      it('stores a multi-chunk stream of exactly the declared length', async () => {
+        const { stream, all } = chunked(5, 40 * 1024);
+        const meta = await d.put(k('streamed.bin'), stream, { contentType: 'image/webp', contentLength: all.byteLength });
+        expect(meta.size).toBe(all.byteLength);
+        const got = await d.get(k('streamed.bin'));
+        expect(await bytesOf(got)).toEqual(all);
+        expect(got!.contentType).toBe('image/webp');
+        expect((await d.head(k('streamed.bin')))?.size).toBe(all.byteLength);
+      });
+
+      it('refuses a stream longer than declared and stores nothing', async () => {
+        const { stream, all } = chunked(4, 16 * 1024);
+        await expectMismatch(d.put(k('long.bin'), stream, { contentType: 'image/png', contentLength: all.byteLength - 100 }));
+        expect(await d.head(k('long.bin'))).toBeNull();
+      });
+
+      it('refuses a stream shorter than declared and stores nothing', async () => {
+        const { stream, all } = chunked(2, 16 * 1024);
+        await expectMismatch(d.put(k('short.bin'), stream, { contentType: 'image/png', contentLength: all.byteLength + 1 }));
+        expect(await d.head(k('short.bin'))).toBeNull();
+      });
+
+      it('refuses a byte body whose contentLength is wrong', async () => {
+        await expectMismatch(d.put(k('wrong-length.txt'), enc.encode('four'), { contentType: 'text/plain', contentLength: 5 }));
+        expect(await d.head(k('wrong-length.txt'))).toBeNull();
+      });
+    });
+
     it('stores zero-length objects', async () => {
       await d.put(k('empty'), new Uint8Array(0), { contentType: 'application/octet-stream' });
       const head = await d.head(k('empty'));

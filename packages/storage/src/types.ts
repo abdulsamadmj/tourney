@@ -157,7 +157,13 @@ export type PutBody = ArrayBuffer | Uint8Array | ReadableStream<Uint8Array> | st
 
 export interface PutOptions {
   contentType: string;
-  /** Optional; drivers buffer the body and use its real length. */
+  /**
+   * The body's exact length in bytes. With a `ReadableStream` body it makes the put a streaming
+   * one: nothing is buffered, the stream must be exactly this long (`upload_length_mismatch`
+   * otherwise, and nothing is stored), and the request is sent once (a stream cannot be replayed,
+   * so there are no retries; S3 signs it as `UNSIGNED-PAYLOAD`). Without it a stream is buffered
+   * (capped) and sent like a byte array. For other bodies it is checked against their real length.
+   */
   contentLength?: number;
   cacheControl?: string;
 }

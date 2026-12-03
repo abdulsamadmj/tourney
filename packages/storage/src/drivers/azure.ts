@@ -33,15 +33,17 @@ import {
   assertExpiry,
   assertValidKey,
   assertValidPrefix,
-  bufferBody,
+  bufferPutBody,
   defaultSleep,
   encodeKeyPath,
   normalizePrefix,
   readCappedText,
   resolveFetch,
   sendWithRetry,
+  streamPutLength,
   stripEtagQuotes,
 } from '../util.js';
+import { exactLength, lengthMismatchError, streamRequestInit } from '../stream.js';
 
 export const AZURE_API_VERSION = '2022-11-02';
 const encoder = new TextEncoder();
@@ -272,9 +274,12 @@ export class AzureBlobDriver implements StorageDriver {
   async put(key: string, body: PutBody, options: PutOptions): Promise<ObjectMeta> {
     assertValidKey(key, 'put');
     if (!options?.contentType) throw new StorageError({ code: 'invalid', hint: 'invalid_request', op: 'put' });
-    const bytes = await bufferBody(body, this.cfg.maxObjectBytes ?? DEFAULT_MAX_OBJECT_BYTES);
+    const max = this.cfg.maxObjectBytes ?? DEFAULT_MAX_OBJECT_BYTES;
     const headers: Record<string, string> = { 'x-ms-blob-type': 'BlockBlob', 'content-type': options.contentType };
     if (options.cacheControl) headers['x-ms-blob-cache-control'] = options.cacheControl;
+    const streamLength = streamPutLength(body, options.contentLength, max);
+    if (streamLength !== null) return this.putStream(key, body as ReadableStream<Uint8Array>, streamLength, headers, options);
+    const bytes = await bufferPutBody(body, max, options.contentLength);
     const res = await this.send('put', 'PUT', this.blobUrl(this.prefix + key), headers, bytes);
     if (!res.ok) return this.fail(res, 'put');
     await res.body?.cancel().catch(() => {});
@@ -285,6 +290,47 @@ export class AzureBlobDriver implements StorageDriver {
       contentType: options.contentType,
       cacheControl: options.cacheControl,
     };
+  }
+
+  /** Streaming Put Blob: a known Content-Length (signed with Shared Key), one attempt. */
+  private async putStream(
+    key: string,
+    body: ReadableStream<Uint8Array>,
+    length: number,
+    extra: Record<string, string>,
+    options: PutOptions,
+  ): Promise<ObjectMeta> {
+    const url = this.blobUrl(this.prefix + key);
+    const exact = exactLength(body, length, 'put');
+    let res: Response;
+    try {
+      res = await sendWithRetry(
+        async () => {
+          const headers = new Headers(extra);
+          const finalUrl = await this.authorize('PUT', url, headers, length);
+          return { url: finalUrl, init: streamRequestInit('PUT', headers, exact.stream, length) };
+        },
+        { fetch: this.fetchFn, op: 'put', timeoutMs: this.cfg.timeoutMs ?? 10_000, retries: 0, sleep: this.sleep, onEvent: this.deps.onEvent },
+      );
+    } catch (e) {
+      if (exact.sourceFailed()) throw lengthMismatchError('put');
+      throw e;
+    }
+    if (!res.ok) {
+      if (exact.sourceFailed()) {
+        await res.body?.cancel().catch(() => {});
+        throw lengthMismatchError('put');
+      }
+      return this.fail(res, 'put');
+    }
+    await res.body?.cancel().catch(() => {});
+    try {
+      await exact.done;
+    } catch (e) {
+      await this.delete(key).catch(() => {});
+      throw e;
+    }
+    return { key, size: length, etag: stripEtagQuotes(res.headers.get('etag')), contentType: options.contentType, cacheControl: options.cacheControl };
   }
 
   async get(key: string, options?: GetOptions): Promise<StoredObject | null> {

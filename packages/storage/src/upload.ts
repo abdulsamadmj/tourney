@@ -17,7 +17,15 @@ export const IMAGE_EXTENSIONS: Record<ImageType, string> = {
 };
 
 export const DEFAULT_ALLOWED_TYPES: readonly ImageType[] = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
-export const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+/**
+ * Largest image upload, 1 MB: the one limit the Tourney Worker, its browser-side resize
+ * (src/lib/media/compress.ts) and this validator share. A streamed 1 MB upload stays inside the
+ * Workers Free plan's 10 ms of CPU (docs/cloudflare/FREE_TIER.md), and a 1600 px photo at WebP
+ * quality 0.72 to 0.85 is 150 to 450 KB.
+ */
+export const DEFAULT_MAX_UPLOAD_BYTES = 1024 * 1024;
+/** Bytes `sniffImageType` needs to tell the five formats apart (AVIF reads the whole ftyp box). */
+export const SNIFF_BYTES = 64;
 
 function ascii(b: Uint8Array, start: number, len: number): string {
   let s = '';
@@ -74,22 +82,38 @@ export function validateUpload(
   policy: UploadPolicy = {},
 ): Result<ValidUpload, StorageError> {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return validateUploadHead(b, b.byteLength, declaredType, policy);
+}
+
+/**
+ * The same checks for a streamed upload: `head` is the start of the body (at least `SNIFF_BYTES`
+ * when the file is that long, see `peekStream`) and `size` its declared length (`Content-Length`).
+ * The caller must then make sure exactly `size` bytes arrive (`peekStream(...).resume(size)`).
+ */
+export function validateUploadHead(
+  head: Uint8Array,
+  size: number,
+  declaredType?: string | null,
+  policy: UploadPolicy = {},
+): Result<ValidUpload, StorageError> {
   const max = policy.maxBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
   const allowed = policy.allowedTypes ?? DEFAULT_ALLOWED_TYPES;
-  const fail = (hint: 'upload_empty' | 'upload_too_large' | 'upload_type_not_allowed' | 'upload_type_mismatch') => ({
+  const fail = (hint: 'upload_empty' | 'upload_too_large' | 'upload_type_not_allowed' | 'upload_type_mismatch' | 'upload_length_mismatch') => ({
     ok: false as const,
     error: new StorageError({ code: 'invalid', hint, hintParams: { limit: humanSize(max) }, op: 'validate-upload' }),
   });
-  if (b.byteLength === 0) return fail('upload_empty');
-  if (b.byteLength > max) return fail('upload_too_large');
-  const sniffed = sniffImageType(b);
+  if (!Number.isSafeInteger(size) || size < 0) return fail('upload_length_mismatch');
+  if (size === 0) return head.byteLength === 0 ? fail('upload_empty') : fail('upload_length_mismatch');
+  if (size > max) return fail('upload_too_large');
+  if (head.byteLength > size || (head.byteLength < size && head.byteLength < Math.min(SNIFF_BYTES, size))) return fail('upload_length_mismatch');
+  const sniffed = sniffImageType(head);
   if (!sniffed || !allowed.includes(sniffed)) return fail('upload_type_not_allowed');
   if (declaredType) {
     const declared = declaredType.split(';')[0]!.trim().toLowerCase();
     const normalised = declared === 'image/jpg' || declared === 'image/pjpeg' ? 'image/jpeg' : declared;
     if (normalised !== sniffed) return fail('upload_type_mismatch');
   }
-  return { ok: true, value: { contentType: sniffed, extension: IMAGE_EXTENSIONS[sniffed], size: b.byteLength } };
+  return { ok: true, value: { contentType: sniffed, extension: IMAGE_EXTENSIONS[sniffed], size } };
 }
 
 /**

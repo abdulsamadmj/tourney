@@ -1,5 +1,6 @@
 import { StorageError, errorFrom, invalidKeyError, networkKind } from './errors.js';
 import type { FetchLike, PutBody, StoredObject, ObjectMeta, StorageEvent } from './types.js';
+import { lengthMismatchError } from './stream.js';
 
 export const DEFAULT_MAX_OBJECT_BYTES = 50 * 1024 * 1024;
 /** Cap on control-plane (error / list) bodies we read. */
@@ -79,6 +80,31 @@ export async function bufferBody(body: PutBody, maxBytes: number, op = 'put'): P
     offset += c.byteLength;
   }
   return out;
+}
+
+function isStreamBody(body: PutBody): body is ReadableStream<Uint8Array> {
+  return !(typeof body === 'string' || body instanceof Uint8Array || body instanceof ArrayBuffer);
+}
+
+/**
+ * The length to stream with: `contentLength` when `body` is a ReadableStream and a length was
+ * declared (a streaming put, see `PutOptions.contentLength`), else null (buffer it).
+ */
+export function streamPutLength(body: PutBody, contentLength: number | undefined, maxBytes: number, op = 'put'): number | null {
+  if (contentLength === undefined || !isStreamBody(body)) return null;
+  if (!Number.isSafeInteger(contentLength) || contentLength < 0) throw new StorageError({ code: 'invalid', hint: 'invalid_request', op });
+  if (contentLength > maxBytes) {
+    void body.cancel().catch(() => {});
+    throw new StorageError({ code: 'invalid', hint: 'upload_too_large', op });
+  }
+  return contentLength;
+}
+
+/** `bufferBody`, then the `contentLength` check when one was declared. */
+export async function bufferPutBody(body: PutBody, maxBytes: number, contentLength: number | undefined, op = 'put'): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = await bufferBody(body, maxBytes, op);
+  if (contentLength !== undefined && bytes.byteLength !== contentLength) throw lengthMismatchError(op);
+  return bytes;
 }
 
 export function hex(buf: ArrayBuffer | Uint8Array): string {

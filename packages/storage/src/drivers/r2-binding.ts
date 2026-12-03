@@ -25,11 +25,13 @@ import {
   DEFAULT_MAX_OBJECT_BYTES,
   assertValidKey,
   assertValidPrefix,
-  bufferBody,
+  bufferPutBody,
+  streamPutLength,
   encodeKeyPath,
   normalizePrefix,
 } from '../util.js';
 import { S3Driver } from './s3.js';
+import { bufferExact, exactLength, hasNativeFixedLength, lengthMismatchError } from '../stream.js';
 
 function wrap(op: string, e: unknown): StorageError {
   if (e instanceof StorageError) return e;
@@ -88,12 +90,33 @@ export class R2BindingDriver implements StorageDriver {
   async put(key: string, body: PutBody, options: PutOptions): Promise<ObjectMeta> {
     assertValidKey(key, 'put');
     if (!options?.contentType) throw new StorageError({ code: 'invalid', hint: 'invalid_request', op: 'put' });
-    // R2 needs a known length for streams; images are small, so buffer.
-    const bytes = await bufferBody(body, DEFAULT_MAX_OBJECT_BYTES);
+    const httpMetadata = { contentType: options.contentType, ...(options.cacheControl ? { cacheControl: options.cacheControl } : {}) };
+    const streamLength = streamPutLength(body, options.contentLength, DEFAULT_MAX_OBJECT_BYTES);
+    if (streamLength !== null && hasNativeFixedLength()) {
+      // On Workers: the binding takes a stream of known length (FixedLengthStream), never buffered.
+      const exact = exactLength(body as ReadableStream<Uint8Array>, streamLength, 'put');
+      let obj: R2ObjectLike | null;
+      try {
+        obj = await this.cfg.bucket.put(this.prefix + key, exact.stream, { httpMetadata });
+      } catch (e) {
+        if (exact.sourceFailed()) throw lengthMismatchError('put');
+        throw wrap('put', e);
+      }
+      try {
+        await exact.done;
+      } catch (e) {
+        await this.cfg.bucket.delete(this.prefix + key).catch(() => {});
+        throw e;
+      }
+      return { key, size: streamLength, etag: obj?.etag, contentType: options.contentType, cacheControl: options.cacheControl, lastModified: obj?.uploaded };
+    }
+    // Elsewhere (Miniflare's Node proxy in tests) R2 needs a known length too: buffer, exactly.
+    const bytes =
+      streamLength !== null
+        ? await bufferExact(body as ReadableStream<Uint8Array>, streamLength)
+        : await bufferPutBody(body, DEFAULT_MAX_OBJECT_BYTES, options.contentLength);
     try {
-      const obj = await this.cfg.bucket.put(this.prefix + key, bytes, {
-        httpMetadata: { contentType: options.contentType, ...(options.cacheControl ? { cacheControl: options.cacheControl } : {}) },
-      });
+      const obj = await this.cfg.bucket.put(this.prefix + key, bytes, { httpMetadata });
       return {
         key,
         size: bytes.byteLength,

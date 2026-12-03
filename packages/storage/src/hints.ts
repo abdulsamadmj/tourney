@@ -68,6 +68,7 @@ export const HINTS = {
   upload_too_large: 'The file is too big. The limit is {limit}.',
   upload_type_not_allowed: 'Only JPEG, PNG, WebP, GIF and AVIF images are allowed.',
   upload_type_mismatch: "The file's contents don't match its type. Export it again as a normal image.",
+  upload_length_mismatch: 'The upload was cut off or longer than it said. Try again.',
 
   unknown: 'Something went wrong talking to your storage. Try again, and contact support if it keeps happening.',
 } as const satisfies Record<string, string>;

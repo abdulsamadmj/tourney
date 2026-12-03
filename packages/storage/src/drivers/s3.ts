@@ -37,7 +37,7 @@ import {
   assertExpiry,
   assertValidKey,
   assertValidPrefix,
-  bufferBody,
+  bufferPutBody,
   defaultSleep,
   encodeKeyPath,
   normalizePrefix,
@@ -45,8 +45,10 @@ import {
   resolveFetch,
   sendWithRetry,
   sha256Hex,
+  streamPutLength,
   stripEtagQuotes,
 } from '../util.js';
+import { exactLength, lengthMismatchError, streamRequestInit } from '../stream.js';
 
 const BUCKET_NAME = /^[a-z0-9][a-z0-9._-]{1,254}$/i;
 
@@ -223,7 +225,12 @@ export class S3Driver implements StorageDriver {
   async put(key: string, body: PutBody, options: PutOptions): Promise<ObjectMeta> {
     assertValidKey(key, 'put');
     if (!options?.contentType) throw new StorageError({ code: 'invalid', hint: 'invalid_request', op: 'put' });
-    const bytes = await bufferBody(body, this.cfg.maxObjectBytes ?? DEFAULT_MAX_OBJECT_BYTES);
+    const max = this.cfg.maxObjectBytes ?? DEFAULT_MAX_OBJECT_BYTES;
+    const streamLength = streamPutLength(body, options.contentLength, max);
+    // With x-amz-acl the request may have to go twice (AccessControlListNotSupported), which a
+    // stream cannot: that one provider setting (Spaces) buffers.
+    if (streamLength !== null && !this.acl) return this.putStream(key, body as ReadableStream<Uint8Array>, streamLength, options);
+    const bytes = await bufferPutBody(body, max, options.contentLength);
     const payloadHash = this.cfg.payloadSigning === 'unsigned' ? 'UNSIGNED-PAYLOAD' : await sha256Hex(bytes);
     const url = this.objectUrl(this.full(key));
     const attempt = async (withAcl: boolean) => {
@@ -251,6 +258,52 @@ export class S3Driver implements StorageDriver {
     return {
       key,
       size: bytes.byteLength,
+      etag: stripEtagQuotes(res.headers.get('etag')),
+      contentType: options.contentType,
+      cacheControl: options.cacheControl,
+    };
+  }
+
+  /**
+   * Streaming put: `UNSIGNED-PAYLOAD` (the body cannot be hashed without buffering it), a known
+   * `Content-Length`, one attempt (a stream cannot be replayed).
+   */
+  private async putStream(key: string, body: ReadableStream<Uint8Array>, length: number, options: PutOptions): Promise<ObjectMeta> {
+    const url = this.objectUrl(this.full(key));
+    const headers: Record<string, string> = { 'content-type': options.contentType, 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
+    if (options.cacheControl) headers['cache-control'] = options.cacheControl;
+    const exact = exactLength(body, length, 'put');
+    let res: Response;
+    try {
+      res = await sendWithRetry(
+        async () => {
+          const signed = await this.sign('PUT', url, headers);
+          return { url: signed.url, init: streamRequestInit('PUT', signed.headers, exact.stream, length) };
+        },
+        { fetch: this.fetchFn, op: 'put', timeoutMs: this.cfg.timeoutMs ?? 10_000, retries: 0, sleep: this.sleep, onEvent: this.deps.onEvent },
+      );
+    } catch (e) {
+      if (exact.sourceFailed()) throw lengthMismatchError('put');
+      throw e;
+    }
+    if (!res.ok) {
+      if (exact.sourceFailed()) {
+        await res.body?.cancel().catch(() => {});
+        throw lengthMismatchError('put');
+      }
+      return this.fail(res, 'put');
+    }
+    await res.body?.cancel().catch(() => {});
+    try {
+      await exact.done;
+    } catch (e) {
+      // Stored, yet the source misbehaved (cannot happen with a known length): do not keep it.
+      await this.delete(key).catch(() => {});
+      throw e;
+    }
+    return {
+      key,
+      size: length,
       etag: stripEtagQuotes(res.headers.get('etag')),
       contentType: options.contentType,
       cacheControl: options.cacheControl,

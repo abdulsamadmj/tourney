@@ -25,12 +25,14 @@ import {
   assertExpiry,
   assertValidKey,
   assertValidPrefix,
-  bufferBody,
+  bufferPutBody,
+  streamPutLength,
   encodeKeyPath,
   normalizePrefix,
   sha256Hex,
   storedObjectFromBytes,
 } from '../util.js';
+import { bufferExact } from '../stream.js';
 
 interface Entry {
   bytes: Uint8Array<ArrayBuffer>;
@@ -87,7 +89,12 @@ export class MemoryDriver implements StorageDriver {
   async put(key: string, body: PutBody, options: PutOptions): Promise<ObjectMeta> {
     assertValidKey(key, 'put');
     if (!options?.contentType) throw new StorageError({ code: 'invalid', hint: 'invalid_request', op: 'put' });
-    const bytes = await bufferBody(body, DEFAULT_MAX_OBJECT_BYTES);
+    // Streams with a declared length are read to exactly that length (same rules as the real drivers).
+    const streamLength = streamPutLength(body, options.contentLength, DEFAULT_MAX_OBJECT_BYTES);
+    const bytes =
+      streamLength !== null
+        ? await bufferExact(body as ReadableStream<Uint8Array>, streamLength)
+        : await bufferPutBody(body, DEFAULT_MAX_OBJECT_BYTES, options.contentLength);
     this.maybeFail('put');
     const etag = (await sha256Hex(bytes)).slice(0, 32);
     const entry: Entry = {
