@@ -7,7 +7,7 @@
  * The persist dir comes from globalSetup (`inject('apiPersist')`).
  * Slow (one wrangler process per call, ~1-2 s): batch statements into one call where possible.
  */
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { inject } from 'vitest';
 
@@ -37,7 +37,10 @@ export function sql<T = Record<string, unknown>>(command: string): T[] {
 /** SQL string literal. */
 export const lit = (v: string | number | null): string => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`);
 
-/** Upserts platform settings (JSON values), e.g. { google_signin: 'on' }; null deletes the row (default). */
+/**
+ * Upserts platform settings (JSON values), e.g. { signup_mode: 'invite' }; null deletes the row
+ * (default). The fixtures switch google_signin on: restore it with 'on', not null (null means off).
+ */
 export function setSettings(values: Record<string, string | number | null>): void {
   const stmts = Object.entries(values).map(([k, v]) =>
     v === null
@@ -45,4 +48,28 @@ export function setSettings(values: Record<string, string | number | null>): voi
       : `INSERT INTO platform_settings (key, value) VALUES (${lit(k)}, ${lit(JSON.stringify(v))}) ON CONFLICT (key) DO UPDATE SET value = excluded.value;`,
   );
   sql(stmts.join('\n'));
+}
+
+/** An organiser account with no sign-in method (a pre-0008 password account, or a lost Google account). Returns its id and email. */
+export function lockedOutOrganiser(label: string): { userId: string; email: string } {
+  const userId = crypto.randomUUID();
+  const email = `${label}-${userId.slice(0, 8)}@locked.example`;
+  const at = new Date().toISOString();
+  sql(
+    `INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (${lit(userId)}, ${lit(email)}, '!no-password', ${lit(label)}, ${lit(at)}, ${lit(at)});
+     INSERT INTO profiles (id, display_name, email, role, created_at, updated_at) VALUES (${lit(userId)}, ${lit(label)}, ${lit(email)}, 'admin', ${lit(at)}, ${lit(at)});`,
+  );
+  return { userId, email };
+}
+
+/**
+ * Mints a recovery link token for `email` by running the SQL of `node scripts/cf-platform.ts
+ * recovery-link <email>` on this D1 (the real operator path). Returns the token from the printed
+ * link ('' when the script refused).
+ */
+export function mintRecoveryToken(email: string): string {
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/cf-platform.ts'), 'recovery-link', email, 'http://127.0.0.1'], { cwd: ROOT, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`cf-platform recovery-link failed: ${r.stderr}`);
+  sql(r.stdout);
+  return /\/recover#([A-Za-z0-9_-]{43})/.exec(r.stderr)?.[1] ?? '';
 }

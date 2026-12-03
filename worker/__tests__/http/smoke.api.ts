@@ -10,8 +10,9 @@ describe('API harness', () => {
     expect(r.body.user).toBeNull();
     expect(r.body.memberships).toEqual([]);
     expect(r.body.config.default_tournament_slug).toBe(fixtures.TA.slug);
-    // localhost without a Turnstile secret: sign-up is reported as open (Turnstile skipped).
+    // Sign-up (a first Google sign-in) is open; Google is on in the fixtures: the only organiser sign-in.
     expect(r.body.config.signup).toBe('open');
+    expect(r.body.config.google).toBe(true);
   });
 
   it('signs organisers in with their memberships', async () => {

@@ -16,7 +16,7 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import type { AuditPage, PlatformOverview, PlatformTournamentsPage } from '../../../src/types/platform';
 import type { SessionPayload } from '../../../src/types/tenancy';
 import { BASE, Client, createTournament, fixtures, googleSignIn, login, platformAdmin, signUp } from './harness';
@@ -61,8 +61,6 @@ describe('matrix 8.3: every row 1-34 is covered by a test file', () => {
 // ---------------------------------------------------------------- Google (rows 6, 11)
 
 describe('Google: placeholder and nonce (rows 6, 11)', () => {
-  beforeAll(() => setSettings({ google_signin: 'on' }));
-  afterAll(() => setSettings({ google_signin: null }));
 
   it("a Google-created account's password_hash is the engine-neutral '!no-password'", async () => {
     const id = { sub: `mx-${tag()}`, email: `mx-${tag()}@gmail.example`, email_verified: true, name: 'Matrix Google' };
@@ -70,8 +68,8 @@ describe('Google: placeholder and nonce (rows 6, 11)', () => {
     expect(r.callback).toMatchObject({ status: 302, location: '/new' });
     const userId = (await me(r.client)).user!.id;
     expect(sql<{ h: string }>(`SELECT password_hash AS h FROM auth_users WHERE id = ${lit(userId)}`)).toEqual([{ h: '!no-password' }]);
-    // A password login against the placeholder fails like a wrong password.
-    expect((await new Client().post('/api/auth/login', { email: id.email, password: '!no-password' })).status).toBe(401);
+    // There is no password sign-in to try the placeholder against.
+    expect((await new Client().post('/api/auth/login', { email: id.email, password: '!no-password' })).status).toBe(410);
   });
 
   it('an ID token without the nonce is refused, also behind the localhost fake Google', async () => {
@@ -213,13 +211,13 @@ describe('audit log filters (row 34): since, until, actor email', () => {
     expect(mineSince.some(e => e.action === 'user.sign_out' && e.target_id === victim.userId)).toBe(true);
     expect(mineSince.every(e => (e.actor_email ?? '').toLowerCase().includes(fixtures.P.email.slice(0, 6).toLowerCase()) && e.at >= t0)).toBe(true);
 
-    // Their own sign-up is not by P, and is before t0.
+    // Their own (Google) sign-up is not by P, and is before t0: the account and its Google link.
     const signup = (await P.get<AuditPage>(`/api/platform/audit?target=${encodeURIComponent(`user:${victim.userId}`)}&until=${encodeURIComponent(t0)}`)).body.items;
-    expect(signup.map(e => e.action)).toEqual(['user.signup']);
+    expect(signup.map(e => e.action).sort()).toEqual(['user.google_linked', 'user.signup']);
     const later = (await P.get<AuditPage>(`/api/platform/audit?target=${encodeURIComponent(`user:${victim.userId}`)}&since=${encodeURIComponent(t1)}`)).body.items;
     expect(later).toEqual([]);
     const byOther = (await P.get<AuditPage>(`/api/platform/audit?actor_email=${encodeURIComponent(victim.email)}`)).body.items;
-    expect(byOther.map(e => e.action)).toEqual(['user.signup']);
+    expect(byOther.map(e => e.action).sort()).toEqual(['user.google_linked', 'user.signup']);
 
     for (const q of ['since=yesterday', 'until=2026-13-01', 'since=2026-12-02&until=2026-12-01', 'actor_email=a', `actor_email=${'x'.repeat(81)}`]) {
       expect((await P.get(`/api/platform/audit?${q}`)).status, q).toBe(400);

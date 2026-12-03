@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Auction } from '../../../src/types/database.types';
-import { addPlayer, addTeamWithCaptain, anon, createTournament, signUp } from './harness';
+import { addPlayer, addTeamWithCaptain, createTournament, googleSignIn, signUp } from './harness';
 
 describe('nominate keeps the per-tournament bid timer', () => {
   it('a timer saved in settings survives a nomination and a random draw', async () => {
@@ -75,7 +75,8 @@ describe('captain emails are scoped to one tournament', () => {
     const ta = (await createTournament(a)).tournament.id;
     const email = `future-organiser-${crypto.randomUUID().slice(0, 8)}@example.com`;
     expect((await a.post('/api/admin/import/teams', { tournament_id: ta, headers, records: rows(email) })).status).toBe(201);
-    const r = await anon().post('/api/auth/signup', { email, password: 'signup-password-1', display_name: 'Future Organiser' });
-    expect(r.status).toBe(201);
+    // The captain row keeps the address only on its profile; the organiser signs up with Google.
+    const r = await googleSignIn({ sub: `sub-future-${crypto.randomUUID().slice(0, 8)}`, email, email_verified: true, name: 'Future Organiser' });
+    expect(r.callback?.location).toBe('/new');
   });
 });

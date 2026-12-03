@@ -21,19 +21,13 @@ import type {
   PlatformUserDetail,
   PlatformUserRow,
   PlatformUsersPage,
-  ResetPasswordResult,
 } from '../../../src/types/platform';
 import type { MembersList, SessionPayload, TournamentBundle } from '../../../src/types/tenancy';
 import { encodeCursor } from '../../platform/queries';
-import { FIXTURE_PASSWORD } from './fixtures';
-import { Client, addPlayer, anon, captain, createTournament, fixtures, login, platformAdmin, signUp } from './harness';
+import { Client, addPlayer, anon, captain, createTournament, fixtures, googleSignIn, login, platformAdmin, recover, signUp, type User } from './harness';
+import { lockedOutOrganiser, mintRecoveryToken } from './localD1';
 
 type ErrorBody = { error: string; code: string; details?: Record<string, unknown> };
-type User = Client & { userId: string; email: string };
-
-const SIGNUP_PASSWORD = 'signup-password-1';
-/** Every temporary password handed out here: none may ever appear in the audit log. */
-const tempPasswords: string[] = [];
 const rand = () => crypto.randomUUID().slice(0, 8);
 
 let P: Client;
@@ -57,20 +51,11 @@ async function audited<T>(fn: () => Promise<T>): Promise<{ result: T; rows: Audi
 }
 
 const me = async (c: Client) => (await c.get<SessionPayload>('/api/auth/me')).body;
-const tryLogin = (email: string, password: string) => anon().post<ErrorBody>('/api/auth/login', { email, password });
+/** "Continue with Google" as this user (a new browser): the callback's Location, an `?error=` when refused. */
+const tryGoogle = async (u: { sub: string; email: string }) => (await googleSignIn({ sub: u.sub, email: u.email, email_verified: true })).callback?.location ?? null;
 
-async function signUpFrom(ip: string, label: string): Promise<User> {
-  const c = new Client();
-  const email = `${label}-${rand()}@signup.example`;
-  const r = await c.request<{ user: { id: string } }>(
-    'POST',
-    '/api/auth/signup',
-    { email, password: SIGNUP_PASSWORD, display_name: `${label} ${rand()}` },
-    { 'cf-connecting-ip': ip },
-  );
-  expect(r.status).toBe(201);
-  return Object.assign(c, { userId: r.body.user.id, email });
-}
+/** A Google sign-up from `ip` (the user.signup audit row carries it: the abuse report). */
+const signUpFrom = (ip: string, label: string): Promise<User> => signUp(label, { headers: { 'cf-connecting-ip': ip } });
 
 /** A team with a captain; returns the captain's invite token too. */
 async function teamWithCaptain(owner: Client, tournamentId: string) {
@@ -114,7 +99,6 @@ describe('access to /api/platform/* (row 17)', () => {
     ['POST', `/api/platform/users/${id}/disable`, {}],
     ['POST', `/api/platform/users/${id}/enable`, {}],
     ['POST', `/api/platform/users/${id}/sign-out`, {}],
-    ['POST', `/api/platform/users/${id}/reset-password`, {}],
     ['POST', `/api/platform/users/${id}/platform-admin`, { grant: true }],
     ['POST', `/api/platform/users/${id}/impersonate`, {}],
     ['GET', '/api/platform/tournaments'],
@@ -176,7 +160,7 @@ describe('reads (row 18)', () => {
     expect(o.media_cap_bytes).toBe(8 * 1024 ** 3);
     expect(o.max_live_auctions).toBe((await getSettings()).max_live_auctions);
     expect(['open', 'invite', 'closed']).toContain(o.signup_mode);
-    expect(o.google).toBe(false); // the google_signin setting defaults to off
+    expect(o.google).toBe(true); // keys set and the setting on (the fixtures): the only organiser sign-in
     expect(o.recent.length).toBeLessThanOrEqual(10);
   });
 
@@ -189,9 +173,11 @@ describe('reads (row 18)', () => {
 
     const caps = (await P.get<PlatformUsersPage>('/api/platform/users?kind=captain')).body.items;
     expect(caps.length).toBeGreaterThanOrEqual(2);
-    expect(caps.every(u => u.kind === 'captain' && u.email === null && u.methods.length === 0)).toBe(true);
+    // Sign-in method instead of password flags: captains use their invite link, organisers Google.
+    expect(caps.every(u => u.kind === 'captain' && u.email === null && u.methods.join() === 'invite_link')).toBe(true);
     const orgs = (await P.get<PlatformUsersPage>('/api/platform/users?kind=organiser')).body.items;
     expect(orgs.every(u => u.kind === 'organiser')).toBe(true);
+    expect(orgs.every(u => u.methods.every(m => m === 'google'))).toBe(true);
 
     const a = (await P.get<PlatformUsersPage>(`/api/platform/users?q=${encodeURIComponent(fixtures.A.email.toUpperCase())}`)).body.items;
     expect(a).toHaveLength(1);
@@ -202,7 +188,7 @@ describe('reads (row 18)', () => {
       kind: 'organiser',
       platform_role: 'user',
       status: 'active',
-      methods: ['password'],
+      methods: ['google'],
       owned_count: 1,
       co_admin_count: 0,
     });
@@ -277,7 +263,7 @@ describe('reads (row 18)', () => {
 describe('disable, enable, sign out (rows 19-21)', () => {
   it('disable ends every session and blocks sign-in; enable lets them back in; one audit row each', async () => {
     const u = await signUp('disable');
-    const second = await login({ userId: u.userId, email: u.email, password: SIGNUP_PASSWORD });
+    const second = await login(u);
     const { result, rows } = await audited(() => P.post(`/api/platform/users/${u.userId}/disable`, { reason: '  spam   bursts ' }));
     expect(result.status).toBe(200);
     expect(rows).toHaveLength(1);
@@ -292,8 +278,7 @@ describe('disable, enable, sign out (rows 19-21)', () => {
     });
     expect((await me(u)).user).toBeNull();
     expect((await me(second)).user).toBeNull();
-    const refused = await tryLogin(u.email, SIGNUP_PASSWORD);
-    expect([refused.status, refused.body.code]).toEqual([401, 'invalid_credentials']);
+    expect(await tryGoogle(u)).toBe('/login?error=banned');
     const row = (await P.get<PlatformUserDetail>(`/api/platform/users/${u.userId}`)).body;
     expect(row).toMatchObject({ status: 'disabled', disabled_reason: 'spam bursts', sessions: [] });
     const listed = (await P.get<PlatformUsersPage>(`/api/platform/users?status=disabled&q=${encodeURIComponent(u.email)}`)).body.items;
@@ -302,7 +287,7 @@ describe('disable, enable, sign out (rows 19-21)', () => {
     const en = await audited(() => P.post(`/api/platform/users/${u.userId}/enable`));
     expect(en.result.status).toBe(200);
     expect(en.rows.map(r => [r.action, r.target_id])).toEqual([['user.enable', u.userId]]);
-    expect((await tryLogin(u.email, SIGNUP_PASSWORD)).status).toBe(200);
+    expect(await tryGoogle(u)).toBe('/dashboard');
     expect((await P.get<PlatformUserDetail>(`/api/platform/users/${u.userId}`)).body).toMatchObject({ status: 'active', disabled_reason: null });
   });
 
@@ -321,7 +306,7 @@ describe('disable, enable, sign out (rows 19-21)', () => {
 
   it('sign out everywhere ends every session of the user, nobody else', async () => {
     const u = await signUp('signout');
-    const second = await login({ userId: u.userId, email: u.email, password: SIGNUP_PASSWORD });
+    const second = await login(u);
     const bystander = await signUp('bystander');
     const { result, rows } = await audited(() => P.post(`/api/platform/users/${u.userId}/sign-out`, {}));
     expect(result.status).toBe(200);
@@ -331,40 +316,47 @@ describe('disable, enable, sign out (rows 19-21)', () => {
     expect((await me(bystander)).user?.id).toBe(bystander.userId);
     expect((await me(P)).user?.id).toBe(fixtures.P.userId);
     // They can sign in again.
-    expect((await tryLogin(u.email, SIGNUP_PASSWORD)).status).toBe(200);
+    expect(await tryGoogle(u)).toBe('/dashboard');
   });
 });
 
-describe('reset password (row 22)', () => {
-  it('temp password shown once, works once, forces a change; old sessions end; audit has no password', async () => {
-    const u = await signUp('reset');
-    const { result, rows } = await audited(() => P.post<ResetPasswordResult>(`/api/platform/users/${u.userId}/reset-password`));
-    expect(result.status).toBe(200);
-    const temp = result.body.temp_password;
-    tempPasswords.push(temp);
-    expect(temp.length).toBeGreaterThanOrEqual(12);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ action: 'user.password_reset', target_id: u.userId, detail: null });
-    expect(JSON.stringify(rows)).not.toContain(temp);
-    expect((await me(u)).user).toBeNull();
-    expect((await tryLogin(u.email, SIGNUP_PASSWORD)).status).toBe(401);
+/** Every recovery token used here: none may ever appear in the audit log. */
+const recoveryTokens: string[] = [];
 
-    const fresh = await login({ userId: u.userId, email: u.email, password: temp });
-    expect((await me(fresh)).user?.must_change_password).toBe(true);
-    expect((await fresh.post('/api/auth/password', { current_password: temp, new_password: 'brand-new-password-9' })).status).toBe(200);
-    expect((await me(fresh)).user?.must_change_password).toBe(false);
-    expect((await tryLogin(u.email, temp)).status).toBe(401);
-    expect((await tryLogin(u.email, 'brand-new-password-9')).status).toBe(200);
+describe('no password reset; the lockout recovery link instead (row 22)', () => {
+  it('reset-password is gone (404 for the platform admin too), nothing written', async () => {
+    const before = await latestAuditId();
+    const u = await signUp('reset');
+    const after = await latestAuditId();
+    const r = await P.post<ErrorBody>(`/api/platform/users/${u.userId}/reset-password`);
+    expect(r.status).toBe(404);
+    expect(await latestAuditId()).toBe(after);
+    expect(after).toBeGreaterThan(before);
+    expect((await me(u)).user?.id).toBe(u.userId);
   });
 
-  it('captains (no password) and yourself: 400, nothing written', async () => {
-    const before = await latestAuditId();
-    const cap = await P.post<ErrorBody>(`/api/platform/users/${fixtures.captainA.userId}/reset-password`);
-    expect([cap.status, cap.body.code]).toEqual([400, 'captain_account']);
-    const self = await P.post<ErrorBody>(`/api/platform/users/${fixtures.P.userId}/reset-password`);
-    expect([self.status, self.body.code]).toEqual([400, 'cannot_target_self']);
-    expect(await latestAuditId()).toBe(before);
-    expect((await me(P)).user?.id).toBe(fixtures.P.userId);
+  it('a locked-out organiser (no sign-in method): listed as such; a recovery link signs them in once, audited, and they connect Google', async () => {
+    const locked = lockedOutOrganiser('lockedout');
+    const row = (await P.get<PlatformUsersPage>(`/api/platform/users?q=${encodeURIComponent(locked.email)}`)).body.items[0];
+    expect(row).toMatchObject({ id: locked.userId, methods: [] });
+    const token = mintRecoveryToken(locked.email);
+    recoveryTokens.push(token);
+    const c = new Client();
+    const { result, rows } = await audited(() => recover<SessionPayload & { redirect: string }>(token, { client: c }));
+    expect(result.status).toBe(200);
+    expect(result.body.redirect).toBe('/account');
+    expect(rows.map(x => [x.action, x.target_id, x.actor_user_id])).toEqual([['user.recovery_login', locked.userId, locked.userId]]);
+    // The mint itself was audited too (actor 'cli'), never with the token.
+    const minted = (await P.get<AuditPage>(`/api/platform/audit?action=user.recovery_link&target=user:${locked.userId}`)).body.items;
+    expect(minted).toHaveLength(1);
+    expect(minted[0]).toMatchObject({ actor_email: 'cli', target_label: locked.email });
+    // Now they connect Google and are no longer locked out.
+    const id = { sub: `sub-recovered-${rand()}`, email: `recovered-${rand()}@gmail.example`, email_verified: true };
+    expect((await googleSignIn(id, { client: c, intent: 'link' })).callback?.location).toBe('/account');
+    expect((await P.get<PlatformUserDetail>(`/api/platform/users/${locked.userId}`)).body.methods).toEqual(['google']);
+    expect(await tryGoogle(id)).toBe('/dashboard');
+    // Single use.
+    expect((await recover<ErrorBody>(token)).body.code).toBe('recovery_invalid');
   });
 });
 
@@ -451,7 +443,10 @@ describe('delete user (row 24)', () => {
     expect(rows[0]).toMatchObject({ action: 'user.delete', target_id: u.userId, target_label: u.email });
     expect((await P.get(`/api/platform/users/${u.userId}`)).status).toBe(404);
     expect((await me(u)).user).toBeNull();
-    expect((await tryLogin(u.email, SIGNUP_PASSWORD)).status).toBe(401);
+    // Their Google account no longer reaches anything: it would be a brand-new sign-up.
+    const back = await googleSignIn({ sub: u.sub, email: u.email, email_verified: true });
+    expect(back.callback?.location).toBe('/new');
+    expect((await me(back.client)).user?.id).not.toBe(u.userId);
     // The co-admin row went with the account; the heir still owns the tournament.
     const members = (await P.get<MembersList>(`/api/tournaments/${tournament.id}/members`)).body.members;
     expect(members.map(m => [m.user_id, m.role])).toEqual([[heir.userId, 'owner']]);
@@ -599,7 +594,7 @@ describe('settings (rows 28-29)', () => {
     expect(r.body.google_configured).toBe(true); // the test Worker runs with fake Google keys
   });
 
-  it('sign-up closed: password sign-up 403 signup_closed; one audit row with the change', async () => {
+  it('sign-up closed: a new Google user is refused (signup_disabled); one audit row with the change', async () => {
     const before = await getSettings();
     const { result, rows } = await audited(() => P.patch<PlatformSettingsResponse>('/api/platform/settings', { signup_mode: 'closed' }));
     try {
@@ -613,14 +608,11 @@ describe('settings (rows 28-29)', () => {
         target_id: 'signup_mode',
         detail: { changes: { signup_mode: { from: before.signup_mode, to: 'closed' } } },
       });
-      const r = await anon().post<ErrorBody>('/api/auth/signup', { email: `closed-${rand()}@signup.example`, password: SIGNUP_PASSWORD, display_name: 'Closed' });
-      expect([r.status, r.body.code]).toEqual([403, 'signup_closed']);
+      expect(await tryGoogle({ sub: `sub-closed-${rand()}`, email: `closed-${rand()}@gmail.example` })).toBe('/login?error=signup_disabled');
     } finally {
       expect((await P.patch('/api/platform/settings', { signup_mode: before.signup_mode })).status).toBe(200);
     }
-    expect((await anon().post('/api/auth/signup', { email: `open-${rand()}@signup.example`, password: SIGNUP_PASSWORD, display_name: 'Open' })).status).toBe(
-      before.signup_mode === 'open' ? 201 : 403,
-    );
+    expect(await tryGoogle({ sub: `sub-open-${rand()}`, email: `open-${rand()}@gmail.example` })).toBe(before.signup_mode === 'open' ? '/new' : '/login?error=signup_disabled');
   });
 
   it('unknown keys and out-of-range values: 400, nothing written', async () => {
@@ -774,7 +766,7 @@ describe('disable by IP (row 33)', () => {
 
       for (const u of [s1, s2]) {
         expect((await me(u)).user, u.email).toBeNull();
-        expect((await tryLogin(u.email, SIGNUP_PASSWORD)).status).toBe(401);
+        expect(await tryGoogle(u)).toBe('/login?error=banned');
       }
       expect((await me(adm)).user?.id).toBe(adm.userId);
       expect((await me(elsewhere)).user?.id).toBe(elsewhere.userId);
@@ -829,7 +821,7 @@ afterAll(async () => {
   }
   const dump = JSON.stringify(all);
   expect(all.length).toBeGreaterThan(20);
-  for (const secret of [...tempPasswords, SIGNUP_PASSWORD, FIXTURE_PASSWORD, 'brand-new-password-9']) expect(dump).not.toContain(secret);
+  for (const secret of recoveryTokens) expect(dump).not.toContain(secret);
   for (const row of all) expect(JSON.stringify(row.detail ?? {})).not.toMatch(/"[^"]*(pass|token|secret|hash)[^"]*":/i);
   // Every row written by a platform admin through the console names its actor.
   expect(all.filter(r => r.action !== 'user.signup' && r.action !== 'user.google_linked').every(r => r.actor_user_id || r.actor_email)).toBe(true);

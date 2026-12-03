@@ -6,7 +6,10 @@
  *   POST /__identity   claims of the next sign-in {sub, email, email_verified, name, picture},
  *                      or {error: 'access_denied'} to make the next authorization fail
  *   GET  /authorize    302 to redirect_uri with code + the received state (or error=access_denied);
- *                      the ID token for that code carries the received `nonce`
+ *                      the ID token for that code carries the received `nonce`. A `__claims` query
+ *                      parameter (base64url JSON, added by the test harness, never by the Worker)
+ *                      overrides the identity for this one authorization, so parallel sign-ins
+ *                      do not race on /__identity
  *   POST /token        {access_token, id_token, ...}; id_token is an unsigned JWT of the claims
  *                      (on the redirect flow better-auth only decodes it)
  *   GET  /__requests   what was received: authorize query strings and token request bodies
@@ -101,13 +104,14 @@ export function startFakeGoogle(port = 0, host = '127.0.0.1'): Promise<FakeGoogl
         recorded.authorize.push(q);
         if (!q.redirect_uri) return send(400, { error: 'invalid_request', error_description: 'redirect_uri missing' });
         const back = new URL(q.redirect_uri);
-        if ('error' in next) {
-          back.searchParams.set('error', next.error);
+        const identity: GoogleClaims | { error: 'access_denied' } = q.__claims ? JSON.parse(Buffer.from(q.__claims, 'base64url').toString()) : next;
+        if ('error' in identity) {
+          back.searchParams.set('error', identity.error);
         } else {
           const code = `code-${crypto.randomUUID()}`;
           // Like Google: the ID token echoes the nonce sent here. An identity that names its own
           // `nonce` (a wrong one, or null for none) overrides it, to test the Worker's check.
-          codes.set(code, { ...(q.nonce ? { nonce: q.nonce } : {}), ...next });
+          codes.set(code, { ...(q.nonce ? { nonce: q.nonce } : {}), ...identity });
           back.searchParams.set('code', code);
         }
         if (q.state) back.searchParams.set('state', q.state);

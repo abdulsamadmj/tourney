@@ -4,17 +4,19 @@
  *   A  owns TA (public)       A2 co-admin of TA       B  owns TB (private)
  *   CA captains teamsA[0]     CB captains teamsB[0]
  *   P  platform admin (phase 2, AUTH_PLATFORM_PLAN.md 8.3): organiser account, no tournaments
- * Organisers are seeded the way 0006 leaves a migrated account: auth_users.password_hash plus the
- * same PBKDF2 hash as a 'credential' row in auth_accounts, `name` filled in, email not verified.
+ * Organisers are seeded the way production looks after 0008 (Google-only): password_hash is the
+ * '!no-password' placeholder, the only sign-in row is a linked Google account (sub `sub`, the
+ * address `email`), `name` filled in, email not verified. Google sign-in is switched on
+ * (platform_settings google_signin = on): it is the only way organisers sign in.
  * Each tournament: settings, a pending auction, 2 teams with wallets, 4 auction-pool players.
  */
-import { NO_PASSWORD, hashPassword } from '../../auth/password';
-import { makeInvite, placeholderEmail, randomToken, sha256Hex } from '../../auth/invite';
+import { NO_PASSWORD, makeInvite, placeholderEmail, randomToken, sha256Hex } from '../../auth/invite';
 
 export interface Account {
   userId: string;
   email: string;
-  password: string;
+  /** The Google account id (`sub`) linked to this organiser. */
+  sub: string;
 }
 
 export interface Fixtures {
@@ -38,10 +40,6 @@ export interface Fixtures {
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`);
 const uuid = () => crypto.randomUUID();
 
-/** Low PBKDF2 cost keeps setup fast; the Worker verifies any stored iteration count. */
-const TEST_ITERATIONS = 10_000;
-export const FIXTURE_PASSWORD = 'fixture-password-1';
-
 export async function buildFixtures(): Promise<{ fixtures: Fixtures; sql: string }> {
   const now = new Date();
   const at = now.toISOString();
@@ -49,8 +47,7 @@ export async function buildFixtures(): Promise<{ fixtures: Fixtures; sql: string
   const insert = (table: string, row: Record<string, string | number | null>) =>
     lines.push(`INSERT INTO ${table} (${Object.keys(row).join(', ')}) VALUES (${Object.values(row).map(q).join(', ')});`);
 
-  const hash = await hashPassword(FIXTURE_PASSWORD, TEST_ITERATIONS);
-  const organiser = (label: string): Account => ({ userId: uuid(), email: `${label}@fixtures.example`, password: FIXTURE_PASSWORD });
+  const organiser = (label: string): Account => ({ userId: uuid(), email: `${label}@fixtures.example`, sub: `google-sub-${label}` });
   const A = organiser('owner-a');
   const A2 = organiser('coadmin-a2');
   const B = organiser('owner-b');
@@ -66,7 +63,7 @@ export async function buildFixtures(): Promise<{ fixtures: Fixtures; sql: string
     insert('auth_users', {
       id: acc.userId,
       email: acc.email,
-      password_hash: hash,
+      password_hash: NO_PASSWORD,
       email_verified_at: created,
       name: names.get(acc)!,
       is_platform_admin: admin,
@@ -75,15 +72,17 @@ export async function buildFixtures(): Promise<{ fixtures: Fixtures; sql: string
       updated_at: created,
     });
     insert('auth_accounts', {
-      id: `cred_${acc.userId}`,
-      account_id: acc.userId,
-      provider_id: 'credential',
+      id: `google_${acc.userId}`,
+      account_id: acc.sub,
+      provider_id: 'google',
       user_id: acc.userId,
-      password: hash,
+      scope: 'openid,email,profile',
+      email: acc.email,
       created_at: created,
       updated_at: created,
     });
   }
+  insert('platform_settings', { key: 'google_signin', value: '"on"' });
   insert('tournaments', { id: TA.id, name: 'Alpha Cup', slug: TA.slug, status: 'registration', is_public: 1, created_at: at, updated_at: at });
   insert('tournaments', { id: TB.id, name: 'Bravo Cup', slug: TB.slug, status: 'registration', is_public: 0, created_at: at, updated_at: at });
   for (const [acc, name] of [[A, 'Owner A'], [A2, 'Co-admin A2'], [B, 'Owner B'], [P, 'Platform Admin']] as const) {

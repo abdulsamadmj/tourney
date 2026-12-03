@@ -3,7 +3,7 @@
  * docs/design/AUTH_PLATFORM_PLAN.md WP-A). Tests are named *.api.ts so `npm test` skips them; run
  * them with `npm run test:api` (starts wrangler dev --local and the fake Google, see
  * globalSetup.ts). Each Client keeps its own cookie jar (tf_session for captains, tf.session_token
- * and friends for better-auth organiser sessions).
+ * and friends for organiser sessions). Organisers sign in through the fake Google only.
  */
 import { inject } from 'vitest';
 import type { Player, Team } from '../../../src/types/database.types';
@@ -107,14 +107,16 @@ function expectStatus<T>(r: ApiResult<T>, want: number, what: string): T {
   return r.body;
 }
 
-/** POST /api/auth/login */
-export async function login(a: Account): Promise<Client> {
-  const c = new Client();
-  expectStatus(await c.post('/api/auth/login', { email: a.email, password: a.password }), 200, `login ${a.email}`);
-  return c;
+/** Signs an organiser in with "Continue with Google" (the fake Google, the account's `sub`). */
+export async function login(a: Pick<Account, 'email' | 'sub'>, client = new Client()): Promise<Client> {
+  const r = await googleSignIn({ sub: a.sub, email: a.email, email_verified: true, name: a.email.split('@')[0] }, { client });
+  if (r.callback?.status !== 302 || !r.callback.location || /[?&]error=/.test(r.callback.location)) {
+    throw new Error(`Google sign-in ${a.email}: start ${r.start.status} ${JSON.stringify(r.start.body)}, callback ${JSON.stringify(r.callback)}`);
+  }
+  return client;
 }
 
-/** Fixture P (platform admin, organiser with a password), signed in. */
+/** Fixture P (platform admin, organiser with Google), signed in. */
 export function platformAdmin(): Promise<Client> {
   return login(fixtures.P);
 }
@@ -128,18 +130,22 @@ export async function captain(inviteToken: string): Promise<Client> {
 
 const rand = () => crypto.randomUUID().slice(0, 8);
 
-// ---- The helpers below call the new endpoints (need WP2 at run time; used by WP2 and WP7). ----
+export type User = Client & { userId: string; email: string; sub: string };
 
-/** POST /api/auth/signup with a fresh email. */
-export async function signUp(label = 'organiser'): Promise<Client & { userId: string; email: string }> {
+/**
+ * A new organiser: a first "Continue with Google" with a fresh Google account (lands on /new).
+ * `headers` go on the start and callback requests (e.g. a cf-connecting-ip for the abuse report).
+ */
+export async function signUp(label = 'organiser', o: { headers?: Record<string, string> } = {}): Promise<User> {
   const c = new Client();
-  const email = `${label}-${rand()}@signup.example`;
-  const body = expectStatus(
-    await c.post<{ user: { id: string } }>('/api/auth/signup', { email, password: 'signup-password-1', display_name: `${label} ${rand()}` }),
-    201,
-    `sign-up ${email}`,
-  );
-  return Object.assign(c, { userId: body.user.id, email });
+  const tag = rand();
+  const email = `${label}-${tag}@signup.example`;
+  const sub = `sub-${label}-${tag}`;
+  const r = await googleSignIn({ sub, email, email_verified: true, name: `${label} ${tag}` }, { client: c, headers: o.headers });
+  if (r.callback?.location !== '/new') throw new Error(`Google sign-up ${email}: start ${r.start.status} ${JSON.stringify(r.start.body)}, callback ${JSON.stringify(r.callback)}`);
+  const me = expectStatus(await c.get<{ user: { id: string } | null }>('/api/auth/me'), 200, `me ${email}`);
+  if (!me.user) throw new Error(`Google sign-up ${email}: no session`);
+  return Object.assign(c, { userId: me.user.id, email, sub });
 }
 
 /** POST /api/tournaments with a unique name and slug (override anything with `over`). */
@@ -170,7 +176,7 @@ export async function addPlayer(c: Client, tournamentId: string, name = `Player 
   return expectStatus(await c.post<Player>('/api/players', { tournament_id: tournamentId, full_name: name, position: 'MID' }), 201, `create player ${name}`);
 }
 
-// ---- Phase 2: Google sign-in through the fake Google (needs WP-B's google routes at run time). ----
+// ---- Google sign-in through the fake Google: the only organiser sign-in. ----
 
 export interface GoogleSignInResult {
   client: Client;
@@ -178,8 +184,8 @@ export interface GoogleSignInResult {
   start: ApiResult<GoogleStartResult & { code?: string }>;
   /** The fake's 302 back to our callback (null when start failed). */
   authorizeLocation: string | null;
-  /** GET /api/auth/callback/google: status and Location (302 expected). */
-  callback: { status: number; location: string | null } | null;
+  /** GET /api/auth/callback/google: status, Location (302 expected) and Set-Cookie values. */
+  callback: { status: number; location: string | null; setCookies: string[] } | null;
 }
 
 /** Sets the identity the fake Google returns on its next authorization (or makes it answer access_denied). */
@@ -194,24 +200,45 @@ export async function googleRequests(): Promise<{ authorize: Record<string, stri
 }
 
 /**
- * Full redirect flow: set the identity, POST /api/auth/google/start, follow the fake's /authorize,
+ * Full redirect flow: POST /api/auth/google/start, follow the fake's /authorize with this identity,
  * then GET our callback with this client's cookies. `client` defaults to a new signed-out one.
  */
 export async function googleSignIn(
   claims: GoogleClaims | { error: 'access_denied' },
-  opts: { client?: Client; intent?: GoogleStartInput['intent']; next?: string; invite_token?: string; tamperState?: boolean; dropStateCookie?: boolean } = {},
+  opts: {
+    client?: Client;
+    intent?: GoogleStartInput['intent'];
+    next?: string;
+    invite_token?: string;
+    tamperState?: boolean;
+    dropStateCookie?: boolean;
+    /** Extra headers on the start and callback requests (e.g. cf-connecting-ip). */
+    headers?: Record<string, string>;
+  } = {},
 ): Promise<GoogleSignInResult> {
   const client = opts.client ?? new Client();
-  await setGoogleIdentity(claims);
   const body: GoogleStartInput = { intent: opts.intent ?? 'continue', ...(opts.next ? { next: opts.next } : {}), ...(opts.invite_token ? { invite_token: opts.invite_token } : {}) };
-  const start = await client.post<GoogleStartResult & { code?: string }>('/api/auth/google/start', body);
+  const start = await client.request<GoogleStartResult & { code?: string }>('POST', '/api/auth/google/start', body, opts.headers ?? {});
   if (start.status !== 200 || !start.body?.url) return { client, start, authorizeLocation: null, callback: null };
-  const authorize = await fetch(start.body.url, { redirect: 'manual' });
+  // The identity rides on this one authorization (the fake's __claims), so parallel sign-ins do not race.
+  const authorizeUrl = new URL(start.body.url);
+  authorizeUrl.searchParams.set('__claims', Buffer.from(JSON.stringify(claims)).toString('base64url'));
+  const authorize = await fetch(authorizeUrl, { redirect: 'manual' });
   const authorizeLocation = authorize.headers.get('location');
   if (!authorizeLocation) return { client, start, authorizeLocation: null, callback: null };
   const back = new URL(authorizeLocation);
   if (opts.tamperState) back.searchParams.set('state', `${back.searchParams.get('state') ?? ''}x`);
   if (opts.dropStateCookie) for (const k of [...client.jar.keys()]) if (/state/.test(k)) client.jar.delete(k);
-  const res = await client.request('GET', back.pathname + back.search);
-  return { client, start, authorizeLocation, callback: { status: res.status, location: res.headers.get('location') } };
+  const res = await client.request('GET', back.pathname + back.search, undefined, opts.headers ?? {});
+  return { client, start, authorizeLocation, callback: { status: res.status, location: res.headers.get('location'), setCookies: res.headers.getSetCookie() } };
+}
+
+let recoveryIp = 0;
+/**
+ * POST /api/auth/recover with a token, from a fresh documentation IP (the route's per-IP limit is
+ * always on, also with RATE_LIMITS=off) unless `ip` is given.
+ */
+export function recover<T = unknown>(token: unknown, o: { client?: Client; ip?: string } = {}): Promise<ApiResult<T>> {
+  const c = o.client ?? new Client();
+  return c.request<T>('POST', '/api/auth/recover', { token }, { 'cf-connecting-ip': o.ip ?? `198.18.${Math.floor(++recoveryIp / 250)}.${recoveryIp % 250}` });
 }

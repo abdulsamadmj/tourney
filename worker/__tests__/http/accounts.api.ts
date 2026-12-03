@@ -1,90 +1,82 @@
 /**
- * WP2: organiser sign-up and invite landing against wrangler dev (localhost: Turnstile skipped,
- * RATE_LIMITS off). Rate limits and Turnstile on a public host: worker/__tests__/tenancy.test.ts.
- * Phase 2 (AUTH_PLATFORM_PLAN.md 3.2, WP-B): credential row and password_hash mirror, the sign-up
- * mode from the platform settings, password/set, config.google. Google flows: google.api.ts.
+ * Organiser accounts against wrangler dev, Google-only (docs/design/AUTH_PLATFORM.md): a first
+ * "Continue with Google" creates the account, subject to the sign-up mode (open / invite / closed,
+ * the stricter of SIGNUP_MODE and the platform setting); the old password sign-up is gone. Also the
+ * captain invite landing, which is unchanged. Rate limits on a public host:
+ * worker/__tests__/tenancy.test.ts; the Google flow itself: google.api.ts.
  */
 import { afterAll, describe, expect, it } from 'vitest';
 import type { SessionPayload, TournamentSummary } from '../../../src/types/tenancy';
-import { BASE, Client, anon, fixtures, login, signUp } from './harness';
+import { BASE, Client, anon, fixtures, googleSignIn, login, signUp } from './harness';
 import { lit, setSettings, sql } from './localD1';
-
-/** The user's credential hash equals auth_users.password_hash (rollback mirror), and there is exactly one. */
-const mirrored = (userId: string) =>
-  sql<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'credential'
-      WHERE u.id = ${lit(userId)} AND a.password = u.password_hash AND u.password_hash LIKE 'pbkdf2_sha256$%'`,
-  )[0].n === 1;
 
 type ErrorBody = { error: string; code: string; details?: { field?: string } };
 
-const fresh = (tag = 'acct') => `${tag}-${crypto.randomUUID().slice(0, 8)}@signup.example`;
+const tag = () => crypto.randomUUID().slice(0, 8);
+const fresh = () => {
+  const t = tag();
+  return { sub: `sub-acct-${t}`, email: `acct-${t}@gmail.example`, email_verified: true, name: `Account ${t}` };
+};
+const config = async () => (await anon().get<SessionPayload>('/api/auth/me')).body.config;
 
-describe('POST /api/auth/signup', () => {
-  it('creates an organiser account and signs it in', async () => {
-    const c = new Client();
-    const email = fresh();
-    const r = await c.post<SessionPayload>('/api/auth/signup', { email: email.toUpperCase(), password: 'signup-password-1', display_name: '  New   Organiser ' });
-    expect(r.status).toBe(201);
-    expect(c.cookie).toBeTruthy();
-    expect(r.body.user).toMatchObject({ email, must_change_password: false, email_verified: false, is_platform_admin: false });
-    expect(r.body.profile).toMatchObject({ role: 'admin', display_name: 'New Organiser' });
-    expect(r.body.memberships).toEqual([]);
-    expect(r.body.captainTournament).toBeNull();
+describe('sign-up is a first Google sign-in', () => {
+  afterAll(() => setSettings({ signup_mode: null }));
 
-    const me = await c.get<SessionPayload>('/api/auth/me');
-    expect(me.body.user?.id).toBe(r.body.user?.id);
-    // The password works for a normal sign-in too.
-    const again = await login({ userId: r.body.user!.id, email, password: 'signup-password-1' });
-    expect((await again.get<SessionPayload>('/api/auth/me')).body.profile?.role).toBe('admin');
-  });
-
-  it('rejects an existing email in any case with 409 email_taken', async () => {
-    const r = await anon().post<ErrorBody>('/api/auth/signup', { email: fixtures.A.email.toUpperCase(), password: 'another-password', display_name: 'Copycat' });
-    expect([r.status, r.body.code]).toEqual([409, 'email_taken']);
-    const u = await signUp('dup');
-    const again = await anon().post<ErrorBody>('/api/auth/signup', { email: u.email, password: 'another-password', display_name: 'Copycat' });
-    expect(again.status).toBe(409);
-  });
-
-  it('validates email, password and name (400 with the field)', async () => {
-    const ok = { email: fresh(), password: 'signup-password-1', display_name: 'Valid Name' };
-    const cases: [Record<string, unknown>, string][] = [
-      [{ ...ok, email: 'not-an-email' }, 'email'],
-      [{ ...ok, password: 'short' }, 'password'],
-      [{ ...ok, password: undefined }, 'password'],
-      [{ ...ok, display_name: '' }, 'display_name'],
-      [{ ...ok, display_name: 'x'.repeat(81) }, 'display_name'],
-    ];
-    for (const [body, field] of cases) {
-      const r = await anon().post<ErrorBody>('/api/auth/signup', body);
-      expect([r.status, r.body.code, r.body.details?.field]).toEqual([400, 'bad_request', field]);
-    }
-    // Nothing was created by the refused attempts.
-    expect((await anon().post<ErrorBody>('/api/auth/signup', ok)).status).toBe(201);
-  });
-
-  it('refuses a cross-origin sign-up (security matrix row 34)', async () => {
-    const r = await anon().request<ErrorBody>(
-      'POST',
-      '/api/auth/signup',
-      { email: fresh(), password: 'signup-password-1', display_name: 'Cross Site' },
-      { origin: 'https://evil.example' },
+  it('creates an organiser account with no password and signs it in', async () => {
+    const id = { ...fresh(), email: `Mixed.Case-${tag()}@Gmail.example`, name: '  New   Organiser ' };
+    const r = await googleSignIn(id);
+    expect(r.callback?.location).toBe('/new');
+    const me = (await r.client.get<SessionPayload>('/api/auth/me')).body;
+    expect(me.user).toMatchObject({ email: id.email.toLowerCase(), email_verified: true, is_platform_admin: false, google_linked: true });
+    expect(me.profile).toMatchObject({ role: 'admin', display_name: 'New Organiser' });
+    expect(me.memberships).toEqual([]);
+    expect(me.captainTournament).toBeNull();
+    const [row] = sql<{ hash: string; methods: string }>(
+      `SELECT u.password_hash AS hash, (SELECT group_concat(provider_id) FROM auth_accounts a WHERE a.user_id = u.id) AS methods FROM auth_users u WHERE u.id = ${lit(me.user!.id)}`,
     );
-    expect(r.status).toBe(403);
+    expect(row).toEqual({ hash: '!no-password', methods: 'google' });
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.signup' AND target_id = ${lit(me.user!.id)} AND detail LIKE '%google%'`)[0].n).toBe(1);
   });
 
-  it('reports sign-up open in the signed-out config on localhost without a Turnstile secret', async () => {
-    const r = await anon().get<SessionPayload>('/api/auth/me');
-    expect(r.body.config.signup).toBe('open');
-    expect(r.body.config.turnstile_site_key).toBeNull();
+  it('modes: open creates, invite needs a co-admin invite token, closed creates nothing; existing users always sign in', async () => {
+    expect(await config()).toMatchObject({ signup: 'open', google: true });
+    setSettings({ signup_mode: 'invite' });
+    expect((await config()).signup).toBe('invite');
+    const invited = fresh();
+    expect((await googleSignIn(invited)).callback?.location).toBe('/login?error=signup_disabled');
+    setSettings({ signup_mode: 'closed' });
+    expect((await config()).signup).toBe('closed');
+    expect((await googleSignIn(invited)).callback?.location).toBe('/login?error=signup_disabled');
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_users WHERE email = ${lit(invited.email)}`)[0].n).toBe(0);
+    // Signed-in payloads carry the same config, and existing organisers still sign in.
+    const b = await login(fixtures.B);
+    expect((await b.get<SessionPayload>('/api/auth/me')).body.config.signup).toBe('closed');
+    setSettings({ signup_mode: null });
+    expect((await config()).signup).toBe('open');
+    expect((await googleSignIn(invited)).callback?.location).toBe('/new');
   });
 
-  it('replaces the session the browser had', async () => {
+  it('the old password sign-up answers 410 in every mode and creates nothing', async () => {
+    const email = `pw-${tag()}@signup.example`;
+    for (const mode of [null, 'closed'] as const) {
+      setSettings({ signup_mode: mode });
+      const r = await anon().post<ErrorBody>('/api/auth/signup', { email, password: 'signup-password-1', display_name: 'Password Person' });
+      expect([r.status, r.body.code]).toEqual([410, 'password_sign_in_removed']);
+    }
+    setSettings({ signup_mode: null });
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_users WHERE email = ${lit(email)}`)[0].n).toBe(0);
+  });
+
+  it('the signed-out config has no Turnstile key', async () => {
+    const c = await config();
+    expect('turnstile_site_key' in c).toBe(false);
+    expect(c.signup).toBe('open');
+  });
+
+  it('a Google sign-up replaces the session the browser had', async () => {
     const c = await login(fixtures.B);
     const old = c.cookie;
-    const r = await c.post<SessionPayload>('/api/auth/signup', { email: fresh('switch'), password: 'signup-password-1', display_name: 'Switcher' });
-    expect(r.status).toBe(201);
+    expect((await googleSignIn(fresh(), { client: c })).callback?.location).toBe('/new');
     expect(c.cookie).not.toBe(old);
     const stale = new Client();
     stale.cookie = old;
@@ -96,45 +88,6 @@ describe('POST /api/auth/signup', () => {
     expect((await u.get<TournamentSummary[]>('/api/tournaments')).body).toEqual([]);
     expect((await u.get(`/api/tournaments/${fixtures.TA.id}/members`)).status).toBe(403);
     expect((await u.del(`/api/tournaments/${fixtures.TA.id}`, { confirm_name: 'Alpha Cup' })).status).toBe(403);
-  });
-});
-
-describe('phase 2: credential accounts, sign-up mode setting, password/set', () => {
-  afterAll(() => setSettings({ signup_mode: null }));
-
-  it('sign-up writes a credential row mirrored to auth_users.password_hash; a password change updates both', async () => {
-    const u = await signUp('mirror');
-    expect(mirrored(u.userId)).toBe(true);
-    const [audit] = sql<{ n: number }>(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.signup' AND target_id = ${lit(u.userId)}`);
-    expect(audit.n).toBe(1);
-    const before = sql<{ h: string }>(`SELECT password_hash AS h FROM auth_users WHERE id = ${lit(u.userId)}`)[0].h;
-    expect((await u.post('/api/auth/password', { current_password: 'signup-password-1', new_password: 'changed-password-2' })).status).toBe(200);
-    expect(mirrored(u.userId)).toBe(true);
-    expect(sql<{ h: string }>(`SELECT password_hash AS h FROM auth_users WHERE id = ${lit(u.userId)}`)[0].h).not.toBe(before);
-    expect((await u.get<SessionPayload>('/api/auth/me')).body.user).toMatchObject({ has_password: true, google_linked: false, must_change_password: false });
-  });
-
-  it('config: sign-up is the stricter of SIGNUP_MODE and the signup_mode setting; Google is off by default', async () => {
-    const config = async () => (await anon().get<SessionPayload>('/api/auth/me')).body.config;
-    // The Worker has (fake) Google keys, but the setting google_signin defaults to off.
-    expect(await config()).toMatchObject({ signup: 'open', google: false });
-    setSettings({ signup_mode: 'invite' });
-    expect((await config()).signup).toBe('invite');
-    const none = await anon().post<ErrorBody>('/api/auth/signup', { email: fresh(), password: 'signup-password-1', display_name: 'Needs Invite' });
-    expect([none.status, none.body.code]).toEqual([403, 'signup_closed']);
-    setSettings({ signup_mode: 'closed' });
-    expect((await config()).signup).toBe('closed');
-    // Signed-in payloads carry the same config.
-    expect((await (await login(fixtures.B)).get<SessionPayload>('/api/auth/me')).body.config.signup).toBe('closed');
-    setSettings({ signup_mode: null });
-    expect((await config()).signup).toBe('open');
-  });
-
-  it('password/set refuses an account that already has a password', async () => {
-    const c = await login(fixtures.B);
-    const r = await c.post<ErrorBody>('/api/auth/password/set', { new_password: 'another-password-1' });
-    expect([r.status, r.body.code]).toEqual([400, 'password_already_set']);
-    expect((await anon().post('/api/auth/password/set', { new_password: 'another-password-1' })).status).toBe(401);
   });
 });
 

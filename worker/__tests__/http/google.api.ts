@@ -1,15 +1,16 @@
 /**
- * Google sign-in against wrangler dev and the fake Google (docs/design/AUTH_PLATFORM_PLAN.md 3.2,
- * matrix 8.3 rows 5-15). The Worker runs with both (fake) Google secrets and GOOGLE_OAUTH_MOCK; the
- * platform setting google_signin is switched on for this file through the local D1 and restored
- * afterwards, like signup_mode. Rate limits are off on localhost: the oauth_start limit (row 16) is
- * covered on a public host in worker/__tests__/tenancy.test.ts.
+ * Google sign-in, the only organiser sign-in and sign-up, against wrangler dev and the fake Google
+ * (docs/design/AUTH_PLATFORM.md, matrix 8.3 rows 5-15). The Worker runs with both (fake) Google
+ * secrets and GOOGLE_OAUTH_MOCK; the fixtures switch the platform setting google_signin on. The
+ * sign-up modes (open / invite / closed) are set through the local D1 and restored afterwards.
+ * Rate limits are off on localhost: the oauth_start limit (row 16) is covered on a public host in
+ * worker/__tests__/tenancy.test.ts.
  */
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { MemberInviteLink, SessionPayload } from '../../../src/types/tenancy';
-import { BASE, Client, GOOGLE, anon, captain, createTournament, fixtures, googleRequests, googleSignIn, setGoogleIdentity, signUp, type GoogleClaims } from './harness';
-import { lit, setSettings, sql } from './localD1';
+import { BASE, Client, GOOGLE, anon, captain, createTournament, fixtures, googleRequests, googleSignIn, recover, setGoogleIdentity, signUp, type GoogleClaims } from './harness';
+import { lit, lockedOutOrganiser, mintRecoveryToken, setSettings, sql } from './localD1';
 
 type ErrorBody = { error: string; code: string };
 type Me = SessionPayload;
@@ -47,7 +48,7 @@ beforeAll(() => {
   setSettings({ google_signin: 'on', signup_mode: null });
 });
 afterAll(() => {
-  setSettings({ google_signin: null, signup_mode: null });
+  setSettings({ google_signin: 'on', signup_mode: null });
 });
 
 describe('flag and surface (rows 5, 15)', () => {
@@ -185,7 +186,9 @@ describe('state (row 10)', () => {
     const u = await signUp('gcancel');
     const l = await googleSignIn({ error: 'access_denied' }, { client: u, intent: 'link' });
     expect(l.callback).toMatchObject({ status: 302, location: '/account?error=access_denied' });
-    expect((await me(u)).user?.google_linked).toBe(false);
+    // The Google account it had is untouched.
+    expect((await me(u)).user).toMatchObject({ google_linked: true, google: { email: u.email } });
+    expect(sql<{ a: string }>(`SELECT account_id AS a FROM auth_accounts WHERE user_id = ${lit(u.userId)} AND provider_id = 'google'`)).toEqual([{ a: u.sub }]);
   });
 });
 
@@ -198,16 +201,18 @@ describe('new users (rows 6, 7)', () => {
     const r = await googleSignIn(id);
     expect(r.callback).toMatchObject({ status: 302, location: '/new' });
     const body = await me(r.client);
-    expect(body.user).toMatchObject({ email: id.email, email_verified: true, google_linked: true, has_password: false, is_platform_admin: false });
+    expect(body.user).toMatchObject({ email: id.email, email_verified: true, google_linked: true, is_platform_admin: false, google: { email: id.email } });
     expect(body.profile).toMatchObject({ role: 'admin', display_name: 'Grace Hopper' });
     expect(body.memberships).toEqual([]);
-    const [row] = sql<{ accounts: number; tokens: number; audits: number }>(
-      `SELECT (SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'google' AND a.account_id = ${lit(id.sub)}) AS accounts,
+    const [row] = sql<{ accounts: number; tokens: number; audits: number; hash: string }>(
+      `SELECT u.password_hash AS hash,
+              (SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'google' AND a.account_id = ${lit(id.sub)}) AS accounts,
               (SELECT COUNT(*) FROM auth_accounts a WHERE a.user_id = u.id AND (a.access_token IS NOT NULL OR a.refresh_token IS NOT NULL OR a.id_token IS NOT NULL)) AS tokens,
               (SELECT COUNT(*) FROM platform_audit p WHERE p.target_id = u.id AND p.action = 'user.signup' AND p.detail LIKE '%google%') AS audits
          FROM auth_users u WHERE u.id = ${lit(body.user!.id)}`,
     );
-    expect(row).toEqual({ accounts: 1, tokens: 0, audits: 1 });
+    expect(row).toEqual({ hash: '!no-password', accounts: 1, tokens: 0, audits: 1 });
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ${lit(body.user!.id)} AND provider_id <> 'google'`)[0].n).toBe(0);
     // The new organiser can create a tournament right away.
     expect((await r.client.post('/api/tournaments', { name: `G Cup ${tag()}`, slug: `g-cup-${tag()}` })).status).toBe(201);
     // Returning: lands on `next`, same account.
@@ -228,9 +233,12 @@ describe('new users (rows 6, 7)', () => {
     expect(r.client.jar.has(BA)).toBe(false);
     expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_users WHERE email = ${lit(id.email)}`)[0].n).toBe(0);
     expect((await googleSignIn(existing)).callback?.location).toBe('/dashboard');
-    // Password sign-up is closed too (row 28).
+    // There is no other way to create an account (row 28): the old password sign-up is gone.
     const pw = await anon().post<ErrorBody>('/api/auth/signup', { email: `pw-${tag()}@signup.example`, password: 'signup-password-1', display_name: 'Closed' });
-    expect([pw.status, pw.body.code]).toEqual([403, 'signup_closed']);
+    expect([pw.status, pw.body.code]).toEqual([410, 'password_sign_in_removed']);
+    // The SIGNUP_MODE var is the kill switch; the setting can only be stricter. Back to open: new users get in.
+    setSettings({ signup_mode: 'open' });
+    expect((await googleSignIn(identity())).callback?.location).toBe('/new');
   });
 
   it('sign-up invite-only: a usable co-admin invite token lets a new Google user in', async () => {
@@ -245,7 +253,8 @@ describe('new users (rows 6, 7)', () => {
     expect((await googleSignIn(identity())).callback?.location).toBe('/login?error=signup_disabled');
     expect((await googleSignIn(identity(), { invite_token: 'x'.repeat(43) })).callback?.location).toBe('/login?error=signup_disabled');
     const r = await googleSignIn(identity(), { invite_token: token, next: '/join' });
-    expect(r.callback).toMatchObject({ status: 302, location: '/new' });
+    // A new organiser who came to accept an invite goes back to /join, not the wizard.
+    expect(r.callback).toMatchObject({ status: 302, location: '/join' });
     // The SPA then accepts the invite with the new session.
     expect((await r.client.post('/api/member-invites/accept', { token })).status).toBe(200);
     expect((await me(r.client)).memberships.map(m => m.slug)).toContain(t.tournament.slug);
@@ -253,40 +262,45 @@ describe('new users (rows 6, 7)', () => {
 });
 
 describe('linking (rows 8, 9)', () => {
-  it('never into an unverified local account: account_not_linked, nothing linked, password still works', async () => {
-    const u = await signUp('victim');
-    const r = await googleSignIn(identity({ email: u.email }));
+  it('never into an unverified local account: account_not_linked, nothing linked', async () => {
+    // An organiser that had only a password before 0008: its address was never verified.
+    const locked = lockedOutOrganiser('victim');
+    const r = await googleSignIn(identity({ email: locked.email }));
     expect(r.callback).toMatchObject({ status: 302, location: '/login?error=account_not_linked' });
     expect(r.client.jar.has(BA)).toBe(false);
-    expect((await me(u)).user).toMatchObject({ google_linked: false, email_verified: false });
-    expect((await anon().post('/api/auth/login', { email: u.email, password: 'signup-password-1' })).status).toBe(200);
-    // Same for a seeded, migrated account.
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ${lit(locked.userId)}`)[0].n).toBe(0);
+    // Same for a seeded account (unverified address) with a Google account of the same address.
     expect((await googleSignIn(identity({ email: fixtures.A.email }))).callback?.location).toBe('/login?error=account_not_linked');
   });
 
-  it('a signed-in organiser connects Google (another address) from /account; Google sign-in then lands in that account', async () => {
+  it('"Use a different Google account": a link replaces the one the organiser had; Google sign-in then lands in that account', async () => {
     const u = await signUp('linker');
     const id = identity();
     const r = await googleSignIn(id, { client: u, intent: 'link' });
     expect(r.callback).toMatchObject({ status: 302, location: '/account' });
-    expect((await me(u)).user).toMatchObject({ id: u.userId, google_linked: true, has_password: true, email_verified: false });
-    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM platform_audit WHERE action = 'user.google_linked' AND target_id = ${lit(u.userId)}`)[0].n).toBe(1);
-    // The link kept the same session.
-    expect((await me(u)).user?.id).toBe(u.userId);
+    // The link kept the same session; the account now shows the new Google address.
+    expect((await me(u)).user).toMatchObject({ id: u.userId, google_linked: true, google: { email: id.email } });
+    expect(sql<{ a: string }>(`SELECT account_id AS a FROM auth_accounts WHERE user_id = ${lit(u.userId)} AND provider_id = 'google'`)).toEqual([{ a: id.sub }]);
+    const [audit] = sql<{ n: number; replaced: number }>(
+      `SELECT COUNT(*) AS n, SUM(detail LIKE '%replaced%') AS replaced FROM platform_audit WHERE action = 'user.google_linked' AND target_id = ${lit(u.userId)}`,
+    );
+    expect(audit).toEqual({ n: 2, replaced: 1 }); // sign-up, then the switch
     const later = await googleSignIn(id);
     expect(later.callback?.location).toBe('/dashboard');
     expect((await me(later.client)).user?.id).toBe(u.userId);
   });
 
-  it('linking the same address verifies it; a Google account already linked elsewhere is refused', async () => {
-    const u = await signUp('same');
-    const id = identity({ email: u.email });
-    expect((await googleSignIn(id, { client: u, intent: 'link' })).callback?.location).toBe('/account');
-    expect((await me(u)).user?.email_verified).toBe(true);
+  it('linking the same address verifies it; a Google account already used by another account is refused (google_in_use)', async () => {
+    const locked = lockedOutOrganiser('same');
+    const c = new Client();
+    expect((await recover(mintRecoveryToken(locked.email), { client: c })).status).toBe(200);
+    const id = identity({ email: locked.email });
+    expect((await googleSignIn(id, { client: c, intent: 'link' })).callback?.location).toBe('/account');
+    expect((await me(c)).user).toMatchObject({ email_verified: true, google_linked: true });
     const other = await signUp('other');
     const taken = await googleSignIn(id, { client: other, intent: 'link' });
-    expect(taken.callback?.location).toBe('/account?error=google_failed');
-    expect((await me(other)).user?.google_linked).toBe(false);
+    expect(taken.callback?.location).toBe('/account?error=google_in_use');
+    expect(sql<{ a: string }>(`SELECT account_id AS a FROM auth_accounts WHERE user_id = ${lit(other.userId)} AND provider_id = 'google'`)).toEqual([{ a: other.sub }]);
   });
 
   it('link needs an organiser session: signed out 401, captain 403, pre-phase-2 tf_session 400', async () => {
@@ -344,45 +358,18 @@ describe('one identity per browser (rows 13, 14)', () => {
   });
 });
 
-describe('unlink and first password (row 12)', () => {
-  it('Google-only: unlink refused (last sign-in method); after password/set it works and is audited', async () => {
-    const id = identity();
-    const r = await googleSignIn(id);
-    const c = r.client;
-    const userId = (await me(c)).user!.id;
-    const refused = await c.post<ErrorBody>('/api/auth/google/unlink');
-    expect([refused.status, refused.body.code]).toEqual([400, 'last_sign_in_method']);
-    // No password yet: changing one is refused, setting one is not.
-    const change = await c.post<ErrorBody>('/api/auth/password', { current_password: 'whatever-123', new_password: 'first-password-1' });
-    expect([change.status, change.body.code]).toEqual([400, 'no_password']);
-    const short = await c.post<ErrorBody>('/api/auth/password/set', { new_password: 'short' });
-    expect(short.status).toBe(400);
-    expect((await c.post('/api/auth/password/set', { new_password: 'first-password-1' })).status).toBe(200);
-    expect((await me(c)).user).toMatchObject({ has_password: true, google_linked: true });
-    const twice = await c.post<ErrorBody>('/api/auth/password/set', { new_password: 'first-password-2' });
-    expect([twice.status, twice.body.code]).toEqual([400, 'password_already_set']);
-    const [mirror] = sql<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'credential' WHERE u.id = ${lit(userId)} AND a.password = u.password_hash`,
-    );
-    expect(mirror.n).toBe(1);
-
-    expect((await c.post('/api/auth/google/unlink')).status).toBe(200);
-    expect((await me(c)).user).toMatchObject({ has_password: true, google_linked: false });
-    const [audit] = sql<{ n: number; actor: string }>(
-      `SELECT COUNT(*) AS n, MAX(actor_user_id) AS actor FROM platform_audit WHERE action = 'user.google_unlinked' AND target_id = ${lit(userId)}`,
-    );
-    expect(audit).toEqual({ n: 1, actor: userId });
-    const again = await c.post<ErrorBody>('/api/auth/google/unlink');
-    expect([again.status, again.body.code]).toEqual([400, 'google_not_linked']);
-    // The password signs in.
-    expect((await anon().post('/api/auth/login', { email: id.email, password: 'first-password-1' })).status).toBe(200);
-  });
-
-  it('unlink and password/set need a session; captains cannot use them', async () => {
-    expect((await anon().post('/api/auth/google/unlink')).status).toBe(401);
-    expect((await anon().post('/api/auth/password/set', { new_password: 'first-password-1' })).status).toBe(401);
-    const cap = await captain(fixtures.captainA.inviteToken);
-    expect((await cap.post('/api/auth/google/unlink')).status).toBe(403);
-    expect((await cap.post('/api/auth/password/set', { new_password: 'first-password-1' })).status).toBe(403);
+describe('Google is the only method (row 12)', () => {
+  it('there is no unlink and no password: 410, and the Google account stays', async () => {
+    const u = await signUp('only');
+    for (const [path, body] of [
+      ['/api/auth/google/unlink', {}],
+      ['/api/auth/password/set', { new_password: 'first-password-1' }],
+      ['/api/auth/password', { current_password: 'whatever-123', new_password: 'first-password-1' }],
+    ] as const) {
+      const r = await u.post<ErrorBody>(path, body);
+      expect([path, r.status, r.body.code]).toEqual([path, 410, 'password_sign_in_removed']);
+    }
+    expect((await me(u)).user?.google_linked).toBe(true);
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM auth_accounts WHERE user_id = ${lit(u.userId)}`)[0].n).toBe(1);
   });
 });
