@@ -4,13 +4,18 @@
  * No D1, no env, no I/O.
  */
 import type { StorageErrorCode, TenantStorageStatus } from '../../src/types/storage';
+import { DEFAULT_MAX_UPLOAD_BYTES } from './pkg';
 
 /** backend_id of every object in the platform's own R2 bucket (binding MEDIA). */
 export const PLATFORM_BACKEND_ID = 'platform-r2';
 
 const MB = 1024 * 1024;
-/** Largest single upload (same as the old Supabase bucket limit). */
-export const UPLOAD_MAX_BYTES = 5 * MB;
+/**
+ * Largest single upload: @tourney/storage's DEFAULT_MAX_UPLOAD_BYTES (1 MB), the one constant the
+ * upload route, the package's validateUpload and the browser's resize step (src/lib/media/compress.ts)
+ * share. Streamed, a 1 MB upload fits the Workers Free 10 ms CPU limit; a 1600 px photo is <= 450 KB.
+ */
+export const UPLOAD_MAX_BYTES = DEFAULT_MAX_UPLOAD_BYTES;
 /** D1 rows per tournament for files in its own bucket (the bytes are the tenant's). */
 export const TENANT_MAX_OBJECTS = 5000;
 /** Most of Tourney storage the "keep accepting uploads while my bucket is down" fallback may use. */

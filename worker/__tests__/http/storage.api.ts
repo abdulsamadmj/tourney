@@ -8,7 +8,7 @@
  * SSRF validation and are rewritten to the fake only for localhost requests in test mode.
  */
 import { execFileSync } from 'node:child_process';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeS3 } from '../../../packages/storage/test/fakes/s3';
@@ -469,5 +469,125 @@ describe('fail closed, capped fallback, copying', () => {
     await connect(c, id);
     const gone = await c.del<StorageView>(S(id));
     expect(gone.body.usage.retired.objects).toBe(0);
+  });
+});
+
+// ------------------------------------------------------------------------- streamed uploads
+
+const MB = 1024 * 1024;
+/** `size` bytes that sniff as PNG (the rest is noise, so nothing compresses it away). */
+function pngOf(size: number): Uint8Array {
+  const b = new Uint8Array(size);
+  for (let i = 0; i < size; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(size, i + 65536)));
+  b.set(PNG);
+  return b;
+}
+
+async function uploadBytes(c: Client, id: string, body: Uint8Array, bucket = 'player-photos') {
+  const res = await fetch(`${BASE}/api/media/${bucket}?tournament_id=${id}`, { method: 'POST', headers: { 'content-type': 'image/png', cookie: c.cookie ?? '' }, body });
+  const text = await res.text();
+  return { status: res.status, body: (text ? JSON.parse(text) : null) as { key: string; url: string; backend: string; fallback: boolean; code?: string; error?: string } };
+}
+
+/** Starts an upload that declares `declared` bytes, sends `sent` of them, then drops the connection. */
+function cutOffUpload(c: Client, id: string, declared: number, sent: number): Promise<void> {
+  const url = new URL(`${BASE}/api/media/player-photos?tournament_id=${id}`);
+  return new Promise((done) => {
+    const req = httpRequest(url, { method: 'POST', headers: { 'content-type': 'image/png', 'content-length': String(declared), cookie: c.cookie ?? '' } });
+    req.on('error', () => done());
+    req.on('response', (r) => {
+      r.resume();
+      done();
+    });
+    req.write(pngOf(sent), () => setTimeout(() => req.destroy(), 300));
+    setTimeout(done, 3000);
+  });
+}
+
+async function eventually(check: () => Promise<boolean>, ms = 5000): Promise<void> {
+  const until = Date.now() + ms;
+  while (!(await check())) {
+    if (Date.now() > until) throw new Error('condition not met in time');
+    await new Promise((r) => setTimeout(r, 200));
+  }
+}
+
+describe('streamed uploads (1 MB cap, never buffered)', () => {
+  it('refuses from the headers alone: no Content-Length 411, over 1 MB 413, not an image type 415', async () => {
+    const { c, id } = await owner('stream-refuse');
+    const chunked = await fetch(`${BASE}/api/media/player-photos?tournament_id=${id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'image/png', cookie: c.cookie ?? '' },
+      body: new Blob([PNG]).stream(),
+      duplex: 'half',
+    } as RequestInit);
+    expect(chunked.status).toBe(411);
+    expect((await chunked.json()).code).toBe('length_required');
+
+    const big = await uploadBytes(c, id, pngOf(MB + 1));
+    expect(big.status).toBe(413);
+    expect(big.body).toMatchObject({ code: 'too_large', error: 'Image must be 1 MB or smaller.' });
+
+    const svg = await fetch(`${BASE}/api/media/player-photos?tournament_id=${id}`, { method: 'POST', headers: { 'content-type': 'image/svg+xml', cookie: c.cookie ?? '' }, body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    expect(svg.status).toBe(415);
+    const view = (await c.get<StorageView>(S(id))).body;
+    expect(view.limits.upload_max_bytes).toBe(MB);
+    expect(view.usage.platform.objects).toBe(0);
+  });
+
+  it('stores exactly 1 MB byte for byte, in platform R2 and in a tenant bucket', async () => {
+    const { c, id } = await owner('stream-1mb');
+    const a = pngOf(MB);
+    const platform = await uploadBytes(c, id, a);
+    expect(platform.status, JSON.stringify(platform.body)).toBe(201);
+    expect(platform.body.backend).toBe('platform');
+    const served = await media(platform.body.url, '?stream-1mb');
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(a);
+    expect((await c.get<StorageView>(S(id))).body.usage.platform).toEqual({ objects: 1, bytes: MB });
+
+    await connect(c, id);
+    const b = pngOf(MB);
+    const tenant = await uploadBytes(c, id, b);
+    expect(tenant.status, JSON.stringify(tenant.body)).toBe(201);
+    expect(tenant.body.backend).toBe('tenant');
+    expect(new Uint8Array(fake.buckets.get('photos')!.get(`tourney/${tenant.body.key}`)!.bytes)).toEqual(b);
+    expect((await c.get<StorageView>(S(id))).body.usage.tenant).toEqual({ objects: 1, bytes: MB });
+  });
+
+  it('a body cut off mid-upload stores nothing, gives the quota back and does not count against the bucket', async () => {
+    const { c, id } = await owner('stream-cut');
+    await cutOffUpload(c, id, 600_000, 200_000);
+    await eventually(async () => (await c.get<StorageView>(S(id))).body.usage.platform.objects === 0);
+    // The reservation was released (a full-size upload still fits and the counter is exact).
+    const ok = await uploadBytes(c, id, pngOf(300_000));
+    expect(ok.status).toBe(201);
+    expect((await c.get<StorageView>(S(id))).body.usage.platform).toEqual({ objects: 1, bytes: 300_000 });
+
+    await connect(c, id);
+    const before = fake.buckets.get('photos')!.size;
+    await cutOffUpload(c, id, 600_000, 150_000);
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(fake.buckets.get('photos')!.size).toBe(before);
+    const view = (await c.get<StorageView>(S(id))).body;
+    expect(view.usage.tenant.objects).toBe(0);
+    expect(view.backend?.status).toBe('active');
+  });
+
+  it('the capped fallback takes the spare copy of a streamed body the bucket refused', async () => {
+    const { c, id } = await owner('stream-fallback');
+    await connect(c, id);
+    expect((await c.patch<StorageView>(S(id), { fallback_enabled: true, fallback_cap_mb: 2 })).status).toBe(200);
+    const creds = fake.opts.credentials as Record<string, { secret: string }>;
+    delete creds[AK];
+    try {
+      const body = pngOf(700_000);
+      const kept = await uploadBytes(c, id, body);
+      expect(kept.status, JSON.stringify(kept.body)).toBe(201);
+      expect(kept.body).toMatchObject({ backend: 'platform', fallback: true });
+      expect(new Uint8Array(await (await media(kept.body.url, '?fallback-stream')).arrayBuffer())).toEqual(body);
+      expect((await c.get<StorageView>(S(id))).body.usage.fallback_bytes).toBe(700_000);
+    } finally {
+      creds[AK] = { secret: SECRET };
+    }
   });
 });

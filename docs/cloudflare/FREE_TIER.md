@@ -67,7 +67,7 @@ can be changed at `/platform/settings` without a deploy; the rest need a code ch
 | Memberships per account | 20 | Accept an invite |
 | Platform media per tournament | 100 MB and 600 files | Upload to platform R2 (403 `quota_media`) |
 | Platform media, all tenants | 8 GB | Upload (R2 free is 10 GB) |
-| One upload | 5 MB, JPEG/PNG/WebP, magic bytes checked | Upload (the browser has already resized to ~600 px) |
+| One upload | 1 MB, JPEG/PNG/WebP, magic bytes checked, `Content-Length` required, streamed (never buffered) | Upload (the browser has already resized: photos 1600 px at most 450 KB, logos 1024 px at most 300 KB) |
 | Files tracked in an own bucket | 5,000 per tournament | Upload to an own bucket |
 | Capped fallback while an own bucket is down | 1-100 MB, default 25 MB | Opt-in, per tournament |
 | Live auctions at once, platform-wide | 4 (**console**, 1-8) | Auction `status: active` |
@@ -100,6 +100,30 @@ checks the bytes first: one request per photo, and no CORS setup for the organis
 security model: [BYO_STORAGE.md](./BYO_STORAGE.md). The CPU cost of a proxied upload to a bucket
 (SigV4 signing, AES-GCM open of the credentials, magic-byte check) is **not measured** on a real Free
 isolate yet: check `cpuTime` after the first real connection.
+
+### Upload CPU (streamed bodies, 1 MB cap)
+
+Uploads are streamed, never buffered (`worker/routes/media.ts`): everything that can be refused
+from the headers (Content-Length missing or over 1 MB, type, quota, the bucket's credentials) is
+refused before the body is read; then only the first chunk is read for the magic bytes and the
+rest is piped natively (`FixedLengthStream`) into R2 or the bucket's `fetch`. G0 method (V8
+profiler on the isolate, `wrangler dev --local`, medians in ms, 20 warm runs, 10 cold isolates):
+
+| Upload | Platform R2, warm | Platform R2, cold | Own bucket (fake S3), warm | Own bucket, cold |
+|---|---|---|---|---|
+| 100 KB | 6.7 | n/a | 8.1 | n/a |
+| 450 KB | 13.5 | 12.4 | 17.2 | 21.8 |
+| 1 MB | 27.4 | 9.6 (28.1 with "(program)") | 33.7 | 14.2 (39.4 with "(program)") |
+
+Calibration in the same isolate (1 MB, no auth or D1): a Worker that does nothing but
+`MEDIA.put(key, request.body)` measures 3.7 ms median, the streamed peek-and-pipe 3.0 ms, reading
+the body with `arrayBuffer()` first 26.9 ms. The upload route adds a block of about 27 ms per MB
+that the profiler files under random JavaScript frames (13.7 ms in a two-line getter) or under
+"(program)", and that also shows in the bare `put(request.body)` route's p90 (35 ms). A 30 ms
+`setTimeout` before the put reads as about 31 ms of CPU. This method therefore counts local
+body ingestion and some waits, and over-states CPU for uploads. **Not confirmed:** `cpuTime` of a
+real upload on a Free isolate; check Workers Logs after the first production uploads, and lower
+`DEFAULT_MAX_UPLOAD_BYTES` (packages/storage/src/upload.ts) if 1102 errors appear.
 
 ## CPU numbers and the better-auth decision
 
