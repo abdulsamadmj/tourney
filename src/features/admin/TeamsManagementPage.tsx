@@ -87,7 +87,12 @@ export const TeamsManagementPage: React.FC = () => {
         testId="team-logo"
       />
       <input
-        type="url"
+        // Not type="url": an uploaded logo is a relative /media/... path, which the browser's URL
+        // validation rejects (it blocked Save after an upload). Accept http(s) URLs or /media paths.
+        type="text"
+        inputMode="url"
+        pattern="(https?://.+|/media/.+)"
+        title="An https:// image URL, or upload a file above"
         value={logoUrl.startsWith('data:') ? '' : logoUrl}
         onChange={(e) => setLogoUrl(e.target.value)}
         placeholder="…or paste an image URL (https://…)"

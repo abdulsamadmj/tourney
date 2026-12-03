@@ -17,7 +17,7 @@ Contents: [What we rely on](#what-we-rely-on) · [The shared account budget](#th
 | Product | Free limit | How the app stays inside it |
 |---|---|---|
 | Workers requests | 100,000 / day **per account, shared by every tenant** (then error 1027 until midnight UTC) | Static assets (the SPA, 3D models, `/samples/*.csv`) are served before the Worker and are free and unmetered. Only `/api/*` and `/media/*` run the Worker. Auction screens get each change **pushed** over the WebSocket (below) instead of refetching. Images in a tenant's own bucket are served from the bucket, not through the Worker (below). At most 4 auctions may be live at once. |
-| Workers CPU | **10 ms per request** | Password sign-in and sign-up each do one PBKDF2: 20,000 iterations ≈ 4 ms (test in `worker/__tests__/platform.test.ts`). The auth engine is hand-rolled because better-auth measured 44-57 ms on first use (below). Captains sign in with invite links: one SHA-256. Sessions are read with one SQL query, no auth code. Google sign-in costs one outbound fetch. Every other request is a D1 query or two. CSV imports validate ≤ 500 rows in JS (< 2 ms) and write with a handful of statements. |
+| Workers CPU | **10 ms per request** | Password sign-in and sign-up each do one PBKDF2 at 20,000 iterations. **Production cpuTime (2026-12-03): sign-in 8–11 ms, sign-up 12 ms**, right at the limit with no 1102 errors seen so far; Google sign-in callback 3–5 ms. The auth engine is hand-rolled because better-auth measured 44-57 ms on first use (below). Captains sign in with invite links: one SHA-256. Sessions are read with one SQL query, no auth code. Google sign-in costs one outbound fetch. Every other request is a D1 query or two. CSV imports validate ≤ 500 rows in JS (< 2 ms) and write with a handful of statements. |
 | Workers subrequests | 50 / request | No request makes more than a few (D1 batches, one DO call, one R2 call). |
 | Worker size | far below the limit | 217 KiB, 52.7 KiB gzipped at the auth-platform gate (`wrangler deploy --dry-run`; re-run it, bring-your-own storage added `aws4fetch`, about 2.5 kB). better-auth is not bundled while the hand-rolled engine is in use. |
 | Static assets | 20,000 files per version, 25 MiB per file | 69 files; largest 2.2 MB. The narrator's 21.6 MB onnxruntime wasm is not deployed: it loads from jsDelivr, pinned to the installed `@huggingface/transformers` version. |
@@ -83,9 +83,10 @@ Rate limits are always on in production; `RATE_LIMITS=off` is honoured only on l
 
 The 100,000 requests are the scarce resource, **not** storage (R2 gives 10 GB free, photos are
 tens of KB). A page with 30 thumbnails costs 31 requests if every image runs through the Worker, so
-about 3,200 such views a day would use the whole account across all tenants. The Cache API does not
-rescue this on `workers.dev` (a Worker route runs before the cache; edge caching of `/media/*`
-only works on a custom domain). So:
+about 3,200 such views a day would use the whole account across all tenants. Measured on production
+(2026-12-03): `/media/*` responses on `workers.dev` **are** edge-cached (`cf-cache-status: HIT`,
+`immutable`), so repeat views from the same region do not reach the Worker. The flip side: a deleted
+file can stay reachable from the edge cache, and `workers.dev` has no purge. So:
 
 | Where the file lives | What the browser requests | Worker requests |
 |---|---|---|
@@ -177,7 +178,7 @@ the admin works the console and a few admin pages.
 | Meter | Estimate for the day | Free limit | Share |
 |---|---|---|---|
 | Worker requests | page loads 110 × 3 × ~7 API calls ≈ 2,300; photos ≈ 60 × 110 ≈ 6,600 (once per browser); auction commands 420; bidders' own refreshes ≈ 2,000; admin ≈ 2,000 → **≈ 13,000** | 100,000 | 13% |
-| CPU per request | ≤ 4 ms (admin sign-in), typically < 1 ms | 10 ms | — |
+| CPU per request | sign-in 8–11 ms, sign-up 12 ms (production); everything else median 2 ms, p90 4 ms | 10 ms | Watch Workers Logs for error 1102 on auth routes |
 | Durable Object requests | 420 commands + ~100 notifies + ~330 socket connects + heartbeats (110 × 1 per 25 s × 4 h ÷ 20 ≈ 3,200) → **≈ 4,000** | 100,000 | 4% |
 | DO duration | awake only while handling a command or push (≈ 420 × < 0.5 s × 128 MB) → **< 30 GB-s** | 13,000 GB-s | < 1% |
 | D1 rows read | snapshots 420 × ~400 ≈ 170,000; initial loads 330 × ~400 ≈ 130,000; sessions and admin ≈ 20,000 → **≈ 320,000** | 5,000,000 | 6% |
