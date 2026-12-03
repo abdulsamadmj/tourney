@@ -177,8 +177,11 @@ describe('appConfig', () => {
   });
 
   it('carries the site key, default slug and limits', () => {
-    const c = cfg('tourney.example', { TURNSTILE_SITE_KEY: ' 0xKEY ', DEFAULT_TOURNAMENT_SLUG: 'cup' });
+    const c = cfg('tourney.example', { TURNSTILE_SITE_KEY: ' 0xKEY ', TURNSTILE_SECRET: 'sec', DEFAULT_TOURNAMENT_SLUG: 'cup' });
     expect(c.turnstile_site_key).toBe('0xKEY');
+    // The site key is only sent when the server checks tokens (secret set); otherwise no widget.
+    expect(cfg('localhost', { TURNSTILE_SITE_KEY: '0xKEY' }).turnstile_site_key).toBeNull();
+    expect(cfg('tourney.example', { TURNSTILE_SITE_KEY: '0xKEY' }).turnstile_site_key).toBeNull();
     expect(c.default_tournament_slug).toBe('cup');
     expect(c.email).toBe(false);
     expect(c.limits).toEqual(APP_LIMITS);

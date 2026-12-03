@@ -61,7 +61,7 @@
     // Public Turnstile widget key. The server key is the secret TURNSTILE_SECRET
     // (`wrangler secret put TURNSTILE_SECRET`). Without the secret, sign-up is skipped on
     // localhost and closed (503) everywhere else.
-    "TURNSTILE_SITE_KEY": "",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGej_EZU6mo_zTlD",
     // D1 rate limits for sign-up, tournament creation and invites. "off" is honoured only on
     // localhost (API tests).
     "RATE_LIMITS": "on",

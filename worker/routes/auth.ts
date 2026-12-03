@@ -50,7 +50,8 @@ export function buildAppConfig(c: Pick<Ctx, 'env' | 'url'>, settings: PlatformSe
   const mode = stricterMode(signupMode(c.env), settings.signup_mode);
   return {
     signup: turnstileMode(c) === 'unavailable' ? 'closed' : mode,
-    turnstile_site_key: c.env.TURNSTILE_SITE_KEY?.trim() || null,
+    // Only ask the browser for a Turnstile token when the server will check one (secret set).
+    turnstile_site_key: turnstileMode(c) === 'required' ? c.env.TURNSTILE_SITE_KEY?.trim() || null : null,
     email: false,
     default_tournament_slug: c.env.DEFAULT_TOURNAMENT_SLUG?.trim() || null,
     // The owned-tournaments cap is a platform setting (effectiveLimits reads the same row), so the
