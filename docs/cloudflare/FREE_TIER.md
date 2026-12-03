@@ -8,7 +8,7 @@ tournaments, sharing one free account. Limits below are Cloudflare's published f
 
 Contents: [What we rely on](#what-we-rely-on) · [The shared account budget](#the-shared-account-budget-100000-requests-a-day) ·
 [Per-tenant limits](#per-tenant-limits) · [Serving images](#serving-images-direct-from-buckets) ·
-[CPU and the better-auth decision](#cpu-numbers-and-the-better-auth-decision) ·
+[CPU and Google-only sign-in](#cpu-numbers-and-google-only-sign-in) ·
 [Live updates](#live-updates-push-not-poll) · [Expected usage](#expected-usage-one-auction-9-captains--admin-100-spectators) ·
 [If you outgrow it](#if-you-outgrow-it)
 
@@ -17,20 +17,19 @@ Contents: [What we rely on](#what-we-rely-on) · [The shared account budget](#th
 | Product | Free limit | How the app stays inside it |
 |---|---|---|
 | Workers requests | 100,000 / day **per account, shared by every tenant** (then error 1027 until midnight UTC) | Static assets (the SPA, 3D models, `/samples/*.csv`) are served before the Worker and are free and unmetered. Only `/api/*` and `/media/*` run the Worker. Auction screens get each change **pushed** over the WebSocket (below) instead of refetching. Images in a tenant's own bucket are served from the bucket, not through the Worker (below). At most 4 auctions may be live at once. |
-| Workers CPU | **10 ms per request** | Password sign-in and sign-up each do one PBKDF2 at 20,000 iterations. **Production cpuTime (2026-12-03): sign-in 8–11 ms, sign-up 12 ms**, right at the limit with no 1102 errors seen so far; Google sign-in callback 3–5 ms. The auth engine is hand-rolled because better-auth measured 44-57 ms on first use (below). Captains sign in with invite links: one SHA-256. Sessions are read with one SQL query, no auth code. Google sign-in costs one outbound fetch. Every other request is a D1 query or two. CSV imports validate ≤ 500 rows in JS (< 2 ms) and write with a handful of statements. |
+| Workers CPU | **10 ms per request** | Organisers sign in with **Google only**: the callback measured **3–5 ms** in production (2026-12-03), against 8–12 ms for the PBKDF2 password sign-in and sign-up that were removed for that reason (below). The auth engine is hand-rolled (no library). Captains sign in with invite links, and the break-glass recovery link costs the same: one SHA-256. Sessions are read with one SQL query, no auth code. Google sign-in costs one outbound fetch. Every other request is a D1 query or two. CSV imports validate ≤ 500 rows in JS (< 2 ms) and write with a handful of statements. |
 | Workers subrequests | 50 / request | No request makes more than a few (D1 batches, one DO call, one R2 call). |
-| Worker size | far below the limit | 217 KiB, 52.7 KiB gzipped at the auth-platform gate (`wrangler deploy --dry-run`; re-run it, bring-your-own storage added `aws4fetch`, about 2.5 kB). better-auth is not bundled while the hand-rolled engine is in use. |
+| Worker size | far below the limit | 217 KiB, 52.7 KiB gzipped at the auth-platform gate (`wrangler deploy --dry-run`; re-run it, bring-your-own storage added `aws4fetch`, about 2.5 kB, and Google-only removed the password code). No auth library (better-auth was removed from the dependencies). |
 | Static assets | 20,000 files per version, 25 MiB per file | 69 files; largest 2.2 MB. The narrator's 21.6 MB onnxruntime wasm is not deployed: it loads from jsDelivr, pinned to the installed `@huggingface/transformers` version. |
 | Cron Triggers | 5 per account | 1 (daily at 03:17 UTC: expired sessions of both kinds, old sign-in attempts, rate events older than 2 days, expired invites, used or expired email tokens, expired OAuth state, platform audit rows older than 365 days; then logs platform totals). |
-| D1 | 10 databases, 500 MB each, 5 GB total; **5 M rows read / day, 100 k rows written / day**; 50 queries per invocation (a `db.batch()` counts as one); 100 bound parameters per statement | One database, a few MB. Imports insert through `json_each(?)` (one parameter per table) in one batch. Live snapshots are built once per change, not once per viewer. Memberships and platform settings come with the session in one query. Rate limits are D1 counters (`rate_events`): one COUNT and one INSERT per guarded request, so a sign-up writes about 6 rows. The audit log adds one row per platform action. |
+| D1 | 10 databases, 500 MB each, 5 GB total; **5 M rows read / day, 100 k rows written / day**; 50 queries per invocation (a `db.batch()` counts as one); 100 bound parameters per statement | One database, a few MB. Imports insert through `json_each(?)` (one parameter per table) in one batch. Live snapshots are built once per change, not once per viewer. Memberships and platform settings come with the session in one query. Rate limits are D1 counters (`rate_events`): one COUNT and one INSERT per guarded request, so a Google sign-up writes about a dozen rows. The audit log adds one row per platform action. |
 | Durable Objects | **SQLite-backed classes only**; 100,000 requests / day; 13,000 GB-s duration / day; incoming WebSocket messages billed 20:1, outgoing free | `AuctionRoom` is declared with `new_sqlite_classes` (migration `v1`). It keeps no storage and sets **no alarms**: with no traffic it hibernates and costs nothing. Sockets use the hibernation API and `setWebSocketAutoResponse` for heartbeats, so idle viewers do not wake it. |
 | R2 | 10 GB-month storage, 1 M Class A (writes) and 10 M Class B (reads) per month, free egress | Photos are ~30–60 KB WebP (compressed in the browser). Media URLs are immutable, so each browser fetches a photo once. Per tournament: 100 MB and 600 files; platform-wide: 8 GB (`GLOBAL_MEDIA_CAP_BYTES`, headroom under 10 GB). Tournaments that bring their own bucket use none of it. |
-| Turnstile | Free: unlimited challenges, 20 widgets, 10 hostnames each | One widget for sign-up. Verifying a token is one `fetch`, no CPU to speak of. |
 | Workers Logs | 200,000 log events / day, 3-day retention | `observability.enabled` with 100% sampling: about one event per API request plus one line per auction command. |
 
 Not used (paid-only or unnecessary): Queues, Logpush, Workers Paid CPU limits, Smart Placement,
-Analytics Engine, KV, Images, Email (no sending domain, so no verification or reset emails: the
-platform admin resets passwords), the Workers Rate Limiting binding (windows of 10 or 60 s only,
+Analytics Engine, KV, Images, Email (no sending domain, and none needed: Google verifies addresses
+and there are no passwords to reset), Turnstile (Google sign-up needs no bot check of its own), the Workers Rate Limiting binding (windows of 10 or 60 s only,
 counted per location: the D1 counters are exact and global). Nothing in `wrangler.jsonc` requires a paid plan;
 `wrangler deploy --dry-run` lists only D1, R2, the Durable Object and one var block.
 
@@ -71,10 +70,11 @@ can be changed at `/platform/settings` without a deploy; the rest need a code ch
 | Files tracked in an own bucket | 5,000 per tournament | Upload to an own bucket |
 | Capped fallback while an own bucket is down | 1-100 MB, default 25 MB | Opt-in, per tournament |
 | Live auctions at once, platform-wide | 4 (**console**, 1-8) | Auction `status: active` |
-| Sign-ups per IP | 3 per hour, 10 per day | Sign-up, and Google sign-up |
-| Sign-ups platform-wide | 200 per day (**console**, 0-1000; 0 pauses) | Sign-up, and Google sign-up |
+| Sign-ups per IP | 3 per hour, 10 per day | A first Google sign-in that creates an account |
+| Sign-ups platform-wide | 200 per day (**console**, 0-1000; 0 pauses) | A first Google sign-in that creates an account |
 | Google sign-in starts per IP | 20 per hour | `POST /api/auth/google/start` |
-| Failed password sign-ins | 8 per email and 30 per IP per 15 minutes | Login |
+| Failed captain invite links | 30 per IP per 15 minutes | `POST /api/auth/invite` |
+| Recovery link attempts | 5 per IP and 30 platform-wide per hour, **always on** (also with `RATE_LIMITS=off`) | `POST /api/auth/recover` |
 | Storage settings | 20 saves, 10 tests (5 for "Other S3-compatible"), 200 copy calls per tournament per hour | Storage routes (always on) |
 
 Rate limits are always on in production; `RATE_LIMITS=off` is honoured only on localhost.
@@ -126,35 +126,34 @@ body ingestion and some waits, and over-states CPU for uploads. **Not confirmed:
 real upload on a Free isolate; check Workers Logs after the first production uploads, and lower
 `DEFAULT_MAX_UPLOAD_BYTES` (packages/storage/src/upload.ts) if 1102 errors appear.
 
-## CPU numbers and the better-auth decision
+## CPU numbers and Google-only sign-in
 
-Workers Free gives **10 ms of CPU per request** (waiting on D1 or fetch does not count). Plan
-phase 2 wanted `better-auth` for Google sign-in, linking and impersonation, so the CPU was measured
-before building on it (gate G0, workerd via `wrangler dev --local`, V8 CPU profiler, 20 runs per cell,
-medians in ms; profiler overhead is included, so compare columns rather than reading them against the
-limit). "Cold" = first auth request in a fresh isolate.
+Workers Free gives **10 ms of CPU per request** (waiting on D1 or fetch does not count).
+
+**Production (Workers Logs `cpuTime`, 2026-12-03):** password sign-in 8–11 ms and sign-up 12 ms
+(one PBKDF2 each, at 20,000 iterations), right at the limit; the Google callback 3–5 ms (its one
+outbound fetch is wait time, not CPU). That is why **organisers now sign in with Google only**
+(migration `0008`): the PBKDF2 code, the password routes and Turnstile are gone, and nothing on the
+request path does more than a SHA-256 (captain invite links, the recovery link) or an HMAC (the
+session cookie).
+
+Earlier measurements (gate G0, workerd via `wrangler dev --local`, V8 CPU profiler, 20 runs per cell,
+medians in ms; profiler overhead included, so compare columns rather than reading them against the
+limit; "cold" = first auth request in a fresh isolate):
 
 | Request | Before phase 2 | better-auth 1.7.29 (lazy) | better-auth (module scope) | **Hand-rolled (live)** |
 |---|---|---|---|---|
-| Sign-in, cold | 8.4 | 49.4 | 17.8 | **8.8** |
-| Sign-up, cold | 8.0 | 52.1 | 19.6 | **9.1** |
+| Sign-in (password, removed), cold | 8.4 | 49.4 | 17.8 | 8.8 |
+| Sign-up (password, removed), cold | 8.0 | 52.1 | 19.6 | 9.1 |
 | `/me` refresh, cold | n/a | 43.9 | 12.3 | **5.6** |
 | Google callback, cold | n/a | 56.8 | 25.4 | **8.6** |
-| Sign-in, warm | 6.6 | 8.2 | n/a | **6.4** |
 | Google callback, warm | n/a | 9.8 | n/a | **5.0** |
 | Plain authorised read, warm | 2.4 | 2.6 | n/a | **2.3** |
 
-**Decision.** better-auth **failed** the gate: 44-57 ms on first use in an isolate (18-25 ms even with
-module-scope construction) against 10 ms. The live engine is hand-rolled
-(`worker/auth/handRolled.ts`, same tables and cookie format, no dependency) and sits within about
-1 ms of the old code, cold and warm. better-auth is kept **dormant** in `worker/auth/betterAuth.ts`
-behind a one-line `ENGINE` switch in `worker/auth/engine.ts`: on the **Workers Paid** plan (CPU
-limit 30 s) change that line to use it; schema, routes and SPA do not change. It is not in the Worker
-bundle while the switch points at the hand-rolled engine (the package stays in `package.json`).
-Design: [AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md) section 7.
-
-**Not confirmed:** `cpuTime` and error 1102 on a real Free isolate (read Workers Logs after the first
-production sign-ins), and Cloudflare's CPU speed against the measuring Mac.
+better-auth **failed** that gate (44-57 ms on first use in an isolate), so the engine is hand-rolled
+(`worker/auth/handRolled.ts`, no dependency). better-auth was kept dormant for a while and has now
+been **removed**: passwords were its only reason to exist. Design:
+[AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md) section 7.
 
 ## Live updates: push, not poll
 
@@ -178,7 +177,7 @@ the admin works the console and a few admin pages.
 | Meter | Estimate for the day | Free limit | Share |
 |---|---|---|---|
 | Worker requests | page loads 110 × 3 × ~7 API calls ≈ 2,300; photos ≈ 60 × 110 ≈ 6,600 (once per browser); auction commands 420; bidders' own refreshes ≈ 2,000; admin ≈ 2,000 → **≈ 13,000** | 100,000 | 13% |
-| CPU per request | sign-in 8–11 ms, sign-up 12 ms (production); everything else median 2 ms, p90 4 ms | 10 ms | Watch Workers Logs for error 1102 on auth routes |
+| CPU per request | Google sign-in 3–5 ms (production); everything else median 2 ms, p90 4 ms | 10 ms | Watch Workers Logs for error 1102 |
 | Durable Object requests | 420 commands + ~100 notifies + ~330 socket connects + heartbeats (110 × 1 per 25 s × 4 h ÷ 20 ≈ 3,200) → **≈ 4,000** | 100,000 | 4% |
 | DO duration | awake only while handling a command or push (≈ 420 × < 0.5 s × 128 MB) → **< 30 GB-s** | 13,000 GB-s | < 1% |
 | D1 rows read | snapshots 420 × ~400 ≈ 170,000; initial loads 330 × ~400 ≈ 130,000; sessions and admin ≈ 20,000 → **≈ 320,000** | 5,000,000 | 6% |
@@ -195,6 +194,4 @@ each first view of a photo per browser is a Worker request plus an R2 read, as c
 ## If you outgrow it
 
 Workers Paid ($5/month) raises requests to 10 M/month included, CPU to 30 s, D1 to 25 B rows
-read/month. Nothing in the code has to change; optionally raise `PASSWORD_HASH_ITERATIONS` to
-100000 (existing hashes are upgraded on their next sign-in) and `max_live_auctions` in the console,
-or switch the auth engine to better-auth (one line, see above).
+read/month. Nothing in the code has to change; optionally raise `max_live_auctions` in the console.

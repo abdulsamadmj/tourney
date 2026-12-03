@@ -1,10 +1,12 @@
 # Deploying to Cloudflare
 
-Two runbooks in one page:
+Three runbooks in one page:
 
+- **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
+  passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
 - **Part A: rollout of the multi-tenant platform** (migrations `0005`, `0006`, `0007`: multi-tenancy,
-  auth platform with Google sign-in and the `/platform` console, bring-your-own storage) onto the
-  **live production app**, which today has migrations `0001`-`0004` only.
+  auth platform with Google sign-in and the `/platform` console, bring-your-own storage). **Done**
+  (December 2026); kept as the record. Its password steps no longer apply after Part G.
 - **Part B: first-time setup of a fresh environment** (empty database, no data copied).
 
 Related: schema and backfills [MIGRATION.md](./MIGRATION.md) · limits [FREE_TIER.md](./FREE_TIER.md) ·
@@ -33,17 +35,15 @@ secret value.
 |---|---|---|---|---|
 | `BETTER_AUTH_SECRET` | secret | **Yes**. Declared in `secrets.required`: a deploy is refused while it is missing (a dry run is not). | 32 random bytes, base64 (`openssl rand -base64 32`) | HMAC key of the organiser session cookie. Used by the hand-rolled engine too (the name is historical). Lost or changed: every organiser signs in again, captains unaffected. Keep it in the password manager. Off localhost, unset = sign-in answers 503. |
 | `CRED_KEK_V1` (`CRED_KEK_V2`, ...) | secret | No | 32 random bytes, base64 | Encrypts the keys of buckets that owners connect. Unset: connecting a bucket answers 503 and everyone keeps using R2. The highest version seals new rows; never delete a version a row still uses ([BYO_STORAGE.md](./BYO_STORAGE.md) "Rotating"). |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | No | From [GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md) | "Continue with Google". Both set **and** the console switch on = Google is offered. |
-| `TURNSTILE_SECRET` | secret | For sign-up | Turnstile widget secret | Sign-up bot check. Unset off localhost: sign-up is closed (the UI hides it, the API answers 503). |
-| `TURNSTILE_SITE_KEY` | var | For sign-up | `""` today | Public widget key shown to the browser. Commit it in `wrangler.jsonc`. |
-| `SIGNUP_MODE` | var | | `open` | `open`, `invite` (needs a co-admin invite link) or `closed`. The kill switch: the effective mode is the stricter of this and the console setting. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | secrets | **Yes, for any organiser to sign in** | From [GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md) | "Continue with Google", the **only** organiser sign-in. Both set **and** the console switch on = sign-in works; otherwise the sign-in page says "Sign-in is temporarily unavailable" (captains unaffected). |
+| `SIGNUP_MODE` | var | | `open` | Whether a first Google sign-in creates an account: `open`, `invite` (needs a co-admin invite link) or `closed`. The kill switch: the effective mode is the stricter of this and the console setting. |
 | `BETTER_AUTH_URL` | var | | `https://tourney.samadmj4.workers.dev` | Public origin: cookie scope and the Google redirect URI (`<origin>/api/auth/callback/google`). Must match what is registered in Google. On localhost the request origin is used. |
 | `DEFAULT_TOURNAMENT_SLUG` | var | | `tourney-cup-2026` | Target of old links and of `GET /api/tournament` without a slug. |
 | `RATE_LIMITS` | var | | `on` | D1 rate limits. `off` is honoured only on localhost (API tests). |
 | `SESSION_TTL_DAYS` | var | | `14` | Organiser session lifetime (captain invite sessions: 30 days). |
-| `PASSWORD_HASH_ITERATIONS` | var | | `20000` | PBKDF2 cost, about 4 ms CPU (Free limit 10 ms). Stored in each hash; a changed value re-hashes on the next sign-in. Max 100000 (Paid plan only). |
 | `MEDIA_PUBLIC_BASE` | var | | `/media` | Prefix of media URLs written for platform R2 uploads. |
 | `GOOGLE_OAUTH_MOCK`, `STORAGE_TEST_LOOPBACK` | tests only | **Never set** | | Honoured only when the request host is localhost. |
+| `TURNSTILE_SECRET` | secret | **No longer read** | still set on production | Turnstile (the sign-up bot check) went with password sign-up. Delete it after Part G (G7). `TURNSTILE_SITE_KEY` and `PASSWORD_HASH_ITERATIONS` were removed from `wrangler.jsonc`. |
 
 ## API helpers (this Mac is not logged in to wrangler)
 
@@ -69,7 +69,123 @@ A successful `d1` response has `"success": true` and one entry in `result` per s
 
 ---
 
-# Part A: rollout of 0005 + 0006 + 0007 to production
+# Part G: Google-only rollout (0008)
+
+Organisers sign in with **Google only** (password sign-in measured 8-12 ms CPU on production against
+the 10 ms Free limit; Google 3-5 ms). Migration `0008_google_only.sql` adds one column
+(`auth_accounts.email`, the Google address shown on `/account`), deletes every `credential` row
+(passwords) and sets `auth_users.password_hash` to the placeholder `!no-password` (and
+`must_change_password` to 0) on every account. Google account rows and **all sessions are left
+alone**: everyone signed in stays signed in, captains keep their links.
+
+**Migrate first, deploy second.** The new Worker reads and writes `auth_accounts.email`, so a
+Google sign-in on the new code fails until 0008 has run. The Worker live now is unaffected by 0008
+except that password sign-in stops working (there are no hashes left), which is the point; Google
+sign-in keeps working on it. Keep the gap short.
+
+## G0. Before you start
+
+| Check | How |
+|---|---|
+| Branch green | `npm run cf:check`, `npm run test:api`, `npm run e2e` (the migration spec applies 0008 to a copy of production as it is today). |
+| Google on and working | `curl -s https://tourney.samadmj4.workers.dev/api/auth/me \| jq .config.google` → `true`. Sign in with Google once in a private window. |
+| Your account has Google | `d1 "SELECT u.email, a.account_id FROM auth_accounts a JOIN auth_users u ON u.id = a.user_id WHERE a.provider_id = 'google'"` lists `admin@tourney.app`. |
+| Who would be locked out | `d1 "SELECT u.email FROM auth_users u JOIN profiles p ON p.id = u.id WHERE p.role = 'admin' AND NOT EXISTS (SELECT 1 FROM auth_accounts a WHERE a.user_id = u.id AND a.provider_id = 'google')"`: organisers with only a password. Expected: none. Anyone listed needs a recovery link after the rollout ([PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md), "Lockout recovery"). |
+| Quiet window | `d1 "SELECT COUNT(*) AS live FROM auctions WHERE status = 'active'"` → `0`. |
+| Owner's go-ahead | Workers Builds deploys on push to the deploy branch. |
+
+## G1. D1 Time Travel bookmark
+
+```sh
+cf "$CF_API/d1/database/$CF_DB/time_travel/bookmark"      # result.bookmark
+date -u +%FT%TZ                                           # write both down
+```
+
+## G2. Apply 0008 (comments stripped)
+
+```sh
+d1file migrations/0008_google_only.sql | jq '[.success, (.result | map(.success) | all)]'   # [true,true]
+```
+
+`d1file` drops the full-line comments (D1's `/query` takes the statements). Three statements: one
+`ALTER TABLE`, one `DELETE`, one `UPDATE`. The `ALTER` is not repeatable; the two data statements
+are (run them again by hand if the call failed after the `ALTER`). **Any error: stop**, check what
+exists (`d1 "SELECT name FROM pragma_table_info('auth_accounts')"`) and, if in doubt, restore the
+bookmark.
+
+## G3. Record it
+
+```sh
+d1 "INSERT INTO d1_migrations (name) VALUES ('0008_google_only.sql')"
+```
+
+## G4. Verify
+
+D1 limits compound `SELECT`s, so one simple query per check:
+
+```sh
+d1 "SELECT name FROM d1_migrations WHERE name = '0008_google_only.sql'"                       # 1 row
+d1 "SELECT COUNT(*) AS n FROM pragma_table_info('auth_accounts') WHERE name = 'email'"        # n = 1
+d1 "SELECT COUNT(*) AS n FROM auth_accounts WHERE provider_id = 'credential'"                 # n = 0
+d1 "SELECT COUNT(*) AS n FROM auth_users WHERE password_hash <> '!no-password'"               # n = 0
+d1 "SELECT COUNT(*) AS n FROM auth_users WHERE must_change_password <> 0"                     # n = 0
+d1 "SELECT COUNT(*) AS n FROM auth_accounts WHERE provider_id = 'google'"                     # same as before (1)
+d1 "SELECT u.email FROM auth_accounts a JOIN auth_users u ON u.id = a.user_id WHERE a.provider_id = 'google'"   # admin@tourney.app
+d1 "SELECT COUNT(*) AS n FROM auth_sessions"                                                  # unchanged by 0008
+d1 "SELECT COUNT(*) AS n FROM sessions"                                                       # unchanged (captains)
+d1 "SELECT email, platform_role FROM auth_users WHERE platform_role = 'admin'"                # admin@tourney.app, admin
+```
+
+(If `pragma_table_info` is refused, use `PRAGMA table_info(auth_accounts)` and look for `email`.)
+Any other value: stop and restore the bookmark (G8) before deploying.
+
+## G5. Push
+
+Merge `feat/google-only` into the deploy branch and push (owner's go-ahead). Workers Builds deploys
+`tourney` and `tourney-demo`; it does not run migrations (G3 recorded 0008).
+
+## G6. Smoke checks
+
+| # | Check | Expect |
+|---|---|---|
+| 1 | A browser that was signed in before | Still signed in. `/account` shows **Google** with "Its address shows here after your next Google sign-in" until you sign in with Google again. |
+| 2 | `curl -s https://tourney.samadmj4.workers.dev/api/auth/me \| jq .config` | `"google": true`, `"signup": "open"`, no `turnstile_site_key`. |
+| 3 | `curl -si -X POST https://tourney.samadmj4.workers.dev/api/auth/login -H 'content-type: application/json' -H 'origin: https://tourney.samadmj4.workers.dev' --data '{}'` (also `/api/auth/signup`, `/api/auth/password`) | `410`, `"code":"password_sign_in_removed"`. |
+| 4 | `/login` and `/signup` in a private window | Only "Continue with Google" and "Tourney uses Google to sign in"; no email or password field. |
+| 5 | Sign out; **Continue with Google** with the owner's Google account | Back in `admin@tourney.app` (the dashboard). `/account` now shows that Google address and picture; no password section, no "Disconnect", **Use a different Google account** offered. |
+| 6 | `/platform/users` | Sign-in column: Google for organisers, Invite link for the two Sim captains; no organiser shows "No sign-in method" (else: recovery link). The user drawer has no **Reset password**. |
+| 7 | `/platform/settings` | Sign-up mode and the Google switch with its warning; no Turnstile anywhere. |
+| 8 | A Sim captain's invite link | Lands on the captain console as before. |
+| 9 | A new Google account in a private window | Lands on `/new` (sign-up open). Delete it in the console afterwards if it was only a test. |
+| 10 | Workers Logs | Google callback `cpuTime` 3-5 ms; no 1102, no `google_callback_error`. |
+
+Optional drill of the recovery link on a throwaway organiser (create it by signing up with a second
+Google account, then `d1 "$(node scripts/cf-platform.ts recovery-link <its email>)"`): the link signs
+it in once and lands on `/account`.
+
+## G7. Later: delete the Turnstile secret
+
+Nothing reads it any more:
+
+```sh
+cf -X DELETE "$CF_API/workers/scripts/tourney/secrets/TURNSTILE_SECRET" | jq .success
+```
+
+The Turnstile widget itself can be deleted in the dashboard (Turnstile) or with
+`cf -X DELETE "$CF_API/challenges/widgets/<sitekey>"` (needs Turnstile Edit).
+
+## G8. Rollback
+
+| Problem | Action | Consequence |
+|---|---|---|
+| Bad deploy, data fine | Deployments → **Rollback** to the previous version. | The old Worker runs on the new schema (it ignores `auth_accounts.email`). Google sign-in works on it; **password sign-in does not** (0008 removed the hashes). |
+| 0008 wrong (G4) | `cf -X POST "$CF_API/d1/database/$CF_DB/time_travel/restore?bookmark=<G1 bookmark>"`, then `d1 "DELETE FROM d1_migrations WHERE name = '0008_google_only.sql'"`, and stay on (or roll back to) the old Worker. | Passwords come back; every write after the bookmark is lost. |
+| Locked out after the rollout | A recovery link ([PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md), "Lockout recovery"). | |
+| Google app suspended | New client, two secrets ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md), "The OAuth app is suspended or deleted"). | |
+
+---
+
+# Part A: rollout of 0005 + 0006 + 0007 to production (done; the record)
 
 **Migrate first, deploy second.** All three migrations are additive and the Worker that is live now
 ignores new tables and columns, so the schema can change before the code does. The migrations are
@@ -343,9 +459,10 @@ The database id goes in `wrangler.jsonc`. Check with `npx wrangler d1 info tourn
 npm run db:migrate      # = wrangler d1 migrations apply tourney --remote
 ```
 
-Applies `0001`-`0007` in order: tables (`0001`), sessions and sign-in throttle (`0002`), captain
+Applies `0001`-`0008` in order: tables (`0001`), sessions and sign-in throttle (`0002`), captain
 invite links (`0003`), the empty tournament "Tourney Cup 2026" with default settings and a pending
-auction (`0004`), multi-tenancy (`0005`), auth platform (`0006`), bring-your-own storage (`0007`).
+auction (`0004`), multi-tenancy (`0005`), auth platform (`0006`), bring-your-own storage (`0007`),
+Google-only (`0008`).
 Verify:
 
 ```sh
@@ -357,14 +474,16 @@ One row: `Tourney Cup 2026 | tourney-cup-2026 | registration | 1000 | pending`.
 
 ## B4. Secrets, then deploy
 
-Set `BETTER_AUTH_SECRET` first (the deploy is refused without it; see the configuration reference):
+Set `BETTER_AUTH_SECRET` first (the deploy is refused without it; see the configuration reference),
+and the Google client: organisers can sign in **only** with Google ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md)).
 
 ```sh
 openssl rand -base64 32 | npx wrangler secret put BETTER_AUTH_SECRET
+npx wrangler secret put GOOGLE_CLIENT_ID
+npx wrangler secret put GOOGLE_CLIENT_SECRET
 ```
 
-Optional: `CRED_KEK_V1` (bring-your-own storage), `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`,
-`TURNSTILE_SECRET` (+ `TURNSTILE_SITE_KEY` in `wrangler.jsonc`) for sign-up.
+Optional: `CRED_KEK_V1` (bring-your-own storage).
 
 ```sh
 npm run cf:deploy       # = VITE_BACKEND=cloudflare vite build && wrangler deploy
@@ -384,20 +503,22 @@ curl -sI https://tourney.samadmj4.workers.dev/samples/teams.csv # 200
 ## B5. First admin
 
 ```sh
-TF_PASSWORD='choose-a-long-password' npm run cf:user -- --email you@example.com --name "Your Name" --role admin --remote
+npm run cf:user -- --email you@gmail.com --name "Your Name" --role admin --remote
+npx wrangler d1 execute tourney --remote --command "INSERT OR REPLACE INTO platform_settings (key, value) VALUES ('google_signin', '\"on\"')"
 ```
 
-The password is hashed locally and only the hash goes to D1 (without `TF_PASSWORD` a random one is
-printed once). On a database with no platform admin and an ownerless tournament, this account becomes
-**platform admin** and **owner** of the seeded tournament. Forgotten password:
-`TF_PASSWORD='new-one' npm run cf:user -- --email you@example.com --reset-password --remote`.
-Details: the script header and [../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md).
+Use the address of **your Google account**: the account is created with that address marked
+verified, so your first **Continue with Google** links itself to it. On a database with no platform
+admin and an ownerless tournament, this account becomes **platform admin** and **owner** of the
+seeded tournament. The second command switches Google sign-in on (the console setting defaults to
+off, and you cannot reach the console before signing in). Locked out later: a recovery link
+([../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md), "Lockout recovery"). Details: the script header.
 
 ## B6. Set up the tournament (in the app)
 
-1. https://tourney.samadmj4.workers.dev/login → sign in → `/dashboard` → the tournament → Admin
-   (`/t/<slug>/admin`). New organisers can sign up themselves at `/signup` and create their own
-   tournaments at `/new`.
+1. https://tourney.samadmj4.workers.dev/login → **Continue with Google** → `/dashboard` → the
+   tournament → Admin (`/t/<slug>/admin`). New organisers sign up themselves with Google (a first
+   sign-in creates the account) and create their own tournaments at `/new`.
 2. **Settings**: name, venue, date, budget, squad sizes, bid increment.
 3. **Teams → Import CSV** (sample: "Download sample CSV"). Rows with `captain_name` create the captain
    and an invite link: press **Download invite links CSV** right after the import (links are shown once).
@@ -447,7 +568,6 @@ deploy. On a new domain also:
 
 - set `BETTER_AUTH_URL` to it;
 - add the origin and `/api/auth/callback/google` redirect URI in Google ([GOOGLE_OAUTH.md](./GOOGLE_OAUTH.md));
-- add the hostname to the Turnstile widget;
 - create (or regenerate) captain invite links on the final domain (links carry the host they were
   created on); sessions do not carry over between hosts.
 
@@ -467,15 +587,17 @@ On a custom domain the edge cache also serves repeat `/media/*` requests.
 
 See [FREE_TIER.md](./FREE_TIER.md). Short version: one auction with 9 captains and ~100 spectators
 uses ~13% of the daily Workers Free requests (100,000 for **all** tenants together) and ~6% of the
-D1 read allowance; the platform admits at most 4 live auctions at once. Sign-in is the only PBKDF2
-(~4 ms CPU).
+D1 read allowance; the platform admits at most 4 live auctions at once. Organisers sign in with
+Google (3-5 ms CPU); nothing hashes passwords any more.
 
 ## Local development
 
 ```sh
-npm run db:migrate:local                                    # empty "Tourney Cup 2026" (0001-0007)
+npm run db:migrate:local                                    # empty "Tourney Cup 2026" (0001-0008)
 npm run db:seed:local                                       # optional: demo tournament instead
-TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin
+npm run cf:user -- --email admin@local.test --name Admin    # an organiser (no password)
+npx wrangler d1 execute tourney --local --command "$(node scripts/cf-platform.ts recovery-link admin@local.test http://localhost:8787)"
+                                                            # prints http://localhost:8787/recover#... (15 min, once): signs you in
 npm run cf:build && npm run cf:dev                          # http://localhost:8787
 npm run cf:invite -- --team <slug> --name "Cap"             # prints http://localhost:8787/invite#...
 VITE_BACKEND=cloudflare npm run dev                         # hot reload; proxies /api and /media to :8787
@@ -484,17 +606,19 @@ npm run db:reset:local                                      # back to migrations
 ```
 
 On localhost the Worker needs no secrets: it uses a fixed dev session secret and a fixed dev key for
-bucket credentials, skips Turnstile, and can use real Google only on the registered dev origins
-(`.dev.vars.example`). `--persist-to <dir>` works on `wrangler dev`, `d1 migrations apply`, `cf:user`
+bucket credentials. Organisers sign in with Google only, which locally needs real Google keys on a
+registered dev origin (`.dev.vars.example`); without them, sign in with a recovery link as above
+(the recovery link is the only non-Google way in, here as in production). `--persist-to <dir>` works on `wrangler dev`, `d1 migrations apply`, `cf:user`
 and `cf:invite` for an isolated local state. Tests: README "Tests".
 
 ## Not part of the rollout: copying Supabase data
 
 `npm run cf:migrate` (`scripts/migrate-supabase-to-cloudflare.ts`) still exports a Supabase project
-into D1/R2 (see MIGRATION.md "Data migration"). It predates 0005-0007: it writes no tournament
-owners, `media_objects` or credential rows. If ever used, run it before inviting captains, with
-`--wipe`, then create the first admin with `cf:user` (it claims ownerless tournaments); migrated
-accounts get temporary passwords rather than invite links.
+into D1/R2 (see MIGRATION.md "Data migration"). It predates 0005-0008: it writes no tournament
+owners or `media_objects` rows. If ever used, run it before inviting captains, with `--wipe`, then
+create the first admin with `cf:user` (it claims ownerless tournaments). Migrated accounts get no
+password: organisers sign in with Google at the same address (marked verified, so it links
+itself), captains need new invite links.
 
 ## Optional: deploy from GitHub Actions
 
@@ -526,4 +650,4 @@ jobs:
 5. **Visibility**: wallets and live bids are public (the stage shows them). Restricting them would
    also mean dropping the snapshot push.
 6. **Plan**: Free is enough for one auction day (FREE_TIER.md). Workers Paid ($5/month) adds head
-   room, allows `PASSWORD_HASH_ITERATIONS=100000`, and would allow the dormant better-auth engine.
+   room.

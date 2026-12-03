@@ -211,19 +211,18 @@ bucket instead: [BYO_STORAGE.md](./BYO_STORAGE.md).
 
 | Supabase Auth | Worker |
 |---|---|
-| email + password (admins) | `POST /api/auth/login`; PBKDF2-HMAC-SHA256, 20,000 iterations by default (~4 ms CPU, inside the Workers Free 10 ms; `PASSWORD_HASH_ITERATIONS`, max 100,000), 16-byte salt, stored as `pbkdf2_sha256$iter$salt$hash`; a hash at another cost is re-hashed on the next sign-in |
+| email + password (admins) | **Removed by 0008** (Google-only, below). Until then: `POST /api/auth/login`, PBKDF2-HMAC-SHA256 at 20,000 iterations, `pbkdf2_sha256$iter$salt$hash`. Organisers now use "Continue with Google"; a locked-out organiser gets a recovery link ([../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md)) |
 | — (captains) | **invite links** `https://<host>/invite#<token>`: 32-byte base64url token in the URL fragment, SHA-256 stored in `invites` (0003), reusable until revoked or expired (30 days); the SPA posts it to `POST /api/auth/invite`, which sets a 30-day session tied to the invite (`sessions.invite_id`), so revoking or regenerating the link signs those devices out. Admin: `/api/admin/captains` (list, create, regenerate, revoke), `/api/admin/invites/regenerate`; CLI `npm run cf:invite` |
 | JWT in localStorage, auto refresh | Two kinds of cookie session. Captains (invite links) and sessions older than phase 2: random 256-bit token in `tf_session` (`HttpOnly; Secure; SameSite=Strict`), D1 `sessions` stores its SHA-256. Organisers: signed cookie `tf.session_token` (`__Secure-` on https, `SameSite=Lax`, 14 days, extended while in use) and a raw-token row in `auth_sessions`. One SQL query resolves either ([AUTH_PLATFORM.md](../design/AUTH_PLATFORM.md)) |
-| — (sign-up, Google) | `POST /api/auth/signup` (Turnstile, rate limits, sign-up mode) and "Continue with Google" (PKCE, `auth_accounts`); organisers create their own tournaments. Phase 1 and 2 are described in MULTI_TENANT.md and AUTH_PLATFORM.md |
+| — (sign-up, Google) | "Continue with Google" (PKCE, `auth_accounts`): a first sign-in creates the account under the sign-up mode and rate limits; organisers create their own tournaments. (The password sign-up with Turnstile was removed by 0008.) Phase 1 and 2 are described in MULTI_TENANT.md and AUTH_PLATFORM.md |
 | `getSession` / `onAuthStateChange` | `GET /api/auth/me` on load (200 with nulls when signed out) |
 | `signOut` | `POST /api/auth/logout` deletes the session row |
-| — | `POST /api/auth/password` (change password; signs out other sessions), `POST /api/auth/password/set` (first password of a Google-only account); both on `/account` |
 | roles from `profiles.role` | same; loaded with the session |
 | edge function `provision-captain` | `POST /api/admin/captains {team_id, display_name, email?}`: captain account without a password, assigned to a team that has no captain, returns the invite link (once) |
 | first admin via dashboard / SQL | `scripts/cf-create-user.ts` (see DEPLOY.md); the platform owner then manages accounts in the `/platform` console ([../PLATFORM_ADMIN.md](../PLATFORM_ADMIN.md)) |
 
-Hardening: failed sign-ins are throttled (8 per email, 30 per IP, per 15 min); unknown emails
-take as long as wrong passwords (a dummy hash is verified); state-changing requests from
+Hardening: failed captain invite links are throttled (30 per IP per 15 min), recovery links always
+(5 per IP and 30 platform-wide per hour); state-changing requests from
 another origin are refused (`Origin` / `Sec-Fetch-Site` check, on top of SameSite=Strict); the
 API sends no CORS headers (same-origin only); a daily cron deletes expired sessions.
 
@@ -313,13 +312,22 @@ Backfill: every `/media/<key>` URL in `players.photo_url`, `teams.logo_url`, `to
 The verification query with expected results, the Time Travel bookmark and the restore steps are in
 [DEPLOY.md](./DEPLOY.md) (R1, R4, R9). The migrations ran, comment lines stripped, on a database built
 from 0001-0004 plus an admin, a captain and a player photo, and every check there read as listed.
-Local development: `npm run db:migrate:local` applies all seven; the e2e runner builds a
+Local development: `npm run db:migrate:local` applies all eight; the e2e runner builds a
 production-like database (0001-0004 by hand, a seed, then `wrangler d1 migrations apply`).
 
-`seed/demo.sql` and `cf:migrate` predate these migrations: they write no `tournament_members`,
-`media_objects` or credential rows. The first `cf:user` run claims ownerless tournaments, and sign-in
-creates a missing `credential` row from a valid `auth_users.password_hash`; file reads fall back to
+`seed/demo.sql` and `cf:migrate` predate these migrations: they write no `tournament_members` or
+`media_objects` rows. The first `cf:user` run claims ownerless tournaments; file reads fall back to
 platform R2 when there is no `media_objects` row.
+
+## Schema 0008: Google-only
+
+`0008_google_only.sql` adds `auth_accounts.email` (the Google address shown on `/account`, filled in
+by the next Google sign-in), deletes every `credential` row, and sets `auth_users.password_hash` to
+`!no-password` and `must_change_password` to 0 on every account (the column is `NOT NULL`, no
+`CHECK`). Google account rows and both session tables are untouched, so nobody is signed out. The
+`ALTER` runs once; the two data statements are repeatable. Recovery tokens reuse
+`auth_verifications` (identifier `recovery:<sha256>`), no new table. Rollout and verification
+queries: [DEPLOY.md](./DEPLOY.md) Part G.
 
 ## Data migration
 
@@ -327,9 +335,10 @@ platform R2 when there is no `media_objects` row.
 
 1. exports every public table (PostgREST with the service-role key, paginated; or `psql` with a
    connection string) plus Auth users and the Storage object list;
-2. **passwords cannot be exported** through the Auth API, so every user with a profile gets a
-   new 20-character temporary password, hashed with PBKDF2 and flagged `must_change_password`;
-   the passwords go to `credentials.csv` (mode 600) for the admin to hand out;
+2. passwords cannot be exported through the Auth API, and none are needed: every user with a
+   profile gets the `!no-password` placeholder; organiser addresses are marked verified, so their
+   first "Continue with Google" with that address links itself; captains need new invite links.
+   The list goes to `accounts.csv` (email, role, sign-in method);
 3. drops or nulls dangling foreign keys (reported), encodes values for SQLite;
 4. rewrites Supabase Storage URLs in `photo_url`, `logo_url`, `banner_url`, `avatar_url`
    (`…/storage/v1/object/public/<bucket>/<path>` → `/media/<bucket>/<path>`);
@@ -362,10 +371,9 @@ is built. `scripts/rehearsal/mock-supabase.ts` imitates the Supabase endpoints s
 
 ## Risks
 
-- **CPU on Workers Free.** Resolved: PBKDF2 defaults to 20,000 iterations (~4 ms) and only
-  organisers use passwords; captains use invite links (one SHA-256). A library-based auth engine did
-  not fit (measured), so the engine is hand-rolled. Real-isolate `cpuTime` is still to be confirmed in
-  Workers Logs.
+- **CPU on Workers Free.** Resolved: production measured password sign-in at 8-12 ms (right at the
+  10 ms limit), so organisers now sign in with Google only (3-5 ms, 0008); captains use invite links
+  (one SHA-256). A library-based auth engine did not fit (measured), so the engine is hand-rolled.
 - **Region.** D1 has one primary; every auction command does D1 round trips from the DO. Create
   D1 near the venue (`--location apac` for India) so the DO, which starts near its first user,
   and D1 are close. Locally a burst of 30 simultaneous bids completed in < 100 ms each.

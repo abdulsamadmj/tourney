@@ -11,10 +11,10 @@ an offline demo with no backend.
 | | |
 |---|---|
 | **Multi-tenant** | The tenant is the tournament. Anyone can sign up, create up to 3 tournaments (a console setting), invite co-admins, and run them without touching anyone else's. Everything inside a tournament lives under `/t/<slug>/...`. |
-| **Sign-up and sign-in** | Email + password (Cloudflare Turnstile and D1 rate limits on sign-up) or **Continue with Google**. Captains never need an account: they sign in with an invite link. |
-| **Platform console** | `/platform` for the platform owner: users, tournaments, sign-up mode, limits, audit log, abuse tools, read-only "View as". Break-glass SQL in `scripts/cf-platform.ts`. |
+| **Sign-up and sign-in** | **Continue with Google** is the only way organisers sign in or sign up (no passwords; D1 rate limits on sign-up). Captains never need an account: they sign in with an invite link. A locked-out organiser gets a one-time recovery link from the command line. |
+| **Platform console** | `/platform` for the platform owner: users (with their sign-in method), tournaments, sign-up mode, the Google switch, limits, audit log, abuse tools, read-only "View as". Break-glass SQL and recovery links in `scripts/cf-platform.ts`. |
 | **Bring your own storage** | A tournament owner can keep photos and logos in their own R2, S3, Backblaze B2, Wasabi, Spaces or other S3-compatible bucket. Credentials are sealed, endpoints are SSRF-checked, and images are served straight from the bucket. |
-| **Free-plan design** | Per-tenant and platform caps, D1 rate limits, pushed live snapshots instead of polling, and a hand-rolled auth engine because the library tried first (better-auth) used 44-57 ms of CPU against the 10 ms limit. |
+| **Free-plan design** | Per-tenant and platform caps, D1 rate limits, pushed live snapshots instead of polling, a hand-rolled auth engine (better-auth used 44-57 ms of CPU against the 10 ms limit), and Google-only sign-in (3-5 ms, where password sign-in measured 8-12 ms). |
 
 Status: multi-tenancy (`0005`), the auth platform (`0006`) and bring-your-own storage (`0007`) are
 merged on the integration branch. Rolling them out to production is the runbook in
@@ -37,8 +37,8 @@ when this was written).
 |---|---|
 | `/`, `/t/<slug>/{auction,fixtures,standings,teams,matches/:id}` | Public site and the live auction screen |
 | `/t/<slug>/admin/*`, `/t/<slug>/captain/*` | Tournament admin (setup, settings, teams, players, auction, fixtures, matches, captains, members, storage) and captain console |
-| `/signup`, `/login`, `/join`, `/invite#<token>` | Sign-up, sign-in, co-admin invite, captain invite |
-| `/dashboard`, `/new`, `/account` | An organiser's tournaments, new-tournament wizard, sign-in methods and password |
+| `/signup`, `/login`, `/join`, `/invite#<token>`, `/recover#<token>` | Continue with Google (`/signup` is the same page), co-admin invite, captain invite, break-glass recovery link |
+| `/dashboard`, `/new`, `/account` | An organiser's tournaments, new-tournament wizard, the Google account they sign in with |
 | `/platform/{users,tournaments,settings,audit}` | Platform console (platform admins only; 404 for everyone else) |
 | `/privacy`, `/terms` | Legal pages (also linked from the Google consent screen) |
 | `/api/*`, `/media/*` | The Worker: JSON API and media; everything else is the static SPA |
@@ -89,9 +89,9 @@ Old single-tournament links (`/auction`, `/admin/...`) redirect to the default t
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, React Router v7, Lucide Icons. TanStack Query.
 - **Backend (production)**: one Cloudflare Worker (`worker/`, hand-rolled routing, strict TypeScript) with
   **D1** (SQLite, raw SQL migrations in `migrations/`), **R2** (media), a **Durable Object** per tournament
-  (serialised bidding, WebSocket fan-out) and a daily cron. Cloudflare Turnstile guards sign-up.
-- **Auth**: hand-rolled engine (PBKDF2 passwords, Google OAuth with PKCE, signed cookie sessions in D1);
-  better-auth is kept dormant behind a one-line switch for the paid plan.
+  (serialised bidding, WebSocket fan-out) and a daily cron.
+- **Auth**: hand-rolled engine, no auth library: Google OAuth with PKCE (the only organiser sign-in),
+  captain invite links, a command-line recovery link, signed cookie sessions in D1.
 - **Storage**: `packages/storage` (`@tourney/storage`): S3 / R2 / Azure drivers on `aws4fetch`, AES-GCM
   credential sealing, SSRF guard, connection test.
 - **Backends selected at build time** (`VITE_BACKEND`): `cloudflare` (production), `demo` (offline, public
@@ -112,8 +112,8 @@ Old single-tournament links (`/auction`, `/admin/...`) redirect to the default t
 │   └── __tests__/          unit tests
 ├── worker/                 Cloudflare Worker
 │   ├── index.ts            route table, cron
-│   ├── auth/               engine seam, hand-rolled engine, dormant better-auth, sessions, Turnstile
-│   ├── routes/             auth, account, google, platform, tenants, members, storage, media, ...
+│   ├── auth/               the hand-rolled engine (Google), sessions, invite links
+│   ├── routes/             auth, google, recovery, platform, tenants, members, storage, media, ...
 │   ├── platform/           audit, settings, console queries
 │   ├── storage/            bring-your-own-storage resolver, rules, audit
 │   ├── auction/, matches/  Durable Object room and pure rules
@@ -148,14 +148,16 @@ npm run dev                                   # http://localhost:5173
 ### Full stack locally (Worker + D1 + R2)
 ```bash
 cp .dev.vars.example .dev.vars                # optional secrets; none are needed on localhost
-npm run db:migrate:local                      # migrations 0001-0007, an empty "Tourney Cup 2026"
+npm run db:migrate:local                      # migrations 0001-0008, an empty "Tourney Cup 2026"
 npm run db:seed:local                         # optional: demo tournament instead
-TF_PASSWORD='admin-pass' npm run cf:user -- --email admin@local.test --name Admin   # first admin = platform admin
-npm run cf:build && npm run cf:dev            # http://localhost:8787
+npm run cf:user -- --email admin@local.test --name Admin   # first admin = platform admin (no password)
+npx wrangler d1 execute tourney --local --command "$(node scripts/cf-platform.ts recovery-link admin@local.test http://localhost:8787)"
+npm run cf:build && npm run cf:dev            # then open the printed http://localhost:8787/recover#... link
 ```
-On localhost Turnstile is skipped, sessions use a fixed development secret, and bucket credentials a
-fixed development key. Google sign-in needs real keys on the registered dev origins
-([docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md)); tests use a fake Google. For hot reload run
+Organisers sign in with Google only. Locally that needs real keys on the registered dev origins
+([docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md)); without them, sign in with a
+recovery link as above (15 minutes, once; mint a new one any time). Sessions use a fixed development
+secret and bucket credentials a fixed development key; tests use a fake Google. For hot reload run
 `VITE_BACKEND=cloudflare npm run dev` beside `npm run cf:dev`. More: DEPLOY.md "Local development".
 
 ### Building for production
@@ -172,8 +174,8 @@ npm run build         # the offline demo SPA (not the Cloudflare build)
 | Command | What it runs | Needs |
 |---|---|---|
 | `npm test` | Vitest unit suites for the SPA and the Worker (rules, sessions and cookies, platform guards and settings, storage rules, CSV import, standings, narration, ...). Offline. | nothing |
-| `npm run test:api` | `worker/__tests__/http/*.api.ts` against a local `wrangler dev` with a temp D1, a fake Google and a fake S3: accounts, Google flows, authorisation matrix, tenants, members, platform console, storage, concurrency. One file at a time. | wrangler from `node_modules`; free local ports (`API_PORT` pins them) |
-| `npm run e2e` | Playwright browser suites (`e2e/specs`: onboarding, regression, migration, demo) on a production-like local database. Builds the SPA twice. `npm run e2e -- onboarding` runs one spec. | Chrome, and `playwright-core` from `$PLAYWRIGHT_CORE` or a resolvable install (not a project dependency). Ports 4871, 4873, 9371. |
+| `npm run test:api` | `worker/__tests__/http/*.api.ts` against a local `wrangler dev` with a temp D1, a fake Google and a fake S3 (organisers sign in through the fake Google): accounts and sign-up modes, the removed password endpoints, Google flows, the recovery link, authorisation matrix, tenants, members, platform console, storage, concurrency. One file at a time. | wrangler from `node_modules`; free local ports (`API_PORT`, `API_INSPECTOR_PORT`, `API_GOOGLE_PORT` pin them) |
+| `npm run e2e` | Playwright browser suites (`e2e/specs`: auth-platform, onboarding, regression, migration, demo) on a production-like local database (0001-0008). Builds the SPA twice. `npm run e2e -- onboarding` runs one spec. | Chrome, and `playwright-core` from `$PLAYWRIGHT_CORE` or a resolvable install (not a project dependency). Ports 4871, 4873, 9371, 4875, 4876 (`E2E_*_PORT` to change). |
 | `cd packages/storage && npm install && npm test` | The storage package: SigV4 vectors, SSRF cases, secrets, connection test, driver contract (memory, fake S3, Miniflare R2). Offline, about 5 s. Optional `STORAGE_DOCKER=1` and `STORAGE_LIVE=1` runs. | its own `npm install`; ports 4880-4889 |
 | `npm run typecheck` | The SPA, the Worker, the scripts and the e2e project | |
 | `npm run cf:check` | The full gate: types, typecheck, tests, both builds, both `wrangler deploy --dry-run` | |
@@ -218,15 +220,15 @@ One Worker serves the JSON API, media from R2 and the built SPA. Build with `VIT
 
 | Doc | Read it for |
 |---|---|
-| [docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md) | **Runbook**: config reference (vars and secrets), the production rollout of migrations 0005-0007 (bookmark, apply, verify, secrets, deploy, smoke, Google on, rollback), first-time setup, local development |
-| [docs/cloudflare/FREE_TIER.md](docs/cloudflare/FREE_TIER.md) | Free-plan limits, the shared 100,000 requests a day, per-tenant limits, serving images from buckets, CPU numbers and the better-auth decision |
+| [docs/cloudflare/DEPLOY.md](docs/cloudflare/DEPLOY.md) | **Runbook**: config reference (vars and secrets), the Google-only rollout (0008), the earlier rollout of 0005-0007, first-time setup, local development |
+| [docs/cloudflare/FREE_TIER.md](docs/cloudflare/FREE_TIER.md) | Free-plan limits, the shared 100,000 requests a day, per-tenant limits, serving images from buckets, CPU numbers and Google-only sign-in |
 | [docs/cloudflare/MIGRATION.md](docs/cloudflare/MIGRATION.md) | Supabase to Cloudflare mapping, and the 0005-0007 schema and backfills |
-| [docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md) | Google Cloud Console steps, testing vs published, the `workers.dev` branding limit, where the values go |
+| [docs/cloudflare/GOOGLE_OAUTH.md](docs/cloudflare/GOOGLE_OAUTH.md) | Google Cloud Console steps, testing vs published, the `workers.dev` branding limit, where the values go, what to do if the OAuth app is suspended |
 | [docs/cloudflare/BYO_STORAGE.md](docs/cloudflare/BYO_STORAGE.md) | Bring-your-own storage: providers and tiers, security model, serving modes, migration, rotating `CRED_KEK` |
 | [docs/cloudflare/BULK_IMPORT.md](docs/cloudflare/BULK_IMPORT.md) | CSV import of teams, players and photos |
-| [docs/PLATFORM_ADMIN.md](docs/PLATFORM_ADMIN.md) | Using the `/platform` console and `scripts/cf-platform.ts` |
+| [docs/PLATFORM_ADMIN.md](docs/PLATFORM_ADMIN.md) | Using the `/platform` console and `scripts/cf-platform.ts`, lockout recovery (break-glass) |
 | [docs/design/MULTI_TENANT.md](docs/design/MULTI_TENANT.md) | Phase 1 plan: tenancy model, permissions, API, limits, test matrix |
-| [docs/design/AUTH_PLATFORM.md](docs/design/AUTH_PLATFORM.md) | Phase 2 as built (hand-rolled auth, Google, console), CPU gate, differences from the plan |
+| [docs/design/AUTH_PLATFORM.md](docs/design/AUTH_PLATFORM.md) | Phase 2 as built (hand-rolled auth, Google only, the recovery link, console), CPU gate, differences from the plan |
 | [docs/design/AUTH_PLATFORM_PLAN.md](docs/design/AUTH_PLATFORM_PLAN.md) | The phase 2 plan as written (decision record, unchanged) |
 | [packages/storage/README.md](packages/storage/README.md) | The storage package API, tests and what is and is not verified |
 | `docs/design/DIRECTIONS.md` | Auction experience design spec; plug-in contract in `src/features/auction/experiences/README.md` |
@@ -269,7 +271,10 @@ WHERE email = 'admin@example.com';
 - **Sessions.** Signed, HttpOnly cookies; organiser sessions and captain invite sessions are separate
   tables; a disabled account is refused at session load. State-changing requests from other origins are
   refused, and the API sends no CORS headers.
-- **Abuse limits.** Turnstile on sign-up, D1 rate limits (per IP and platform-wide), per-account and
+- **Sign-in.** No passwords: organisers use Google (PKCE, nonce, one-time state), captains private
+  invite links; the only other way in is a single-use, 15-minute recovery link minted with database
+  access, rate limited with no off switch.
+- **Abuse limits.** D1 rate limits on Google sign-in and sign-up (per IP and platform-wide), per-account and
   per-tournament caps, a live-auction cap, an audit log of every platform action.
 - **Storage.** Bucket keys are AES-GCM sealed and write-only, endpoints are SSRF-checked, uploads are
   magic-byte checked and fail closed ([docs/cloudflare/BYO_STORAGE.md](docs/cloudflare/BYO_STORAGE.md)).

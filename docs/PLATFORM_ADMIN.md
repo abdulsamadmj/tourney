@@ -1,8 +1,13 @@
 # Platform administration
 
 How the platform owner runs Tourney: the **`/platform` console** (day to day) and
-**`scripts/cf-platform.ts`** (break-glass SQL when the console is unreachable). Design:
-[AUTH_PLATFORM.md](./design/AUTH_PLATFORM.md). Rollout: [DEPLOY.md](./cloudflare/DEPLOY.md).
+**`scripts/cf-platform.ts`** (break-glass SQL when the console is unreachable, and the
+**lockout recovery link**). Design: [AUTH_PLATFORM.md](./design/AUTH_PLATFORM.md). Rollout:
+[DEPLOY.md](./cloudflare/DEPLOY.md).
+
+**Sign-in, in one line:** organisers sign in and sign up with **Google only**; captains use their
+private invite links; there are no passwords anywhere. The only other way in for an organiser is a
+one-time recovery link that someone with database access mints (below).
 
 A **platform admin** is an organiser account with `auth_users.platform_role = 'admin'`. It acts as
 owner of every tournament and can open the console. Today that is `admin@tourney.app` (the earliest
@@ -11,7 +16,8 @@ captains. Each admin can disable any account and delete any tournament: add few.
 
 ## The console
 
-Sign in with the admin account and open `https://tourney.samadmj4.workers.dev/platform`
+Sign in with Google as the admin account (`admin@tourney.app`, linked to the owner's Google
+account) and open `https://tourney.samadmj4.workers.dev/platform`
 (also linked as "Platform console" on `/account`). For anyone else, signed in or not, the whole
 `/platform` area and every `/api/platform/*` route looks like it does not exist (404; 401 when
 signed out for the API). It also answers 404 while you are "viewing as" someone.
@@ -29,16 +35,19 @@ signed out for the API). It also answers 404 while you are "viewing as" someone.
 
 Search by email or name (2-80 characters); filter by **kind** (organiser, captain) and **status**
 (active, disabled). 50 per page, newest first, **Load more**. Each row shows name, email, kind,
-sign-in methods (password, Google), tournaments owned or co-administered, created, last sign-in,
-status.
+**sign-in method** (**Google** for organisers, **Invite link** for captains; **No sign-in method**, in
+red, for an organiser who had only a password before migration 0008 and never connected Google:
+they need a recovery link), tournaments owned or co-administered, created, last sign-in, status.
 
 | Action | What it does | Guards (HTTP error) |
 |---|---|---|
 | **Sign out everywhere** | Deletes the account's rows in both session tables (`auth_sessions` and `sessions`). | |
-| **Reset password** | Sets a 20-character temporary password, forces a change at next sign-in, ends their sessions. The password is shown **once** in a dialog with Copy; it is never logged or audited. Send it over a private channel. | Organisers only (captains have no password, 400 `captain_account`); not yourself (change it under Account) |
-| **Disable** / **Enable** | Disable blocks sign-in (password and Google, `?error=banned`), ends every session now and, for captains, their invite links stop working. Their tournaments stay. Optional reason. Enable clears it. | Not yourself; not another platform admin (remove the role first) |
+| **Disable** / **Enable** | Disable blocks sign-in (Google answers `?error=banned`, recovery links 403), ends every session now and, for captains, their invite links stop working. Their tournaments stay. Optional reason. Enable clears it. | Not yourself; not another platform admin (remove the role first) |
 | **Make / Remove platform admin** | Writes `platform_role` (and the `is_platform_admin` rollback mirror). Removing also ends the "view as" sessions they opened. | Organisers only; account must be enabled; cannot remove your own role; the last admin cannot be removed |
 | **View as (read-only)** | See the app as that organiser for 30 minutes. A banner shows on every page ("Viewing as ... (read-only)", **Stop**). Every write is refused (403 `impersonation_read_only`). Audited. | Active organisers that are not platform admins; not yourself. You must have signed in with the new session style (a session that predates the deploy: 400 `sign_in_again`, sign out and in once). |
+
+There is **no password reset** (there are no passwords). An organiser who lost their Google account
+gets a recovery link instead ("Lockout recovery" below).
 | **Delete** | Removes the account and everything that cascades (profile, sessions, sign-in methods, memberships). Type the email to confirm (captains: type the name). | Not yourself; not a platform admin; 409 `owns_tournaments` while they own tournaments (the dialog lists them: transfer or delete them first) |
 
 ### Tournaments
@@ -62,8 +71,8 @@ Edit, then **Save** (a confirmation lists each change; one audit row records fro
 
 | Setting | Meaning | Default | Range |
 |---|---|---|---|
-| Sign-up mode | `open` (anyone), `invite` (needs a co-admin invite link), `closed`. The effective mode is the **stricter** of this and the `SIGNUP_MODE` var, so the var is a kill switch the console cannot undo. Sign-up is also closed whenever Turnstile is not configured. | `open` | open / invite / closed |
-| Offer "Continue with Google" | Needs both Google secrets (otherwise disabled: "Add Google keys first"). Switching off hides the button and `google/start` answers 404; linked users then need a password. See [GOOGLE_OAUTH.md](./cloudflare/GOOGLE_OAUTH.md). | off | on / off |
+| Sign-up mode | Whether a first "Continue with Google" creates an organiser account: `open` (anyone), `invite` (needs a co-admin invite link), `closed` (existing organisers still sign in). The effective mode is the **stricter** of this and the `SIGNUP_MODE` var, so the var is a kill switch the console cannot undo. | `open` | open / invite / closed |
+| Offer "Continue with Google" | **The only organiser sign-in.** Needs both Google secrets (otherwise disabled: "Add Google keys first"). The panel warns, and saving "off" asks again: **off blocks all organiser sign-in**, yours included once your session ends. The sign-in page then says "Sign-in is temporarily unavailable" (no password fallback) and `google/start` answers 404. Open sessions and captain links keep working. Production: on. See [GOOGLE_OAUTH.md](./cloudflare/GOOGLE_OAUTH.md). | off (no row); production `on` | on / off |
 | Tournaments per account | Owned tournaments. | 3 | 1-20 |
 | Live auctions at once | Auctions `active` and updated within 6 hours, platform-wide. Protects the 100,000 requests a day ([FREE_TIER.md](./cloudflare/FREE_TIER.md)). | 4 | 1-8 |
 | Sign-ups per day | Platform-wide circuit breaker; 0 pauses sign-ups. | 200 | 0-1000 |
@@ -90,9 +99,12 @@ row in the same D1 batch as the change, so a change without a row cannot happen.
 
 | Action | When |
 |---|---|
-| `user.signup` | A new organiser (details: method) |
-| `user.google_linked`, `user.google_unlinked` | Google connected or disconnected |
-| `user.disable`, `user.enable`, `user.sign_out`, `user.password_reset`, `user.delete` | Console actions |
+| `user.signup` | A new organiser (details: method `google`) |
+| `user.google_linked` | Google connected (sign-up, or "Use a different Google account" on `/account`: details `replaced: true`) |
+| `user.recovery_link` | A recovery link was minted (actor `cli`; never the token) |
+| `user.recovery_login` | Someone signed in with a recovery link (actor: that organiser; with the IP) |
+| `user.disable`, `user.enable`, `user.sign_out`, `user.delete` | Console actions |
+| `user.google_unlinked`, `user.password_reset` | No longer written (Google-only); older rows still show |
 | `user.platform_admin.grant`, `.revoke` | Role changes |
 | `tournament.disable`, `.enable`, `.visibility`, `.transfer`, `.delete` | Console actions |
 | `setting.update` | Settings saved |
@@ -118,6 +130,7 @@ log stays complete.
 | `... revoke-platform-admin <email>` | Revokes it; the SQL refuses to remove the last admin; also ends their "view as" sessions |
 | `... signup-mode <open\|invite\|closed>` | Writes the `signup_mode` setting |
 | `... audit [rows]` | Newest audit rows (default 50, max 1000) |
+| `... recovery-link <email> [origin]` | Stores a one-time recovery token for that **organiser** (see "Lockout recovery"). SQL on stdout, the link on stderr |
 
 Run the printed SQL where you can reach D1. On this Mac wrangler is **not logged in**, so send it
 through the Cloudflare API ([DEPLOY.md](./cloudflare/DEPLOY.md), "API helpers"):
@@ -130,18 +143,59 @@ With a logged-in wrangler: `npx wrangler d1 execute tourney --remote --command "
 Check the printed SQL before you run it.
 
 Other levers that need no console: the `SIGNUP_MODE` var (`closed`, then deploy) and the Google
-secrets (delete `GOOGLE_CLIENT_SECRET` to stop Google sign-in at once).
+secrets (deleting `GOOGLE_CLIENT_SECRET` stops Google sign-in at once, which means **every**
+organiser sign-in; open sessions keep working).
+
+## Lockout recovery (break-glass)
+
+Google is the only organiser sign-in, so an organiser who loses their Google account (or never
+connected one before passwords were removed) cannot get in. The safety net is a **one-time recovery
+link**, minted from the command line by someone with database access. It is the **only non-Google
+way** an organiser can sign in, and it cannot be requested from the app.
+
+1. **Mint it.** `node scripts/cf-platform.ts recovery-link <email>` prints SQL on stdout and the link
+   on stderr, so the usual pipe runs the SQL and leaves the link on your terminal:
+   ```sh
+   d1 "$(node scripts/cf-platform.ts recovery-link admin@tourney.app)"
+   ```
+   The last statement of the response must show `recovery_links_created: 1` (0: no organiser
+   account has that address; captains never get one). The token is 32 random bytes; D1 stores only
+   its SHA-256 (`auth_verifications`, identifier `recovery:<hex>`). It expires **15 minutes** after
+   the SQL runs, works **once**, and replaces any earlier unused link of that account. Minting writes
+   an audit row `user.recovery_link` (actor `cli`). Another origin (local dev, a custom domain):
+   `recovery-link <email> http://localhost:8787`.
+2. **Send the link privately** (it signs whoever opens it in as that organiser):
+   `https://tourney.samadmj4.workers.dev/recover#<token>`. The token stays in the URL fragment, so it
+   never reaches a server log or a Referer.
+3. **Open it.** `/recover` redeems it (`POST /api/auth/recover`), signs that organiser in (a normal
+   organiser session, 14 days), writes the audit row `user.recovery_login` with the IP, and lands on
+   **`/account`**.
+4. **Connect Google there**: **Connect Google** (or **Use a different Google account**) links the
+   Google account they now use; it replaces any Google account the organiser had. From then on they
+   sign in with it as usual.
+
+Refusals: an unknown, used or malformed token (401 `recovery_invalid`), expired (401
+`recovery_expired`, and it is spent), a disabled account (403), a captain (never minted). The route
+is **rate limited and fails closed**: 5 attempts per IP and 30 platform-wide per hour, counted before
+the token is looked at and **always on** (`RATE_LIMITS=off` does not apply); if the limiter cannot
+run, nothing is redeemed. Every attempt costs one SHA-256.
+
+When the whole **Google OAuth app** is suspended or deleted (every organiser is locked out, not one):
+make a new client and update the two Worker secrets, [GOOGLE_OAUTH.md](./cloudflare/GOOGLE_OAUTH.md)
+"The OAuth app is suspended or deleted". Use a recovery link for yourself meanwhile if you need the
+console.
 
 ### Accounts: `scripts/cf-create-user.ts`
 
-Creates or resets accounts directly in D1 (first admin, an organiser, a captain; reset a password;
-give an organiser a role in a tournament). It hashes the password locally and sends only the hash.
-New organisers get a `credential` sign-in row; the first admin on a database with no platform admin
-becomes platform admin and owner of any tournament without an owner. `--reset-password` ends the
-account's sessions of both kinds. Examples and options: the header of the script and
-[DEPLOY.md](./cloudflare/DEPLOY.md). `--remote` shells out to `npx wrangler d1 execute`, so it needs a logged-in
-wrangler, and it has no print-only mode. Without a login, create the account another way (sign up in
-the app, then promote it with `cf-platform.ts make-platform-admin <email>` through the API).
+Creates accounts directly in D1 (first admin, an organiser, a captain; give an organiser a role in a
+tournament). Nobody gets a password. Organisers are created with their address **marked verified**
+(the operator vouches for it), so their first "Continue with Google" with that address (verified by
+Google) links itself to the account: use the address of their Google account. The first admin on a
+database with no platform admin becomes platform admin and owner of any tournament without an owner.
+Examples and options: the header of the script and [DEPLOY.md](./cloudflare/DEPLOY.md). `--remote`
+shells out to `npx wrangler d1 execute`, so it needs a logged-in wrangler, and it has no print-only
+mode. Without a login, create the account another way (sign up with Google in the app, then promote
+it with `cf-platform.ts make-platform-admin <email>` through the API).
 
 ## Routine checks
 
@@ -149,6 +203,7 @@ the app, then promote it with `cf-platform.ts make-platform-admin <email>` throu
 |---|---|
 | Daily, during a launch week | Overview: sign-ups today, suspicious IPs, live auctions against the cap, media size. |
 | Before a big auction day | `max_live_auctions` and the request budget ([FREE_TIER.md](./cloudflare/FREE_TIER.md)). Pause sign-ups if you expect load. |
-| After a Google or secret change | Sign in with a fresh browser; check Workers Logs for errors. |
+| After a Google or secret change | Sign in with Google in a fresh browser; check Workers Logs for errors. |
+| Monthly | Users filtered by kind organiser: anyone showing **No sign-in method** needs a recovery link (or can be deleted). |
 | Monthly | Audit log for unexpected actors; any admin who no longer needs the role. |
 | Daily cron (03:17 UTC) | Workers Logs shows a `cleanup` line (expired sessions, rate events, invites, verifications, audit rows) and a `platform_totals` line (users, organisers, tournaments, media bytes). |
