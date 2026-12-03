@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { Spinner, errorCode, errorMessage } from './AuthParts';
 import { useToast } from '@/components/ui/Toast';
@@ -9,7 +9,8 @@ import { BACKEND } from '@/lib/backend';
 export interface GoogleButtonProps {
   /**
    * `signin` and `signup` both start the same "continue" flow (the Worker signs the person in, or
-   * creates the account when sign-up is allowed); `link` connects Google to the signed-in account.
+   * creates the account when sign-up is allowed); `link` connects a Google account to the signed-in
+   * organiser, replacing the one it had.
    */
   mode?: 'signin' | 'signup' | 'link';
   /** Same-site path to land on after Google (the Worker defaults to /dashboard, /account for link). */
@@ -31,19 +32,26 @@ const GoogleG: React.FC = () => (
 );
 
 /**
- * "Continue with Google" (docs/design/AUTH_PLATFORM_PLAN.md 4.1), styled to Google's branding
- * guidelines: white button, thin grey border, "G" mark left of the label, label in Google's wording.
+ * "Continue with Google": the only organiser sign-in. Styled to Google's branding guidelines: white
+ * button, thin grey border, "G" mark left of the label, label in Google's wording.
  * Renders nothing unless the Worker offers Google (`config.google`, Cloudflare backend only).
  * A click asks the Worker for the consent URL, then navigates the whole page there.
  */
-export const GoogleButton: React.FC<GoogleButtonProps> = ({ mode = 'signin', next, inviteToken, className = '', testId = 'google-button' }) => {
+export const GoogleButton: React.FC<GoogleButtonProps & { label?: string }> = ({
+  mode = 'signin',
+  next,
+  inviteToken,
+  className = '',
+  testId = 'google-button',
+  label: labelOverride,
+}) => {
   const { config } = useAuth();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
 
   if (BACKEND !== 'cloudflare' || !config.google) return null;
 
-  const label = mode === 'link' ? 'Connect Google' : 'Continue with Google';
+  const label = labelOverride ?? (mode === 'link' ? 'Connect Google' : 'Continue with Google');
 
   const onClick = async () => {
     setBusy(true);
@@ -105,33 +113,18 @@ export function useCallbackError(): string | null {
   return code;
 }
 
-/** Plain-language copy for a Google callback error code (AUTH_PLATFORM_PLAN.md 4.1). */
-export const GoogleCallbackNotice: React.FC<{
-  code: string;
-  /** Sign-up is open: `signup_disabled` then offers "Create one". */
-  signupOpen?: boolean;
-  testId?: string;
-}> = ({ code, signupOpen = false, testId = 'google-error' }) => {
-  const location = useLocation();
+/** Plain-language copy for a Google callback error code (`?error=` on /login or /account). */
+export const GoogleCallbackNotice: React.FC<{ code: string; testId?: string }> = ({ code, testId = 'google-error' }) => {
   let body: React.ReactNode;
   switch (code) {
     case 'account_not_linked':
-      body = 'You already have an account with this email. Sign in with your password, then connect Google under Account.';
+      body = 'A Tourney account already uses this email, but it is not connected to this Google account. Ask the platform admin for a recovery link, then connect Google under Account.';
       break;
     case 'signup_disabled':
-      body = (
-        <>
-          No account uses that Google address yet.
-          {signupOpen && (
-            <>
-              {' '}
-              <Link to="/signup" state={location.state} className="underline underline-offset-2 text-ink">
-                Create one
-              </Link>
-            </>
-          )}
-        </>
-      );
+      body = 'No Tourney account uses that Google address, and new sign-ups are closed right now (or need a co-admin invite link).';
+      break;
+    case 'google_in_use':
+      body = 'That Google account already signs in to another Tourney account. Pick a different Google account.';
       break;
     case 'banned':
       body = 'This account has been disabled.';
@@ -148,12 +141,3 @@ export const GoogleCallbackNotice: React.FC<{
     </p>
   );
 };
-
-/** A thin "or" rule between the Google button and a form. */
-export const OrRule: React.FC = () => (
-  <div className="flex items-center gap-3 text-muted" role="separator" aria-label="or">
-    <span className="h-px flex-1 bg-line" />
-    <span className="tf-label">or</span>
-    <span className="h-px flex-1 bg-line" />
-  </div>
-);

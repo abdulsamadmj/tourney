@@ -115,6 +115,8 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
   'user.signup',
   'user.google_linked',
   'user.google_unlinked',
+  'user.recovery_link',
+  'user.recovery_login',
   'user.disable',
   'user.enable',
   'user.sign_out',
@@ -137,6 +139,8 @@ const ACTION_LABELS: Record<AuditAction, string> = {
   'user.signup': 'Signed up',
   'user.google_linked': 'Connected Google',
   'user.google_unlinked': 'Disconnected Google',
+  'user.recovery_link': 'Recovery link created',
+  'user.recovery_login': 'Signed in with a recovery link',
   'user.disable': 'Disabled account',
   'user.enable': 'Enabled account',
   'user.sign_out': 'Signed out everywhere',
@@ -163,7 +167,7 @@ export function actionLabel(action: string): string {
 export function actionTone(action: string): Tone {
   if (/\.(delete|disable)$|disable_ip$/.test(action)) return 'bad';
   if (/\.(enable|signup)$|\.grant$/.test(action)) return 'good';
-  if (/password_reset|revoke|impersonation/.test(action)) return 'warn';
+  if (/password_reset|recovery|revoke|impersonation/.test(action)) return 'warn';
   return 'muted';
 }
 
@@ -373,9 +377,10 @@ export function userTournamentsLabel(u: Pick<PlatformUserRow, 'owned_count' | 'c
   return parts.length ? parts.join(' · ') : 'None';
 }
 
+/** Sign-in method column: Google (organisers), Invite link (captains); none = locked out (recovery link). */
 export function methodsLabel(methods: readonly string[]): string {
-  if (!methods.length) return 'None';
-  return methods.map(m => (m === 'google' ? 'Google' : m === 'password' ? 'Password' : m)).join(', ');
+  if (!methods.length) return 'No sign-in method';
+  return methods.map(m => (m === 'google' ? 'Google' : m === 'invite_link' ? 'Invite link' : m)).join(', ');
 }
 
 /** "Ana Lima" -> "AL". */
@@ -385,7 +390,7 @@ export function initials(name: string | null | undefined): string {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
-export type UserActionKey = 'disable' | 'enable' | 'sign_out' | 'reset_password' | 'grant_admin' | 'revoke_admin' | 'impersonate' | 'delete';
+export type UserActionKey = 'disable' | 'enable' | 'sign_out' | 'grant_admin' | 'revoke_admin' | 'impersonate' | 'delete';
 
 export interface UserActionState {
   key: UserActionKey;
@@ -407,7 +412,6 @@ export function userActions(u: Pick<PlatformUserRow, 'id' | 'kind' | 'platform_r
   const s = (key: UserActionKey, visible: boolean, blocked: string | null): UserActionState => ({ key, visible, blocked });
   return [
     s('sign_out', true, null),
-    s('reset_password', true, captain ? 'Captains sign in with their invite link.' : null),
     s('disable', !disabled, self ? 'You cannot disable yourself.' : admin ? 'Remove platform admin first.' : null),
     s('enable', disabled, null),
     s('grant_admin', !admin, captain ? 'Only organisers can be platform admins.' : disabled ? 'Enable the account first.' : null),
@@ -544,9 +548,9 @@ export function storageView(s: StorageLike | null | undefined, now: number = Dat
 // ---------------------------------------------------------------- settings
 
 export const SIGNUP_MODES: readonly { value: SignupMode; label: string; hint: string }[] = [
-  { value: 'open', label: 'Open', hint: 'Anyone can create an organiser account.' },
-  { value: 'invite', label: 'Invite only', hint: 'Only people with a co-admin invite link can sign up.' },
-  { value: 'closed', label: 'Closed', hint: 'Nobody can sign up. Existing accounts still sign in.' },
+  { value: 'open', label: 'Open', hint: 'A first "Continue with Google" creates an organiser account for anyone.' },
+  { value: 'invite', label: 'Invite only', hint: 'Only people with a co-admin invite link can create an account.' },
+  { value: 'closed', label: 'Closed', hint: 'Nobody can create an account. Existing organisers still sign in with Google.' },
 ];
 
 export const LIMIT_FIELDS: readonly { key: 'tournaments_per_account' | 'max_live_auctions' | 'signups_global_day'; label: string; hint: string; min: number; max: number }[] = [

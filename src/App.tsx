@@ -25,6 +25,7 @@ import { LoginPage } from '@/features/authentication/LoginPage';
 import { SignupPage } from '@/features/authentication/SignupPage';
 import { JoinPage } from '@/features/authentication/JoinPage';
 import { InvitePage } from '@/features/authentication/InvitePage';
+import { RecoverPage } from '@/features/authentication/RecoverPage';
 import { DashboardPage } from '@/features/dashboard/DashboardPage';
 import { NewTournamentPage } from '@/features/dashboard/NewTournamentPage';
 import { AccountPage } from '@/features/dashboard/AccountPage';
@@ -99,6 +100,8 @@ export const App: React.FC = () => {
             <Routes>
               {/* Captain invite link: /invite#<token> */}
               <Route path="/invite" element={<InvitePage />} />
+              {/* Break-glass organiser recovery link: /recover#<token> (scripts/cf-platform.ts) */}
+              <Route path="/recover" element={<RecoverPage />} />
 
               {/* Platform pages */}
               <Route element={<PublicLayout />}>

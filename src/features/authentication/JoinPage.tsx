@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AlertCircle, ArrowRight, Check } from 'lucide-react';
+import { AlertCircle, Check } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { dataService } from '@/lib/supabase/dataService';
 import { Panel } from '@/components/ui/Panel';
@@ -60,9 +60,9 @@ type Preview = { state: 'loading' } | { state: 'ready'; invite: MemberInvitePrev
 
 /**
  * `/join#<token>`: accept a co-admin invite (docs/design/MULTI_TENANT.md section 4.4, "Join").
- * Keeps the token in sessionStorage and clears the fragment, so signing in or signing up can
- * come back here. Organiser session: Accept. Signed out: create an account or sign in.
- * Captain session: sign out first.
+ * Keeps the token in sessionStorage and clears the fragment, so a Google sign-in (or sign-up) can
+ * come back here. Organiser session: Accept. Signed out: continue with Google (the only organiser
+ * sign-in). Captain session: sign out first.
  */
 export const JoinPage: React.FC = () => {
   const { profile, role, user, config, isLoading, refresh, signOut } = useAuth();
@@ -159,7 +159,6 @@ export const JoinPage: React.FC = () => {
   const t = invite.tournament;
   const signedIn = Boolean(profile);
   const email = (user as { email?: string | null } | null)?.email ?? profile?.email ?? null;
-  const backHere = { from: '/join' };
 
   let action: React.ReactNode;
   if (isLoading) {
@@ -202,28 +201,22 @@ export const JoinPage: React.FC = () => {
         </button>
       </div>
     );
-  } else {
+  } else if (config.google) {
     action = (
       <div className="flex flex-col gap-3">
-        <p className="text-sm text-muted">You need an organiser account to accept.</p>
+        <p className="text-sm text-muted">
+          You need an organiser account to accept. Tourney uses Google to sign in: continue with Google and you come
+          straight back here{config.signup !== 'closed' ? ' (a new account is created if you have none)' : ''}.
+        </p>
         {/* Google returns here: /join finds the kept token and shows Accept. */}
-        <GoogleButton mode={config.signup !== 'closed' ? 'signup' : 'signin'} next="/join" inviteToken={token.current || undefined} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {config.signup !== 'closed' && (
-            <Link to="/signup" state={backHere} className={buttonClass('primary', 'lg')} data-testid="join-signup">
-              Create account
-            </Link>
-          )}
-          <Link
-            to="/login"
-            state={backHere}
-            className={buttonClass(config.signup !== 'closed' ? 'secondary' : 'primary', 'lg')}
-            data-testid="join-login"
-          >
-            Sign in <ArrowRight />
-          </Link>
-        </div>
+        <GoogleButton mode={config.signup !== 'closed' ? 'signup' : 'signin'} next="/join" inviteToken={token.current || undefined} testId="join-google" />
       </div>
+    );
+  } else {
+    action = (
+      <p className="text-sm text-muted leading-relaxed" data-testid="join-signin-unavailable">
+        Sign-in is temporarily unavailable, so the invite cannot be accepted right now. Keep this link and try again later.
+      </p>
     );
   }
 

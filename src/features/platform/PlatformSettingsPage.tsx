@@ -90,7 +90,7 @@ export const PlatformSettingsPage: React.FC = () => {
         {note && <p className="px-4 py-3 text-xs text-warn border-t border-line">{note}</p>}
       </section>
 
-      {/* Google */}
+      {/* Google: the only organiser sign-in */}
       <section className="tf-panel" aria-label="Google sign-in">
         <header className="tf-panel-head">
           <span>Google sign-in</span>
@@ -100,7 +100,9 @@ export const PlatformSettingsPage: React.FC = () => {
           <div className="min-w-0">
             <p className="text-sm font-semibold text-ink">Offer "Continue with Google"</p>
             <p className="text-xs text-muted mt-0.5">
-              {data.google_configured ? 'On the sign-in, sign-up and join pages.' : 'Add Google keys first (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).'}
+              {data.google_configured
+                ? 'The only way organisers sign in and sign up (sign-in, sign-up and join pages).'
+                : 'Add Google keys first (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET).'}
             </p>
           </div>
           <Switch
@@ -111,6 +113,11 @@ export const PlatformSettingsPage: React.FC = () => {
             testId="settings-google"
           />
         </div>
+        <p className={`px-4 py-3 text-xs border-t border-line ${draft.google_signin === 'off' ? 'text-bad' : 'text-warn'}`} data-testid="settings-google-warning">
+          {draft.google_signin === 'off'
+            ? 'Google is off: no organiser can sign in, including you once this session ends. The sign-in page says "Sign-in is temporarily unavailable". Captains keep using their invite links.'
+            : 'Turning this off blocks all organiser sign-in (there is no password fallback), including yours once your session ends. Captains are not affected. Lockout recovery: docs/PLATFORM_ADMIN.md.'}
+        </p>
       </section>
 
       {/* Limits */}
@@ -180,6 +187,11 @@ export const PlatformSettingsPage: React.FC = () => {
         body={
           <div className="space-y-3">
             <p>They apply to the whole platform straight away.</p>
+            {diff.patch.google_signin === 'off' && (
+              <p className="text-bad font-semibold" data-testid="settings-google-off-confirm">
+                Turning Google off blocks all organiser sign-in, yours included once this session ends.
+              </p>
+            )}
             <ul className="border border-line rounded-card-sm divide-y divide-line" data-testid="settings-diff">
               {diff.changes.map(c => (
                 <li key={c.key} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2">

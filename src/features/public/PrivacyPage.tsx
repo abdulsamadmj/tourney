@@ -17,8 +17,8 @@ const SECTIONS: LegalSection[] = [
     title: 'What we collect',
     body: ['We keep only what the site needs to work:'],
     list: [
-      'Your account: email address, name and a password (stored as a salted hash, never in plain text).',
-      'If you sign in with Google: the basics Google shares with us, which are your name, email address and profile picture, plus your Google account ID so we can recognise you next time. We ask for nothing else, and we cannot see your Google password, mail, contacts or files.',
+      'Your account: email address and name. Organisers sign in with Google, so we keep no password at all. Captains sign in with a private invite link instead.',
+      'From Google, only the basics it shares with us: your name, email address and profile picture, plus your Google account ID so we can recognise you next time. We ask for nothing else, and we cannot see your Google password, mail, contacts or files.',
       'Tournament data that organisers enter: tournament and team names, players, auction bids, fixtures and results.',
       'Photos that organisers upload, such as player photos, team crests and tournament images.',
       'Basic technical details of your session, such as the browser and IP address it signed in from, kept so an admin can spot misuse.',
@@ -85,7 +85,7 @@ export const PrivacyPage: React.FC = () => (
     testId="privacy-page"
     eyebrow="Tourney · legal"
     title="Privacy policy"
-    updated="2 December 2026"
+    updated="4 December 2026"
     intro="Plain version: we store what you give us so the site works, we use session cookies only, and we never sell your data or use it for ads."
     sections={SECTIONS}
     other={{ to: '/terms', label: 'terms of use' }}

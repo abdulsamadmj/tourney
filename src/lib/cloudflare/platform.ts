@@ -17,7 +17,6 @@ import type {
   PlatformUserDetail,
   PlatformUserQuery,
   PlatformUsersPage,
-  ResetPasswordResult,
 } from '@/types/platform';
 import { api, get, patch, post } from './api';
 
@@ -56,7 +55,6 @@ export const platformApi = {
   disableUser: (userId: string, reason?: string) => post<OkResult>(`/api/platform/users/${id(userId)}/disable`, { reason }),
   enableUser: (userId: string) => post<OkResult>(`/api/platform/users/${id(userId)}/enable`),
   signOutUser: (userId: string) => post<OkResult>(`/api/platform/users/${id(userId)}/sign-out`),
-  resetPassword: (userId: string) => post<ResetPasswordResult>(`/api/platform/users/${id(userId)}/reset-password`),
   setPlatformAdmin: (userId: string, grant: boolean) => post<OkResult>(`/api/platform/users/${id(userId)}/platform-admin`, { grant }),
   /** `confirm_email` is the email, or the name for a captain (no real email). 409 `owns_tournaments`. */
   deleteUser: (userId: string, confirm_email: string) => api<OkResult>('DELETE', `/api/platform/users/${id(userId)}`, { confirm_email }),

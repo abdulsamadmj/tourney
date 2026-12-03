@@ -1,5 +1,5 @@
 /** Worker auth calls (cookie session). Used by AuthContext when VITE_BACKEND=cloudflare. */
-import type { GoogleStartInput, GoogleStartResult, SessionPayload, SetPasswordInput, SignupInput } from '@/types/tenancy';
+import type { GoogleStartInput, GoogleStartResult, RecoverResult, SessionPayload } from '@/types/tenancy';
 import { get, post } from './api';
 import { clearTournamentViewers } from './dataService';
 
@@ -16,26 +16,26 @@ async function sessionChange<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Organisers sign in with Google only (googleStart, then the browser follows the redirects);
+ * captains with invite links; a locked-out organiser with a one-time recovery link.
+ */
 export const workerAuth = {
   /** GET /api/auth/me: the session payload (signed out: `user` and `profile` null, `config` always set). */
   me: () => get<SessionPayload>('/api/auth/me'),
-  login: (email: string, password: string) =>
-    sessionChange(() => post<SessionPayload>('/api/auth/login', { email, password })),
-  /** Organiser sign-up (201 + session cookie). Errors: bad_request, turnstile_failed, signup_closed, email_taken, rate_limited, signup_unavailable. */
-  signup: (input: SignupInput) => sessionChange(() => post<SessionPayload>('/api/auth/signup', input)),
   logout: () => sessionChange(() => post<{ success: boolean }>('/api/auth/logout')),
   /** Captain invite link: the token from /invite#<token>; sets the session cookie. `redirect` is where to go next. */
   invite: (token: string) => sessionChange(() => post<SessionPayload & { redirect: string }>('/api/auth/invite', { token })),
-  changePassword: (current_password: string, new_password: string) =>
-    post<{ success: boolean }>('/api/auth/password', { current_password, new_password }),
-  /** First password of a Google-only account. Errors: bad_request, password_already_set. */
-  setPassword: (new_password: string) => post<{ success: boolean }>('/api/auth/password/set', { new_password } satisfies SetPasswordInput),
+  /**
+   * Break-glass recovery link: the token from /recover#<token> (single use, 15 minutes). Signs the
+   * organiser in; `redirect` is /account. Errors: recovery_invalid, recovery_expired,
+   * account_disabled, rate_limited.
+   */
+  recover: (token: string) => sessionChange(() => post<RecoverResult>('/api/auth/recover', { token })),
   /**
    * POST /api/auth/google/start -> the Google consent URL (the state cookie is set on the response).
    * The caller then navigates there with a full-page `window.location.assign(url)`.
    * Errors: google_off (404), rate_limited, forbidden (link needs an organiser session).
    */
   googleStart: (input: GoogleStartInput) => post<GoogleStartResult>('/api/auth/google/start', input),
-  /** Disconnect Google. Error: last_sign_in_method (400) when it is the only way in. */
-  googleUnlink: () => post<{ success: boolean }>('/api/auth/google/unlink'),
 };

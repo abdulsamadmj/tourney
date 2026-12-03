@@ -213,7 +213,7 @@ export const PlatformOverviewPage: React.FC = () => {
         title={confirmPause ? 'Pause sign-ups?' : 'Open sign-ups?'}
         body={
           confirmPause
-            ? 'Nobody can create an account, with a password or with Google, until you open sign-ups again. Existing accounts keep signing in.'
+            ? 'Nobody can create an account until you open sign-ups again. Existing accounts keep signing in with Google.'
             : 'Sets the sign-up mode to Open: anyone can create an organiser account.'
         }
         confirmLabel={confirmPause ? 'Pause sign-ups' : 'Open sign-ups'}

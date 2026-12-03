@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Ban, Check, Copy, ExternalLink, Eye, KeyRound, LogOut, ShieldCheck, ShieldOff, Trash2, UserCheck, type LucideIcon } from 'lucide-react';
+import { Ban, ExternalLink, Eye, LogOut, ShieldCheck, ShieldOff, Trash2, UserCheck, type LucideIcon } from 'lucide-react';
 import { Tag } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Loader } from '@/components/ui/Loader';
-import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { ApiError } from '@/lib/cloudflare/api';
 import { platformApi } from '@/lib/cloudflare/platform';
@@ -26,7 +25,6 @@ import { Avatar, ConfirmDialog, ErrorState, errorCode, errorMessage, useAction }
 
 const ACTION_META: Record<UserActionKey, { label: string; icon: LucideIcon; danger?: boolean }> = {
   sign_out: { label: 'Sign out everywhere', icon: LogOut },
-  reset_password: { label: 'Reset password', icon: KeyRound },
   disable: { label: 'Disable account', icon: Ban, danger: true },
   enable: { label: 'Enable account', icon: UserCheck },
   grant_admin: { label: 'Make platform admin', icon: ShieldCheck },
@@ -71,8 +69,6 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
   const [failed, setFailed] = useState<string | null>(null);
   const [pending, setPending] = useState<UserActionKey | null>(null);
   const [reason, setReason] = useState('');
-  const [tempPassword, setTempPassword] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   /** 409 owns_tournaments: what must be transferred or deleted first (shown in the delete dialog). */
   const [owned, setOwned] = useState<OwnsTournamentsDetails['tournaments'] | null>(null);
   const { busy, run } = useAction();
@@ -114,19 +110,6 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
       case 'sign_out': {
         const ok = await run(key, () => platformApi.signOutUser(row.id), { done: 'Signed out everywhere', detail: `${name} must sign in again.`, fail: 'Could not sign them out' });
         if (ok) await after();
-        break;
-      }
-      case 'reset_password': {
-        const r = await run(key, () => platformApi.resetPassword(row.id), {
-          done: 'Password reset',
-          detail: 'Copy the temporary password now. It is shown once.',
-          fail: 'Could not reset the password',
-        });
-        if (r) {
-          setCopied(false);
-          setTempPassword(r.temp_password);
-          await after();
-        }
         break;
       }
       case 'disable': {
@@ -193,23 +176,8 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
     else setPending(key);
   };
 
-  const copy = async () => {
-    if (!tempPassword) return;
-    try {
-      await navigator.clipboard.writeText(tempPassword);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
-
   const confirmCopy: Record<Exclude<UserActionKey, 'enable'>, { title: string; body: React.ReactNode; label: string; danger?: boolean }> = {
     sign_out: { title: 'Sign out everywhere?', body: `Ends every open session of ${row.name}. They can sign in again straight away.`, label: 'Sign out' },
-    reset_password: {
-      title: 'Reset the password?',
-      body: `${row.name} is signed out everywhere and gets a temporary password, which you see once. They must choose a new one at their next sign-in.`,
-      label: 'Reset password',
-    },
     disable: { title: 'Disable this account?', body: `${row.name} is signed out everywhere and cannot sign in until you enable the account again.`, label: 'Disable', danger: true },
     grant_admin: {
       title: 'Make platform admin?',
@@ -246,7 +214,9 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
               <Tag tone={row.status === 'disabled' ? 'bad' : 'good'} data-testid="user-status">
                 {row.status === 'disabled' ? 'Disabled' : 'Active'}
               </Tag>
-              {row.methods.length > 0 && <Tag plain>{methodsLabel(row.methods)}</Tag>}
+              <Tag plain tone={row.methods.length ? undefined : 'warn'} data-testid="user-methods">
+                {methodsLabel(row.methods)}
+              </Tag>
             </div>
           </div>
         </div>
@@ -433,28 +403,6 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
         </ConfirmDialog>
       )}
 
-      {/* Temporary password: shown once, cleared on close. */}
-      <Modal isOpen={tempPassword !== null} onClose={() => setTempPassword(null)} title="Temporary password" maxWidth="sm">
-        <div className="space-y-4" data-testid="temp-password-dialog">
-          <p className="text-sm text-muted">
-            Give this to {row.name} privately. It will not be shown again, and it is not kept anywhere, not even in the audit log. They must choose a new password when they sign in with it.
-          </p>
-          <div className="flex items-stretch gap-2">
-            <code className="flex-1 min-w-0 font-mono text-[17px] text-ink bg-bg border border-line rounded-card-sm px-3 py-2.5 break-all select-all" data-testid="temp-password">
-              {tempPassword}
-            </code>
-            <Button variant="secondary" onClick={() => void copy()} aria-label="Copy password" data-testid="temp-password-copy">
-              {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-              <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy'}</span>
-            </Button>
-          </div>
-          <div className="flex justify-end">
-            <Button onClick={() => setTempPassword(null)} data-testid="temp-password-done">
-              Done
-            </Button>
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 };

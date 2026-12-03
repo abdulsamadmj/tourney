@@ -6,9 +6,8 @@ import { workerAuth } from '@/lib/cloudflare/auth';
 import { dataService, localDemoMemberships, setLegacySessionAccount, subscribeLocalStore } from '@/lib/supabase/dataService';
 import { DEFAULT_TOURNAMENT_ID, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { APP_LIMITS } from '@/lib/tournament/limits';
-import { NotSupported } from '@/lib/tournament/errors';
 import type { Profile, Team, UserRole } from '@/types/database.types';
-import type { AppConfig, ImpersonationInfo, Membership, SessionPayload, SignupInput } from '@/types/tenancy';
+import type { AppConfig, ImpersonationInfo, Membership, SessionPayload } from '@/types/tenancy';
 
 // ============================================================================
 // DEMO MODE (role switching without accounts) is active only when either:
@@ -20,7 +19,7 @@ import type { AppConfig, ImpersonationInfo, Membership, SessionPayload, SignupIn
 // ============================================================================
 const DEMO_ACTIVE = DEMO_SWITCHING;
 
-/** VITE_BACKEND=cloudflare: Worker auth (email + password, HttpOnly session cookie). */
+/** VITE_BACKEND=cloudflare: Worker auth (Google for organisers, invite links for captains; HttpOnly session cookie). */
 const CLOUDFLARE = BACKEND === 'cloudflare';
 
 const DEMO_ADMIN_PROFILE: Profile = {
@@ -70,7 +69,6 @@ const DEMO_CAPTAIN_PROFILE: Profile = {
 /** Until /api/auth/me answers (or when a pre-multi-tenant Worker sends no config). */
 const FALLBACK_CONFIG: AppConfig = {
   signup: 'closed',
-  turnstile_site_key: null,
   email: false,
   default_tournament_slug: null,
   limits: { ...APP_LIMITS },
@@ -96,16 +94,16 @@ interface AuthContextType {
   memberships: Membership[];
   /** The tournament a captain account belongs to. */
   captainTournament: { id: string; slug: string; name: string } | null;
-  /** Platform configuration (sign-up mode, Turnstile key, default tournament, limits, Google). */
+  /** Platform configuration (sign-up mode, default tournament, limits, Google). */
   config: AppConfig;
   /** Set while a platform admin views the app as another user (read-only). Null otherwise. */
   impersonation: ImpersonationInfo | null;
   /** The account is a platform admin (the `/platform` console). False while impersonating. */
   isPlatformAdmin: boolean;
-  /** The account has a password (`user.has_password`). False on demo / Supabase. */
-  hasPassword: boolean;
-  /** A Google account is connected (`user.google_linked`). */
+  /** A Google account is connected (`user.google_linked`), the only organiser sign-in. */
   googleLinked: boolean;
+  /** The connected Google account (address, picture). Null when none, or off the Cloudflare backend. */
+  googleAccount: { email: string | null; image: string | null } | null;
   /** Organiser account (profiles.role === 'admin'): dashboard, create tournaments. Not a per-tournament right. */
   isOrganiser: boolean;
   /** @deprecated Alias of isOrganiser. Per-tournament rights: useTournament().isManager. */
@@ -115,9 +113,11 @@ interface AuthContextType {
   isConfigured: boolean;
   isDemoMode: boolean;
   authError: string | null;
+  /**
+   * Email + password: the legacy Supabase backend and the dev demo only. The Cloudflare backend has
+   * no password sign-in (organisers continue with Google).
+   */
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
-  /** Organiser sign-up (Cloudflare backend). Signs the new account in. */
-  signUp: (input: SignupInput) => Promise<{ error: Error | null }>;
   /** Re-read /api/auth/me (after creating, deleting or joining a tournament). */
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -356,14 +356,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    if (CLOUDFLARE) {
-      try {
-        applyWorkerSession(await workerAuth.login(email, password));
-        return { error: null };
-      } catch (err: any) {
-        return { error: err instanceof Error ? err : new Error(String(err)) };
-      }
-    }
+    if (CLOUDFLARE) return { error: new Error('Tourney uses Google to sign in. Use "Continue with Google".') };
 
     try {
       const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -371,20 +364,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { error: null };
     } catch (err: any) {
       return { error: err };
-    }
-  };
-
-  // ------------------------------------------------------------------
-  // signUp — organisers, Cloudflare backend only (WP2 serves POST /api/auth/signup)
-  // ------------------------------------------------------------------
-  const signUp = async (input: SignupInput): Promise<{ error: Error | null }> => {
-    setAuthError(null);
-    if (!CLOUDFLARE) return { error: new NotSupported('No account needed in the demo.') };
-    try {
-      applyWorkerSession(await workerAuth.signup(input));
-      return { error: null };
-    } catch (err: any) {
-      return { error: err instanceof Error ? err : new Error(String(err)) };
     }
   };
 
@@ -487,8 +466,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Phase 2 account facts exist on the Cloudflare session only; elsewhere they are false.
   const accountFacts = CLOUDFLARE ? (user as Partial<NonNullable<SessionPayload['user']>> | null) : null;
   const isPlatformAdmin = Boolean(accountFacts?.is_platform_admin);
-  const hasPassword = Boolean(accountFacts?.has_password);
   const googleLinked = Boolean(accountFacts?.google_linked);
+  const googleAccount = accountFacts?.google ?? null;
 
   return (
     <AuthContext.Provider
@@ -502,8 +481,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         config,
         impersonation: CLOUDFLARE ? impersonation : null,
         isPlatformAdmin,
-        hasPassword,
         googleLinked,
+        googleAccount,
         isOrganiser,
         isAdmin: isOrganiser,
         isCaptain,
@@ -512,7 +491,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isDemoMode,
         authError,
         signIn,
-        signUp,
         refresh,
         signOut,
         switchDemoRole,

@@ -4,7 +4,7 @@ import { ChevronRight } from 'lucide-react';
 import { Tag } from '@/components/ui/Badge';
 import { platformApi } from '@/lib/cloudflare/platform';
 import type { PlatformUserRow, UserKind, UserStatus } from '@/types/platform';
-import { formatDate, formatDateTime, formatRelative, normaliseSearch, userRoleLabel, userRoleTone, userTournamentsLabel } from './format';
+import { formatDate, formatDateTime, formatRelative, methodsLabel, normaliseSearch, userRoleLabel, userRoleTone, userTournamentsLabel } from './format';
 import { UserDetail } from './UserDetail';
 import { usePagedList } from './usePagedList';
 import { Avatar, Drawer, EmptyState, ErrorState, LoadMore, LoadingRows, SearchBox, SegFilter, useDebounced } from './ui';
@@ -92,6 +92,7 @@ export const PlatformUsersPage: React.FC = () => {
                   <tr>
                     <th>User</th>
                     <th>Role</th>
+                    <th>Sign-in</th>
                     <th>Tournaments</th>
                     <th>Created</th>
                     <th>Last sign-in</th>
@@ -118,6 +119,9 @@ export const PlatformUsersPage: React.FC = () => {
                       </td>
                       <td>
                         <Tag tone={userRoleTone(u)}>{userRoleLabel(u)}</Tag>
+                      </td>
+                      <td className={`whitespace-nowrap ${u.methods.length ? 'text-muted' : 'text-bad'}`} data-testid="user-row-methods">
+                        {methodsLabel(u.methods)}
                       </td>
                       <td className="text-muted whitespace-nowrap">{userTournamentsLabel(u)}</td>
                       <td className="text-muted whitespace-nowrap" title={formatDateTime(u.created_at)}>
@@ -151,6 +155,7 @@ export const PlatformUsersPage: React.FC = () => {
                         <span className="block text-xs text-muted truncate">{u.email ?? 'No email'}</span>
                         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5 text-[11.5px] text-muted">
                           <Tag tone={userRoleTone(u)}>{userRoleLabel(u)}</Tag>
+                          <span className={u.methods.length ? undefined : 'text-bad'}>{methodsLabel(u.methods)}</span>
                           <span>{userTournamentsLabel(u)}</span>
                           <span>Seen {formatRelative(u.last_sign_in_at, now, 'never')}</span>
                         </span>

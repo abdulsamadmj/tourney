@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, Shield, ShieldHalf, Trophy, Eye } from 'lucide-react';
 import { useAuth, type DemoRole } from './AuthContext';
 import { Panel } from '@/components/ui/Panel';
@@ -9,12 +9,18 @@ import { BACKEND } from '@/lib/backend';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { tPath } from '@/lib/tournament/paths';
 import { Field, FormError, PasswordInput, Spinner, fromPath, readJoinToken } from './AuthParts';
-import { GoogleButton, GoogleCallbackNotice, OrRule, useCallbackError } from './GoogleButton';
+import { GoogleButton, GoogleCallbackNotice, useCallbackError } from './GoogleButton';
 
-export const LoginPage: React.FC = () => {
+/**
+ * `/login` and `/signup` (the same page; `mode` only changes the heading): organisers continue
+ * with Google, the only sign-in and sign-up method. A first Google sign-in creates the account when
+ * the platform sign-up mode allows it (the Worker decides) and lands on /new. When Google is switched
+ * off there is no fallback: the page says sign-in is unavailable. Captains use their invite link.
+ * Demo builds show the role buttons; the legacy Supabase backend keeps its own email form.
+ */
+export const LoginPage: React.FC<{ mode?: 'signin' | 'signup' }> = ({ mode = 'signin' }) => {
   const {
     signIn,
-    user,
     profile,
     role,
     memberships,
@@ -30,8 +36,10 @@ export const LoginPage: React.FC = () => {
   const location = useLocation();
   const from = fromPath(location.state);
   const callbackError = useCallbackError();
-  // A pending co-admin invite: after Google, come back to /join (which accepts it).
-  const googleNext = from ?? (readJoinToken() ? '/join' : undefined);
+  // A pending co-admin invite: after Google, come back to /join (which accepts it). The token also
+  // lets a new account be created when sign-up is by invitation.
+  const joinToken = readJoinToken();
+  const googleNext = from ?? (joinToken ? '/join' : undefined);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,18 +47,17 @@ export const LoginPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   // Signed in (already, or just now): state.from; else a captain -> their auction console;
-  // an organiser with exactly one tournament -> its admin; otherwise the dashboard. A temporary
-  // password (reset by the platform admin) goes to Account first, to choose a new one.
-  const mustChange = Boolean((user as { must_change_password?: boolean } | null)?.must_change_password);
+  // an organiser with exactly one tournament -> its admin; otherwise the dashboard.
   useEffect(() => {
     if (isLoading || !profile) return;
     if (role === 'captain') {
       navigate(from ?? (captainTournament ? tPath(captainTournament.slug, '/captain/auction') : '/'), { replace: true });
     } else if (role === 'admin') {
-      navigate(mustChange ? '/account' : (from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard')), { replace: true });
+      navigate(from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard'), { replace: true });
     }
-  }, [isLoading, profile, role, captainTournament, memberships, from, navigate, mustChange]);
+  }, [isLoading, profile, role, captainTournament, memberships, from, navigate]);
 
+  /** Legacy Supabase backend only: its own email + password sign-in. */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password) {
@@ -89,16 +96,28 @@ export const LoginPage: React.FC = () => {
   }
 
   const shownError = error || authError;
-  const canSignUp = BACKEND === 'cloudflare' && config.signup !== 'closed';
-  const showGoogle = BACKEND === 'cloudflare' && config.google;
+  const live = BACKEND === 'cloudflare';
+  const legacyForm = BACKEND === 'supabase' && isConfigured && !isDemoMode;
+  const signupNote =
+    config.signup === 'open'
+      ? 'New here? Continuing with Google creates your organiser account.'
+      : config.signup === 'invite' && !joinToken
+        ? 'New accounts need a co-admin invite link for now. Existing organisers sign in as usual.'
+        : config.signup === 'invite'
+          ? 'Your co-admin invite lets you create an account with Google.'
+          : 'New sign-ups are closed for now. Existing organisers sign in as usual.';
 
   return (
     <Stagger className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-6 items-start py-0 sm:py-4 lg:py-14">
       <Reveal className="lg:col-span-6 lg:pr-10">
         <p className="tf-label mb-3 sm:mb-4">Organisers</p>
-        <h1 className="tf-display text-[44px] sm:text-[72px]">Sign in</h1>
+        <h1 className="tf-display text-[44px] sm:text-[72px]" data-testid={mode === 'signup' ? 'signup-page' : 'login-page'}>
+          {mode === 'signup' ? 'Create an account' : 'Sign in'}
+        </h1>
         <p className={`mt-3 sm:mt-5 max-w-md text-sm sm:text-base text-muted leading-relaxed ${isDemoMode || callbackError ? 'hidden sm:block' : ''}`}>
-          Organisers sign in here. Captains use their invite link. Spectators do not need an account.
+          {live
+            ? 'Tourney uses Google to sign in: no password to remember. Captains use their invite link. Spectators do not need an account.'
+            : 'Organisers sign in here. Captains use their invite link. Spectators do not need an account.'}
         </p>
       </Reveal>
 
@@ -150,79 +169,87 @@ export const LoginPage: React.FC = () => {
           </Reveal>
         )}
 
-        <Reveal>
-          <Panel title="Account">
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              {callbackError && <GoogleCallbackNotice code={callbackError} signupOpen={canSignUp} />}
-              {shownError && <FormError testId="login-error">{shownError}</FormError>}
-              {showGoogle && (
-                <>
-                  <GoogleButton mode="signin" next={googleNext} />
-                  <OrRule />
-                </>
-              )}
+        {live && (
+          <Reveal>
+            {config.google ? (
+              <Panel title="Account">
+                <div className="flex flex-col gap-4" data-testid="login-panel">
+                  {callbackError && <GoogleCallbackNotice code={callbackError} />}
+                  {authError && <FormError testId="login-error">{authError}</FormError>}
+                  <GoogleButton mode={mode} next={googleNext} inviteToken={joinToken ?? undefined} />
+                  <p className="text-sm text-muted leading-relaxed" data-testid="login-google-note">
+                    Tourney uses Google to sign in. {signupNote}
+                  </p>
+                  <p className="text-xs text-muted">Captains: open the private invite link the organiser sent you (no account needed).</p>
+                </div>
+              </Panel>
+            ) : (
+              <Panel title="Sign-in" slab="var(--warn)">
+                <div className="flex flex-col gap-3" data-testid="signin-unavailable">
+                  {callbackError && <GoogleCallbackNotice code={callbackError} />}
+                  <p className="text-base text-ink font-semibold">Sign-in is temporarily unavailable.</p>
+                  <p className="text-sm text-muted leading-relaxed">
+                    Tourney uses Google to sign in, and it is switched off right now. Try again later. Live tournament pages and
+                    captain invite links keep working.
+                  </p>
+                </div>
+              </Panel>
+            )}
+          </Reveal>
+        )}
 
-              <Field label="Email">
-                {a11y => (
-                  <input
-                    {...a11y}
-                    type="email"
-                    required
-                    autoComplete="email"
-                    value={email}
-                    onChange={e => setEmail(e.target.value)}
-                    placeholder="you@club.com"
-                    className="tf-input"
-                    data-testid="login-email"
-                  />
-                )}
-              </Field>
-
-              <Field label="Password">
-                {a11y => (
-                  <PasswordInput
-                    {...a11y}
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={e => setPassword(e.target.value)}
-                    data-testid="login-password"
-                  />
-                )}
-              </Field>
-
-              <button
-                type="submit"
-                disabled={loading || !isConfigured}
-                aria-busy={loading || undefined}
-                className="tf-btn tf-btn-primary tf-btn-lg w-full mt-1"
-                data-testid="login-submit"
-              >
-                {loading ? (
-                  <Spinner />
-                ) : (
-                  <>
-                    Sign in <ArrowRight />
-                  </>
-                )}
-              </button>
-              {canSignUp ? (
-                <p className="text-sm text-muted text-center">
-                  New organiser?{' '}
-                  <Link to="/signup" state={location.state} className="text-ink font-semibold underline underline-offset-4">
-                    Create an account
-                  </Link>
-                </p>
-              ) : (
-                <p className="text-xs text-muted text-center">
-                  {BACKEND === 'cloudflare'
-                    ? 'Captains: open the private invite link the organiser sent you (no password needed).'
-                    : 'Need an account? Ask your tournament admin.'}
-                </p>
-              )}
-            </form>
-          </Panel>
-        </Reveal>
+        {legacyForm && (
+          <Reveal>
+            <Panel title="Account">
+              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                {shownError && <FormError testId="login-error">{shownError}</FormError>}
+                <Field label="Email">
+                  {a11y => (
+                    <input
+                      {...a11y}
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={e => setEmail(e.target.value)}
+                      placeholder="you@club.com"
+                      className="tf-input"
+                      data-testid="login-email"
+                    />
+                  )}
+                </Field>
+                <Field label="Password">
+                  {a11y => (
+                    <PasswordInput
+                      {...a11y}
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={e => setPassword(e.target.value)}
+                      data-testid="login-password"
+                    />
+                  )}
+                </Field>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  aria-busy={loading || undefined}
+                  className="tf-btn tf-btn-primary tf-btn-lg w-full mt-1"
+                  data-testid="login-submit"
+                >
+                  {loading ? (
+                    <Spinner />
+                  ) : (
+                    <>
+                      Sign in <ArrowRight />
+                    </>
+                  )}
+                </button>
+                <p className="text-xs text-muted text-center">Need an account? Ask your tournament admin.</p>
+              </form>
+            </Panel>
+          </Reveal>
+        )}
       </div>
     </Stagger>
   );

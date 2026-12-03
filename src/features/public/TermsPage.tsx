@@ -12,7 +12,7 @@ const SECTIONS: LegalSection[] = [
   {
     title: 'Your account',
     body: [
-      'Give us a real email address and keep your password to yourself. You are responsible for what happens under your account.',
+      'Organisers sign in with their own Google account: keep it secure. You are responsible for what happens under your account.',
       'Organisers can invite co-admins and captains. Whoever you invite can act within the role you give them.',
     ],
   },
@@ -77,7 +77,7 @@ export const TermsPage: React.FC = () => (
     testId="terms-page"
     eyebrow="Tourney · legal"
     title="Terms of use"
-    updated="2 December 2026"
+    updated="4 December 2026"
     intro="Plain version: it is free, it is run for fun, be decent, be responsible for the photos you upload, and there is no guarantee."
     sections={SECTIONS}
     other={{ to: '/privacy', label: 'privacy policy' }}

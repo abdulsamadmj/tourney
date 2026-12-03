@@ -65,7 +65,7 @@ const user = (over: Partial<PlatformUserRow>): PlatformUserRow => ({
   platform_role: 'user',
   status: 'active',
   disabled_reason: null,
-  methods: ['password'],
+  methods: ['google'],
   created_at: '2026-11-01T09:00:00Z',
   last_sign_in_at: null,
   owned_count: 0,
@@ -132,7 +132,8 @@ describe('date formatters', () => {
 describe('audit helpers', () => {
   it('has a plain label for every action and falls back to the raw value', () => {
     for (const a of AUDIT_ACTIONS) expect(actionLabel(a)).not.toBe(a);
-    expect(new Set(AUDIT_ACTIONS).size).toBe(19);
+    expect(new Set(AUDIT_ACTIONS).size).toBe(21);
+    expect(actionLabel('user.recovery_login')).toBe('Signed in with a recovery link');
     expect(actionLabel('made.up')).toBe('made.up');
   });
 
@@ -257,8 +258,9 @@ describe('user helpers', () => {
     expect(userRoleLabel(user({ platform_role: 'admin' }))).toBe('Platform admin');
     expect(userTournamentsLabel(user({}))).toBe('None');
     expect(userTournamentsLabel(user({ owned_count: 2, co_admin_count: 1 }))).toBe('2 owned · 1 co-admin');
-    expect(methodsLabel(['password', 'google'])).toBe('Password, Google');
-    expect(methodsLabel([])).toBe('None');
+    expect(methodsLabel(['google'])).toBe('Google');
+    expect(methodsLabel(['invite_link'])).toBe('Invite link');
+    expect(methodsLabel([])).toBe('No sign-in method');
     expect(initials('ana maria lima')).toBe('AL');
     expect(initials('  ')).toBe('?');
   });
@@ -274,7 +276,8 @@ describe('user helpers', () => {
     expect(s.revoke_admin.visible).toBe(false);
     expect(s.impersonate.blocked).toBeNull();
     expect(s.delete.blocked).toBeNull();
-    expect(s.reset_password.blocked).toBeNull();
+    // Google-only: the console has no password reset.
+    expect(userActions(user({}), 'me').map(a => a.key)).not.toContain('reset_password');
   });
 
   it('mirrors the server guards: self, other admins, captains, disabled', () => {
@@ -291,7 +294,6 @@ describe('user helpers', () => {
     expect(otherAdmin.impersonate.blocked).not.toBeNull();
 
     const captain = state(user({ kind: 'captain', email: null }));
-    expect(captain.reset_password.blocked).not.toBeNull();
     expect(captain.grant_admin.blocked).not.toBeNull();
     expect(captain.impersonate.blocked).not.toBeNull();
     expect(captain.disable.blocked).toBeNull();
