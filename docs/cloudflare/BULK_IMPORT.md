@@ -73,10 +73,13 @@ matched to a player by its name (extension ignored):
 
 Names shared by two players, numbers shared by two players, unknown names and a second file
 for the same player are listed and skipped (rename the file). The preview shows every file
-and its player before anything is uploaded. Each photo is resized to 600 px and re-encoded to
-WebP in the browser (the same compressor as the single-photo upload), uploaded to R2 through
-`POST /api/media/player-photos` (admin only, 5 MB cap, type checked by magic bytes), and the
-player's `photo_url` is set. Three uploads run at a time; failures can be retried.
+and its player before anything is uploaded. Each photo is resized for the big screen in the
+browser (the same compressor as the single-photo upload, `src/lib/media/compress.ts`: long edge
+1600 px, WebP at quality 0.85 stepping down to 0.72 until it is at most 450 KB, EXIF orientation
+applied and metadata stripped), uploaded through `POST /api/media/player-photos` (admin only,
+1 MB cap, type checked by magic bytes, streamed), and the player's `photo_url` is set. Each row
+shows its progress ("Optimising…", "Uploading 42% of 380 KB") and the result ("1600×1067 · 380
+KB"). Three uploads run at a time; failures can be retried.
 
 ## Offline demo
 

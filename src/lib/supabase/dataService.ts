@@ -49,7 +49,8 @@ import {
   INITIAL_WALLETS,
   clone,
 } from '@/lib/demo/seed';
-import { compressImageToWebp } from '@/lib/media/compress';
+import { compressImage, type ImageKind } from '@/lib/media/compress';
+import { demoImageUrl, type UploadProgressFn } from '@/lib/media/upload';
 import { BACKEND } from '@/lib/backend';
 import { fairPick } from '@/lib/fairRandom';
 import type { CsvRecord } from '@/lib/import/csv';
@@ -578,6 +579,27 @@ export interface ProvisionCaptainResult {
   error?: string;
 }
 
+/**
+ * Supabase Storage upload (bucket player-photos / team-logos), after the same in-browser resize as
+ * the Cloudflare backend. Without Supabase (the demo) the image is kept as a small data URL.
+ */
+async function uploadLegacyImage(bucket: 'player-photos' | 'team-logos', kind: ImageKind, file: File, tournamentId: string, onProgress?: UploadProgressFn): Promise<string> {
+  if (!isSupabaseConfigured()) return demoImageUrl(file, kind, onProgress);
+  onProgress?.({ stage: 'preparing' });
+  const image = await compressImage(file, kind);
+  onProgress?.({ stage: 'uploading', loaded: 0, total: image.blob.size, image });
+  const ext = image.type === 'image/webp' ? 'webp' : image.type === 'image/png' ? 'png' : 'jpg';
+  const filePath = `${tournamentId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const { error: uploadError } = await supabase.storage.from(bucket).upload(filePath, image.blob, {
+    contentType: image.type,
+    cacheControl: '31536000',
+    upsert: false,
+  });
+  if (uploadError) throw uploadError;
+  onProgress?.({ stage: 'done', image });
+  return supabase.storage.from(bucket).getPublicUrl(filePath).data.publicUrl;
+}
+
 const legacyDataService = {
   // 1. TOURNAMENT & SETTINGS
   /**
@@ -1025,39 +1047,12 @@ const legacyDataService = {
     localStore.saveToStorage(s);
   },
 
-  async uploadPlayerPhoto(file: File, tournamentId: string): Promise<string> {
-    if (!isSupabaseConfigured()) {
-      throw new Error('Supabase must be configured to upload player photos.');
-    }
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-    if (!allowedTypes.includes(file.type)) {
-      throw new Error('Only JPG, PNG, or WebP images are allowed.');
-    }
-    if (file.size > 20 * 1024 * 1024) {
-      throw new Error('Original image must be smaller than 20 MB.');
-    }
+  async uploadPlayerPhoto(file: File, tournamentId: string, onProgress?: UploadProgressFn): Promise<string> {
+    return uploadLegacyImage('player-photos', 'photo', file, tournamentId, onProgress);
+  },
 
-    // Auto-resize & compress in-browser (max 600px, WebP/JPEG) to save storage & load fast
-    const compressedBlob = await compressImageToWebp(file, 600, 0.82);
-    if (compressedBlob.size > 5 * 1024 * 1024) {
-      throw new Error('Compressed image still exceeds 5 MB.');
-    }
-
-    const ext = compressedBlob.type === 'image/webp' ? 'webp' : 'jpg';
-    const filePath = `${tournamentId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-
-    const { error: uploadError } = await supabase.storage
-      .from('player-photos')
-      .upload(filePath, compressedBlob, {
-        contentType: compressedBlob.type,
-        cacheControl: '3600',
-        upsert: false,
-      });
-
-    if (uploadError) throw uploadError;
-
-    const { data } = supabase.storage.from('player-photos').getPublicUrl(filePath);
-    return data.publicUrl;
+  async uploadTeamLogo(file: File, tournamentId: string, onProgress?: UploadProgressFn): Promise<string> {
+    return uploadLegacyImage('team-logos', 'logo', file, tournamentId, onProgress);
   },
 
   // 4. AUCTION SYSTEM

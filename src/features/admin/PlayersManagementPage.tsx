@@ -6,11 +6,13 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { PositionBadge } from '@/components/ui/Badge';
-import { UserPlus, Search, Edit2, Trash2, AlertTriangle, Upload, X, Image as ImageIcon, LayoutList, LayoutGrid } from 'lucide-react';
+import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { FileSpreadsheet, Images } from 'lucide-react';
 import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
 import { PhotoBulkUploadDialog } from '@/features/admin/import/PhotoBulkUploadDialog';
+import { ImageUploadField } from '@/components/ui/ImageUploadField';
+import type { UploadProgressFn } from '@/lib/media/upload';
 
 const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
   label,
@@ -120,21 +122,9 @@ export const PlayersManagementPage: React.FC = () => {
     setIsDeleteModalOpen(true);
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      setIsUploadingPhoto(true);
-      const { tournament } = await dataService.getTournament();
-      const publicUrl = await dataService.uploadPlayerPhoto(file, tournament.id);
-      setPhotoUrl(publicUrl);
-      success('Photo Uploaded', 'Player image saved to Supabase Storage.');
-    } catch (err: any) {
-      error('Upload Failed', err.message || 'Could not upload player image.');
-    } finally {
-      setIsUploadingPhoto(false);
-      e.target.value = '';
-    }
+  const uploadPhoto = async (file: File, onProgress: UploadProgressFn) => {
+    const { tournament } = await dataService.getTournament();
+    return dataService.uploadPlayerPhoto(file, tournament.id, onProgress);
   };
 
   const handleCreatePlayer = async (e: React.FormEvent) => {
@@ -567,41 +557,19 @@ export const PlayersManagementPage: React.FC = () => {
 
             <div className="sm:col-span-2">
               <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">
-                Player Photo (Supabase Storage)
+                Player Photo
               </span>
-              <div className="flex items-center gap-4 p-3 rounded-card-sm bg-surface-2 border border-line">
-                <div className="w-14 h-14 rounded-card-sm bg-surface border border-line overflow-hidden flex items-center justify-center flex-shrink-0">
-                  {photoUrl ? (
-                    <img src={photoUrl} alt="Player preview" className="w-full h-full object-cover object-top" />
-                  ) : (
-                    <ImageIcon className="w-6 h-6 text-muted" />
-                  )}
-                </div>
-                <div className="flex-1 flex flex-wrap items-center gap-2">
-                  <label className="tf-btn inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    {isUploadingPhoto ? 'Uploading...' : photoUrl ? 'Replace Photo' : 'Upload Photo'}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={handlePhotoUpload}
-                      disabled={isUploadingPhoto}
-                      className="hidden"
-                    />
-                  </label>
-                  {photoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => setPhotoUrl('')}
-                      className="tf-btn tf-btn-quiet inline-flex items-center gap-1 px-2.5 py-2 text-xs cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      Remove
-                    </button>
-                  )}
-                  <p className="w-full text-[11px] text-muted">JPG, PNG, or WebP — auto-compressed for fast loading.</p>
-                </div>
-              </div>
+              <ImageUploadField
+                kind="photo"
+                value={photoUrl}
+                onChange={setPhotoUrl}
+                upload={uploadPhoto}
+                onBusyChange={setIsUploadingPhoto}
+                onUploaded={summary => success('Photo Uploaded', summary ? `Ready for the big screen: ${summary}.` : 'Player photo saved.')}
+                onError={message => error('Upload Failed', message)}
+                previewAlt="Player preview"
+                testId="player-photo"
+              />
             </div>
           </div>
 

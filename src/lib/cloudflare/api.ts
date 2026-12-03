@@ -60,6 +60,39 @@ export const post = <T,>(path: string, body?: unknown) => api<T>('POST', path, b
 export const patch = <T,>(path: string, body: unknown) => api<T>('PATCH', path, body);
 export const del = <T,>(path: string) => api<T>('DELETE', path);
 
+/**
+ * POST a file with upload progress (fetch cannot report it, so XMLHttpRequest). The browser sends
+ * the Content-Length the Worker's streamed upload requires. Same errors as `api`.
+ */
+export function postFile<T>(path: string, file: Blob, onProgress?: (loaded: number, total: number) => void): Promise<T> {
+  invalidateLiveSnapshots();
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}${path}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('content-type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = e => onProgress?.(e.loaded, e.lengthComputable ? e.total : file.size);
+    xhr.onerror = () => reject(new ApiError(0, 'Cannot reach the server. Check your connection and try again.', 'network'));
+    xhr.onabort = () => reject(new ApiError(0, 'The upload was cancelled.', 'aborted'));
+    xhr.onload = () => {
+      let data: unknown = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const err = (data ?? {}) as { error?: string; code?: string; details?: unknown };
+        reject(new ApiError(xhr.status, err.error || `Request failed (${xhr.status})`, err.code, err.details));
+        return;
+      }
+      onProgress?.(file.size, file.size);
+      resolve(data as T);
+    };
+    xhr.send(file);
+  });
+}
+
 /** WebSocket URL for a same-origin (or VITE_API_BASE) path. */
 export function wsUrl(path: string): string {
   const base = API_BASE || window.location.origin;

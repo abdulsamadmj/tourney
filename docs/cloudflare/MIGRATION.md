@@ -195,11 +195,12 @@ the auction it also ships the data so the refetch is free:
 |---|---|
 | buckets `player-photos`, `team-logos`, `tournament-assets` | one bucket `tourney-media`, keys prefixed `<bucket>/` |
 | public read | `GET /media/<key>`: `Cache-Control: public, max-age=31536000, immutable`, ETag/304, edge cache (Cache API, custom domains only), `nosniff`, a sandboxing CSP (so a migrated SVG cannot run script) |
-| admin write, 5 MB, jpeg/png/webp (+svg) | `POST /api/media/:bucket?tournament_id=`: admin only, 5 MB, jpeg/png/webp checked by declared type **and magic bytes**; SVG uploads are no longer accepted |
+| admin write, 5 MB, jpeg/png/webp (+svg) | `POST /api/media/:bucket?tournament_id=`: admin only, 1 MB (the browser resizes first), jpeg/png/webp checked by declared type **and magic bytes**; SVG uploads are no longer accepted (SVG logos are rasterised in the browser) |
 | `getPublicUrl()` | returns `${MEDIA_PUBLIC_BASE}/<key>` (default `/media/...`, a same-origin, domain-independent URL) |
 
-The browser still resizes and re-encodes to WebP/JPEG (600 px, q 0.82) before upload
-(`src/lib/media/compress.ts`, shared by both backends). Keys are
+The browser resizes and re-encodes before upload, for the big screen (`src/lib/media/compress.ts`,
+shared by both backends): photos 1600 px WebP (JPEG on old Safari) at quality 0.85 to 0.72, at most
+450 KB; logos 1024 px with transparency (WebP, or PNG), at most 300 KB. Keys are
 `<bucket>/<tournament>/<timestamp>-<random>.<ext>` and never reused, so URLs are stable and
 cache forever. To serve media from an R2 custom domain instead, set `MEDIA_PUBLIC_BASE` (see
 DEPLOY.md); existing `/media/...` values keep working through the Worker. Since `0007` every file

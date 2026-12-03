@@ -9,12 +9,22 @@ import { Plus, Edit2, Trash2, Eye, AlertTriangle } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { FileSpreadsheet } from 'lucide-react';
 import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
+import { ImageUploadField } from '@/components/ui/ImageUploadField';
+import type { UploadProgressFn } from '@/lib/media/upload';
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
     <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">{label}</span>
     {children}
   </label>
+);
+
+/** Like Field, for a group holding its own controls (a <label> must not wrap other labels). */
+const FieldGroup: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div>
+    <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">{label}</span>
+    {children}
+  </div>
 );
 
 const ColorField: React.FC<{ label: string; value: string; onChange: (v: string) => void }> = ({ label, value, onChange }) => (
@@ -55,6 +65,37 @@ export const TeamsManagementPage: React.FC = () => {
   const [secondaryColor, setSecondaryColor] = useState('#064e3b');
   const [captainUserId, setCaptainUserId] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+
+  const uploadLogo = async (file: File, onProgress: UploadProgressFn) => {
+    const { tournament } = await dataService.getTournament();
+    return dataService.uploadTeamLogo(file, tournament.id, onProgress);
+  };
+
+  /** Upload (resized for the big screen, transparency kept) or paste a URL. */
+  const logoField = (
+    <div className="space-y-2">
+      <ImageUploadField
+        kind="logo"
+        value={logoUrl}
+        onChange={setLogoUrl}
+        upload={uploadLogo}
+        onBusyChange={setIsUploadingLogo}
+        onUploaded={summary => success('Logo Uploaded', summary ? `Ready for the big screen: ${summary}.` : 'Team logo saved.')}
+        onError={message => error('Upload Failed', message)}
+        previewAlt="Logo preview"
+        testId="team-logo"
+      />
+      <input
+        type="url"
+        value={logoUrl.startsWith('data:') ? '' : logoUrl}
+        onChange={(e) => setLogoUrl(e.target.value)}
+        placeholder="…or paste an image URL (https://…)"
+        className="tf-input w-full"
+        aria-label="Logo image URL"
+      />
+    </div>
+  );
 
   /** quiet: refresh without the full-page loader (keeps open dialogs mounted). */
   const loadTeams = async (quiet = false) => {
@@ -333,15 +374,7 @@ export const TeamsManagementPage: React.FC = () => {
             />
           </Field>
 
-          <Field label="Logo Image URL (Optional)">
-            <input
-              type="url"
-              value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
-              placeholder="https://..."
-              className="tf-input w-full"
-            />
-          </Field>
+          <FieldGroup label="Logo (Optional)">{logoField}</FieldGroup>
 
           <Field label="Assign Captain (Optional)">
             <select
@@ -367,7 +400,7 @@ export const TeamsManagementPage: React.FC = () => {
             <Button type="button" variant="ghost" onClick={() => setIsAddModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={isSubmitting}>
+            <Button type="submit" variant="primary" isLoading={isSubmitting} disabled={isUploadingLogo}>
               Create Team
             </Button>
           </div>
@@ -387,14 +420,7 @@ export const TeamsManagementPage: React.FC = () => {
             />
           </Field>
 
-          <Field label="Logo Image URL">
-            <input
-              type="url"
-              value={logoUrl}
-              onChange={(e) => setLogoUrl(e.target.value)}
-              className="tf-input w-full"
-            />
-          </Field>
+          <FieldGroup label="Logo">{logoField}</FieldGroup>
 
           <Field label="Assigned Captain">
             <select
@@ -422,7 +448,7 @@ export const TeamsManagementPage: React.FC = () => {
             <Button type="button" variant="ghost" onClick={() => setIsEditModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={isSubmitting}>
+            <Button type="submit" variant="primary" isLoading={isSubmitting} disabled={isUploadingLogo}>
               Save Changes
             </Button>
           </div>

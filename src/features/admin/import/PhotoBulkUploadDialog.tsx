@@ -3,8 +3,8 @@ import { CheckCircle2, ImagePlus } from 'lucide-react';
 import { Modal } from '@/components/ui/Modal';
 import { Button, buttonClass } from '@/components/ui/Button';
 import { dataService } from '@/lib/supabase/dataService';
-import { BACKEND } from '@/lib/backend';
-import { compressImageToWebp } from '@/lib/media/compress';
+import { ACCEPTED_TYPES } from '@/lib/media/compress';
+import { describeImage, describeProgress, type UploadProgress } from '@/lib/media/upload';
 import { matchPhotos, type PhotoMatch } from '@/lib/import/photoMatch';
 import type { Player } from '@/types/database.types';
 
@@ -15,21 +15,13 @@ interface Row {
   match: PhotoMatch;
   state: RowState;
   error?: string;
+  progress?: UploadProgress;
+  /** "1600×1067 · 380 KB" once uploaded. */
+  result?: string;
 }
 
-const ACCEPT = ['image/jpeg', 'image/png', 'image/webp'];
+const ACCEPT = ACCEPTED_TYPES.photo;
 const CONCURRENCY = 3;
-
-/** Demo store: keep a small WebP as a data URL in localStorage (no server to upload to). */
-async function demoPhotoUrl(file: File): Promise<string> {
-  const blob = await compressImageToWebp(file, 320, 0.8);
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(new Error('Could not read the image.'));
-    r.readAsDataURL(blob);
-  });
-}
 
 interface Props {
   isOpen: boolean;
@@ -41,8 +33,8 @@ interface Props {
 
 /**
  * Bulk player photos: pick many images, match each to a player by file name (slug, full
- * name or player number), compress to WebP in the browser (600 px), upload to R2 and set
- * the player's photo_url. Three uploads at a time.
+ * name or player number), resize for the big screen in the browser (1600 px WebP, at most
+ * 450 KB, src/lib/media/compress.ts), upload and set the player's photo_url. Three at a time.
  */
 export const PhotoBulkUploadDialog: React.FC<Props> = ({ isOpen, onClose, players, tournamentId, onUploaded }) => {
   const [rows, setRows] = useState<Row[]>([]);
@@ -64,7 +56,7 @@ export const PhotoBulkUploadDialog: React.FC<Props> = ({ isOpen, onClose, player
     setRows(
       files.map((file, i) => {
         const match = matches[i];
-        if (!ACCEPT.includes(file.type)) return { file, match: { status: 'unmatched', reason: 'Only JPG, PNG or WebP' }, state: 'skipped' };
+        if (!ACCEPT.includes(file.type)) return { file, match: { status: 'unmatched', reason: 'Not a photo (JPG, PNG, WebP or HEIC)' }, state: 'skipped' };
         return { file, match, state: match.status === 'matched' ? 'pending' : 'skipped' };
       }),
     );
@@ -79,13 +71,17 @@ export const PhotoBulkUploadDialog: React.FC<Props> = ({ isOpen, onClose, player
       for (let next = queue.shift(); next; next = queue.shift()) {
         const { r, i } = next;
         if (r.match.status !== 'matched') continue;
-        update(i, { state: 'uploading', error: undefined });
+        update(i, { state: 'uploading', error: undefined, progress: { stage: 'preparing' } });
         try {
-          const url = BACKEND === 'demo' ? await demoPhotoUrl(r.file) : await dataService.uploadPlayerPhoto(r.file, tournamentId);
+          let result: string | undefined;
+          const url = await dataService.uploadPlayerPhoto(r.file, tournamentId, progress => {
+            if (progress.stage === 'done') result = describeImage(progress.image);
+            update(i, { progress });
+          });
           await dataService.updatePlayer(r.match.playerId, { photo_url: url });
-          update(i, { state: 'done' });
+          update(i, { state: 'done', progress: undefined, result });
         } catch (e) {
-          update(i, { state: 'failed', error: (e as Error).message });
+          update(i, { state: 'failed', progress: undefined, error: (e as Error).message });
         }
       }
     };
@@ -134,8 +130,13 @@ export const PhotoBulkUploadDialog: React.FC<Props> = ({ isOpen, onClose, player
                           {r.match.status === 'matched' && r.match.by === 'number' && <span className="text-muted"> (by number)</span>}
                         </td>
                         <td className="px-2 py-1">
-                          {r.state === 'done' && <span className="text-good inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Uploaded</span>}
-                          {r.state === 'uploading' && <span className="text-muted">Uploading…</span>}
+                          {r.state === 'done' && (
+                            <span className="text-good inline-flex items-center gap-1" title={r.result}>
+                              <CheckCircle2 className="w-3.5 h-3.5" /> Uploaded
+                              {r.result && <span className="text-muted font-mono tabular-nums">· {r.result}</span>}
+                            </span>
+                          )}
+                          {r.state === 'uploading' && <span className="text-muted tabular-nums" aria-live="polite">{describeProgress(r.progress) || 'Uploading…'}</span>}
                           {r.state === 'pending' && <span className="text-ink">Ready</span>}
                           {r.state === 'failed' && <span className="text-bad">{r.error}</span>}
                           {r.state === 'skipped' && <span className="text-warn">{r.match.status === 'matched' ? 'Skipped' : r.match.reason}</span>}

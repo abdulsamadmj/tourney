@@ -30,8 +30,9 @@ import type {
 import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
-import { compressImageToWebp } from '@/lib/media/compress';
-import { ApiError, api, del, get, patch, post } from './api';
+import { compressImage, type ImageKind } from '@/lib/media/compress';
+import type { UploadProgressFn } from '@/lib/media/upload';
+import { ApiError, api, del, get, patch, post, postFile } from './api';
 import type { CsvRecord } from '@/lib/import/csv';
 import type { RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
@@ -51,6 +52,21 @@ const viewers = new Map<string, TournamentViewer>();
 /** Forget every cached viewer role (the session changed). */
 export function clearTournamentViewers(): void {
   viewers.clear();
+}
+
+/**
+ * Resize and re-encode in the browser (src/lib/media/compress.ts: 1600 px photos, 1024 px logos,
+ * at most 1 MB), then POST /api/media/:bucket with upload progress. Returns the stored URL.
+ */
+async function uploadImage(bucket: 'player-photos' | 'team-logos', kind: ImageKind, file: File, tournamentId: string, onProgress?: UploadProgressFn): Promise<string> {
+  onProgress?.({ stage: 'preparing' });
+  const image = await compressImage(file, kind);
+  onProgress?.({ stage: 'uploading', loaded: 0, total: image.blob.size, image });
+  const res = await postFile<{ url: string }>(`/api/media/${bucket}?tournament_id=${enc(tournamentId)}`, image.blob, (loaded, total) =>
+    onProgress?.({ stage: 'uploading', loaded, total, image }),
+  );
+  onProgress?.({ stage: 'done', image });
+  return res.url;
 }
 
 async function importCall<T>(path: string, tournamentId: string, headers: string[], records: CsvRecord[]): Promise<T> {
@@ -175,15 +191,11 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     async deletePlayer(playerId: string) {
       await del(`/api/players/${enc(playerId)}`);
     },
-    async uploadPlayerPhoto(file: File, tournamentId: string) {
-      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-      if (!allowedTypes.includes(file.type)) throw new Error('Only JPG, PNG, or WebP images are allowed.');
-      if (file.size > 20 * 1024 * 1024) throw new Error('Original image must be smaller than 20 MB.');
-      // Same in-browser resize/compression as the Supabase path (max 600px, WebP or JPEG).
-      const blob = await compressImageToWebp(file, 600, 0.82);
-      if (blob.size > 5 * 1024 * 1024) throw new Error('Compressed image still exceeds 5 MB.');
-      const res = await api<{ url: string }>('POST', `/api/media/player-photos?tournament_id=${enc(tournamentId)}`, blob);
-      return res.url;
+    async uploadPlayerPhoto(file: File, tournamentId: string, onProgress?: UploadProgressFn) {
+      return uploadImage('player-photos', 'photo', file, tournamentId, onProgress);
+    },
+    async uploadTeamLogo(file: File, tournamentId: string, onProgress?: UploadProgressFn) {
+      return uploadImage('team-logos', 'logo', file, tournamentId, onProgress);
     },
 
     // 4. AUCTION
