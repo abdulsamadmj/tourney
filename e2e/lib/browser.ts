@@ -57,6 +57,9 @@ export class ErrorLog {
       if (m.type() !== 'error') return;
       const text = m.text();
       if (/Failed to load resource|status of 40[0-9]|WebSocket connection|net::ERR_/.test(text)) return;
+      // onnxruntime-web (the neural narrator) logs its warnings ("[W:onnxruntime:, ...]") through
+      // console.error once the model loads, which depends on download timing; they are not errors.
+      if (/\[W:onnxruntime:/.test(text)) return;
       this.errors.push(`${tag} console: ${text}`);
     });
     return page;
