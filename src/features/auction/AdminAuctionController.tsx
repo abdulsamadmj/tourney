@@ -287,7 +287,7 @@ export const AdminAuctionController: React.FC = () => {
 
   const status = auction?.status ?? 'pending';
   const next: NextAction =
-    !auction || status === 'completed'
+    !auction || status === 'completed' || phase !== 'auction'
       ? null
       : status === 'paused'
         ? 'resume'
