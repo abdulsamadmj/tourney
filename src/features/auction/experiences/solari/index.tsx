@@ -5,6 +5,7 @@ import { SolariBidFlash } from './BidFlash';
 import { SolariSoldCeremony } from './SoldCeremony';
 import { SolariUnsoldStamp } from './Overlays';
 import { solariSfx } from './sfx';
+import { solariRounds } from './rounds';
 
 const solari: AuctionExperience = {
   meta: {
@@ -21,6 +22,7 @@ const solari: AuctionExperience = {
   SoldCeremony: SolariSoldCeremony,
   UnsoldStamp: SolariUnsoldStamp,
   sfx: solariSfx,
+  rounds: solariRounds,
 };
 
 export default solari;
