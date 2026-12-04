@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer, Team } from '@/types/database.types';
-import { Link2 } from 'lucide-react';
+import { Copy, ExternalLink, Link2, MonitorPlay, Share2 } from 'lucide-react';
+import { Button } from '@/components/ui/Button';
+import { QrCode } from '@/lib/qr/QrCodeSvg';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { Modal } from '@/components/ui/Modal';
 import { BACKEND } from '@/lib/backend';
 import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
@@ -740,19 +743,81 @@ const CaptainLinkDialog: React.FC<{ team: Team | null; onClose: () => void }> = 
   );
 };
 
+/**
+ * The public auction page for the venue's big screen (no sign-in): copy, share, open, or scan
+ * the QR code from the screen's computer.
+ */
+const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  const { success, error } = useToast();
+  const path = useTournamentPath();
+  const url = typeof window === 'undefined' ? path('/auction') : `${window.location.origin}${path('/auction')}`;
+  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const copy = () =>
+    navigator.clipboard
+      .writeText(url)
+      .then(() => success('Link copied', 'Open it on the big-screen computer.'))
+      .catch(() => error('Copy failed', 'Select the link and copy it by hand.'));
+  return (
+    <Modal isOpen={open} onClose={onClose} title="Big screen link" maxWidth="lg">
+      <div className="flex flex-col sm:flex-row gap-4 items-start" data-testid="big-screen-link">
+        <div className="shrink-0 rounded-card-sm overflow-hidden border border-line">
+          <QrCode value={url} size={176} title="Big screen link QR code" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-2">
+          <input readOnly value={url} onFocus={e => e.currentTarget.select()} className="tf-input w-full font-mono text-xs" aria-label="Big screen link" data-testid="big-screen-url" />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" onClick={copy}>
+              <Copy className="w-4 h-4" />
+              Copy
+            </Button>
+            {canShare && (
+              <Button size="sm" variant="secondary" onClick={() => navigator.share({ title: 'Live auction', url }).catch(() => {})}>
+                <Share2 className="w-4 h-4" />
+                Share
+              </Button>
+            )}
+            <a href={url} target="_blank" rel="noopener" className="tf-btn tf-btn-quiet tf-btn-sm inline-flex items-center gap-1.5">
+              <ExternalLink className="w-4 h-4" />
+              Open
+            </a>
+          </div>
+          <p className="text-xs text-muted">
+            The public auction page: no sign-in, safe to show anyone. Open it on the big-screen computer and make it full screen
+            (F11, or Ctrl+Cmd+F on a Mac). Click the page once so the narrator and sounds can play.
+          </p>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
 const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: BidRules }> = ({ live, auction, rules }) => {
   const hasLeader = Boolean(auction.current_bidder_team_id);
   const minNext = minNextBid(auction.current_bid, hasLeader, rules);
   const inRing = Boolean(auction.current_player_id);
   const [shareFor, setShareFor] = useState<Team | null>(null);
+  const [bigScreen, setBigScreen] = useState(false);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Teams">
       <header className="tf-panel-head">
         <span>Teams</span>
-        <span className="font-mono normal-case tracking-normal" title="Max = tokens left minus the minimum price of the slots still needed to reach the minimum squad">
-          squad {rules.minSquad}–{rules.maxSquad}
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="font-mono normal-case tracking-normal" title="Max = tokens left minus the minimum price of the slots still needed to reach the minimum squad">
+            squad {rules.minSquad}–{rules.maxSquad}
+          </span>
+          <button
+            type="button"
+            onClick={() => setBigScreen(true)}
+            title="Link to the public auction page for the big screen"
+            data-testid="big-screen-button"
+            className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px]"
+          >
+            <MonitorPlay className="w-3.5 h-3.5" />
+            Big screen
+          </button>
         </span>
       </header>
+      <BigScreenDialog open={bigScreen} onClose={() => setBigScreen(false)} />
       <table className="tf-table table-fixed text-[13px] [&_td]:!py-1.5 [&_td]:!px-2 [&_th]:!py-1.5 [&_th]:!px-2">
         <colgroup>
           <col />

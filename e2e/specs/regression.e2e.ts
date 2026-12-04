@@ -151,6 +151,21 @@ describe('captain link from the auction console', () => {
   });
 });
 
+describe('big screen link from the auction console', () => {
+  it('links to the public auction page, which opens without signing in', async () => {
+    await admin.getByTestId('big-screen-button').click();
+    const url = await admin.getByTestId('big-screen-url').inputValue();
+    assert.equal(url, `${WEB}${T('/auction')}`);
+    await admin.keyboard.press('Escape');
+    await admin.getByRole('dialog').waitFor({ state: 'detached' });
+
+    const screen = await newPage('big screen', { width: 1920, height: 1080 });
+    await screen.goto(url);
+    await screen.locator('[data-screen="live-auction"]').waitFor();
+    assert.equal(pathOf(screen), T('/auction'));
+  });
+});
+
 describe('stage themes, "Last lot", narrator and SFX', () => {
   it('all 8 themes render the stage with the player in the ring and the "Last lot" card', async () => {
     const page = await newPage('themes', { width: 1600, height: 900 });
