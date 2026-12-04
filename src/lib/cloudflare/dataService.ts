@@ -27,7 +27,7 @@ import type {
   TournamentSummary,
   TournamentViewer,
 } from '@/types/tenancy';
-import type { DataService, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
+import type { DataService, PlayerUpdate, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
 import { compressImage, type ImageKind } from '@/lib/media/compress';
@@ -185,7 +185,7 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     async createPlayer(playerData) {
       return post<Player>('/api/players', playerData);
     },
-    async updatePlayer(playerId: string, updates: Partial<Player>) {
+    async updatePlayer(playerId: string, updates: PlayerUpdate) {
       return patch<Player>(`/api/players/${enc(playerId)}`, updates);
     },
     async deletePlayer(playerId: string) {

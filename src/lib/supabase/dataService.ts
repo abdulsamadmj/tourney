@@ -600,6 +600,92 @@ async function uploadLegacyImage(bucket: 'player-photos' | 'team-logos', kind: I
   return supabase.storage.from(bucket).getPublicUrl(filePath).data.publicUrl;
 }
 
+/** createPlayer / updatePlayer input: `team_id` puts a pre-registered player in a squad (null = none). */
+export type PlayerInput = Omit<Player, 'id' | 'created_at' | 'updated_at'> & { team_id?: string | null };
+export type PlayerUpdate = Partial<Player> & { team_id?: string | null };
+
+interface LocalPlacement {
+  status: Player['registration_status'];
+  member: TeamMember | null;
+  /** Already in the auction catalogue (createPlayer adds its own row, so it passes true). */
+  pool: boolean;
+}
+
+/**
+ * Offline-store twin of the Worker's placementPlan (worker/routes/tournaments.ts): squad moves
+ * for pre-registered players and the auction catalogue following the registration status.
+ * Throws before changing anything.
+ */
+function placeLocally(
+  s: ReturnType<typeof localStore.slice>,
+  player: Player,
+  before: LocalPlacement,
+  teamId: string | null | undefined,
+  jerseyChanged = false,
+) {
+  const ap = s.auctionPlayers.find(a => a.player_id === player.id);
+  const sold = before.member?.assignment_type === 'auction_acquired' || ap?.status === 'sold';
+  const statusChanged = player.registration_status !== before.status;
+  if (ap?.status === 'in_ring' && statusChanged) throw new Error('This player is in the auction ring. Sell or mark unsold first.');
+  if (sold && statusChanged) throw new Error('This player was bought at auction; undo the sale on the auction console first.');
+  if (sold && teamId !== undefined && teamId !== before.member?.team_id) {
+    throw new Error('This player was bought at auction; undo the sale on the auction console to change the team.');
+  }
+  if (player.registration_status === 'auction_pool' && teamId) {
+    throw new Error('Auction pool players get their team when they are sold. Set the player to pre-registered to choose a team.');
+  }
+  let target = teamId;
+  if (player.registration_status === 'auction_pool' && before.member && !sold) target = null;
+  if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
+    if (target === null) {
+      s.teamMembers = s.teamMembers.filter(m => m.player_id !== player.id || m.assignment_type === 'auction_acquired');
+    } else {
+      const team = s.teams.find(t => t.id === target);
+      if (!team) throw new Error('That team is not in this tournament.');
+      const n = s.teamMembers.filter(m => m.team_id === target).length;
+      const cap = s.settings?.max_squad_size;
+      if (cap && n + 1 > cap) throw new Error(`${team.name} already has ${n} players (max_squad_size is ${cap}).`);
+      const at = new Date().toISOString();
+      if (before.member) {
+        s.teamMembers = s.teamMembers.map(m => (m.player_id === player.id ? { ...m, team_id: team.id, team, assigned_at: at } : m));
+      } else {
+        s.teamMembers.push({
+          id: `tm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          tournament_id: player.tournament_id,
+          team_id: team.id,
+          player_id: player.id,
+          assignment_type: 'pre_registered',
+          acquisition_price: 0,
+          jersey_number: player.player_number,
+          assigned_at: at,
+          player,
+          team,
+        });
+      }
+    }
+  }
+  s.teamMembers = s.teamMembers.map(m =>
+    m.player_id === player.id ? { ...m, player, jersey_number: jerseyChanged ? player.player_number : m.jersey_number } : m,
+  );
+  if (statusChanged && player.registration_status === 'pre_registered') {
+    s.auctionPlayers = s.auctionPlayers.filter(a => a.player_id !== player.id || a.status === 'sold');
+  }
+  if (statusChanged && player.registration_status === 'auction_pool' && !before.pool) {
+    s.auctionPlayers.push({
+      id: `ap-${player.id}`,
+      tournament_id: player.tournament_id,
+      player_id: player.id,
+      order_index: s.auctionPlayers.length + 1,
+      status: 'upcoming',
+      starting_bid: s.settings?.min_starting_bid ?? 50,
+      final_price: null,
+      winning_team_id: null,
+      auctioned_at: null,
+      player,
+    });
+  }
+}
+
 const legacyDataService = {
   // 1. TOURNAMENT & SETTINGS
   /**
@@ -968,7 +1054,8 @@ const legacyDataService = {
     return s.players;
   },
 
-  async createPlayer(playerData: Omit<Player, 'id' | 'created_at' | 'updated_at'>): Promise<Player> {
+  async createPlayer(input: PlayerInput): Promise<Player> {
+    const { team_id: teamId, ...playerData } = input;
     const s = localStore.slice(playerData.tournament_id);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -994,6 +1081,7 @@ const legacyDataService = {
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
+    placeLocally(s, newPlayer, { status: newPlayer.registration_status, member: null, pool: true }, teamId);
     s.players.push(newPlayer);
     if (playerData.registration_status === 'auction_pool') {
       s.auctionPlayers.push({
@@ -1013,7 +1101,8 @@ const legacyDataService = {
     return newPlayer;
   },
 
-  async updatePlayer(playerId: string, updates: Partial<Player>): Promise<Player> {
+  async updatePlayer(playerId: string, input: PlayerUpdate): Promise<Player> {
+    const { team_id: teamId, ...updates } = input;
     const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -1027,9 +1116,17 @@ const legacyDataService = {
     }
     const idx = s.players.findIndex(p => p.id === playerId);
     if (idx !== -1) {
-      s.players[idx] = { ...s.players[idx], ...updates, updated_at: new Date().toISOString() };
+      const prev = s.players[idx];
+      const before: LocalPlacement = {
+        status: prev.registration_status,
+        member: s.teamMembers.find(m => m.player_id === playerId) ?? null,
+        pool: s.auctionPlayers.some(ap => ap.player_id === playerId),
+      };
+      const next = { ...prev, ...updates, updated_at: new Date().toISOString() };
+      placeLocally(s, next, before, teamId, 'player_number' in updates);
+      s.players[idx] = next;
       localStore.saveToStorage(s);
-      return s.players[idx];
+      return next;
     }
     throw new Error('Player not found');
   },

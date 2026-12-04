@@ -296,16 +296,137 @@ export async function players(c: Ctx, p: Record<string, string>): Promise<Respon
 
 const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'stats', 'notes', 'registration_status'] as const;
 
-/** POST /api/players: auction-pool players also join the auction catalogue (at the end). */
+/**
+ * `team_id` in a player body: undefined = leave the squad alone, null = no team, else a team id.
+ * Only pre-registered players take a team here; pool players get theirs when sold.
+ */
+function teamIdOf(body: Record<string, unknown>): string | null | undefined {
+  if (!('team_id' in body)) return undefined;
+  if (body.team_id === null || body.team_id === '') return null;
+  return id(body, 'team_id');
+}
+
+interface Placement {
+  status: string;
+  member: { team_id: string; assignment_type: string } | null;
+  pool: { status: string } | null;
+}
+
+async function placementOf(db: D1Database, tournamentId: string, playerId: string): Promise<Placement> {
+  const [p, m, a] = await db.batch([
+    db.prepare('SELECT registration_status AS status FROM players WHERE id = ?').bind(playerId),
+    db.prepare('SELECT team_id, assignment_type FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+    db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+  ]);
+  return {
+    status: String((p.results[0] as { status?: string } | undefined)?.status ?? 'auction_pool'),
+    member: (m.results[0] as Placement['member']) ?? null,
+    pool: (a.results[0] as Placement['pool']) ?? null,
+  };
+}
+
+/**
+ * Checks a squad / pool change before anything is written and returns the statements that
+ * apply it: joining, moving or leaving a team (pre-registered only), and entering or leaving
+ * the auction catalogue when the registration status changes. Auction sales are never undone
+ * here; that is the auction console's job.
+ */
+async function placementPlan(
+  db: D1Database,
+  tournamentId: string,
+  playerId: string,
+  before: Placement,
+  next: { status: string; teamId: string | null | undefined; jersey: number | null | undefined },
+): Promise<D1PreparedStatement[]> {
+  const sold = before.member?.assignment_type === 'auction_acquired' || before.pool?.status === 'sold';
+  const statusChanged = next.status !== before.status;
+  if (before.pool?.status === 'in_ring' && statusChanged) throw conflict('This player is in the auction ring. Sell or mark unsold first.');
+  if (sold && statusChanged) throw conflict('This player was bought at auction; undo the sale on the auction console first.');
+  if (sold && next.teamId !== undefined && next.teamId !== before.member?.team_id) {
+    throw conflict('This player was bought at auction; undo the sale on the auction console to change the team.');
+  }
+  if (next.status === 'auction_pool' && next.teamId) {
+    throw badRequest('Auction pool players get their team when they are sold. Set the player to pre-registered to choose a team.');
+  }
+
+  const out: D1PreparedStatement[] = [];
+  // Where the player should end up (undefined = unchanged).
+  let target: string | null | undefined = next.teamId;
+  if (next.status === 'auction_pool' && before.member && !sold) target = null;
+
+  if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
+    if (target === null) {
+      out.push(db.prepare("DELETE FROM team_members WHERE tournament_id = ? AND player_id = ? AND assignment_type <> 'auction_acquired'").bind(tournamentId, playerId));
+    } else {
+      const row = await db
+        .prepare(
+          `SELECT t.name, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS n,
+                  (SELECT max_squad_size FROM tournament_settings WHERE tournament_id = t.tournament_id) AS cap
+             FROM teams t WHERE t.id = ? AND t.tournament_id = ?`,
+        )
+        .bind(target, tournamentId)
+        .first<{ name: string; n: number; cap: number | null }>();
+      if (!row) throw badRequest('That team is not in this tournament.');
+      if (row.cap && row.n + 1 > row.cap) throw conflict(`${row.name} already has ${row.n} players (max_squad_size is ${row.cap}).`);
+      if (before.member) {
+        out.push(
+          db.prepare('UPDATE team_members SET team_id = ?, assigned_at = ? WHERE tournament_id = ? AND player_id = ?').bind(target, nowIso(), tournamentId, playerId),
+        );
+      } else {
+        out.push(
+          db
+            .prepare(
+              `INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, jersey_number, assigned_at)
+               VALUES (?, ?, ?, ?, 'pre_registered', 0, (SELECT player_number FROM players WHERE id = ?), ?)`,
+            )
+            .bind(crypto.randomUUID(), tournamentId, target, playerId, playerId, nowIso()),
+        );
+      }
+    }
+  }
+  // The squad shirt follows the player's number.
+  if (next.jersey !== undefined && (before.member || target)) {
+    out.push(db.prepare('UPDATE team_members SET jersey_number = ? WHERE tournament_id = ? AND player_id = ?').bind(next.jersey, tournamentId, playerId));
+  }
+
+  if (statusChanged && next.status === 'pre_registered' && before.pool) {
+    out.push(db.prepare("DELETE FROM auction_players WHERE tournament_id = ? AND player_id = ? AND status <> 'sold'").bind(tournamentId, playerId));
+  }
+  if (next.status === 'auction_pool' && !before.pool) {
+    out.push(
+      db
+        .prepare(
+          `INSERT INTO auction_players (id, tournament_id, player_id, order_index, status, starting_bid)
+           SELECT ?, ?, ?, COALESCE(MAX(order_index), 0) + 1, 'upcoming',
+                  COALESCE((SELECT min_starting_bid FROM tournament_settings WHERE tournament_id = ?), 50)
+             FROM auction_players WHERE tournament_id = ?`,
+        )
+        .bind(crypto.randomUUID(), tournamentId, playerId, tournamentId, tournamentId),
+    );
+  }
+  return out;
+}
+
+/**
+ * POST /api/players: auction-pool players also join the auction catalogue (at the end);
+ * pre-registered players may name a `team_id` to join its squad.
+ */
 export async function createPlayer(c: Ctx): Promise<Response> {
   requireUser(c);
   const body = await readJson(c.request);
   const tournamentId = id(body, 'tournament_id')!;
   requireTournamentRole(c, tournamentId, 'admin');
   if (!str(body, 'full_name', { required: true, max: 120 })?.trim()) throw badRequest('full_name is required');
-  const values = encodeOrThrow('players', body, PLAYER_FIELDS);
+  const { team_id: _team, ...fields } = body;
+  const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   if (!values.position) throw badRequest('position is required');
-  const count = await c.env.DB
+  const teamId = teamIdOf(body);
+  const status = String(values.registration_status ?? 'auction_pool');
+  if (status === 'auction_pool' && teamId) {
+    throw badRequest('Auction pool players get their team when they are sold. Set the player to pre-registered to choose a team.');
+  }
+  const db = c.env.DB;
+  const count = await db
     .prepare('SELECT EXISTS(SELECT 1 FROM tournaments WHERE id = ?1) AS found, (SELECT COUNT(*) FROM players WHERE tournament_id = ?1) AS n')
     .bind(tournamentId)
     .first<{ found: number; n: number }>();
@@ -313,36 +434,45 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   if (count.n >= MAX_PLAYERS_PER_TOURNAMENT) {
     throw new HttpError(403, `A tournament can have at most ${MAX_PLAYERS_PER_TOURNAMENT} players.`, 'quota_players');
   }
+  const playerId = crypto.randomUUID();
+  // Validate the team (and its squad size) before the player row exists.
+  const fresh: Placement = { status, member: null, pool: null };
+  const plan = await placementPlan(db, tournamentId, playerId, fresh, { status, teamId, jersey: undefined });
   const now = nowIso();
-  const player = await insertRow<Player>(c.env.DB, 'players', {
+  const player = await insertRow<Player>(db, 'players', {
     registration_status: 'auction_pool',
     ...values,
-    id: crypto.randomUUID(),
+    id: playerId,
     tournament_id: tournamentId,
     created_at: now,
     updated_at: now,
   });
-  if (player.registration_status === 'auction_pool') {
-    await c.env.DB
-      .prepare(
-        `INSERT INTO auction_players (id, tournament_id, player_id, order_index, status, starting_bid)
-         SELECT ?, ?, ?, COALESCE(MAX(order_index), 0) + 1, 'upcoming',
-                COALESCE((SELECT min_starting_bid FROM tournament_settings WHERE tournament_id = ?), 50)
-           FROM auction_players WHERE tournament_id = ?`,
-      )
-      .bind(crypto.randomUUID(), tournamentId, player.id, tournamentId, tournamentId)
-      .run();
-  }
+  if (plan.length) await db.batch(plan);
   notify(c, tournamentId, 'auction', 'player');
   return json(player, 201);
 }
 
-/** PATCH /api/players/:id */
+/**
+ * PATCH /api/players/:id. An optional `team_id` moves a pre-registered player between squads
+ * (null = no team); a registration status change moves the player in or out of the auction
+ * catalogue. Sold players keep their team (undo the sale on the auction console).
+ */
 export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<Response> {
-  await requireRowRole(c, 'players', p.id, 'admin');
-  const values = encodeOrThrow('players', await readJson(c.request), PLAYER_FIELDS);
-  const player = await updateRow<Player>(c.env.DB, 'players', { col: 'id', val: p.id }, values);
+  const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');
+  const body = await readJson(c.request);
+  const { team_id: _team, ...fields } = body;
+  const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
+  const db = c.env.DB;
+  const before = await placementOf(db, tournamentId, p.id);
+  const plan = await placementPlan(db, tournamentId, p.id, before, {
+    status: String(values.registration_status ?? before.status),
+    teamId: teamIdOf(body),
+    jersey: 'player_number' in values ? (values.player_number as number | null) : undefined,
+  });
+  const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values);
+  if (plan.length) await db.batch(plan);
   notify(c, player.tournament_id, 'auction', 'player');
+  if (plan.length) notify(c, player.tournament_id, 'auction', 'team');
   return json(player);
 }
 

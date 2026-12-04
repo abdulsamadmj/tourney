@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Player, PlayerPosition, RegistrationStatus, Team } from '@/types/database.types';
+import type { Player, PlayerPosition, RegistrationStatus, Team, TeamMember } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
@@ -30,6 +30,7 @@ export const PlayersManagementPage: React.FC = () => {
   const [players, setPlayers] = useState<Player[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [playerTeamMap, setPlayerTeamMap] = useState<Record<string, Team>>({});
+  const [memberMap, setMemberMap] = useState<Record<string, TeamMember>>({});
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'table' | 'cards'>('table');
   const reduce = useReducedMotion();
@@ -54,10 +55,13 @@ export const PlayersManagementPage: React.FC = () => {
   const [nickname, setNickname] = useState('');
   const [photoUrl, setPhotoUrl] = useState('');
   const [position, setPosition] = useState<PlayerPosition>('FWD');
-  const [playerNumber, setPlayerNumber] = useState<number>(10);
+  /** Text so the field can be left empty (no number). */
+  const [playerNumber, setPlayerNumber] = useState('');
   const [rating, setRating] = useState<number>(80);
   const [notes, setNotes] = useState('');
   const [regStatus, setRegStatus] = useState<RegistrationStatus>('auction_pool');
+  /** Squad for a pre-registered player ('' = no team). */
+  const [teamId, setTeamId] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
@@ -75,12 +79,15 @@ export const PlayersManagementPage: React.FC = () => {
       setTeams(teamsData);
 
       const map: Record<string, Team> = {};
+      const members: Record<string, TeamMember> = {};
       for (const team of teamsData) {
         for (const member of team.members || []) {
           map[member.player_id] = team;
+          members[member.player_id] = member;
         }
       }
       setPlayerTeamMap(map);
+      setMemberMap(members);
     } catch (err: any) {
       error('Failed to load players', err.message);
     } finally {
@@ -97,10 +104,11 @@ export const PlayersManagementPage: React.FC = () => {
     setNickname('');
     setPhotoUrl('');
     setPosition('FWD');
-    setPlayerNumber(10);
+    setPlayerNumber('');
     setRating(80);
     setNotes('');
     setRegStatus('auction_pool');
+    setTeamId('');
     setIsAddModalOpen(true);
   };
 
@@ -110,12 +118,20 @@ export const PlayersManagementPage: React.FC = () => {
     setNickname(p.nickname || '');
     setPhotoUrl(p.photo_url || '');
     setPosition(p.position);
-    setPlayerNumber(p.player_number || 10);
+    setPlayerNumber(p.player_number == null ? '' : String(p.player_number));
     setRating(p.rating || 80);
     setNotes(p.notes || '');
     setRegStatus(p.registration_status);
+    setTeamId(playerTeamMap[p.id]?.id ?? '');
     setIsEditModalOpen(true);
   };
+
+  const jerseyValue = () => (playerNumber.trim() === '' ? null : Number(playerNumber));
+  /** The team that bought the player being edited at auction, if any. */
+  const soldTo =
+    isEditModalOpen && selectedPlayer && memberMap[selectedPlayer.id]?.assignment_type === 'auction_acquired'
+      ? playerTeamMap[selectedPlayer.id]
+      : undefined;
 
   const handleOpenDelete = (p: Player) => {
     setSelectedPlayer(p);
@@ -138,11 +154,12 @@ export const PlayersManagementPage: React.FC = () => {
         nickname: nickname || null,
         photo_url: photoUrl || null,
         position,
-        player_number: playerNumber,
+        player_number: jerseyValue(),
         rating,
         stats: {},
         notes: notes || null,
         registration_status: regStatus,
+        team_id: regStatus === 'pre_registered' && teamId ? teamId : null,
       });
       success('Player Registered', `${fullName} added to ${regStatus.replace('_', ' ')}.`);
       setIsAddModalOpen(false);
@@ -164,11 +181,13 @@ export const PlayersManagementPage: React.FC = () => {
         nickname: nickname || null,
         photo_url: photoUrl || null,
         position,
-        player_number: playerNumber,
+        player_number: jerseyValue(),
         rating,
         stats: {},
         notes: notes || null,
         registration_status: regStatus,
+        // A player bought at auction keeps the team the sale gave them.
+        ...(soldTo ? {} : { team_id: regStatus === 'pre_registered' && teamId ? teamId : null }),
       });
       success('Player Updated', 'Profile updated successfully.');
       setIsEditModalOpen(false);
@@ -527,20 +546,43 @@ export const PlayersManagementPage: React.FC = () => {
                 value={regStatus}
                 onChange={(e) => setRegStatus(e.target.value as RegistrationStatus)}
                 className="tf-input w-full"
+                disabled={!!soldTo}
               >
                 <option value="auction_pool">Live Auction Pool (Biddable)</option>
                 <option value="pre_registered">Pre-Registered (Direct Assignment)</option>
               </select>
             </Field>
 
+            <Field label="Team" className="sm:col-span-2">
+              {soldTo ? (
+                <p className="tf-input w-full text-muted" data-testid="player-team-sold">
+                  {soldTo.name} (bought at auction; undo the sale on the auction console to change it)
+                </p>
+              ) : regStatus === 'pre_registered' ? (
+                <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
+                  <option value="">No team yet</option>
+                  {teams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({(t.members || []).length} players)
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <p className="text-xs text-muted py-2">Auction pool players join a team when they are sold.</p>
+              )}
+            </Field>
+
             <Field label="Jersey Number">
               <input
                 type="number"
-                min="1"
-                max="99"
+                min="0"
+                max="999"
+                step="1"
                 value={playerNumber}
-                onChange={(e) => setPlayerNumber(parseInt(e.target.value) || 10)}
+                onChange={(e) => setPlayerNumber(e.target.value)}
+                placeholder="None"
                 className="tf-input w-full font-mono tabular-nums"
+                data-testid="player-jersey"
               />
             </Field>
 
