@@ -21,6 +21,7 @@ import {
 } from '@/lib/tournament/limits';
 import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
+import { MalayalamCommentaryPanel } from './MalayalamCommentaryPanel';
 
 
 const Field: React.FC<{ label: string; hint?: string; className?: string; tall?: boolean; children: React.ReactNode }> = ({
@@ -352,6 +353,8 @@ export const TournamentSettingsPage: React.FC = () => {
         </div>
       </div>
     </form>
+
+    <MalayalamCommentaryPanel />
 
     {isOwner && (
       <OwnerSections

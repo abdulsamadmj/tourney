@@ -18,6 +18,7 @@ import {
   usePrefersReducedMotion,
 } from './live';
 import { RandomiserReveal } from './randomiser';
+import { CommentaryCredit } from './CommentaryCredit';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -120,6 +121,7 @@ export const LiveAuctionScreen: React.FC = () => {
           Demo
         </span>
       )}
+      <CommentaryCredit />
       <DemoDock hideToggle={kiosk} />
     </div>
   );

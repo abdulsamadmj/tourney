@@ -6,7 +6,8 @@
  * the library plays the clip rendered for exactly that text and reference. A line whose clips are
  * not all in the manifest is skipped (never spoken late, never in another voice).
  */
-import type { IntensityLevel } from '@/features/auction/live/intensity';
+/** Same values as IntensityLevel (src/features/auction/live/intensity.ts), declared here so the Worker and scripts can import this file. */
+export type IntensityLevel = 'calm' | 'building' | 'heated' | 'frenzy';
 
 /** Commentary language. 'en' = the existing English auctioneer. */
 export type CommentaryLang = 'en' | 'ml';
@@ -39,6 +40,18 @@ export interface ClipEntry {
   ms: number;
 }
 
+/**
+ * Spoken (Malayalam script) forms of the roster's names, as the clips were rendered: the runtime
+ * builds its roster from the same spellings, so every name part it asks for is in the manifest.
+ * Teams and players are keyed by id (or by the written name), organisations by the text as written
+ * in the player notes (before " · "). A team's form is without the "Team" prefix.
+ */
+export interface SpokenNames {
+  teams?: Record<string, string>;
+  players?: Record<string, string>;
+  orgs?: Record<string, string>;
+}
+
 /** narration/<tournamentId>/manifest.json */
 export interface ClipManifest {
   version: 1;
@@ -51,6 +64,8 @@ export interface ClipManifest {
   credit: string;
   generatedAt: string;
   clips: ClipEntry[];
+  /** Name spellings the clips were rendered from (scripts/narration/sync.ts --spoken). */
+  spoken?: SpokenNames;
 }
 
 /** Text normalisation shared by the renderer and the player: same text, same key. */

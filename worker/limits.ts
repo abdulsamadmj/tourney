@@ -56,6 +56,7 @@ export const RATE_BUCKETS = {
   tournamentCreate: 'tournament_create',
   memberInvite: 'member_invite',
   oauthStart: 'oauth_start',
+  narrationClip: 'narration_clip',
 } as const;
 
 /** POST /api/auth/google/start with intent `continue`: per IP per hour. */
@@ -108,6 +109,17 @@ export const memberInviteRateRule = (userId: string): RateRule => ({
   key: userId,
   max: MEMBER_INVITES_PER_USER_DAY,
   windowSec: DAY,
+});
+
+/** New commentary clips stored per tournament per day (worker/routes/narration.ts; a full render is about 730). */
+export const NARRATION_CLIPS_PER_TOURNAMENT_DAY = 3000;
+
+export const narrationClipRateRule = (tournamentId: string): RateRule => ({
+  bucket: RATE_BUCKETS.narrationClip,
+  key: tournamentId,
+  max: NARRATION_CLIPS_PER_TOURNAMENT_DAY,
+  windowSec: DAY,
+  message: 'Too many new commentary clips today for this tournament. Try again tomorrow.',
 });
 
 export interface RateRule {

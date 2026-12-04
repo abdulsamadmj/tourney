@@ -22,6 +22,13 @@
  *   throttle; delivery.ts). Color lines (gap callouts) play only from rendered clips, never late.
  * - Dev (or `?narrlog=1`): `window.__tinkerNarration` collects every line ({ t, at, text, kind, provider, cached,
  *   waitMs, cut?, dropped?, skipped?, level?, heat?, hush?, callout? }); `window.__tinkerAnnouncer` is the engine.
+ *  - Library (Malayalam commentary, docs/design/MALAYALAM_COMMENTARY.md): pre-rendered clips of the
+ *    tournament (library/clipLibrary.ts, its own lazy chunk), selected when Malayalam is wanted (pref
+ *    `tinker_commentary` or `?commentary=ml`), the page told the engine its tournament
+ *    (`setCommentaryTournament`) and the owner switched the manifest on. Then only
+ *    `sayCommentary(CommentaryLine)` speaks (same line kinds, priorities and no-backlog rules); English
+ *    lines are dropped (never English in the middle of Malayalam), Kokoro is not loaded, and a line
+ *    whose clips are not all decoded is skipped at once. Otherwise everything above is unchanged.
  */
 import { sfxEngine } from '@/lib/sfx/engine';
 import { Narrator, type LineKind, type SayOptions } from './narrator';
@@ -44,13 +51,32 @@ import { narratorStatusLabel, onClipFailed, onClipLate, routeLine, type NeuralSt
 import type { Line } from './script';
 import { DEFAULT_KOKORO_VOICE } from './neural/protocol';
 import type { KokoroClient, NeuralStatus } from './neural/client';
+import type { ClipManifest, CommentaryKind, CommentaryLang, CommentaryLine, VoiceRef } from '@/lib/commentary/types';
+import type { ClipLibrary, ClipLibraryState } from './library/clipLibrary';
+import { COMMENTARY_STORAGE_KEY, commentaryUrlOverride, parseCommentaryPref, serializeCommentaryPref, type CommentaryPref } from './library/prefs';
 
 export interface AnnouncerVoiceInfo {
   name: string;
   lang: string;
 }
 
-export type NarratorProvider = 'neural' | 'browser';
+export type NarratorProvider = 'neural' | 'browser' | 'library';
+
+/** Commentary language and the Malayalam clip library (snapshot). */
+export interface CommentaryInfo {
+  /** Language wanted (pref, or `?commentary=`). */
+  lang: CommentaryLang;
+  /** `?commentary=` forced it for this page load. */
+  forced: boolean;
+  /** Clip library state (null: English, or no tournament set). */
+  library: ClipLibraryState | null;
+  /** Malayalam commentary speaks (wanted, manifest loaded and switched on by the owner). */
+  active: boolean;
+  /** Stage credit while active (manifest.credit), else null. */
+  credit: string | null;
+  /** Clips in the manifest. */
+  clips: number;
+}
 
 export interface AnnouncerSnapshot {
   /** Some voice is available (speechSynthesis or Web Audio for the neural voice). */
@@ -91,6 +117,8 @@ export interface AnnouncerSnapshot {
   pitchLift: boolean;
   /** Human status for the popover / tooltip (also says why the narrator is silent). */
   status: string;
+  /** Commentary language / Malayalam clip library. */
+  commentary: CommentaryInfo;
 }
 
 export interface NarrationLogEntry {
@@ -131,6 +159,28 @@ export interface NarrationLogEntry {
 }
 
 const GESTURES = ['pointerdown', 'keydown', 'touchend', 'mousedown'] as const;
+/** Narrator line kind of a commentary line (same priorities as the English lines). */
+const COMMENTARY_KIND: Record<CommentaryKind, LineKind> = {
+  nominate: 'major',
+  sold: 'major',
+  unsold: 'major',
+  status: 'major',
+  bid: 'bid',
+  timer: 'timer',
+  color: 'color',
+};
+
+/** The narrator's key for a commentary line (its parts' text). */
+export const commentaryText = (line: CommentaryLine) => line.parts.map(p => p.text).join(' ');
+
+function readCommentaryPref(): CommentaryPref {
+  try {
+    return parseCommentaryPref(window.localStorage.getItem(COMMENTARY_STORAGE_KEY));
+  } catch {
+    return parseCommentaryPref(null);
+  }
+}
+
 /** Max wait for a neural clip, by line kind. */
 const NEURAL_WAIT_MS: Record<LineKind, number> = { bid: 700, timer: 700, major: 1500, color: 0 };
 
@@ -195,7 +245,16 @@ class AnnouncerEngine {
   /** Speed and clip parts per line text (set by `say`, read when the line starts). */
   private lines = new Map<
     string,
-    { speed: number; parts: string[]; alt?: string[]; plain?: string[]; callout?: CalloutId; settle?: (o: 'spoken' | 'cut' | 'dropped') => void }
+    {
+      speed: number;
+      parts: string[];
+      alt?: string[];
+      plain?: string[];
+      callout?: CalloutId;
+      settle?: (o: 'spoken' | 'cut' | 'dropped') => void;
+      /** A Malayalam commentary line (played by the clip library only). */
+      commentary?: CommentaryLine;
+    }
   >();
   private neuralClient: KokoroClient | null = null;
   private neuralStatus: NeuralStatus | null = null;
@@ -203,6 +262,15 @@ class AnnouncerEngine {
   private readyListeners = new Set<() => void>();
   private log: NarrationLogEntry[] | null = null;
   private logStart = 0;
+  /** Commentary language pref (`tinker_commentary`) and `?commentary=` override. */
+  private commentaryPref: CommentaryPref = { lang: 'en' };
+  private forcedLang: CommentaryLang | null = null;
+  /** Tournament whose clip manifest the library loads (setCommentaryTournament). */
+  private libraryTournament: string | null = null;
+  private library: ClipLibrary | null = null;
+  private libraryLoading = false;
+  /** The library chunk failed to load: English as usual. */
+  private libraryFailed = false;
   readonly narrator: Narrator;
 
   constructor() {
@@ -241,6 +309,8 @@ class AnnouncerEngine {
     this.forcedOn = narrateUrlOverride(window.location?.search);
     this.forcedFallback = fallbackUrlOverride(window.location?.search);
     this.forcedIntensity = intensityUrlOverride(window.location?.search);
+    this.commentaryPref = readCommentaryPref();
+    this.forcedLang = commentaryUrlOverride(window.location?.search);
     if (debugHooks()) {
       this.log = [];
       this.logStart = Date.now();
@@ -312,6 +382,11 @@ class AnnouncerEngine {
     window.addEventListener('focus', () => this.claim());
     window.addEventListener('pagehide', () => this.narrator.stop());
     window.addEventListener('storage', e => {
+      if (e.key === COMMENTARY_STORAGE_KEY) {
+        this.commentaryPref = parseCommentaryPref(e.newValue);
+        this.onLangChanged();
+        return;
+      }
       if (e.key !== ANNOUNCER_STORAGE_KEY) return;
       this.pref = parseAnnouncerPref(e.newValue);
       this.pickVoice();
@@ -357,7 +432,10 @@ class AnnouncerEngine {
     const prev = this.delivery;
     this.delivery = d;
     if (d.bidGapMs !== prev.bidGapMs || d === NEUTRAL_DELIVERY) this.narrator.setBidGap(d.bidGapMs);
-    if (d.presenceDb !== prev.presenceDb || d.wet !== prev.wet) this.neuralClient?.setHall(d);
+    if (d.presenceDb !== prev.presenceDb || d.wet !== prev.wet) {
+      this.neuralClient?.setHall(d);
+      this.library?.setHall(d);
+    }
   }
 
   /** Current delivery (debug / tests). */
@@ -394,6 +472,8 @@ class AnnouncerEngine {
   /** Lazy-load the Kokoro chunk + worker: only when the narrator is on, mounted, visible. */
   private maybeLoadNeural() {
     if (this.neuralClient || this.neuralLoading || !canNeural()) return;
+    // Malayalam commentary on (or its manifest still loading): no English voice to load.
+    if (this.libraryPending()) return;
     if (!this.pref.neural || !this.isOn() || !this.mounts || !this.visible()) return;
     this.neuralLoading = true;
     this.neuralStatus = { state: 'loading', progress: 0, device: null, dtype: null, loadMs: null, weak: false, error: null };
@@ -476,6 +556,12 @@ class AnnouncerEngine {
   say(line: Line | string | null | undefined, kind: LineKind, o?: SayOptions) {
     if (!line) return;
     const text = typeof line === 'string' ? line : line.text;
+    if (!o?.force && this.commentaryActive()) {
+      // Malayalam commentary: never an English line in the middle of it.
+      this.record({ text, kind, at: Date.now(), dropped: 'malayalam' });
+      o?.onSettle?.('dropped');
+      return;
+    }
     const speed = typeof line === 'string' ? 1 : line.speed;
     const parts = typeof line === 'string' ? [line] : line.parts?.length ? line.parts : [line.text];
     this.lines.set(
@@ -486,6 +572,188 @@ class AnnouncerEngine {
     );
     if (this.lines.size > 300) this.lines.delete(this.lines.keys().next().value as string);
     this.narrator.say(text, kind, o);
+  }
+
+  /* ---------------------------------------------------------------- commentary (Malayalam clips) */
+
+  /** Commentary language wanted (pref, or `?commentary=` for this page load). */
+  get commentaryLang(): CommentaryLang {
+    return this.forcedLang ?? this.commentaryPref.lang;
+  }
+
+  /** Choose the commentary language (persisted; clears a `?commentary` override). */
+  setCommentaryLang(lang: CommentaryLang) {
+    this.forcedLang = null;
+    this.commentaryPref = { lang };
+    try {
+      window.localStorage.setItem(COMMENTARY_STORAGE_KEY, serializeCommentaryPref(this.commentaryPref));
+    } catch {
+      /* storage unavailable */
+    }
+    this.onLangChanged();
+  }
+
+  private onLangChanged() {
+    if (this.commentaryLang !== 'ml') this.library?.prefetch([]);
+    this.narrator.stop();
+    this.maybeLoadLibrary();
+    this.maybeLoadNeural();
+    this.refresh();
+  }
+
+  /**
+   * The tournament whose clip manifest Malayalam commentary uses (null: none). The page that
+   * narrates calls this once it knows the tournament; the manifest loads only while Malayalam is
+   * wanted.
+   */
+  setCommentaryTournament(tournamentId: string | null) {
+    if (tournamentId === this.libraryTournament) return;
+    this.libraryTournament = tournamentId;
+    if (this.library && this.library.tournamentId !== tournamentId) {
+      this.library.dispose();
+      this.library = null;
+    }
+    this.maybeLoadLibrary();
+    this.maybeLoadNeural();
+    this.refresh();
+  }
+
+  /** Re-read the manifest (after the owner switched it on or off). */
+  reloadCommentary(): Promise<void> {
+    const lib = this.library;
+    if (!lib) return Promise.resolve();
+    return lib.reload().then(() => {
+      this.maybeLoadNeural();
+      this.refresh();
+    });
+  }
+
+  private maybeLoadLibrary() {
+    if (this.library || this.libraryLoading || this.commentaryLang !== 'ml' || !this.libraryTournament || typeof window === 'undefined') return;
+    const id = this.libraryTournament;
+    this.libraryLoading = true;
+    import('./library/clipLibrary')
+      .then(m => {
+        if (this.libraryTournament !== id) return;
+        // warmAll: keep every clip's compressed bytes (~10 MB) so prefetching is decode-only.
+        const lib = m.createClipLibrary({ tournamentId: id, warmAll: true, onState: () => this.refresh() });
+        lib.setHall(this.delivery);
+        this.library = lib;
+        if (debugHooks()) (window as unknown as { __tinkerClipLibrary?: ClipLibrary }).__tinkerClipLibrary = lib;
+        return lib.load().then(() => {
+          // Not switched on / no clips: the English voice may load after all.
+          this.maybeLoadNeural();
+          this.refresh();
+        });
+      })
+      .catch(() => {
+        this.libraryFailed = true;
+      })
+      .finally(() => {
+        this.libraryLoading = false;
+        this.maybeLoadNeural();
+        this.refresh();
+      });
+  }
+
+  /** The clip library, when Malayalam commentary speaks. */
+  private activeLibrary(): ClipLibrary | null {
+    const lib = this.library;
+    return lib && this.commentaryLang === 'ml' && lib.enabled ? lib : null;
+  }
+
+  /** Malayalam commentary speaks (wanted + manifest on): English lines are dropped. */
+  commentaryActive(): boolean {
+    return !!this.activeLibrary();
+  }
+
+  /** Malayalam wanted for a tournament whose manifest is loading or switched on: don't load Kokoro. */
+  private libraryPending(): boolean {
+    if (this.commentaryLang !== 'ml' || !this.libraryTournament) return false;
+    if (!this.library) return !this.libraryFailed; // loading (or about to)
+    return this.library.state === 'loading' || this.library.enabled;
+  }
+
+  /**
+   * Speak a commentary line (Malayalam clips) through the narrator's kind / priority / no-backlog
+   * rules. Returns false (nothing queued) when Malayalam commentary is not active or a part is not
+   * in the manifest. A line whose clips are not decoded when its turn comes is skipped, never late.
+   * `o.durationMs` defaults to the clips' length (color lines: the countdown check).
+   */
+  sayCommentary(line: CommentaryLine | null | undefined, o?: SayOptions): boolean {
+    if (!line?.parts?.length) return false;
+    const text = commentaryText(line);
+    const kind = COMMENTARY_KIND[line.kind] ?? 'color';
+    const lib = this.activeLibrary();
+    if (!lib || !lib.has(line)) {
+      this.record({ text, kind, at: Date.now(), dropped: lib ? 'not-rendered' : 'commentary-off' });
+      o?.onSettle?.('dropped');
+      return false;
+    }
+    this.lines.set(text, { speed: 1, parts: [text], commentary: line, ...(o?.onSettle ? { settle: o.onSettle } : {}) });
+    // Decode its parts now (bytes are usually held): a delayed or waiting line is then ready.
+    lib.prime(line);
+    if (this.lines.size > 300) this.lines.delete(this.lines.keys().next().value as string);
+    const durationMs = o?.durationMs ?? lib.estimateMs(line, this.delivery) ?? undefined;
+    this.narrator.say(text, kind, { ...o, ...(durationMs != null ? { durationMs } : {}) });
+    return true;
+  }
+
+  /** Replace the commentary prefetch queue (most likely first). No-op unless Malayalam commentary is active. */
+  prefetchCommentary(lines: CommentaryLine[]) {
+    const lib = this.activeLibrary();
+    if (!lib || !this.isOn() || !this.visible() || !this.leader) return;
+    lib.prefetch(lines);
+  }
+
+  /** The manifest Malayalam commentary speaks from (null when not active). */
+  commentaryManifest(): ClipManifest | null {
+    return this.activeLibrary()?.manifest ?? null;
+  }
+
+  /** This clip is in the active manifest. */
+  commentaryHas(ref: VoiceRef, text: string): boolean {
+    return !!this.activeLibrary()?.entry({ ref, text });
+  }
+
+  /** Expected duration (ms) of a commentary line at the current delivery; null when not rendered. */
+  estimateCommentaryMs(line: CommentaryLine): number | null {
+    return this.activeLibrary()?.estimateMs(line, this.delivery) ?? null;
+  }
+
+  /** The line's clips are all decoded (it would play now). */
+  commentaryReady(line: CommentaryLine): boolean {
+    return !!this.activeLibrary()?.ready(line);
+  }
+
+  private speakCommentary(text: string, line: CommentaryLine, onEnd: (skipped?: boolean) => void) {
+    const e = this.entry(text);
+    const lib = this.activeLibrary();
+    if (!lib) {
+      if (e) Object.assign(e, { provider: 'library' as const, skipped: true, silent: 'commentary-off' });
+      onEnd(true);
+      return;
+    }
+    const ctx = sfxEngine().context();
+    if ((!ctx || ctx.state !== 'running') && this.activated()) sfxEngine().unlock();
+    const d = this.delivery;
+    const ready = lib.ready(line);
+    const stop = lib.play(
+      line,
+      d,
+      () => {
+        if (this.stopClip === stop) this.stopClip = null;
+        onEnd();
+      },
+      this.pref.volume
+    );
+    if (!stop) {
+      if (e) Object.assign(e, { provider: 'library' as const, skipped: true, silent: ready ? 'audio-locked' : 'not-decoded' });
+      onEnd(true);
+      return;
+    }
+    if (e) Object.assign(e, { provider: 'library' as const, cached: true, waitMs: 0 }, d.rate !== 1 ? { rate: d.rate } : {});
+    this.stopClip = stop;
   }
 
   /** "Test voice": speaks even when the narrator is off. */
@@ -540,6 +808,7 @@ class AnnouncerEngine {
   private speakNow(text: string, onEnd: (skipped?: boolean) => void, kind: LineKind) {
     const token = ++this.speakToken;
     const meta = this.lines.get(text);
+    if (meta?.commentary) return this.speakCommentary(text, meta.commentary, onEnd);
     const speed = this.speedOf(meta?.speed ?? 1);
     let parts = meta?.parts ?? [text];
     const c = this.neuralReady();
@@ -756,6 +1025,7 @@ class AnnouncerEngine {
       // Off: stop speech now and drop any queued pre-rendering.
       this.narrator.stop();
       this.neuralClient?.prefetch([]);
+      this.library?.prefetch([]);
     }
   }
 
@@ -790,6 +1060,42 @@ class AnnouncerEngine {
   private build(): AnnouncerSnapshot {
     const ranked = rankVoices(this.voices);
     const ns = this.neuralStatus;
+    const lib = this.commentaryLang === 'ml' ? this.library : null;
+    const active = !!lib && lib.enabled;
+    const commentary: CommentaryInfo = {
+      lang: this.commentaryLang,
+      forced: this.forcedLang !== null,
+      library: lib ? lib.state : this.commentaryLang === 'ml' && this.libraryTournament ? 'loading' : null,
+      active,
+      credit: active ? lib!.credit || null : null,
+      clips: lib?.manifest?.clips.length ?? 0,
+    };
+    if (active) {
+      return {
+        supported: canNeural(),
+        on: this.isOn(),
+        forced: this.forcedOn !== null,
+        context: this.context,
+        voices: ranked.map(v => ({ name: v.name, lang: v.lang })),
+        voice: this.voice?.name ?? null,
+        chosenVoice: this.pref.voice,
+        rate: this.pref.rate,
+        pitch: this.pref.pitch,
+        volume: this.pref.volume,
+        unlocked: typeof window === 'undefined' ? false : this.activated(),
+        neural: this.pref.neural,
+        neuralVoice: this.neuralVoiceId(),
+        neuralStatus: ns ? { ...ns } : null,
+        provider: 'library',
+        fallback: this.fallbackOn(),
+        fallbackForced: this.forcedFallback !== null,
+        intensity: this.intensityOn,
+        intensityForced: this.forcedIntensity !== null,
+        pitchLift: this.pref.pitchLift,
+        status: this.isOn() ? `Malayalam commentary (${commentary.clips} clips)` : 'Off',
+        commentary,
+      };
+    }
     return {
       supported: !!synth() || canNeural(),
       on: this.isOn(),
@@ -818,6 +1124,7 @@ class AnnouncerEngine {
         status: ns,
         neuralSupported: canNeural(),
       }),
+      commentary,
     };
   }
 

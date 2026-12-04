@@ -1,10 +1,13 @@
 /**
  * Neural narrator client (lazy chunk, loaded only when the narrator is on): owns the Kokoro
  * worker, an LRU of rendered AudioBuffers, idle-time prefetch, and playback through the shared
- * sfx AudioContext with an "auction hall" chain (presence EQ, light compression, short room).
+ * sfx AudioContext with an "auction hall" chain (presence EQ, light compression, short room;
+ * ../hall.ts, shared with the commentary clip library).
  */
-import { sfxEngine } from '@/lib/sfx/engine';
+import { joinBuffers, playBuffer, setHall, trimSilence } from '../hall';
 import type { Job, WorkerIn, WorkerOut } from './protocol';
+
+export { trimSilence };
 
 export interface NeuralStatus {
   state: 'loading' | 'ready' | 'error';
@@ -31,18 +34,6 @@ export interface NeuralStats {
 const LRU_MAX = 480;
 /** Synthesis slower than this fraction of realtime marks the device as slow. */
 const SLOW_RTF = 0.6;
-/** Pause between joined clip parts (s). */
-const PART_GAP = 0.06;
-
-/** Trim leading / trailing near-silence (keeps 25ms of air) so joined parts flow. */
-export function trimSilence(pcm: Float32Array, sampleRate: number, threshold = 0.012): Float32Array {
-  let a = 0;
-  let b = pcm.length - 1;
-  while (a < b && Math.abs(pcm[a]) < threshold) a++;
-  while (b > a && Math.abs(pcm[b]) < threshold) b--;
-  const pad = Math.round(sampleRate * 0.025);
-  return pcm.subarray(Math.max(0, a - pad), Math.min(pcm.length, b + pad + 1));
-}
 const keyOf = (voice: string, speed: number, text: string) => `${voice}|${speed.toFixed(2)}|${text}`;
 
 export interface KokoroClient {
@@ -150,57 +141,6 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
   };
   send({ t: 'load', prefer: opts.prefer ?? 'auto' });
 
-  /* ---------------------------------------------------------------- hall chain */
-  let hall: { ctx: AudioContext; input: GainNode; presence: BiquadFilterNode; wet: GainNode } | null = null;
-  let hallTarget = { presenceDb: 3.5, wet: 0.16 };
-  const hallFor = (ctx: AudioContext) => {
-    if (hall && hall.ctx === ctx) return hall.input;
-    const input = ctx.createGain();
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 85;
-    const body = ctx.createBiquadFilter();
-    body.type = 'lowshelf';
-    body.frequency.value = 180;
-    body.gain.value = 2;
-    const presence = ctx.createBiquadFilter();
-    presence.type = 'peaking';
-    presence.frequency.value = 3200;
-    presence.Q.value = 0.9;
-    presence.gain.value = hallTarget.presenceDb;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -22;
-    comp.knee.value = 8;
-    comp.ratio.value = 3.2;
-    comp.attack.value = 0.004;
-    comp.release.value = 0.14;
-    const dry = ctx.createGain();
-    dry.gain.value = 1.15;
-    // Short room: generated stereo impulse (~0.7s exponential decay, 14ms pre-delay).
-    const len = Math.floor(ctx.sampleRate * 0.7);
-    const pre = Math.floor(ctx.sampleRate * 0.014);
-    const ir = ctx.createBuffer(2, len + pre, ctx.sampleRate);
-    for (let ch = 0; ch < 2; ch++) {
-      const d = ir.getChannelData(ch);
-      for (let i = 0; i < len; i++) d[i + pre] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
-    }
-    const room = ctx.createConvolver();
-    room.buffer = ir;
-    const wet = ctx.createGain();
-    wet.gain.value = hallTarget.wet;
-    input.connect(hp);
-    hp.connect(body);
-    body.connect(presence);
-    presence.connect(comp);
-    comp.connect(dry);
-    dry.connect(ctx.destination);
-    comp.connect(room);
-    room.connect(wet);
-    wet.connect(ctx.destination);
-    hall = { ctx, input, presence, wet };
-    return input;
-  };
-
   const client: KokoroClient = {
     status,
     stats,
@@ -246,66 +186,16 @@ export function createKokoroClient(opts: { voice: string; onStatus: (s: NeuralSt
       waiters.delete(k);
     },
 
-    join(bufs, gapSec = PART_GAP) {
-      if (bufs.length === 1) return bufs[0];
-      const sr = bufs[0].sampleRate;
-      const gap = Math.round(sr * Math.max(0, gapSec));
-      const len = bufs.reduce((n, b) => n + b.length, 0) + gap * (bufs.length - 1);
-      const out = new AudioBuffer({ length: len, sampleRate: sr, numberOfChannels: 1 });
-      const data = out.getChannelData(0);
-      let at = 0;
-      bufs.forEach(b => {
-        data.set(b.getChannelData(0), at);
-        at += b.length + gap;
-      });
-      return out;
+    join(bufs, gapSec) {
+      return joinBuffers(bufs, gapSec);
     },
 
     setHall(h) {
-      if (!Number.isFinite(h.presenceDb) || !Number.isFinite(h.wet)) return;
-      hallTarget = { presenceDb: h.presenceDb, wet: h.wet };
-      if (!hall) return;
-      const t = hall.ctx.currentTime;
-      try {
-        hall.presence.gain.setTargetAtTime(h.presenceDb, t, 0.25);
-        hall.wet.gain.setTargetAtTime(h.wet, t, 0.25);
-      } catch {
-        /* context closed */
-      }
+      setHall(h);
     },
 
     play(buf, onEnd, volume, rate = 1) {
-      const ctx = sfxEngine().context();
-      if (!ctx || ctx.state !== 'running') return null;
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      if (rate !== 1 && Number.isFinite(rate)) src.playbackRate.value = Math.min(1.2, Math.max(0.8, rate));
-      const g = ctx.createGain();
-      g.gain.value = Math.max(0, Math.min(1, volume));
-      src.connect(g);
-      g.connect(hallFor(ctx));
-      let done = false;
-      const finish = () => {
-        if (done) return;
-        done = true;
-        onEnd();
-      };
-      src.onended = finish;
-      src.start();
-      return () => {
-        if (done) return;
-        done = true;
-        src.onended = null;
-        const t = ctx.currentTime;
-        try {
-          g.gain.cancelScheduledValues(t);
-          g.gain.setValueAtTime(g.gain.value, t);
-          g.gain.linearRampToValueAtTime(0, t + 0.04);
-          src.stop(t + 0.05);
-        } catch {
-          /* already stopped */
-        }
-      };
+      return playBuffer(buf, onEnd, volume, rate);
     },
 
     render(text, voice, speed) {

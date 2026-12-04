@@ -1,0 +1,16 @@
+{
+  "templates": 438,
+  "total": 1033,
+  "byRef": {
+    "calm": 554,
+    "rising": 352,
+    "peak": 127
+  },
+  "byKind": {
+    "generic": 403,
+    "price": 288,
+    "team": 54,
+    "player": 288
+  },
+  "chars": 19927
+}

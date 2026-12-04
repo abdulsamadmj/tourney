@@ -34,3 +34,7 @@ assets/3d-source/
 .wrangler/
 .dev.vars
 .migration/
+
+# Malayalam commentary renders (scripts/narration/sync.ts --out default) and reference recordings
+.narration/
+__pycache__/

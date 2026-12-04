@@ -1,4 +1,5 @@
-export { announcerEngine, type AnnouncerSnapshot, type NarrationLogEntry, type AnnouncerVoiceInfo, type NarratorProvider } from './engine';
+export { announcerEngine, commentaryText, type AnnouncerSnapshot, type CommentaryInfo, type NarrationLogEntry, type AnnouncerVoiceInfo, type NarratorProvider } from './engine';
+export { COMMENTARY_STORAGE_KEY, commentaryUrlOverride, parseCommentaryPref, serializeCommentaryPref, type CommentaryPref } from './library/prefs';
 export { planLines, type PlanInput } from './plan';
 export { KOKORO_VOICES, DEFAULT_KOKORO_VOICE } from './neural/protocol';
 export { Narrator, type LineKind, type SpeechPort, type NarratorClock, type NarratorOptions, type SayOptions } from './narrator';

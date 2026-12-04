@@ -22,6 +22,7 @@ import {
   scriptLine,
   soldLine,
 } from './script';
+import { useCommentary } from './useCommentary';
 
 /** Default delay before "Sold!" so it lands on the ceremony's impact, after any whistle / wipe. */
 export const SOLD_DELAY_MS = 450;
@@ -101,7 +102,8 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
 
   /** A gap callout as a color line: lowest priority, rendered clips only, gone when stale. */
   const sayGap = (cue: Cue) => {
-    if (!engine.intensityOn || engine.weak) return;
+    // Malayalam commentary speaks instead (useCommentary): no English line, no cue settled here.
+    if (!engine.intensityOn || engine.weak || engine.commentaryActive()) return;
     const now = Date.now();
     if (now > cue.expiresAt || !claimOnce(`narr:cue:${cue.id}:${cue.at}`, 15000)) return;
     const l = liveRef.current;
@@ -180,6 +182,8 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
   }, [events]);
 
   function narrateBatch(fresh: AuctionEvent[]) {
+    // Malayalam commentary narrates these events (useCommentary); the English script stays silent.
+    if (engine.commentaryActive()) return;
     const l = liveRef.current;
     const sc = scriptRef.current;
     const increment = l.settings?.bid_increment || 10;
@@ -261,6 +265,7 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
   // Neural voice: render the likely next lines in idle time (after each change in the ring, and
   // when the model becomes ready). Runs after the events effect, so the rotation is current.
   const planNow = () => {
+    if (engine.commentaryActive()) return; // no English clips to render
     const l = liveRef.current;
     if (!l.auction || l.auction.status === 'completed') return;
     const inc = l.settings?.bid_increment || 10;
@@ -304,6 +309,9 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
     return () => window.clearTimeout(t);
   }, [planSig]);
 
+  // Malayalam commentary (when the clip library is the active provider).
+  useCommentary(live, options.intensity);
+
   // Countdown calls: "going once" at ~6s, "going twice" at ~3s left.
   const endsAt = live.timerEndsAt;
   const running = live.auction?.status === 'active' && !!live.currentPlayer;
@@ -320,6 +328,7 @@ export function useAnnouncer(live: LiveAuctionState, experience: AuctionExperien
       if (due < now - 250) continue;
       timers.push(
         window.setTimeout(() => {
+          if (engine.commentaryActive()) return; // the commentary director makes its own countdown calls
           const l = liveRef.current;
           const t = Date.now();
           const moment = countdownMoment({

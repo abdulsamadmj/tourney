@@ -15,6 +15,7 @@ import * as imports from './routes/imports';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
+import * as narration from './routes/narration';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
 import * as storage from './routes/storage';
@@ -28,9 +29,12 @@ type Handler = (c: Ctx, p: Params) => Promise<Response>;
 
 const ROUTES: { method: string; pattern: RegExp; handler: Handler }[] = [];
 
-/** Register `METHOD /path/:param` (params match ids: [A-Za-z0-9_-]{1,80}). */
-function route(method: string, path: string, handler: Handler): void {
-  const source = path.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>[A-Za-z0-9_-]{1,80})`);
+/**
+ * Register `METHOD /path/:param` (params match ids: [A-Za-z0-9_-]{1,80}, unless `patterns` gives
+ * a param its own regex source).
+ */
+function route(method: string, path: string, handler: Handler, patterns: Record<string, string> = {}): void {
+  const source = path.replace(/:(\w+)/g, (_, name: string) => `(?<${name}>${patterns[name] ?? '[A-Za-z0-9_-]{1,80}'})`);
   ROUTES.push({ method, pattern: new RegExp(`^${source}$`), handler });
 }
 
@@ -131,6 +135,16 @@ route('GET', '/api/tournaments/:id/auction-players', auction.auctionPlayers);
 route('GET', '/api/auctions/:id/bids', auction.bids);
 route('POST', '/api/tournaments/:id/auction/:op', auction.command);
 route('GET', '/api/realtime/:id', auction.realtime);
+
+// Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
+// writes, public reads with the tournament's visibility.
+const CLIP_FILE = { file: '[0-9a-f]{40}\\.(?:opus|mp3)' };
+route('GET', '/api/admin/narration/:tournamentId/manifest', narration.adminManifest);
+route('PUT', '/api/admin/narration/:tournamentId/manifest', narration.putManifest);
+route('PATCH', '/api/admin/narration/:tournamentId/manifest', narration.patchManifest);
+route('PUT', '/api/admin/narration/:tournamentId/clips/:file', narration.putClip, CLIP_FILE);
+route('GET', '/api/tournaments/:id/narration', narration.publicManifest);
+route('GET', '/api/tournaments/:id/narration/clips/:file', narration.publicClip, CLIP_FILE);
 
 // Fixtures and matches
 route('GET', '/api/tournaments/:id/matches', matches.matches);
