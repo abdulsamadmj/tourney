@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { AuctionPlayer, Bid, Team } from '@/types/database.types';
+import { clockEndsAt, clockSeconds } from '@/lib/auction/clock';
 import { diffSnapshots, type LiveSnapshot } from './diff';
 import type { AuctionEvent, LiveAuctionState } from './types';
 
@@ -114,12 +115,13 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
     };
   }, [refresh]);
 
-  // Bid clock
-  const auction = snapshot?.auction ?? null;
-  const startedMs = toMs(auction?.timer_started_at);
+  // Bid clock. A lot opens with timer_seconds; each bid resets it to bid_reset_seconds. Screens
+  // read `auction.timer_seconds` as the length of the CURRENT window (for their progress bars),
+  // so it is replaced here by that window (src/lib/auction/clock.ts, shared with the Worker).
+  const rawAuction = snapshot?.auction ?? null;
+  const auction = useMemo(() => (rawAuction ? { ...rawAuction, timer_seconds: clockSeconds(rawAuction) } : null), [rawAuction]);
   const timerSeconds = auction?.timer_seconds ?? 0;
-  const timerEndsAt =
-    auction?.current_player_id && startedMs != null && timerSeconds > 0 ? startedMs + timerSeconds * 1000 : null;
+  const timerEndsAt = rawAuction ? clockEndsAt(rawAuction) : null;
 
   useEffect(() => {
     if (timerEndsAt == null) return;
@@ -154,7 +156,9 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
         ? teamsById[auction.current_bidder_team_id] ?? auction.current_bidder_team ?? null
         : null,
       upcoming: auctionPlayers.filter(ap => ap.status === 'upcoming'),
-      sold: auctionPlayers.filter(ap => ap.status === 'sold').map(withTeam).sort(recentFirst),
+      // Randomiser placements are not sales (no bids, free): kept apart from `sold`.
+      sold: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').map(withTeam).sort(recentFirst),
+      randomised: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation === 'random').map(withTeam).sort(recentFirst),
       unsold: auctionPlayers.filter(ap => ap.status === 'unsold' || ap.status === 'passed').sort(recentFirst),
     };
   }, [snapshot, auction]);

@@ -224,6 +224,9 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     current_bidder_team_id: ref('teams', true),
     bid_count: int({ min: 0 }),
     timer_seconds: int(),
+    bid_reset_seconds: int({ min: 5, max: 120 }),
+    auto_sell: bool(),
+    auto_draw: bool(),
     timer_started_at: nts(),
     started_at: nts(),
     ended_at: nts(),
@@ -239,6 +242,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     final_price: nint({ min: 0 }),
     winning_team_id: ref('teams', true),
     auctioned_at: nts(),
+    allocation: ntext(),
   },
   bids: {
     id: text(),

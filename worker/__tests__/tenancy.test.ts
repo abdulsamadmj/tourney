@@ -234,14 +234,14 @@ describe('parseCreateInput', () => {
     }
   };
 
-  it('applies defaults: public, 30 s timer, no settings', () => {
+  it('applies defaults: public, 20 s timer, no settings', () => {
     expect(parseCreateInput({ name: ' Sunday League ', slug: 'sunday-league' })).toEqual({
       name: 'Sunday League',
       slug: 'sunday-league',
       tournament_date: null,
       venue_name: null,
       is_public: true,
-      timer_seconds: 30,
+      timer_seconds: 20,
       settings: {},
     });
   });

@@ -33,7 +33,16 @@ import type {
 import { getActiveSlug } from '@/lib/tournament/active';
 import { NotSupported, TournamentNotFound } from '@/lib/tournament/errors';
 import { slugProblem, suggestSlug } from '@/lib/tournament/slug';
-import { APP_LIMITS, TIMER_SECONDS_DEFAULT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '@/lib/tournament/limits';
+import {
+  APP_LIMITS,
+  BID_RESET_SECONDS_DEFAULT,
+  BID_RESET_SECONDS_MAX,
+  BID_RESET_SECONDS_MIN,
+  TIMER_SECONDS_DEFAULT,
+  TIMER_SECONDS_MAX,
+  TIMER_SECONDS_MIN,
+} from '@/lib/tournament/limits';
+import { allocateRandomly } from '@/lib/auction/randomiser';
 
 import {
   DEFAULT_TOURNAMENT_ID,
@@ -556,7 +565,13 @@ function requireDemoOwner(what: string): void {
 }
 
 /** updateTournamentSettings payload: settings columns plus the auction bid clock. */
-export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number };
+export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number; bid_reset_seconds?: number };
+
+/** Result of the unsold-player randomiser. */
+export interface RandomiseResult {
+  allocated: { player_id: string; team_id: string }[];
+  left_unsold: number;
+}
 // ============================================================================
 // DATA SERVICE IMPLEMENTATION (Supabase when configured, else the offline demo store)
 // ============================================================================
@@ -757,7 +772,7 @@ const legacyDataService = {
 
   /** `timer_seconds` is the auction bid clock: written to auction.timer_seconds offline, ignored on Supabase. */
   async updateTournamentSettings(tournamentId: string, input: SettingsUpdate): Promise<TournamentSettings> {
-    const { timer_seconds, ...updates } = input;
+    const { timer_seconds, bid_reset_seconds, ...updates } = input;
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
         .from('tournament_settings')
@@ -772,6 +787,12 @@ const legacyDataService = {
     s.settings = { ...s.settings, ...updates, updated_at: new Date().toISOString() };
     if (typeof timer_seconds === 'number') {
       s.auction = { ...s.auction, timer_seconds: clampInt(timer_seconds, TIMER_SECONDS_MIN, TIMER_SECONDS_MAX, s.auction.timer_seconds) };
+    }
+    if (typeof bid_reset_seconds === 'number') {
+      s.auction = {
+        ...s.auction,
+        bid_reset_seconds: clampInt(bid_reset_seconds, BID_RESET_SECONDS_MIN, BID_RESET_SECONDS_MAX, s.auction.bid_reset_seconds ?? BID_RESET_SECONDS_DEFAULT),
+      };
     }
     localStore.saveToStorage(s);
     return s.settings;
@@ -1422,9 +1443,77 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
+    const now = new Date().toISOString();
+    // Resuming restarts the clock (same as the Worker).
+    if (status === 'active' && s.auction.status === 'paused' && s.auction.current_player_id) s.auction.timer_started_at = now;
     s.auction.status = status;
-    s.auction.updated_at = new Date().toISOString();
+    s.auction.updated_at = now;
     localStore.saveToStorage(s);
+  },
+
+  /**
+   * Auto sell / auto draw. On the Worker the AuctionRoom acts on them; the offline demo only
+   * stores the switches (its autopilot plays the auction instead).
+   */
+  async setAuctionAutomation(tournamentId: string, flags: { auto_sell?: boolean; auto_draw?: boolean }): Promise<{ auto_sell: boolean; auto_draw: boolean }> {
+    if (isSupabaseConfigured()) throw new Error('Auction automation needs the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    s.auction = { ...s.auction, ...flags, updated_at: new Date().toISOString() };
+    localStore.saveToStorage(s);
+    return { auto_sell: !!s.auction.auto_sell, auto_draw: !!s.auction.auto_draw };
+  },
+
+  /** Unsold players go back into the pool for another round. Returns how many. */
+  async requeueUnsoldPlayers(tournamentId: string): Promise<number> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    let n = 0;
+    s.auctionPlayers = s.auctionPlayers.map(ap => {
+      if (ap.status !== 'unsold' && ap.status !== 'passed') return ap;
+      n++;
+      return { ...ap, status: 'upcoming', auctioned_at: null };
+    });
+    if (!n) throw new Error('There are no unsold players.');
+    localStore.saveToStorage(s);
+    return n;
+  },
+
+  /** Unsold players go, free and at random, to teams with open squad spots (src/lib/auction/randomiser.ts). */
+  async randomiseUnsoldPlayers(tournamentId: string): Promise<RandomiseResult> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    if (s.auction.current_player_id) throw new Error('A player is in the ring. Sell or mark unsold first.');
+    const unsold = s.auctionPlayers.filter(ap => ap.status === 'unsold' || ap.status === 'passed').map(ap => ap.player_id);
+    if (!unsold.length) throw new Error('There are no unsold players.');
+    const counts = s.teams.map(t => ({ id: t.id, members: s.teamMembers.filter(m => m.team_id === t.id).length }));
+    const allocations = allocateRandomly(unsold, counts, s.settings.max_squad_size || 10);
+    if (!allocations.length) throw new Error('Every team is full (max_squad_size).');
+    const base = Date.now();
+    allocations.forEach(({ playerId, teamId }, i) => {
+      const at = new Date(base + i).toISOString();
+      const team = s.teams.find(t => t.id === teamId);
+      const player = s.players.find(p => p.id === playerId);
+      s.auctionPlayers = s.auctionPlayers.map(ap =>
+        ap.player_id === playerId
+          ? { ...ap, status: 'sold', final_price: 0, winning_team_id: teamId, auctioned_at: at, allocation: 'random', winning_team: team }
+          : ap,
+      );
+      s.teamMembers = s.teamMembers.filter(m => m.player_id !== playerId);
+      s.teamMembers.push({
+        id: `tm-${base}-${i}`,
+        tournament_id: tournamentId,
+        team_id: teamId,
+        player_id: playerId,
+        assignment_type: 'auction_acquired',
+        acquisition_price: 0,
+        jersey_number: player?.player_number ?? null,
+        assigned_at: at,
+        player,
+        team,
+      });
+    });
+    localStore.saveToStorage(s);
+    return { allocated: allocations.map(a => ({ player_id: a.playerId, team_id: a.teamId })), left_unsold: unsold.length - allocations.length };
   },
 
   // 5. FIXTURES & MATCH MANAGEMENT

@@ -15,4 +15,9 @@ export const APP_LIMITS: Readonly<AppLimits> = Object.freeze({
 /** Bid clock bounds (auctions.timer_seconds) for the wizard and settings. */
 export const TIMER_SECONDS_MIN = 10;
 export const TIMER_SECONDS_MAX = 120;
-export const TIMER_SECONDS_DEFAULT = 30;
+export const TIMER_SECONDS_DEFAULT = 20;
+
+/** Clock after each new bid (auctions.bid_reset_seconds). */
+export const BID_RESET_SECONDS_MIN = 5;
+export const BID_RESET_SECONDS_MAX = 120;
+export const BID_RESET_SECONDS_DEFAULT = 15;

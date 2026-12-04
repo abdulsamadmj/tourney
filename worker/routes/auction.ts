@@ -52,7 +52,7 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 }
 
 /**
- * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status)
+ * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise)
  * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
  * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
  * AuctionRoom validates and writes, one command at a time.
@@ -82,6 +82,23 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
       break;
     case 'status':
       cmd = { op: 'status', status: str(body, 'status', { required: true, max: 20 })! };
+      break;
+    case 'automation': {
+      const flag = (key: string): boolean | undefined => {
+        const v = body[key];
+        if (v === undefined) return undefined;
+        if (typeof v !== 'boolean') throw badRequest(`${key} must be true or false`);
+        return v;
+      };
+      cmd = { op: 'automation', autoSell: flag('auto_sell'), autoDraw: flag('auto_draw') };
+      if (cmd.autoSell === undefined && cmd.autoDraw === undefined) throw badRequest('Send auto_sell and/or auto_draw');
+      break;
+    }
+    case 'requeue':
+      cmd = { op: 'requeue' };
+      break;
+    case 'randomise':
+      cmd = { op: 'randomise' };
       break;
     default:
       throw badRequest('Unknown auction command');

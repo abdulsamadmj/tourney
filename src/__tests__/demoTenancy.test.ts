@@ -238,7 +238,7 @@ describe('demo store: one slice per tournament', () => {
     expect((await dataService.getTournament('alpha-cup')).settings.bid_increment).toBe(25);
     expect((await dataService.getAuctionSession(a.id))?.timer_seconds).toBe(60);
     expect((await dataService.getTournament(SEED_SLUG)).settings.bid_increment).toBe(10);
-    expect((await dataService.getAuctionSession(DEFAULT_TOURNAMENT_ID))?.timer_seconds).toBe(30);
+    expect((await dataService.getAuctionSession(DEFAULT_TOURNAMENT_ID))?.timer_seconds).toBe(20);
 
     expect((await errorOf(dataService.updateTournament(a.id, { slug: 'bravo-cup' }))).code).toBe('slug_taken');
     expect(await errorOf(dataService.updateTournament(DEFAULT_TOURNAMENT_ID, { slug: 'renamed-cup' }))).toBeInstanceOf(NotSupported);

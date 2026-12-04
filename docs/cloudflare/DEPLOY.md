@@ -69,6 +69,31 @@ A successful `d1` response has `"success": true` and one entry in `result` per s
 
 ---
 
+# Part H: auction automation and the randomiser (0009)
+
+`0009_auction_automation.sql` is additive (four columns with defaults), so the order does not
+matter for safety, but apply it **before** pushing: the new auction commands (automation,
+randomise) need the columns.
+
+| column | meaning |
+|---|---|
+| `auctions.bid_reset_seconds` (15) | the clock after each bid; `timer_seconds` still opens a lot (new tournaments: 20) |
+| `auctions.auto_sell` (0) | the AuctionRoom sells to the leader when the clock runs out (unsold with no bids) |
+| `auctions.auto_draw` (0) | the AuctionRoom draws the next player 8 s after each sale / unsold |
+| `auction_players.allocation` (NULL) | `'random'` for players the randomiser placed (free, no bids) |
+
+```bash
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"          # 0008_google_only.sql
+d1file migrations/0009_auction_automation.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0009_auction_automation.sql')"
+d1 "SELECT bid_reset_seconds, auto_sell, auto_draw FROM auctions LIMIT 1"   # 15, 0, 0
+```
+
+Automation runs on a Durable Object alarm (one per tournament), through the same command queue
+as everyone else, so it works with no screen open. Timing rules: `src/lib/auction/clock.ts`.
+
+---
+
 # Part G: Google-only rollout (0008)
 
 Organisers sign in with **Google only** (password sign-in measured 8-12 ms CPU on production against

@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer, Team } from '@/types/database.types';
-import { Copy, ExternalLink, Link2, MonitorPlay, Share2 } from 'lucide-react';
+import { Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2 } from 'lucide-react';
+import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -136,6 +137,56 @@ export const AdminAuctionController: React.FC = () => {
       void live.refresh();
     } catch (err: unknown) {
       error('Failed to change status', errMsg(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // ACTION: auto sell / auto draw (the AuctionRoom acts on them, no screen needed)
+  const handleAutomation = async (flags: { auto_sell?: boolean; auto_draw?: boolean }) => {
+    if (!auction) return;
+    try {
+      const r = await dataService.setAuctionAutomation(auction.tournament_id, flags);
+      info(
+        'Automation updated',
+        `Auto sell ${r.auto_sell ? 'ON' : 'off'} · auto draw ${r.auto_draw ? 'ON' : 'off'}.`,
+      );
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Could not change automation', errMsg(err));
+    }
+  };
+
+  // ACTION: unsold players back into the pool
+  const handleRequeue = async () => {
+    if (!auction || actionLoading) return;
+    try {
+      setActionLoading(true);
+      const n = await dataService.requeueUnsoldPlayers(auction.tournament_id);
+      success('Back in the auction', `${n} unsold player${n === 1 ? '' : 's'} returned to the pool.`);
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Could not return players', errMsg(err));
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  // ACTION: randomiser (unsold players to teams with open spots; the big screen plays the reveal)
+  const [confirmRandomise, setConfirmRandomise] = useState(false);
+  const handleRandomise = async () => {
+    if (!auction || actionLoading) return;
+    try {
+      setActionLoading(true);
+      const r = await dataService.randomiseUnsoldPlayers(auction.tournament_id);
+      setConfirmRandomise(false);
+      success(
+        'Randomiser done',
+        `${r.allocated.length} player${r.allocated.length === 1 ? '' : 's'} placed${r.left_unsold ? `; ${r.left_unsold} left unsold (every team is full)` : ''}. The big screen is revealing them.`,
+      );
+      void live.refresh();
+    } catch (err: unknown) {
+      error('Randomiser failed', errMsg(err));
     } finally {
       setActionLoading(false);
     }
@@ -293,6 +344,15 @@ export const AdminAuctionController: React.FC = () => {
         ringBusy={Boolean(player)}
         busy={actionLoading}
         onNominate={id => void handleNominate(id)}
+        onRequeue={() => void handleRequeue()}
+        onRandomise={() => setConfirmRandomise(true)}
+      />
+      <RandomiseDialog
+        open={confirmRandomise}
+        live={live}
+        busy={actionLoading}
+        onCancel={() => setConfirmRandomise(false)}
+        onConfirm={() => void handleRandomise()}
       />
 
       <RingColumn
@@ -334,6 +394,7 @@ export const AdminAuctionController: React.FC = () => {
         finishDisabled={status === 'completed' || actionLoading}
         onTogglePause={() => void handleTogglePause()}
         onRefresh={() => void live.refresh()}
+        onAutomation={flags => void handleAutomation(flags)}
       />
     </div>
   );
@@ -357,7 +418,9 @@ const QueueColumn: React.FC<{
   ringBusy: boolean;
   busy: boolean;
   onNominate: (playerId: string) => void;
-}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate }) => {
+  onRequeue: () => void;
+  onRandomise: () => void;
+}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise }) => {
   const [q, setQ] = useState('');
   const rest = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -425,6 +488,41 @@ const QueueColumn: React.FC<{
         </div>
       ) : (
         <p className="border-b border-line px-3 py-3 font-mono text-xs text-muted">All players in the pool have been nominated.</p>
+      )}
+
+      {live.unsold.length > 0 && (
+        <div className="flex flex-col gap-2 border-b border-line px-3 py-2.5" data-testid="unsold-actions">
+          <div className="min-w-0 leading-tight">
+            <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Unsold</p>
+            <p className="truncate text-[12.5px]">
+              <strong className="font-display text-[15px]">{live.unsold.length}</strong> player{live.unsold.length === 1 ? '' : 's'} without a team
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="tf-btn tf-btn-quiet tf-btn-sm inline-flex items-center justify-center gap-1.5 !h-8 text-[11px]"
+              onClick={onRequeue}
+              disabled={busy}
+              title="Put every unsold player back into the pool for another round of bidding"
+              data-testid="requeue-unsold"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Back to auction
+            </button>
+            <button
+              type="button"
+              className="tf-btn tf-btn-sm inline-flex items-center justify-center gap-1.5 !h-8 text-[11px]"
+              onClick={onRandomise}
+              disabled={busy || ringBusy}
+              title={ringBusy ? 'Sell or mark the player in the ring unsold first' : 'Give unsold players to teams with open spots, at random, free'}
+              data-testid="randomise-unsold"
+            >
+              <Dices className="w-3.5 h-3.5" />
+              Randomiser
+            </button>
+          </div>
+        </div>
       )}
 
       <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label="Upcoming players">
@@ -701,6 +799,8 @@ const ManualBid: React.FC<{
 
 /** Captain links live on the Worker (invite links); the offline demo has none. */
 const CAN_SHARE_LINKS = BACKEND === 'cloudflare';
+/** Auto sell / auto draw run in the Worker's AuctionRoom; the offline demo has its own autopilot. */
+const SERVER_AUTOMATION = BACKEND === 'cloudflare';
 
 /**
  * Per-team captain link from the Teams table: a fresh sign-in link for the team's captain,
@@ -914,6 +1014,61 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
 /* SESSION                                                                                  */
 /* ======================================================================================== */
 
+/** Confirm the randomiser: who is unsold and how many open spots the teams have. */
+const RandomiseDialog: React.FC<{ open: boolean; live: LiveAuctionState; busy: boolean; onCancel: () => void; onConfirm: () => void }> = ({
+  open,
+  live,
+  busy,
+  onCancel,
+  onConfirm,
+}) => {
+  const max = live.settings?.max_squad_size ?? 10;
+  const open_ = live.teams.reduce((n, t) => n + Math.max(0, max - memberCount(t)), 0);
+  const n = live.unsold.length;
+  return (
+    <Modal isOpen={open} onClose={onCancel} title="Randomiser" maxWidth="md">
+      <div className="space-y-3 text-sm">
+        <p>
+          Give the <strong>{n} unsold player{n === 1 ? '' : 's'}</strong> to teams with open spots, at random and free (no tokens
+          spent). Squads fill evenly: each player goes to one of the teams with the fewest players.
+        </p>
+        <p className="text-muted text-xs">
+          {open_} open spot{open_ === 1 ? '' : 's'} across {live.teams.length} teams (max {max} per squad).
+          {n > open_ ? ` ${n - open_} will stay unsold.` : ''} The big screen plays the reveal, one player at a time.
+        </p>
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={onConfirm} isLoading={busy} disabled={!n || !open_} data-testid="randomise-confirm">
+            <Dices className="w-4 h-4" />
+            Run randomiser
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+/** "Next automatic step in Ns", ticking. */
+const AutoNext: React.FC<{ auction: Auction; poolLeft: number }> = ({ auction, poolLeft }) => {
+  const [now, setNow] = useState(() => Date.now());
+  const next = nextAutoAction(auction, poolLeft);
+  useEffect(() => {
+    if (!next) return;
+    const id = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(id);
+  }, [next?.at, next?.kind]);
+  if (!next) return null;
+  const secs = Math.max(0, Math.ceil((next.at - now) / 1000));
+  const what = next.kind === 'draw' ? 'draws next' : next.kind === 'sell' ? 'sells' : 'unsold';
+  return (
+    <span className="font-mono text-[10.5px] text-muted" data-testid="auto-next">
+      auto {what} in {secs}s
+    </span>
+  );
+};
+
 const SessionPanel: React.FC<{
   live: LiveAuctionState;
   auction: Auction;
@@ -923,7 +1078,8 @@ const SessionPanel: React.FC<{
   finishDisabled: boolean;
   onTogglePause: () => void;
   onRefresh: () => void;
-}> = ({ live, auction, canPause, accentResume, finishHold, finishDisabled, onTogglePause, onRefresh }) => {
+  onAutomation: (flags: { auto_sell?: boolean; auto_draw?: boolean }) => void;
+}> = ({ live, auction, canPause, accentResume, finishHold, finishDisabled, onTogglePause, onRefresh, onAutomation }) => {
   const spent = live.sold.reduce((s, ap) => s + (ap.final_price ?? 0), 0);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Session state">
@@ -947,6 +1103,35 @@ const SessionPanel: React.FC<{
             </div>
           ))}
         </dl>
+        {SERVER_AUTOMATION && (
+          <div className="flex items-center gap-2" role="group" aria-label="Automation">
+            {(
+              [
+                ['auto_sell', 'Auto sell', 'Sell to the highest bidder when the clock runs out (unsold if nobody bid)'],
+                ['auto_draw', 'Auto draw', `Draw the next player at random ${AUTO_DRAW_GAP_MS / 1000}s after each sale or unsold`],
+              ] as const
+            ).map(([key, label, title]) => {
+              const on = Boolean(auction[key]);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={on}
+                  title={title}
+                  onClick={() => onAutomation({ [key]: !on })}
+                  data-testid={`toggle-${key}`}
+                  className={`tf-btn tf-btn-sm !h-7 !px-2 text-[10.5px] ${on ? '' : 'tf-btn-quiet'}`}
+                >
+                  <span aria-hidden className={`inline-block h-1.5 w-1.5 rounded-full ${on ? 'bg-current' : 'border border-current opacity-60'}`} />
+                  {label}
+                </button>
+              );
+            })}
+            <span className="ml-auto truncate">
+              <AutoNext auction={auction} poolLeft={live.upcoming.length} />
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
           <ConsoleButton
             tone={accentResume ? 'accent' : 'quiet'}

@@ -99,12 +99,14 @@ export interface LiveAuctionState {
   sold: AuctionPlayer[];
   /** Unsold / passed rows, most recent first. */
   unsold: AuctionPlayer[];
+  /** Players the randomiser placed in a team (free, no bids), most recent first. Not in `sold`. */
+  randomised: AuctionPlayer[];
   /** Bounded queue (last 50) of detected events, NEWEST LAST. */
   events: AuctionEvent[];
   lastEvent: AuctionEvent | null;
   /** Seconds left on the bid clock (fractional, ≥ 0), null when no timer is running. Ticks every 250ms. */
   timeLeft: number | null;
-  /** timeLeft / timer_seconds in 0..1, null when no timer. */
+  /** timeLeft / the current clock window in 0..1, null when no timer. `auction.timer_seconds` is that window. */
   timerFraction: number | null;
   /** Epoch ms when the bid clock hits zero (null if no timer). Use with useCountdown() for rAF-smooth timers. */
   timerEndsAt: number | null;

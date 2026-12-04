@@ -9,11 +9,17 @@
  * 3. Fans out change notifications to WebSocket clients (hibernation API), on topics
  *    `auction` and `matches`. Clients refetch over the REST API on a notification,
  *    so read authorisation stays in one place (the Worker routes).
+ * 4. Automation (auctions.auto_sell / auto_draw): one Durable Object alarm, rescheduled after
+ *    every command, sells (or marks unsold) when the bid clock runs out and draws the next player
+ *    a few seconds after each result, through the same queue as everyone else's commands. It runs
+ *    with no screen open. Timing rules: src/lib/auction/clock.ts.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot } from './snapshot';
 import { fairPick } from '../../src/lib/fairRandom';
+import { nextAutoAction, type AutomationFields } from '../../src/lib/auction/clock';
 import type { Actor } from '../auth/session';
+import { allocateRandomly } from '../../src/lib/auction/randomiser';
 import {
   checkBid,
   checkNominate,
@@ -38,7 +44,13 @@ export type AuctionCommand =
   | { op: 'unsold'; playerId: string }
   /** `playerId: null` = draw the next player uniformly at random from the upcoming pool. */
   | { op: 'nominate'; playerId: string | null; startingBid?: number }
-  | { op: 'status'; status: string };
+  | { op: 'status'; status: string }
+  /** Switch auto sell / auto draw on or off (omitted = unchanged). */
+  | { op: 'automation'; autoSell?: boolean; autoDraw?: boolean }
+  /** Unsold players go back into the pool for another round. */
+  | { op: 'requeue' }
+  /** Unsold players are given, free and at random, to teams with open squad spots. */
+  | { op: 'randomise' };
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
 
@@ -46,12 +58,25 @@ const MAX_SNAPSHOT_CHARS = 900_000;
 
 const AUCTION_COLS = 'id, tournament_id, status, current_player_id, current_bid, current_bidder_team_id, bid_count';
 
+/** The room's own actor for automated sells / unsold / draws (shows as "system:auto" in logs). */
+const AUTO_ACTOR: Actor = {
+  userId: 'system:auto',
+  email: '',
+  role: 'admin',
+  displayName: 'Auto',
+  isPlatformAdmin: false,
+  memberships: {},
+  captainTournamentId: null,
+};
+
 export class AuctionRoom extends DurableObject<Env> {
   private queue: Promise<unknown> = Promise.resolve();
   /** Snapshot ordering: clients drop a snapshot older than one they already have. */
   private readonly epoch = crypto.randomUUID().slice(0, 8);
   private snapSeq = 0;
   private sentSeq = 0;
+  /** The tournament id saved for alarm() (which gets no arguments); written once per instance. */
+  private storedTournamentId: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -164,6 +189,15 @@ export class AuctionRoom extends DurableObject<Env> {
         case 'status':
           result = await this.setStatus(tournamentId, actor, cmd.status);
           break;
+        case 'automation':
+          result = await this.setAutomation(tournamentId, actor, cmd);
+          break;
+        case 'requeue':
+          result = await this.requeueUnsold(tournamentId, actor);
+          break;
+        case 'randomise':
+          result = await this.randomise(tournamentId, actor);
+          break;
         default:
           result = { ok: false, error: err(400, 'unknown_op', 'Unknown auction command') };
       }
@@ -185,6 +219,7 @@ export class AuctionRoom extends DurableObject<Env> {
     );
     // Push the new state without delaying the caller's response.
     if (result.ok) {
+      await this.schedule(tournamentId);
       this.ctx.waitUntil(
         this.pushAuction(tournamentId, cmd.op).catch(e =>
           console.error(JSON.stringify({ event: 'push_failed', tournamentId, message: String(e) })),
@@ -369,6 +404,155 @@ export class AuctionRoom extends DurableObject<Env> {
     return { ok: true, data: { success: true, player_id: playerId, starting_bid: start } };
   }
 
+  /**
+   * Point the alarm at the next automatic step (or clear it). Called after every successful
+   * command and after each alarm. Never fails the command that triggered it.
+   */
+  private async schedule(tournamentId: string): Promise<void> {
+    try {
+      if (this.storedTournamentId !== tournamentId) {
+        await this.ctx.storage.put('tournamentId', tournamentId);
+        this.storedTournamentId = tournamentId;
+      }
+      const db = this.env.DB;
+      const [auctionRes, poolRes] = await db.batch([
+        db.prepare(
+          `SELECT status, current_player_id, current_bidder_team_id, bid_count, timer_seconds, bid_reset_seconds,
+                  timer_started_at, auto_sell, auto_draw, updated_at
+             FROM auctions WHERE tournament_id = ?`,
+        ).bind(tournamentId),
+        db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
+      ]);
+      const next = nextAutoAction(first<AutomationFields>(auctionRes), first<{ n: number }>(poolRes)?.n ?? 0);
+      if (next) await this.ctx.storage.setAlarm(Math.max(next.at, Date.now() + 50));
+      else await this.ctx.storage.deleteAlarm();
+    } catch (e) {
+      console.error(JSON.stringify({ event: 'auction_schedule_failed', tournamentId, message: String(e) }));
+    }
+  }
+
+  /** Alarm: take the automatic step if it is (still) due, in the command queue. */
+  async alarm(): Promise<void> {
+    const tournamentId = await this.ctx.storage.get<string>('tournamentId');
+    if (!tournamentId) return;
+    const run = this.queue.then(() => this.autoStep(tournamentId));
+    this.queue = run.catch(() => undefined);
+    await run;
+  }
+
+  private async autoStep(tournamentId: string): Promise<void> {
+    const db = this.env.DB;
+    const [auctionRes, poolRes] = await db.batch([
+      db.prepare(
+        `SELECT status, current_player_id, current_bidder_team_id, bid_count, timer_seconds, bid_reset_seconds,
+                timer_started_at, auto_sell, auto_draw, updated_at
+           FROM auctions WHERE tournament_id = ?`,
+      ).bind(tournamentId),
+      db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
+    ]);
+    const auction = first<AutomationFields>(auctionRes);
+    const next = nextAutoAction(auction, first<{ n: number }>(poolRes)?.n ?? 0);
+    // A bid (clock reset), pause or manual action since the alarm was set: just reschedule.
+    if (!next || !auction || next.at > Date.now() + 25) return this.schedule(tournamentId);
+    const cmd: AuctionCommand =
+      next.kind === 'draw'
+        ? { op: 'nominate', playerId: null }
+        : { op: next.kind, playerId: auction.current_player_id! };
+    const result = await this.execute(tournamentId, AUTO_ACTOR, cmd);
+    // A failed step must not leave a hot alarm behind: try again in a few seconds.
+    if (!result.ok) await this.ctx.storage.setAlarm(Date.now() + 5000);
+  }
+
+  private async setAutomation(
+    tournamentId: string,
+    actor: Actor,
+    cmd: { autoSell?: boolean; autoDraw?: boolean },
+  ): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can change auction automation.') };
+    const db = this.env.DB;
+    const now = new Date().toISOString();
+    const sell = cmd.autoSell === undefined ? null : cmd.autoSell ? 1 : 0;
+    const draw = cmd.autoDraw === undefined ? null : cmd.autoDraw ? 1 : 0;
+    // Switching auto draw on with an empty ring waits one full gap (updated_at), not zero.
+    const row = await db
+      .prepare(
+        `UPDATE auctions SET auto_sell = COALESCE(?, auto_sell), auto_draw = COALESCE(?, auto_draw),
+                updated_at = CASE WHEN ? = 1 AND current_player_id IS NULL THEN ? ELSE updated_at END
+          WHERE tournament_id = ? RETURNING auto_sell, auto_draw`,
+      )
+      .bind(sell, draw, draw, now, tournamentId)
+      .first<{ auto_sell: number; auto_draw: number }>();
+    if (!row) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    return { ok: true, data: { success: true, auto_sell: !!row.auto_sell, auto_draw: !!row.auto_draw } };
+  }
+
+  private async requeueUnsold(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can put players back in the pool.') };
+    const res = await this.env.DB
+      .prepare(
+        `UPDATE auction_players SET status = 'upcoming', auctioned_at = NULL
+          WHERE tournament_id = ? AND status IN ('unsold', 'passed')`,
+      )
+      .bind(tournamentId)
+      .run();
+    if (!res.meta.changes) return { ok: false, error: err(409, 'nothing_unsold', 'There are no unsold players.') };
+    return { ok: true, data: { success: true, requeued: res.meta.changes } };
+  }
+
+  private async randomise(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can run the randomiser.') };
+    const db = this.env.DB;
+    const [auctionRes, unsoldRes, teamsRes, settingsRes] = await db.batch([
+      db.prepare('SELECT current_player_id FROM auctions WHERE tournament_id = ?').bind(tournamentId),
+      db.prepare(`SELECT player_id FROM auction_players WHERE tournament_id = ? AND status IN ('unsold', 'passed') ORDER BY player_id`).bind(tournamentId),
+      db.prepare(
+        `SELECT t.id, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
+           FROM teams t WHERE t.tournament_id = ? ORDER BY t.id`,
+      ).bind(tournamentId),
+      db.prepare('SELECT max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
+    ]);
+    if (first<{ current_player_id: string | null }>(auctionRes)?.current_player_id) {
+      return { ok: false, error: err(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.') };
+    }
+    const unsold = ((unsoldRes.results ?? []) as { player_id: string }[]).map(r => r.player_id);
+    if (!unsold.length) return { ok: false, error: err(409, 'nothing_unsold', 'There are no unsold players.') };
+    const teams = (teamsRes.results ?? []) as { id: string; members: number }[];
+    const max = first<{ max_squad_size: number }>(settingsRes)?.max_squad_size ?? 10;
+    const allocations = allocateRandomly(unsold, teams, max);
+    if (!allocations.length) return { ok: false, error: err(409, 'no_open_spots', 'Every team is full (max_squad_size).') };
+
+    // Increasing timestamps: the big screen reveals them in this order.
+    const base = Date.now();
+    const statements = allocations.flatMap(({ playerId, teamId }, i) => {
+      const at = new Date(base + i).toISOString();
+      return [
+        db
+          .prepare(
+            `INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, jersey_number, assigned_at)
+             SELECT ?, ?, ?, id, 'auction_acquired', 0, player_number, ? FROM players WHERE id = ?
+             ON CONFLICT (tournament_id, player_id) DO UPDATE SET
+               team_id = excluded.team_id, assignment_type = 'auction_acquired', acquisition_price = 0`,
+          )
+          .bind(crypto.randomUUID(), tournamentId, teamId, at, playerId),
+        db
+          .prepare(
+            `UPDATE auction_players SET status = 'sold', final_price = 0, winning_team_id = ?, auctioned_at = ?, allocation = 'random'
+              WHERE tournament_id = ? AND player_id = ? AND status IN ('unsold', 'passed')`,
+          )
+          .bind(teamId, at, tournamentId, playerId),
+      ];
+    });
+    await db.batch(statements);
+    return {
+      ok: true,
+      data: {
+        success: true,
+        allocated: allocations.map(a => ({ player_id: a.playerId, team_id: a.teamId })),
+        left_unsold: unsold.length - allocations.length,
+      },
+    };
+  }
+
   private async setStatus(tournamentId: string, actor: Actor, status: string): Promise<CommandResult> {
     const db = this.env.DB;
     const auction = await db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId).first<AuctionState>();
@@ -377,12 +561,15 @@ export class AuctionRoom extends DurableObject<Env> {
     const now = new Date().toISOString();
     await db
       .prepare(
-        `UPDATE auctions SET status = ?, updated_at = ?,
+        `UPDATE auctions SET updated_at = ?,
                 started_at = CASE WHEN ? = 'active' THEN COALESCE(started_at, ?) ELSE started_at END,
-                ended_at = CASE WHEN ? = 'completed' THEN ? ELSE ended_at END
+                ended_at = CASE WHEN ? = 'completed' THEN ? ELSE ended_at END,
+                -- Resuming restarts the clock, so a lot paused near zero is not sold the moment it resumes.
+                timer_started_at = CASE WHEN ? = 'active' AND status = 'paused' AND current_player_id IS NOT NULL THEN ? ELSE timer_started_at END,
+                status = ?
           WHERE id = ?`,
       )
-      .bind(status, now, status, now, status, now, auction.id)
+      .bind(now, status, now, status, now, status, now, status, auction.id)
       .run();
     return { ok: true, data: { success: true, status } };
   }

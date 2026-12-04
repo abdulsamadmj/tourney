@@ -17,6 +17,7 @@ import {
   useOverlayQueue,
   usePrefersReducedMotion,
 } from './live';
+import { RandomiserReveal } from './randomiser';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -88,6 +89,7 @@ export const LiveAuctionScreen: React.FC = () => {
       )}
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
+      <RandomiserReveal live={live} reducedMotion={reducedMotion} />
 
       {!kiosk && (
         <Link

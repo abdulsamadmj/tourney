@@ -27,7 +27,7 @@ import type {
   TournamentSummary,
   TournamentViewer,
 } from '@/types/tenancy';
-import type { DataService, PlayerUpdate, ProvisionCaptainInput, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
+import type { DataService, PlayerUpdate, ProvisionCaptainInput, RandomiseResult, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
 import { compressImage, type ImageKind } from '@/lib/media/compress';
@@ -245,6 +245,15 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async updateAuctionStatus(tournamentId: string, status: 'pending' | 'active' | 'paused' | 'completed') {
       await post(`/api/tournaments/${enc(tournamentId)}/auction/status`, { status });
+    },
+    async setAuctionAutomation(tournamentId: string, flags: { auto_sell?: boolean; auto_draw?: boolean }) {
+      return post<{ auto_sell: boolean; auto_draw: boolean }>(`/api/tournaments/${enc(tournamentId)}/auction/automation`, flags);
+    },
+    async requeueUnsoldPlayers(tournamentId: string) {
+      return (await post<{ requeued: number }>(`/api/tournaments/${enc(tournamentId)}/auction/requeue`, {})).requeued;
+    },
+    async randomiseUnsoldPlayers(tournamentId: string) {
+      return post<RandomiseResult>(`/api/tournaments/${enc(tournamentId)}/auction/randomise`, {});
     },
 
     // 5. FIXTURES & MATCHES

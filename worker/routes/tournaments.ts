@@ -27,6 +27,7 @@ import {
 } from '../db/queries';
 import { HttpError, ID_RE, badRequest, conflict, forbidden, id, int, json, notFound, nowIso, readJson, str } from '../http';
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
+import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tournament/limits';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
@@ -156,21 +157,29 @@ const SETTINGS_WRITABLE = [
 
 /**
  * PATCH /api/tournaments/:id/settings (owner or co-admin). `max_teams` is capped at
- * MAX_TEAMS_PER_TOURNAMENT. `timer_seconds` (the bid clock) is not a settings column: it is
- * taken out of the payload and written to auctions.timer_seconds.
+ * MAX_TEAMS_PER_TOURNAMENT. `timer_seconds` (the opening bid clock) and `bid_reset_seconds` (the
+ * clock after each bid) are not settings columns: they are taken out of the payload and written
+ * to the auctions row.
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
   const body = await readJson(c.request);
   const timer = int(body, 'timer_seconds', { min: TIMER_SECONDS_MIN, max: TIMER_SECONDS_MAX });
   delete body.timer_seconds;
+  const reset = int(body, 'bid_reset_seconds', { min: BID_RESET_SECONDS_MIN, max: BID_RESET_SECONDS_MAX });
+  delete body.bid_reset_seconds;
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
   if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
     throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
   }
   const db = c.env.DB;
   const s = await updateRow(db, 'tournament_settings', { col: 'tournament_id', val: p.id }, values);
-  if (timer !== undefined) await db.prepare('UPDATE auctions SET timer_seconds = ? WHERE tournament_id = ?').bind(timer, p.id).run();
+  if (timer !== undefined || reset !== undefined) {
+    await db
+      .prepare('UPDATE auctions SET timer_seconds = COALESCE(?, timer_seconds), bid_reset_seconds = COALESCE(?, bid_reset_seconds) WHERE tournament_id = ?')
+      .bind(timer ?? null, reset ?? null, p.id)
+      .run();
+  }
   notify(c, p.id, 'auction', 'settings');
   return json(s);
 }

@@ -11,7 +11,14 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { NotSupported } from '@/lib/tournament/errors';
-import { TIMER_SECONDS_DEFAULT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '@/lib/tournament/limits';
+import {
+  BID_RESET_SECONDS_DEFAULT,
+  BID_RESET_SECONDS_MAX,
+  BID_RESET_SECONDS_MIN,
+  TIMER_SECONDS_DEFAULT,
+  TIMER_SECONDS_MAX,
+  TIMER_SECONDS_MIN,
+} from '@/lib/tournament/limits';
 import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
 
@@ -106,6 +113,7 @@ export const TournamentSettingsPage: React.FC = () => {
   const [tournament, setTournament] = useState<Tournament>(ctxTournament);
   const [settings, setSettings] = useState<TournamentSettings>(ctxSettings);
   const [timer, setTimer] = useState(TIMER_SECONDS_DEFAULT);
+  const [reset, setReset] = useState(BID_RESET_SECONDS_DEFAULT);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const reduce = useReducedMotion();
@@ -114,7 +122,11 @@ export const TournamentSettingsPage: React.FC = () => {
     let live = true;
     dataService
       .getAuctionSession(ctxTournament.id)
-      .then((a) => live && a && setTimer(a.timer_seconds || TIMER_SECONDS_DEFAULT))
+      .then((a) => {
+        if (!live || !a) return;
+        setTimer(a.timer_seconds || TIMER_SECONDS_DEFAULT);
+        setReset(a.bid_reset_seconds || BID_RESET_SECONDS_DEFAULT);
+      })
       .catch(() => undefined)
       .finally(() => live && setLoading(false));
     return () => {
@@ -127,6 +139,7 @@ export const TournamentSettingsPage: React.FC = () => {
     try {
       setSaving(true);
       const clamped = Math.min(TIMER_SECONDS_MAX, Math.max(TIMER_SECONDS_MIN, Math.round(timer) || TIMER_SECONDS_DEFAULT));
+      const resetClamped = Math.min(BID_RESET_SECONDS_MAX, Math.max(BID_RESET_SECONDS_MIN, Math.round(reset) || BID_RESET_SECONDS_DEFAULT));
       const rules: Record<string, unknown> = { ...settings };
       for (const k of META_KEYS) delete rules[k];
       // Slug and visibility are owner-only and saved from their own panels.
@@ -140,9 +153,10 @@ export const TournamentSettingsPage: React.FC = () => {
       };
       await Promise.all([
         dataService.updateTournament(tournament.id, details),
-        dataService.updateTournamentSettings(tournament.id, { ...(rules as Partial<TournamentSettings>), timer_seconds: clamped }),
+        dataService.updateTournamentSettings(tournament.id, { ...(rules as Partial<TournamentSettings>), timer_seconds: clamped, bid_reset_seconds: resetClamped }),
       ]);
       setTimer(clamped);
+      setReset(resetClamped);
       await reload();
       success('Rules and settings updated', 'Changes have been applied to tournament configuration.');
     } catch (err) {
@@ -289,7 +303,15 @@ export const TournamentSettingsPage: React.FC = () => {
                 max={String(TIMER_SECONDS_MAX)}
                 value={timer}
                 onChange={(v) => setTimer(parseInt(v) || 0)}
-                hint={`${TIMER_SECONDS_MIN} to ${TIMER_SECONDS_MAX}. Time on the clock for each player.`}
+                hint={`${TIMER_SECONDS_MIN} to ${TIMER_SECONDS_MAX}. On the clock when a player enters the ring.`}
+              />
+              <NumField
+                label="After Each Bid (Seconds)"
+                min={String(BID_RESET_SECONDS_MIN)}
+                max={String(BID_RESET_SECONDS_MAX)}
+                value={reset}
+                onChange={(v) => setReset(parseInt(v) || 0)}
+                hint={`${BID_RESET_SECONDS_MIN} to ${BID_RESET_SECONDS_MAX}. Every new bid resets the clock to this.`}
               />
             </div>
           </Panel>

@@ -173,7 +173,14 @@ export interface Auction {
   current_bid: number;
   current_bidder_team_id: string | null;
   bid_count: number;
+  /** Opening bid clock (seconds) when a player enters the ring. */
   timer_seconds: number;
+  /** Clock after each new bid (seconds). 0009 migration; optional for older rows / the demo store. */
+  bid_reset_seconds?: number;
+  /** The room sells (or marks unsold, with no bids) when the clock runs out. */
+  auto_sell?: boolean;
+  /** The room draws the next player at random a few seconds after each sale / unsold. */
+  auto_draw?: boolean;
   timer_started_at: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -192,6 +199,8 @@ export interface AuctionPlayer {
   final_price: number | null;
   winning_team_id: string | null;
   auctioned_at: string | null;
+  /** 'random': placed in winning_team_id by the randomiser (free, no bids), not sold at auction. */
+  allocation?: 'random' | null;
   player?: Player;
   winning_team?: Team;
 }

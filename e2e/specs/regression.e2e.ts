@@ -249,3 +249,55 @@ describe('stage themes, "Last lot", narrator and SFX', () => {
     assert.deepEqual(errors.errors, []);
   });
 });
+
+describe('automation and the unsold-player randomiser', () => {
+  let screen: Page;
+
+  it('auto draw puts the next player in the ring on its own; toggles show their state', async () => {
+    await admin.goto(`${WEB}${T('/admin/auction')}`);
+    const autoDraw = admin.getByTestId('toggle-auto_draw');
+    const autoSell = admin.getByTestId('toggle-auto_sell');
+    await autoDraw.waitFor();
+    assert.equal(await autoDraw.getAttribute('aria-pressed'), 'false');
+    assert.equal(latest(adminFrames)?.auction?.current_player_id ?? null, null, 'ring empty after the sale');
+    await autoDraw.click();
+    await waitFor('auto draw on', async () => (await autoDraw.getAttribute('aria-pressed')) === 'true');
+    await admin.getByTestId('auto-next').waitFor();
+    const drawn: string = await waitFor('the room drew a player by itself', () => latest(adminFrames)?.auction?.current_player_id ?? null, 15_000);
+    await autoDraw.click();
+    await waitFor('auto draw off', async () => (await autoDraw.getAttribute('aria-pressed')) === 'false');
+    await autoSell.click();
+    await waitFor('auto sell on', async () => (await autoSell.getAttribute('aria-pressed')) === 'true');
+    await admin.screenshot({ path: `${ctx.out}/console-automation.png` });
+    await autoSell.click();
+    await waitFor('auto sell off', async () => (await autoSell.getAttribute('aria-pressed')) === 'false');
+    await hold(admin, ring(admin).getByRole('button', { name: /^Unsold/ }));
+    await waitFor('drawn player unsold', () => latest(adminFrames)?.auctionPlayers.some(p => p.player_id === drawn && p.status === 'unsold'));
+  });
+
+  it('the randomiser places the unsold players and the big screen reveals them', async () => {
+    screen = await newPage('big screen reveal', { width: 1920, height: 1080 });
+    await screen.goto(`${WEB}${T('/auction')}?theme=hammer&narrate=0&sfx=0`);
+    await screen.locator('[data-screen="live-auction"]').waitFor();
+
+    const box = admin.getByTestId('unsold-actions');
+    await box.waitFor();
+    const unsoldIds = latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'unsold').map(p => p.player_id);
+    assert.ok(unsoldIds.length >= 2, `at least two unsold players (${unsoldIds.length})`);
+    await admin.screenshot({ path: `${ctx.out}/console-unsold.png` });
+    await admin.getByTestId('randomise-unsold').click();
+    await admin.getByTestId('randomise-confirm').click();
+    await waitFor('every unsold player placed at random', () => {
+      const rows = latest(adminFrames)?.auctionPlayers ?? [];
+      return unsoldIds.every(id => rows.some(p => p.player_id === id && p.status === 'sold' && p.allocation === 'random'));
+    }, 15_000);
+
+    await screen.locator('[data-randomiser]').waitFor({ timeout: 15_000 });
+    await screen.waitForTimeout(2500);
+    await screen.screenshot({ path: `${ctx.out}/reveal-hammer.png` });
+  });
+
+  it('no unexpected page errors (automation and randomiser)', () => {
+    assert.deepEqual(errors.errors, []);
+  });
+});

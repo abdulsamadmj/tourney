@@ -76,7 +76,7 @@ export interface Frame {
   snapshot?: {
     tournament: { id: string; slug: string };
     auction: { current_player_id: string | null; current_bid: number; bid_count: number; status: string } | null;
-    auctionPlayers: { player_id: string; status: string; final_price: number | null; player?: { full_name: string } }[];
+    auctionPlayers: { player_id: string; status: string; final_price: number | null; allocation?: string | null; player?: { full_name: string } }[];
     bids: { tournament_id: string; amount: number; team_id: string }[];
   };
 }
