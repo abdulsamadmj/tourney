@@ -8,8 +8,9 @@ import { PlayerPhoto } from '../console/PlayerPhoto';
 import { TeamCrest } from '../console/TeamCrest';
 import { useThemeInk } from '../console/useThemeInk';
 import { currentTurnTeam, phaseOf, randomiserState, squadRevealState } from './contract';
-import { PackOpening } from './PackOpening';
-import { SquadReveal, sortMembers } from './SquadReveal';
+import { sortMembers } from './SquadReveal';
+import { useRoundsVisuals } from './useRoundsVisuals';
+import type { RandomiserBoardProps, SquadsBoardProps } from './contract';
 import { detectNewPicks, pickKey } from './picks';
 import { lineOf } from './formation';
 import { POS_SHORT, splitName } from './shared';
@@ -65,6 +66,7 @@ export interface RoundsStageProps {
  * Renders nothing during the auction itself.
  */
 export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion }) => {
+  const { PackOpening, SquadReveal, RandomiserBoard, SquadsBoard } = useRoundsVisuals();
   const phase = phaseOf(live.auction);
   const { on: sound } = useSfxState();
   const rState = useMemo(() => randomiserState(live.auction), [live.auction]);
@@ -140,16 +142,9 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
 
 /* ------------------------------------------------------------------ randomiser board */
 
-interface BoardProps {
-  live: LiveAuctionState;
-  state: RandomiserRoundState;
-  players: Map<string, Player>;
-  /** Keys of picks still waiting to be animated (not shown on the board yet). */
-  queued: string[];
-  maxSquad: number;
-}
+type BoardProps = RandomiserBoardProps;
 
-const RandomiserBoard: React.FC<BoardProps> = ({ live, state, players, queued, maxSquad }) => {
+export const SharedRandomiserBoard: React.FC<BoardProps> = ({ live, state, players, queued, maxSquad }) => {
   const { bg, darkInk } = useThemeInk();
   const waiting = new Set(queued);
   const shownPicks = state.picks.filter(p => !waiting.has(pickKey(state, p))).sort((a, b) => b.seq - a.seq);
@@ -296,7 +291,7 @@ const RandomiserBoard: React.FC<BoardProps> = ({ live, state, players, queued, m
 
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
-const SquadsBoard: React.FC<{ live: LiveAuctionState; players: Map<string, Player> }> = ({ live, players }) => {
+export const SharedSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
   const { bg } = useThemeInk();
   const teams = live.teams;
   const n = teams.length;

@@ -5,7 +5,7 @@ import { dataService } from '@/lib/supabase/dataService';
 import { haptic } from '@/lib/haptics';
 import { playSfx, type SfxPack } from '@/lib/sfx';
 import type { Player, RandomiserPick, RandomiserRoundState, SquadRevealState, Team } from '@/types/database.types';
-import { PackOpening, SquadReveal } from '@/features/auction/rounds';
+import { useRoundsVisuals } from '@/features/auction/rounds';
 import { memberCount, useStageSize, type LiveAuctionState } from '../live';
 import { PlayerPhoto } from './PlayerPhoto';
 import { TeamCrest, useTeamPaint } from './TeamCrest';
@@ -313,6 +313,7 @@ export const RoundsPickOverlay: React.FC<{
   reducedMotion: boolean;
   onDone: (item: PickShow) => void;
 }> = ({ live, item, myTeamId, lookup, pack, sound, reducedMotion, onDone: done }) => {
+  const { PackOpening } = useRoundsVisuals();
   const onDone = useCallback(() => {
     if (item) done(item);
   }, [item, done]);
@@ -421,6 +422,7 @@ export const CaptainSquadRevealView: React.FC<{
   reducedMotion: boolean;
   sound: boolean;
 }> = ({ live, state, myTeam, lookup, reducedMotion, sound }) => {
+  const { SquadReveal } = useRoundsVisuals();
   const teamId = revealTeamId(state);
   const team = teamId ? live.teamsById[teamId] : null;
   const members = useMemo(() => withPlayers(team?.members, lookup), [team?.members, lookup]);

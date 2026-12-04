@@ -3,7 +3,9 @@
  * WP2 owns the visual components (PackOpening, SquadReveal, RoundsStage); WP3 consumes them on
  * the captain page and the admin console. Props here are the agreed interface.
  */
+import type React from 'react';
 import type { Auction, AuctionPhase, Player, RandomiserPick, RandomiserRoundState, SquadRevealState, Team, TeamMember } from '@/types/database.types';
+import type { LiveAuctionState } from '@/features/auction/live/types';
 
 export type RoundsVariant = 'stage' | 'phone';
 
@@ -51,4 +53,35 @@ export function squadRevealState(a: Pick<Auction, 'phase' | 'phase_state'> | nul
 /** The team whose turn it is in the randomiser round (null when the round is done / not running). */
 export function currentTurnTeam(s: RandomiserRoundState | null): string | null {
   return s && !s.done ? s.order[s.turn] ?? null : null;
+}
+
+/** Big-screen board during the randomiser round (between pack openings). */
+export interface RandomiserBoardProps {
+  live: LiveAuctionState;
+  state: RandomiserRoundState;
+  players: Map<string, Player>;
+  /** Pick keys (`${started_at}#${seq}`) still waiting to play: hide them from the board. */
+  queued: string[];
+  maxSquad: number;
+}
+
+/** Big-screen board after the squad reveal (phase 'done'). */
+export interface SquadsBoardProps {
+  live: LiveAuctionState;
+  players: Map<string, Player>;
+}
+
+/**
+ * A theme's own versions of the rounds visuals (AuctionExperience.rounds). Each is optional; the
+ * shared design in src/features/auction/rounds is the fallback. Variants keep the shared contract:
+ * same props, PackOpening calls onDone when finished (about 5-6 s), SquadReveal follows
+ * rounds/timing.ts (revealTimeline) so every screen lands each card at the same moment and late
+ * joiners land mid-sequence, both honour reducedMotion and sound, and both work in the 'phone'
+ * variant (captain page) as well as 'stage'.
+ */
+export interface RoundsVisuals {
+  PackOpening?: React.FC<PackOpeningProps>;
+  SquadReveal?: React.FC<SquadRevealProps>;
+  RandomiserBoard?: React.FC<RandomiserBoardProps>;
+  SquadsBoard?: React.FC<SquadsBoardProps>;
 }
