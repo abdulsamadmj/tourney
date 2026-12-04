@@ -6,7 +6,7 @@ import { useAuth } from '@/features/authentication/AuthContext';
 import { useToast } from '@/components/ui/Toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Auction, Bid, Player, Team } from '@/types/database.types';
-import { SoundToggle, claimOnce, playSfx, resolveSfxPack, type SfxPack } from '@/lib/sfx';
+import { SoundToggle, claimOnce, playSfx, resolveSfxPack, useSfxState, type SfxPack } from '@/lib/sfx';
 import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { haptic } from '@/lib/haptics';
 import {
@@ -26,6 +26,9 @@ import { BidClock } from './console/BidClock';
 import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest, useTeamPaint } from './console/TeamCrest';
 import { bidRules, minNextBid, nameScale, tkn, type BidRules } from './console/format';
+import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
+import { CaptainFinalSquad, CaptainRandomiserView, CaptainSquadRevealView, RoundsPickOverlay } from './console/CaptainRounds';
+import { usePlayerLookup, useRandomiserFeed } from './console/useRounds';
 
 /** Quick raises as multiples of bid_increment (spec 0.6: +10 / +20 / +50 at increment 10). */
 const RAISES = [1, 2, 5] as const;
@@ -67,6 +70,14 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     live.teams.find(t => t.captain_user_id === profile?.id) ??
     (captainTeam ? live.teamsById[captainTeam.id] ?? null : null);
 
+  // Randomiser round / squad reveal (docs/design/ROUNDS_AND_REVEAL.md). Hooks run before the early returns.
+  const phase = phaseOf(live.auction);
+  const feed = useRandomiserFeed(live);
+  const lookup = usePlayerLookup(live, phase === 'squad_reveal' || phase === 'done');
+  const sound = useSfxState().on;
+  const pack = React.useMemo(() => resolveSfxPack(experience.sfx), [experience.sfx]);
+  const rules = bidRules(live.settings);
+
   if (live.loading) return <ConsoleMessage title="Connecting to the auction ring" spinner />;
   if (!live.auction) return <ConsoleMessage title="No auction session" body="The tournament has no auction yet. This screen goes live when the admin opens one." />;
   if (!myTeam) {
@@ -78,18 +89,61 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     );
   }
 
+  const strip = (
+    <TeamStrip team={myTeam} remaining={walletLeft(myTeam, 1000)} members={memberCount(myTeam)} rules={rules} lead={false} />
+  );
+  const reveal = squadRevealState(live.auction);
+  let view: React.ReactNode;
+  if (phase === 'randomiser') {
+    view = (
+      <CaptainRandomiserView
+        live={live}
+        state={randomiserState(live.auction)}
+        myTeam={myTeam}
+        maxSquad={rules.maxSquad}
+        strip={strip}
+        lookup={lookup}
+        pack={pack}
+        reducedMotion={reducedMotion}
+        onPicked={feed.push}
+        onError={(title, msg) => error(title, msg)}
+      />
+    );
+  } else if (phase === 'squad_reveal' && reveal) {
+    view = <CaptainSquadRevealView live={live} state={reveal} myTeam={myTeam} lookup={lookup} reducedMotion={reducedMotion} sound={sound} />;
+  } else if (phase === 'done') {
+    view = <CaptainFinalSquad live={live} myTeam={myTeam} maxSquad={rules.maxSquad} strip={strip} lookup={lookup} />;
+  } else {
+    view = (
+      <BiddingConsole
+        live={live}
+        auction={live.auction}
+        myTeam={myTeam}
+        rules={rules}
+        reducedMotion={reducedMotion}
+        sfx={experience.sfx}
+        onBidPlaced={amount => success('Bid Placed!', `Your team is now leading with ${amount} tokens.`)}
+        onBidFailed={(title, msg) => error(title, msg)}
+        overlays={<AuctionOverlayHost experience={experience} live={live} compact contained reducedMotion={reducedMotion} intensity={intensity} />}
+      />
+    );
+  }
+
   return (
-    <BiddingConsole
-      live={live}
-      auction={live.auction}
-      myTeam={myTeam}
-      rules={bidRules(live.settings)}
-      reducedMotion={reducedMotion}
-      sfx={experience.sfx}
-      onBidPlaced={amount => success('Bid Placed!', `Your team is now leading with ${amount} tokens.`)}
-      onBidFailed={(title, msg) => error(title, msg)}
-      overlays={<AuctionOverlayHost experience={experience} live={live} compact contained reducedMotion={reducedMotion} intensity={intensity} />}
-    />
+    <div className="relative h-full min-h-0 w-full min-w-0">
+      {view}
+      {/* New randomiser picks: my pack opening, or the sold-to style card for other teams. Above every phase's view. */}
+      <RoundsPickOverlay
+        live={live}
+        item={feed.current}
+        myTeamId={myTeam.id}
+        lookup={lookup}
+        pack={pack}
+        sound={sound}
+        reducedMotion={reducedMotion}
+        onDone={feed.done}
+      />
+    </div>
   );
 };
 

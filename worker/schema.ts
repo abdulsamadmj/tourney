@@ -64,6 +64,7 @@ export const ROLES = ['admin', 'captain'] as const;
 export const POSITIONS = ['GK', 'DEF', 'MID', 'FWD', 'ALL_ROUNDER'] as const;
 export const REGISTRATION_STATUS = ['pre_registered', 'auction_pool', 'withdrawn'] as const;
 export const AUCTION_STATUS = ['pending', 'active', 'paused', 'completed'] as const;
+export const AUCTION_PHASE = ['auction', 'randomiser', 'squad_reveal', 'done'] as const;
 export const AUCTION_PLAYER_STATUS = ['upcoming', 'in_ring', 'sold', 'unsold', 'passed'] as const;
 export const MATCH_STATUS = ['scheduled', 'live', 'completed', 'postponed', 'cancelled'] as const;
 export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'] as const;
@@ -227,6 +228,9 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     bid_reset_seconds: int({ min: 5, max: 120 }),
     auto_sell: bool(),
     auto_draw: bool(),
+    // 0010_auction_phases.sql: phase_state is the JSON of RandomiserRoundState / SquadRevealState.
+    phase: text({ enum: AUCTION_PHASE }),
+    phase_state: { type: 'json', nullable: true },
     timer_started_at: nts(),
     started_at: nts(),
     ended_at: nts(),

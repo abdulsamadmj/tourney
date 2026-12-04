@@ -26,6 +26,8 @@ export interface AuctionState {
   current_bid: number;
   current_bidder_team_id: string | null;
   bid_count: number;
+  /** auctions.phase (0010); absent = 'auction'. */
+  phase?: string | null;
 }
 
 export interface BidSettings {
@@ -46,6 +48,23 @@ export interface WalletState {
 }
 
 export const err = (status: RuleError['status'], code: string, message: string): RuleError => ({ status, code, message });
+
+const PHASE_LABEL: Record<string, string> = {
+  auction: 'the live auction',
+  randomiser: 'the randomiser round',
+  squad_reveal: 'the squad reveal',
+  done: 'the end of the auction',
+};
+
+/**
+ * 409 `wrong_phase` unless the auction is in `expected` (docs/design/ROUNDS_AND_REVEAL.md): bids,
+ * nominations, sales, unsold, randomise and requeue only work in the live auction.
+ */
+export function checkPhase(auction: { phase?: string | null } | null, expected = 'auction'): RuleResult {
+  const phase = auction?.phase ?? 'auction';
+  if (phase === expected) return null;
+  return err(409, 'wrong_phase', `Not available during ${PHASE_LABEL[phase] ?? phase}.`);
+}
 
 /** Smallest valid bid: the starting price for the first bid, then current + increment. */
 export function requiredBid(auction: Pick<AuctionState, 'current_bid' | 'current_bidder_team_id'>, settings: BidSettings): number {

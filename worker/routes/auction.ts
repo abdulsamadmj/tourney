@@ -2,7 +2,7 @@
 import type { AuctionCommand, CommandResult } from '../auction/room';
 import { ownerTournament, requireUser, room, scopedActor, visibleTournament, type Ctx } from '../context';
 import { getAuction, listAuctionPlayers, listBids } from '../db/queries';
-import { HttpError, badRequest, id, int, json, readJson, str } from '../http';
+import { HttpError, ID_RE, badRequest, id, int, json, readJson, str } from '../http';
 import { LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
 
 /** GET /api/tournaments/:id/auction -> auction with current_player and current_bidder_team, or null */
@@ -52,7 +52,9 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 }
 
 /**
- * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise)
+ * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise
+ *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end;
+ *   the last eight: docs/design/ROUNDS_AND_REVEAL.md)
  * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
  * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
  * AuctionRoom validates and writes, one command at a time.
@@ -100,6 +102,24 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
     case 'randomise':
       cmd = { op: 'randomise' };
       break;
+    case 'round_start':
+    case 'round_skip':
+    case 'round_end':
+    case 'reveal_end':
+      cmd = { op: p.op };
+      break;
+    case 'open_pack':
+      cmd = { op: 'open_pack', teamId: id(body, 'team_id')! };
+      break;
+    case 'remove_player':
+      cmd = { op: 'remove_player', playerId: id(body, 'player_id')! };
+      break;
+    case 'reveal_start':
+      cmd = { op: 'reveal_start', order: teamIdList(body.order) };
+      break;
+    case 'reveal_goto':
+      cmd = { op: 'reveal_goto', index: int(body, 'index', { required: true, min: 0, max: 999 })! };
+      break;
     default:
       throw badRequest('Unknown auction command');
   }
@@ -110,6 +130,15 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
   const result = (await room(c.env, p.id).command(p.id, actor, cmd)) as CommandResult;
   if (!result.ok) throw new HttpError(result.error.status, result.error.message, result.error.code);
   return json(result.data);
+}
+
+/** `order` of reveal_start: absent / null = fair random; otherwise a list of team ids (checked in the room). */
+function teamIdList(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw) || raw.length > 200 || raw.some(v => typeof v !== 'string' || !ID_RE.test(v))) {
+    throw badRequest('order must be a list of team ids');
+  }
+  return raw as string[];
 }
 
 /** GET /api/realtime/:id?topics=auction,matches -> WebSocket to the tournament's room. */

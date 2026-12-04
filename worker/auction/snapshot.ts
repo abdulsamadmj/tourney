@@ -17,6 +17,7 @@ export const SNAPSHOT_BID_LIMIT = 30;
 export interface LiveSnapshot {
   tournament: Tournament;
   settings: TournamentSettings;
+  /** With `phase` and the parsed `phase_state` (0010; decoded by worker/schema.ts). */
   auction: Auction | null;
   auctionPlayers: AuctionPlayer[];
   teams: Team[];

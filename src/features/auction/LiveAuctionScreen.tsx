@@ -17,7 +17,7 @@ import {
   useOverlayQueue,
   usePrefersReducedMotion,
 } from './live';
-import { RandomiserReveal } from './randomiser';
+import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -76,6 +76,11 @@ export const LiveAuctionScreen: React.FC = () => {
   const intensity = useAuctionIntensity(live);
   useAnnouncer(live, experience, { context: 'screen', intensity });
   const chrome = useChromeActive();
+  // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
+  // (packs / reveals mark themselves busy).
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  useDeployReload(() => !liveRef.current.loading && !liveRef.current.auction?.current_player_id && phaseOf(liveRef.current.auction) !== 'randomiser');
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction">
@@ -89,7 +94,7 @@ export const LiveAuctionScreen: React.FC = () => {
       )}
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
-      <RandomiserReveal live={live} reducedMotion={reducedMotion} />
+      <RoundsStage live={live} reducedMotion={reducedMotion} />
 
       {!kiosk && (
         <Link

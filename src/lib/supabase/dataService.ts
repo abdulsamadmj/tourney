@@ -15,6 +15,7 @@ import type {
   TokenTransaction,
   Profile,
   UserRole,
+  AuctionPhase,
   RandomiserPick,
   RandomiserRoundState,
   SquadRevealState,
@@ -45,7 +46,18 @@ import {
   TIMER_SECONDS_MAX,
   TIMER_SECONDS_MIN,
 } from '@/lib/tournament/limits';
-import { allocateRandomly } from '@/lib/auction/randomiser';
+import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
+import {
+  REMOVABLE_STATUSES,
+  UNSOLD_STATUSES,
+  advanceRound,
+  applyPick,
+  canStartReveal,
+  revealOrderProblem,
+  roundOrder,
+  startReveal,
+  startRound,
+} from '@/lib/auction/rounds';
 
 import {
   DEFAULT_TOURNAMENT_ID,
@@ -574,6 +586,68 @@ export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: num
 export interface RandomiseResult {
   allocated: { player_id: string; team_id: string }[];
   left_unsold: number;
+}
+
+// ---- Offline demo store: auction phases (mirrors worker/auction/room.ts, docs/design/ROUNDS_AND_REVEAL.md) ----
+
+const PHASE_LABEL: Record<AuctionPhase, string> = {
+  auction: 'the live auction',
+  randomiser: 'the randomiser round',
+  squad_reveal: 'the squad reveal',
+  done: 'the end of the auction',
+};
+
+const demoPhase = (s: LocalSlice): AuctionPhase => s.auction.phase ?? 'auction';
+
+/** 409 wrong_phase unless the demo auction is in `expected` (auction commands: the live auction). */
+function demoRequirePhase(s: LocalSlice, expected: AuctionPhase = 'auction'): void {
+  const phase = demoPhase(s);
+  if (phase !== expected) throw new LocalDemoError(409, 'wrong_phase', `Not available during ${PHASE_LABEL[phase]}.`);
+}
+
+/** The demo captain may not run admin-only auction commands (no account: the demo tools act as admin). */
+function demoRequireAdmin(what: string): void {
+  if (legacyAccount?.role === 'captain') throw new LocalDemoError(403, 'admin_only', `Only admins can ${what}.`);
+}
+
+const demoSquadCounts = (s: LocalSlice): Record<string, number> =>
+  Object.fromEntries(s.teams.map(t => [t.id, s.teamMembers.filter(m => m.team_id === t.id).length]));
+
+const demoUnsold = (s: LocalSlice): string[] =>
+  s.auctionPlayers.filter(ap => (UNSOLD_STATUSES as readonly string[]).includes(ap.status)).map(ap => ap.player_id);
+
+const demoRoundState = (s: LocalSlice): RandomiserRoundState | null =>
+  demoPhase(s) === 'randomiser' && s.auction.phase_state?.kind === 'randomiser' ? s.auction.phase_state : null;
+
+const demoRevealState = (s: LocalSlice): SquadRevealState | null =>
+  demoPhase(s) === 'squad_reveal' && s.auction.phase_state?.kind === 'squad_reveal' ? s.auction.phase_state : null;
+
+function demoSetPhase(s: LocalSlice, phase: AuctionPhase, state: RandomiserRoundState | SquadRevealState | null, now: string): void {
+  s.auction = { ...s.auction, phase, phase_state: state, updated_at: now };
+}
+
+/** A free, random placement (randomiser): sold at 0, marked 'random', the player joins the squad. */
+function demoAssignFree(s: LocalSlice, tournamentId: string, playerId: string, teamId: string, at: string, memberId: string): void {
+  const team = s.teams.find(t => t.id === teamId);
+  const player = s.players.find(p => p.id === playerId);
+  s.auctionPlayers = s.auctionPlayers.map(ap =>
+    ap.player_id === playerId
+      ? { ...ap, status: 'sold', final_price: 0, winning_team_id: teamId, auctioned_at: at, allocation: 'random', winning_team: team }
+      : ap,
+  );
+  s.teamMembers = s.teamMembers.filter(m => m.player_id !== playerId);
+  s.teamMembers.push({
+    id: memberId,
+    tournament_id: tournamentId,
+    team_id: teamId,
+    player_id: playerId,
+    assignment_type: 'auction_acquired',
+    acquisition_price: 0,
+    jersey_number: player?.player_number ?? null,
+    assigned_at: at,
+    player,
+    team,
+  });
 }
 // ============================================================================
 // DATA SERVICE IMPLEMENTATION (Supabase when configured, else the offline demo store)
@@ -1258,6 +1332,7 @@ const legacyDataService = {
     }
 
     // Local atomic validation
+    demoRequirePhase(s);
     const team = s.teams.find(t => t.id === teamId);
     if (!team) throw new Error('Team not found');
 
@@ -1314,6 +1389,7 @@ const legacyDataService = {
       return data;
     }
 
+    demoRequirePhase(s);
     const auction = s.auction;
     if (!auction.current_bidder_team_id) {
       throw new Error('No bids have been placed for this player.');
@@ -1374,6 +1450,7 @@ const legacyDataService = {
       if (error) throw error;
       return;
     }
+    demoRequirePhase(s);
     const ap = s.auctionPlayers.find(p => p.player_id === playerId);
     if (ap) {
       ap.status = 'unsold';
@@ -1402,6 +1479,7 @@ const legacyDataService = {
       return;
     }
 
+    demoRequirePhase(s);
     const ap = s.auctionPlayers.find(p => p.player_id === playerId);
     if (ap) {
       ap.status = 'in_ring';
@@ -1470,6 +1548,7 @@ const legacyDataService = {
   async requeueUnsoldPlayers(tournamentId: string): Promise<number> {
     if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
     const s = localStore.slice(tournamentId);
+    demoRequirePhase(s);
     let n = 0;
     s.auctionPlayers = s.auctionPlayers.map(ap => {
       if (ap.status !== 'unsold' && ap.status !== 'passed') return ap;
@@ -1481,36 +1560,157 @@ const legacyDataService = {
     return n;
   },
 
-  /** Unsold players go, free and at random, to teams with open squad spots (src/lib/auction/randomiser.ts). */
-  // ROUNDS (docs/design/ROUNDS_AND_REVEAL.md). CONTRACT STUBS: WP1 implements the offline demo store versions.
-  async startRandomiserRound(_tournamentId: string): Promise<RandomiserRoundState> {
-    throw new Error('startRandomiserRound: not implemented yet');
-  },
-  async openPack(_tournamentId: string, _teamId: string): Promise<RandomiserPick> {
-    throw new Error('openPack: not implemented yet');
-  },
-  async skipRandomiserTurn(_tournamentId: string): Promise<RandomiserRoundState> {
-    throw new Error('skipRandomiserTurn: not implemented yet');
-  },
-  async endRandomiserRound(_tournamentId: string): Promise<void> {
-    throw new Error('endRandomiserRound: not implemented yet');
-  },
-  async removeAuctionPlayer(_tournamentId: string, _playerId: string): Promise<void> {
-    throw new Error('removeAuctionPlayer: not implemented yet');
-  },
-  async startSquadReveal(_tournamentId: string, _order?: string[]): Promise<SquadRevealState> {
-    throw new Error('startSquadReveal: not implemented yet');
-  },
-  async gotoSquadReveal(_tournamentId: string, _index: number): Promise<SquadRevealState> {
-    throw new Error('gotoSquadReveal: not implemented yet');
-  },
-  async endSquadReveal(_tournamentId: string): Promise<void> {
-    throw new Error('endSquadReveal: not implemented yet');
+  // ROUNDS (docs/design/ROUNDS_AND_REVEAL.md): the offline demo store mirrors the AuctionRoom's rules.
+  /** Start the randomiser round: teams with open slots take turns opening packs, fewest members first. */
+  async startRandomiserRound(tournamentId: string): Promise<RandomiserRoundState> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('start the randomiser round');
+    const s = localStore.slice(tournamentId);
+    demoRequirePhase(s);
+    if (s.auction.current_player_id) throw new LocalDemoError(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.');
+    const unsold = demoUnsold(s);
+    if (!unsold.length) throw new LocalDemoError(409, 'nothing_unsold', 'There are no unsold players.');
+    const counts = demoSquadCounts(s);
+    const max = s.settings.max_squad_size || 10;
+    const order = roundOrder(s.teams.map(t => ({ id: t.id, members: counts[t.id] ?? 0 })), max);
+    if (!order.length) throw new LocalDemoError(409, 'no_open_spots', 'Every team is full (max_squad_size).');
+    const now = new Date().toISOString();
+    const state = startRound(order, counts, max, unsold.length, now);
+    demoSetPhase(s, 'randomiser', state, now);
+    localStore.saveToStorage(s);
+    return state;
   },
 
+  /** The current-turn team opens a pack: one unsold player, chosen fairly, joins it free. */
+  async openPack(tournamentId: string, teamId: string): Promise<RandomiserPick> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    demoRequirePhase(s, 'randomiser');
+    const state = demoRoundState(s);
+    if (!state) throw new LocalDemoError(409, 'wrong_phase', 'The randomiser round is not running.');
+    const team = s.teams.find(t => t.id === teamId);
+    if (!team) throw new LocalDemoError(404, 'team_not_found', 'Team does not belong to this tournament.');
+    if (state.done) throw new LocalDemoError(409, 'round_done', 'The randomiser round is over.');
+    const current = state.order[state.turn];
+    const asCaptain = legacyAccount?.role === 'captain';
+    // The demo captain is one fixed account acting for whichever team the page shows (?team=), so
+    // only the turn is checked here; the Worker also checks teams.captain_user_id.
+    if (asCaptain && current !== teamId) {
+      throw new LocalDemoError(403, 'not_your_turn', 'It is not your turn to open a pack.');
+    }
+    if (current !== teamId) throw new LocalDemoError(409, 'not_your_turn', "It is another team's turn to open a pack.");
+    const counts = demoSquadCounts(s);
+    const max = s.settings.max_squad_size || 10;
+    if ((counts[teamId] ?? 0) >= max) throw new LocalDemoError(409, 'squad_full', `Squad is full (max ${max} players). Skip this turn.`);
+    const unsold = demoUnsold(s);
+    const playerId = fairPick(unsold);
+    if (!playerId) throw new LocalDemoError(409, 'pool_empty', 'There are no unsold players left.');
+    const now = new Date().toISOString();
+    const { state: next, pick } = applyPick(state, { player_id: playerId, team_id: teamId, at: now, by: asCaptain ? 'captain' : 'admin' }, counts, max, unsold.length);
+    demoAssignFree(s, tournamentId, playerId, teamId, now, `tm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+    demoSetPhase(s, 'randomiser', next, now);
+    localStore.saveToStorage(s);
+    return pick;
+  },
+
+  /** The turn moves on without a pick (a captain who is not there). */
+  async skipRandomiserTurn(tournamentId: string): Promise<RandomiserRoundState> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('skip a turn');
+    const s = localStore.slice(tournamentId);
+    demoRequirePhase(s, 'randomiser');
+    const state = demoRoundState(s);
+    if (!state) throw new LocalDemoError(409, 'wrong_phase', 'The randomiser round is not running.');
+    if (state.done) throw new LocalDemoError(409, 'round_done', 'The randomiser round is over.');
+    const next = advanceRound(state, demoSquadCounts(s), s.settings.max_squad_size || 10, demoUnsold(s).length);
+    demoSetPhase(s, 'randomiser', next, new Date().toISOString());
+    localStore.saveToStorage(s);
+    return next;
+  },
+
+  /** Back to the live auction from the randomiser round, the squad reveal or done; the picks stay as data. */
+  async endRandomiserRound(tournamentId: string): Promise<void> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('end the randomiser round');
+    const s = localStore.slice(tournamentId);
+    if (demoPhase(s) === 'auction') demoRequirePhase(s, 'randomiser');
+    demoSetPhase(s, 'auction', null, new Date().toISOString());
+    localStore.saveToStorage(s);
+  },
+
+  /** Take a player out of the auction (upcoming / unsold / passed only). The player stays registered. */
+  async removeAuctionPlayer(tournamentId: string, playerId: string): Promise<void> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('remove players from the auction');
+    const s = localStore.slice(tournamentId);
+    const row = s.auctionPlayers.find(ap => ap.player_id === playerId);
+    if (!row) throw new LocalDemoError(404, 'player_not_in_catalogue', 'Player is not in the auction pool.');
+    if (!(REMOVABLE_STATUSES as readonly string[]).includes(row.status)) {
+      const why = row.status === 'in_ring' ? 'is in the ring' : 'has been sold';
+      throw new LocalDemoError(409, 'player_locked', `This player ${why} and cannot be removed.`);
+    }
+    const state = demoRoundState(s);
+    const lastUnsold = (UNSOLD_STATUSES as readonly string[]).includes(row.status) && demoUnsold(s).length <= 1;
+    s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
+    if (state && !state.done && lastUnsold) demoSetPhase(s, 'randomiser', { ...state, done: true }, new Date().toISOString());
+    localStore.saveToStorage(s);
+  },
+
+  /** Start the squad reveal (default order: fair random). */
+  async startSquadReveal(tournamentId: string, order?: string[]): Promise<SquadRevealState> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('start the squad reveal');
+    const s = localStore.slice(tournamentId);
+    if (s.auction.current_player_id) throw new LocalDemoError(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.');
+    if (!canStartReveal(demoPhase(s), s.auction.phase_state)) {
+      throw new LocalDemoError(409, 'wrong_phase', 'End the randomiser round (or the reveal in progress) first.');
+    }
+    const ids = s.teams.map(t => t.id);
+    if (!ids.length) throw new LocalDemoError(409, 'no_teams', 'This tournament has no teams.');
+    if (order) {
+      const problem = revealOrderProblem(order, ids);
+      if (problem) throw new LocalDemoError(400, 'invalid_order', problem);
+    }
+    const now = new Date().toISOString();
+    const state = startReveal(order ? [...order] : fairShuffle(ids), now);
+    demoSetPhase(s, 'squad_reveal', state, now);
+    localStore.saveToStorage(s);
+    return state;
+  },
+
+  /** Show team `index` of the reveal (the same index replays it). */
+  async gotoSquadReveal(tournamentId: string, index: number): Promise<SquadRevealState> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('run the squad reveal');
+    const s = localStore.slice(tournamentId);
+    demoRequirePhase(s, 'squad_reveal');
+    const state = demoRevealState(s);
+    if (!state) throw new LocalDemoError(409, 'wrong_phase', 'The squad reveal is not running.');
+    if (!Number.isInteger(index) || index < 0 || index >= state.order.length) {
+      throw new LocalDemoError(400, 'invalid_index', `index must be between 0 and ${state.order.length - 1}`);
+    }
+    const now = new Date().toISOString();
+    const next: SquadRevealState = { ...state, index, step_at: now };
+    demoSetPhase(s, 'squad_reveal', next, now);
+    localStore.saveToStorage(s);
+    return next;
+  },
+
+  /** End the reveal: phase done (the final squads board). */
+  async endSquadReveal(tournamentId: string): Promise<void> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('end the squad reveal');
+    const s = localStore.slice(tournamentId);
+    demoRequirePhase(s, 'squad_reveal');
+    demoSetPhase(s, 'done', null, new Date().toISOString());
+    localStore.saveToStorage(s);
+  },
+
+  /** Unsold players go, free and at random, to teams with open squad spots (src/lib/auction/randomiser.ts). */
   async randomiseUnsoldPlayers(tournamentId: string): Promise<RandomiseResult> {
     if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
     const s = localStore.slice(tournamentId);
+    demoRequirePhase(s);
     if (s.auction.current_player_id) throw new Error('A player is in the ring. Sell or mark unsold first.');
     const unsold = s.auctionPlayers.filter(ap => ap.status === 'unsold' || ap.status === 'passed').map(ap => ap.player_id);
     if (!unsold.length) throw new Error('There are no unsold players.');
@@ -1519,27 +1719,7 @@ const legacyDataService = {
     if (!allocations.length) throw new Error('Every team is full (max_squad_size).');
     const base = Date.now();
     allocations.forEach(({ playerId, teamId }, i) => {
-      const at = new Date(base + i).toISOString();
-      const team = s.teams.find(t => t.id === teamId);
-      const player = s.players.find(p => p.id === playerId);
-      s.auctionPlayers = s.auctionPlayers.map(ap =>
-        ap.player_id === playerId
-          ? { ...ap, status: 'sold', final_price: 0, winning_team_id: teamId, auctioned_at: at, allocation: 'random', winning_team: team }
-          : ap,
-      );
-      s.teamMembers = s.teamMembers.filter(m => m.player_id !== playerId);
-      s.teamMembers.push({
-        id: `tm-${base}-${i}`,
-        tournament_id: tournamentId,
-        team_id: teamId,
-        player_id: playerId,
-        assignment_type: 'auction_acquired',
-        acquisition_price: 0,
-        jersey_number: player?.player_number ?? null,
-        assigned_at: at,
-        player,
-        team,
-      });
+      demoAssignFree(s, tournamentId, playerId, teamId, new Date(base + i).toISOString(), `tm-${base}-${i}`);
     });
     localStore.saveToStorage(s);
     return { allocated: allocations.map(a => ({ player_id: a.playerId, team_id: a.teamId })), left_unsold: unsold.length - allocations.length };

@@ -41,16 +41,20 @@ export interface AutomationFields extends ClockFields {
   auto_draw?: boolean | number | null;
   /** When the ring last changed (sale, unsold, resume, toggling automation). */
   updated_at: string;
+  /** auctions.phase (0010); absent / null = 'auction'. Automation only acts in the live auction. */
+  phase?: string | null;
 }
 
 export type AutoAction = { kind: 'sell' | 'unsold' | 'draw'; at: number };
 
 /**
  * What the room should do next on its own, and when (epoch ms), or null for nothing.
- * Only while the auction is active: paused / pending / completed never act.
+ * Only while the auction is active and in the live-auction phase: paused / pending / completed, the
+ * randomiser round, the squad reveal and done never act.
  */
 export function nextAutoAction(a: AutomationFields | null, poolLeft: number): AutoAction | null {
   if (!a || a.status !== 'active') return null;
+  if (a.phase && a.phase !== 'auction') return null;
   if (a.current_player_id) {
     if (!a.auto_sell) return null;
     const ends = clockEndsAt(a);
