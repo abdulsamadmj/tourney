@@ -15,6 +15,9 @@ import type {
   TokenTransaction,
   Profile,
   UserRole,
+  RandomiserPick,
+  RandomiserRoundState,
+  SquadRevealState,
 } from '@/types/database.types';
 import type {
   AcceptedInvite,
@@ -1479,6 +1482,32 @@ const legacyDataService = {
   },
 
   /** Unsold players go, free and at random, to teams with open squad spots (src/lib/auction/randomiser.ts). */
+  // ROUNDS (docs/design/ROUNDS_AND_REVEAL.md). CONTRACT STUBS: WP1 implements the offline demo store versions.
+  async startRandomiserRound(_tournamentId: string): Promise<RandomiserRoundState> {
+    throw new Error('startRandomiserRound: not implemented yet');
+  },
+  async openPack(_tournamentId: string, _teamId: string): Promise<RandomiserPick> {
+    throw new Error('openPack: not implemented yet');
+  },
+  async skipRandomiserTurn(_tournamentId: string): Promise<RandomiserRoundState> {
+    throw new Error('skipRandomiserTurn: not implemented yet');
+  },
+  async endRandomiserRound(_tournamentId: string): Promise<void> {
+    throw new Error('endRandomiserRound: not implemented yet');
+  },
+  async removeAuctionPlayer(_tournamentId: string, _playerId: string): Promise<void> {
+    throw new Error('removeAuctionPlayer: not implemented yet');
+  },
+  async startSquadReveal(_tournamentId: string, _order?: string[]): Promise<SquadRevealState> {
+    throw new Error('startSquadReveal: not implemented yet');
+  },
+  async gotoSquadReveal(_tournamentId: string, _index: number): Promise<SquadRevealState> {
+    throw new Error('gotoSquadReveal: not implemented yet');
+  },
+  async endSquadReveal(_tournamentId: string): Promise<void> {
+    throw new Error('endSquadReveal: not implemented yet');
+  },
+
   async randomiseUnsoldPlayers(tournamentId: string): Promise<RandomiseResult> {
     if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
     const s = localStore.slice(tournamentId);

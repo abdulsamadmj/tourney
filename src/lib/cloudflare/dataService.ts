@@ -15,6 +15,9 @@ import type {
   Team,
   Tournament,
   TournamentSettings,
+  RandomiserPick,
+  RandomiserRoundState,
+  SquadRevealState,
 } from '@/types/database.types';
 import type {
   AcceptedInvite,
@@ -251,6 +254,31 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async requeueUnsoldPlayers(tournamentId: string) {
       return (await post<{ requeued: number }>(`/api/tournaments/${enc(tournamentId)}/auction/requeue`, {})).requeued;
+    },
+    // ROUNDS (docs/design/ROUNDS_AND_REVEAL.md). CONTRACT STUBS: WP1 implements them against the Worker.
+    async startRandomiserRound(_tournamentId: string): Promise<RandomiserRoundState> {
+      throw new Error('startRandomiserRound: not implemented yet');
+    },
+    async openPack(_tournamentId: string, _teamId: string): Promise<RandomiserPick> {
+      throw new Error('openPack: not implemented yet');
+    },
+    async skipRandomiserTurn(_tournamentId: string): Promise<RandomiserRoundState> {
+      throw new Error('skipRandomiserTurn: not implemented yet');
+    },
+    async endRandomiserRound(_tournamentId: string): Promise<void> {
+      throw new Error('endRandomiserRound: not implemented yet');
+    },
+    async removeAuctionPlayer(_tournamentId: string, _playerId: string): Promise<void> {
+      throw new Error('removeAuctionPlayer: not implemented yet');
+    },
+    async startSquadReveal(_tournamentId: string, _order?: string[]): Promise<SquadRevealState> {
+      throw new Error('startSquadReveal: not implemented yet');
+    },
+    async gotoSquadReveal(_tournamentId: string, _index: number): Promise<SquadRevealState> {
+      throw new Error('gotoSquadReveal: not implemented yet');
+    },
+    async endSquadReveal(_tournamentId: string): Promise<void> {
+      throw new Error('endSquadReveal: not implemented yet');
     },
     async randomiseUnsoldPlayers(tournamentId: string) {
       return post<RandomiseResult>(`/api/tournaments/${enc(tournamentId)}/auction/randomise`, {});

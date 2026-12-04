@@ -165,6 +165,51 @@ export interface TeamMember {
   team?: Team;
 }
 
+/**
+ * Where the auction session is (migration 0010): the live auction, the interactive randomiser
+ * round for unsold players, the squad reveal show, or done. docs/design/ROUNDS_AND_REVEAL.md.
+ */
+export type AuctionPhase = 'auction' | 'randomiser' | 'squad_reveal' | 'done';
+
+/** One pack opened in the randomiser round. */
+export interface RandomiserPick {
+  /** 1-based, in order. */
+  seq: number;
+  player_id: string;
+  team_id: string;
+  /** ISO time the pack was opened (screens animate picks newer than what they have seen). */
+  at: string;
+  /** Who pressed "Open pack": the team's captain, or an admin on the team's behalf. */
+  by: 'captain' | 'admin';
+}
+
+export interface RandomiserRoundState {
+  kind: 'randomiser';
+  /** Teams that take turns (open slots at the start), in turn order. */
+  order: string[];
+  /** Index into `order` of the team whose turn it is. */
+  turn: number;
+  /** Lap number, 1-based (all teams with open slots had a turn = one lap). */
+  round: number;
+  picks: RandomiserPick[];
+  /** No unsold players left, or every team is full: the admin ends the round. */
+  done: boolean;
+  started_at: string;
+}
+
+export interface SquadRevealState {
+  kind: 'squad_reveal';
+  /** Teams in reveal order. */
+  order: string[];
+  /** Index into `order` of the team on screen. */
+  index: number;
+  /** ISO time the current team's reveal started (a new value replays it). */
+  step_at: string;
+  started_at: string;
+}
+
+export type AuctionPhaseState = RandomiserRoundState | SquadRevealState;
+
 export interface Auction {
   id: string;
   tournament_id: string;
@@ -181,6 +226,10 @@ export interface Auction {
   auto_sell?: boolean;
   /** The room draws the next player at random a few seconds after each sale / unsold. */
   auto_draw?: boolean;
+  /** 0010 migration; absent on older rows = 'auction'. */
+  phase?: AuctionPhase;
+  /** Parsed JSON of auctions.phase_state; null outside the randomiser round / squad reveal. */
+  phase_state?: AuctionPhaseState | null;
   timer_started_at: string | null;
   started_at: string | null;
   ended_at: string | null;
