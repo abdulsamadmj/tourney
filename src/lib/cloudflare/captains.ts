@@ -35,6 +35,8 @@ export const captainsApi = {
     get<CaptainListItem[]>(`/api/admin/captains${tournamentId ? `?tournament_id=${enc(tournamentId)}` : ''}`),
   create: (input: { team_id: string; display_name: string; email?: string }) => post<InviteLink>('/api/admin/captains', input),
   regenerate: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite`),
+  /** One more link without signing anyone out (the auction console's share button). */
+  share: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite/share`),
   revoke: (captainId: string) => del<{ success: boolean; revoked: number; sessions_ended: number }>(`/api/admin/captains/${enc(captainId)}/invite`),
   regenerateAll: (tournamentId: string) => post<InviteLink[]>('/api/admin/invites/regenerate', { tournament_id: tournamentId }),
 };

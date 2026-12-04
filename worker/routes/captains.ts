@@ -4,6 +4,7 @@
  *   GET    /api/admin/captains?tournament_id=     that tournament's captains with team and link status
  *   POST   /api/admin/captains                    {team_id, display_name, email?} -> captain + invite link
  *   POST   /api/admin/captains/:id/invite         regenerate: revokes the old link(s), returns a new one
+ *   POST   /api/admin/captains/:id/invite/share   one more link, nobody signed out (auction console share button)
  *   DELETE /api/admin/captains/:id/invite         revoke (the link stops working, its sessions end)
  *   POST   /api/admin/invites/regenerate          {tournament_id} new links for every captain (CSV export)
  *
@@ -207,6 +208,41 @@ export async function regenerate(c: Ctx, p: Record<string, string>): Promise<Res
   const db = c.env.DB;
   const invite = await makeInvite(captain.id);
   await db.batch([...revokeStatements(db, [captain.id], invite.createdAt), insertInvites(db, [invite])]);
+  const link: InviteLink = {
+    captain_user_id: captain.id,
+    display_name: captain.display_name,
+    email: isPlaceholderEmail(captain.email) ? null : captain.email,
+    team_id: captain.team_id,
+    team_name: captain.team_name,
+    url: inviteUrl(c.url.origin, invite.token),
+    expires_at: invite.expiresAt,
+  };
+  return json(link, 201);
+}
+
+/** Active links a captain may hold at once; sharing past this retires the oldest (sessions stay). */
+export const MAX_SHARED_LINKS = 5;
+
+/**
+ * POST /api/admin/captains/:id/invite/share: one more link for the captain, for the share
+ * button on the auction console. Unlike regenerate it signs nobody out and leaves earlier links
+ * working, so it is safe mid-auction; only links beyond the newest MAX_SHARED_LINKS are retired.
+ */
+export async function share(c: Ctx, p: Record<string, string>): Promise<Response> {
+  const captain = await managedCaptain(c, p.id);
+  const db = c.env.DB;
+  const invite = await makeInvite(captain.id);
+  await db.batch([
+    insertInvites(db, [invite]),
+    db
+      .prepare(
+        `UPDATE invites SET revoked_at = ?1
+          WHERE user_id = ?2 AND revoked_at IS NULL
+            AND id NOT IN (SELECT id FROM invites WHERE user_id = ?2 AND revoked_at IS NULL AND expires_at > ?1
+                            ORDER BY created_at DESC, id DESC LIMIT ?3)`,
+      )
+      .bind(invite.createdAt, captain.id, MAX_SHARED_LINKS),
+  ]);
   const link: InviteLink = {
     captain_user_id: captain.id,
     display_name: captain.display_name,

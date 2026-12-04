@@ -124,6 +124,33 @@ describe('live auction on the existing tournament', () => {
   });
 });
 
+describe('captain link from the auction console', () => {
+  it('the Teams table hands out a working captain link mid-auction without signing anyone out', async () => {
+    const button = admin.getByTestId('team-captain-link').first();
+    await button.click();
+    const urlBox = admin.getByTestId('invite-url');
+    await urlBox.waitFor();
+    const url = await urlBox.inputValue();
+    assert.match(url, /\/invite#[A-Za-z0-9_-]{43}$/);
+    // Shortcuts are off behind the dialog: N must not draw the next player.
+    const ringBefore = latest(adminFrames)?.auction?.current_player_id;
+    await admin.keyboard.press('n');
+    await admin.waitForTimeout(600);
+    assert.equal(latest(adminFrames)?.auction?.current_player_id, ringBefore);
+    await admin.keyboard.press('Escape');
+    await admin.getByRole('dialog').waitFor({ state: 'detached' });
+
+    const phone = await newPage('shared captain', { width: 390, height: 844 });
+    await phone.goto(url);
+    await phone.waitForURL(new RegExp(`${T('/captain/auction')}$`), { timeout: 20_000 });
+    // The captains already bidding are still signed in.
+    for (const c of captains) {
+      const me = (await pageFetch<{ user: { id: string } | null }>(c.page, 'GET', '/api/auth/me')).body;
+      assert.ok(me.user, 'captain still signed in');
+    }
+  });
+});
+
 describe('stage themes, "Last lot", narrator and SFX', () => {
   it('all 8 themes render the stage with the player in the ring and the "Last lot" card', async () => {
     const page = await newPage('themes', { width: 1600, height: 900 });

@@ -1,7 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Auction, AuctionPlayer } from '@/types/database.types';
+import type { Auction, AuctionPlayer, Team } from '@/types/database.types';
+import { Link2 } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
+import { BACKEND } from '@/lib/backend';
+import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
+import { InviteLinkCard } from '@/features/admin/CaptainsInvitePage';
 import { lotNumberOf, memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
 import { EventLog } from './console/EventLog';
@@ -215,6 +220,8 @@ export const AdminAuctionController: React.FC = () => {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+      // No sell / nominate shortcuts behind an open dialog (e.g. the captain link).
+      if (document.querySelector('[aria-modal="true"]')) return;
       const k = keyRef.current;
       switch (e.key.toLowerCase()) {
         case 'n':
@@ -689,10 +696,55 @@ const ManualBid: React.FC<{
 /* TEAMS                                                                                    */
 /* ======================================================================================== */
 
+/** Captain links live on the Worker (invite links); the offline demo has none. */
+const CAN_SHARE_LINKS = BACKEND === 'cloudflare';
+
+/**
+ * Per-team captain link from the Teams table: a fresh sign-in link for the team's captain,
+ * with copy / share / QR. Nobody is signed out and earlier links keep working, so it is safe
+ * while the auction runs.
+ */
+const CaptainLinkDialog: React.FC<{ team: Team | null; onClose: () => void }> = ({ team, onClose }) => {
+  const [link, setLink] = useState<InviteLink | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    setLink(null);
+    setFailure(null);
+    if (!team?.captain_user_id) return;
+    let cancelled = false;
+    captainsApi
+      .share(team.captain_user_id)
+      .then(l => !cancelled && setLink(l))
+      .catch((e: Error) => !cancelled && setFailure(e.message));
+    return () => {
+      cancelled = true;
+    };
+  }, [team]);
+  return (
+    <Modal isOpen={!!team} onClose={onClose} title={team ? `Captain link · ${team.name}` : 'Captain link'} maxWidth="lg">
+      {failure ? (
+        <p className="text-sm text-bad" role="alert">
+          {failure}
+        </p>
+      ) : link ? (
+        <InviteLinkCard
+          link={link}
+          footnote={<>Opening it signs the captain straight into the bidding screen. Need it again? Press the link button again for a new one.</>}
+        />
+      ) : (
+        <p className="text-sm text-muted" aria-live="polite">
+          Making a link…
+        </p>
+      )}
+    </Modal>
+  );
+};
+
 const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: BidRules }> = ({ live, auction, rules }) => {
   const hasLeader = Boolean(auction.current_bidder_team_id);
   const minNext = minNextBid(auction.current_bid, hasLeader, rules);
   const inRing = Boolean(auction.current_player_id);
+  const [shareFor, setShareFor] = useState<Team | null>(null);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Teams">
       <header className="tf-panel-head">
@@ -707,6 +759,7 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
           <col className="w-[3.7rem]" />
           <col className="w-[3.1rem]" />
           <col className="w-[3.7rem]" />
+          {CAN_SHARE_LINKS && <col className="w-[2.1rem]" />}
         </colgroup>
         <thead>
           <tr>
@@ -714,6 +767,11 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
             <th className="!text-right">Left</th>
             <th className="!text-right">Slots</th>
             <th className="!text-right" title="Max bid they can afford">Max</th>
+            {CAN_SHARE_LINKS && (
+              <th>
+                <span className="sr-only">Captain link</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -739,11 +797,27 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
                 <td className={`text-right font-mono font-bold tabular-nums ${out ? 'text-muted line-through decoration-1' : ''}`}>
                   {full ? 'FULL' : tkn(max)}
                 </td>
+                {CAN_SHARE_LINKS && (
+                  <td className="text-right">
+                    <button
+                      type="button"
+                      onClick={() => setShareFor(team)}
+                      disabled={!team.captain_user_id}
+                      title={team.captain_user_id ? `Captain link for ${team.name}: share it so they can bid` : 'No captain yet: add one on the Captains page'}
+                      aria-label={`Captain link for ${team.name}`}
+                      data-testid="team-captain-link"
+                      className="tf-btn tf-btn-quiet inline-flex items-center justify-center p-1 text-muted hover:text-ink disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                    </button>
+                  </td>
+                )}
               </tr>
             );
           })}
         </tbody>
       </table>
+      {CAN_SHARE_LINKS && <CaptainLinkDialog team={shareFor} onClose={() => setShareFor(null)} />}
 
       <div className="mt-auto min-h-0 overflow-hidden border-t border-line">
         <p className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-widest text-muted">Recent results</p>

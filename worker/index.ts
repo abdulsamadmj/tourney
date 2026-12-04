@@ -101,6 +101,7 @@ route('GET', '/api/captains', t.captains);
 route('GET', '/api/admin/captains', captains.list);
 route('POST', '/api/admin/captains', captains.create);
 route('POST', '/api/admin/captains/:id/invite', captains.regenerate);
+route('POST', '/api/admin/captains/:id/invite/share', captains.share);
 route('DELETE', '/api/admin/captains/:id/invite', captains.revoke);
 route('POST', '/api/admin/invites/regenerate', captains.regenerateAll);
 

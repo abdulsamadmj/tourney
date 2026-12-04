@@ -23,7 +23,7 @@ const fmtDate = (iso: string | null | undefined) =>
 const STATE_TONE: Record<string, TagTone> = { active: 'good', revoked: 'bad', expired: 'warn' };
 
 /** One freshly created link: shown once, with copy, share and a QR code to scan. */
-export const InviteLinkCard: React.FC<{ link: InviteLink }> = ({ link }) => {
+export const InviteLinkCard: React.FC<{ link: InviteLink; footnote?: React.ReactNode }> = ({ link, footnote }) => {
   const { success, error } = useToast();
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const copy = () =>
@@ -61,8 +61,12 @@ export const InviteLinkCard: React.FC<{ link: InviteLink }> = ({ link }) => {
           </div>
           <p className="text-xs text-muted">
             Works on several devices (phone and laptop) until {fmtDate(link.expires_at)} or until you revoke it. Anyone with this link
-            can bid for the team: send it privately. <strong className="text-warn">It is shown only now</strong>; if it gets lost,
-            regenerate it.
+            can bid for the team: send it privately.{' '}
+            {footnote ?? (
+              <>
+                <strong className="text-warn">It is shown only now</strong>; if it gets lost, regenerate it.
+              </>
+            )}
           </p>
         </div>
       </div>
