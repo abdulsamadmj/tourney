@@ -225,6 +225,30 @@ describe('demo store: one slice per tournament', () => {
     await dataService.createTournament(input('Alpha Cup', 'alpha-cup'));
   });
 
+  it('duplicate: a copy of the seeded tournament with new ids; reset_pool keeps the base squads only', async () => {
+    const seeded = DEFAULT_TOURNAMENT_ID;
+    const exact = (await dataService.duplicateTournament(seeded, { name: 'Copy Cup', reset_pool: false })).tournament;
+    expect(exact).toMatchObject({ name: 'Copy Cup', slug: 'copy-cup' });
+    expect(exact.id).not.toBe(seeded);
+    const [origTeams, copyTeams] = [await dataService.getTeams(seeded), await dataService.getTeams(exact.id)];
+    expect(copyTeams.map(t => t.name).sort()).toEqual(origTeams.map(t => t.name).sort());
+    expect(copyTeams.some(t => origTeams.some(o => o.id === t.id))).toBe(false);
+    expect((await dataService.getPlayers(exact.id)).length).toBe((await dataService.getPlayers(seeded)).length);
+    expect(await dataService.getAuctionSession(exact.id)).toMatchObject({ status: 'pending', current_player_id: null, phase: 'auction' });
+
+    await dataService.deleteTournament(exact.id, 'Copy Cup');
+    const reset = (await dataService.duplicateTournament(seeded, { name: 'Reset Cup', reset_pool: true })).tournament;
+    const pool = await dataService.getAuctionPlayers(reset.id);
+    expect(pool.every(a => a.status === 'upcoming' && a.winning_team_id === null)).toBe(true);
+    for (const t of await dataService.getTeams(reset.id)) {
+      expect((t.members ?? []).every(m => m.assignment_type !== 'auction_acquired')).toBe(true);
+    }
+    // The cap counts copies; a taken link is refused.
+    expect((await errorOf(dataService.duplicateTournament(seeded, { name: 'Again', slug: 'reset-cup', reset_pool: false }))).code).toBe('slug_taken');
+    await dataService.createTournament(input('Bravo Cup', 'bravo-cup'));
+    expect((await errorOf(dataService.duplicateTournament(seeded, { name: 'Over', reset_pool: false }))).code).toBe('quota_tournaments');
+  });
+
   it('delete is refused while the tournament auction is live', async () => {
     const a = (await dataService.createTournament(input('Alpha Cup', 'alpha-cup'))).tournament;
     await dataService.updateAuctionStatus(a.id, 'active');

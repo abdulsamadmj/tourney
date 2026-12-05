@@ -130,6 +130,11 @@ export const SOUNDS_STORED_PER_TOURNAMENT_DAY = 100;
 export const MAX_SOUNDS_PER_TOURNAMENT = 200;
 /** myinstants searches per organiser per hour (cached answers count too). */
 export const SOUND_SEARCHES_PER_USER_HOUR = 300;
+/**
+ * Sound files a duplicate copies to the new tournament (worker/routes/duplicate.ts): an R2 get and
+ * put each, so 12 files are 24 subrequests next to the handful of D1 calls (Workers Free: 50).
+ */
+export const MAX_DUPLICATE_SOUND_COPIES = 12;
 
 export const soundStoreRateRule = (tournamentId: string): RateRule => ({
   bucket: RATE_BUCKETS.soundStore,

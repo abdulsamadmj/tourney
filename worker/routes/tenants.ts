@@ -122,7 +122,7 @@ export function parseCreateInput(raw: Record<string, unknown>): ParsedCreateInpu
 }
 
 /** Existing slugs that a suggestion for `slug` could collide with (same 36-char root). */
-async function takenSlugs(db: D1Database, slug: string): Promise<string[]> {
+export async function takenSlugs(db: D1Database, slug: string): Promise<string[]> {
   const root = (slugFromName(slug) || 'tournament').slice(0, SLUG_MAX - 4);
   const { results } = await db
     .prepare('SELECT slug FROM tournaments WHERE slug = ?1 OR slug LIKE ?2 LIMIT 1000')
@@ -131,7 +131,7 @@ async function takenSlugs(db: D1Database, slug: string): Promise<string[]> {
   return results.map(r => r.slug);
 }
 
-const slugTaken = (suggestion: string) =>
+export const slugTaken = (suggestion: string) =>
   new HttpError(409, 'That link is already taken. Pick another one.', 'slug_taken', { field: 'slug', reason: 'taken', suggestion });
 
 // ---------------------------------------------------------------- routes
@@ -235,17 +235,22 @@ export async function create(c: Ctx, _p: Params): Promise<Response> {
 }
 
 /**
- * Deletes every R2 object under `<bucket>/<tournamentId>/` in the three media buckets.
- * At most MAX_MEDIA_OBJECTS_PER_TOURNAMENT objects, so a handful of list + delete calls.
+ * Deletes every R2 object under `<bucket>/<tournamentId>/` in the three media buckets, except
+ * the keys in `keep`. At most MAX_MEDIA_OBJECTS_PER_TOURNAMENT objects, so a handful of list +
+ * delete calls.
  */
-export async function purgeTournamentMedia(media: Pick<R2Bucket, 'list' | 'delete'>, tournamentId: string): Promise<number> {
+export async function purgeTournamentMedia(
+  media: Pick<R2Bucket, 'list' | 'delete'>,
+  tournamentId: string,
+  keep: ReadonlySet<string> = new Set(),
+): Promise<number> {
   let removed = 0;
   for (const bucket of MEDIA_BUCKETS) {
     const prefix = `${bucket}/${tournamentId}/`;
     let cursor: string | undefined;
     for (let page = 0; page < 50; page++) {
       const listed = await media.list({ prefix, cursor, limit: 1000 });
-      const keys = listed.objects.map(o => o.key);
+      const keys = listed.objects.map(o => o.key).filter(k => !keep.has(k));
       if (keys.length) {
         await media.delete(keys);
         removed += keys.length;
@@ -255,6 +260,31 @@ export async function purgeTournamentMedia(media: Pick<R2Bucket, 'list' | 'delet
     }
   }
   return removed;
+}
+
+const MEDIA_KEY_RE = (tournamentId: string) => new RegExp(`(?:${MEDIA_BUCKETS.join('|')})/${tournamentId}/[^?#\\s]+`);
+
+/**
+ * Media of `tournamentId` that other tournaments still show: a duplicate (worker/routes/duplicate.ts)
+ * reuses the original's photo, logo and banner URLs. Key -> one tournament that uses it.
+ */
+export async function sharedMediaKeys(db: D1Database, tournamentId: string): Promise<Map<string, string>> {
+  const { results } = await db
+    .prepare(
+      `SELECT tournament_id AS t, photo_url AS url FROM players WHERE tournament_id <> ?1 AND photo_url LIKE ?2
+       UNION ALL SELECT tournament_id, logo_url FROM teams WHERE tournament_id <> ?1 AND logo_url LIKE ?2
+       UNION ALL SELECT id, logo_url FROM tournaments WHERE id <> ?1 AND logo_url LIKE ?2
+       UNION ALL SELECT id, banner_url FROM tournaments WHERE id <> ?1 AND banner_url LIKE ?2`,
+    )
+    .bind(tournamentId, `%/${tournamentId}/%`)
+    .all<{ t: string; url: string }>();
+  const re = MEDIA_KEY_RE(tournamentId);
+  const out = new Map<string, string>();
+  for (const r of results) {
+    const key = re.exec(r.url)?.[0];
+    if (key && !out.has(key)) out.set(key, r.t);
+  }
+  return out;
 }
 
 export interface DeleteTournamentOptions {
@@ -283,13 +313,27 @@ export async function deleteTournament(c: Ctx, tournamentId: string, opts: Delet
   if (auction?.status === 'active') {
     throw new HttpError(409, 'The auction is live. Pause or finish it before deleting the tournament.', 'auction_live');
   }
+  // Objects a copy of this tournament still shows survive: their media_objects rows move to that
+  // tournament (else they would cascade away) and the purge skips them.
+  const shared = await sharedMediaKeys(db, tournamentId);
+  const handOver = shared.size
+    ? [
+        db
+          .prepare(
+            `UPDATE media_objects SET tournament_id = (SELECT json_extract(j.value, '$.t') FROM json_each(?1) j WHERE json_extract(j.value, '$.k') = media_objects.key)
+              WHERE tournament_id = ?2 AND key IN (SELECT json_extract(value, '$.k') FROM json_each(?1))`,
+          )
+          .bind(JSON.stringify([...shared].map(([k, t]) => ({ k, t }))), tournamentId),
+      ]
+    : [];
   const [captains] = await db.batch([
     db.prepare(`DELETE FROM auth_users WHERE id IN (SELECT id FROM profiles WHERE role = 'captain' AND tournament_id = ?)`).bind(tournamentId),
+    ...handOver,
     db.prepare('DELETE FROM tournaments WHERE id = ?').bind(tournamentId),
     ...(opts.extra?.(t) ?? []),
   ]);
   c.exec.waitUntil(
-    purgeTournamentMedia(c.env.MEDIA, tournamentId)
+    purgeTournamentMedia(c.env.MEDIA, tournamentId, new Set(shared.keys()))
       .then(n => console.log(JSON.stringify({ event: 'tournament_deleted', tournamentId, captains: captains.meta.changes, media: n })))
       .catch(e => console.error(JSON.stringify({ event: 'media_purge_failed', tournamentId, message: String(e) }))),
   );

@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Plus, UserRound } from 'lucide-react';
+import { ArrowRight, Copy, Plus, UserRound } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { errorMessage, formatDay, isNotAvailable } from '@/features/authentication/AuthParts';
-import { buttonClass } from '@/components/ui/Button';
+import { Button, buttonClass } from '@/components/ui/Button';
 import { LiveIndicator, Tag, type TagTone } from '@/components/ui/Badge';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { PageLoader } from '@/components/ui/Loader';
@@ -12,6 +12,7 @@ import { dataService } from '@/lib/supabase/dataService';
 import { tPath } from '@/lib/tournament/paths';
 import type { TournamentStatus } from '@/types/database.types';
 import type { Membership, TournamentSummary } from '@/types/tenancy';
+import { DuplicateTournamentDialog } from './DuplicateTournamentDialog';
 
 const STATUS: Record<TournamentStatus, { label: string; tone: TagTone }> = {
   draft: { label: 'Draft', tone: 'muted' },
@@ -33,6 +34,7 @@ const TournamentCard: React.FC<{ t: TournamentSummary & { partial?: true } }> = 
   const status = STATUS[t.status] ?? STATUS.draft;
   const day = formatDay(t.tournament_date);
   const live = t.auction_status === 'active';
+  const [duplicating, setDuplicating] = useState(false);
   return (
     <article
       className="tf-panel h-full flex flex-col p-5 sm:p-6"
@@ -69,7 +71,22 @@ const TournamentCard: React.FC<{ t: TournamentSummary & { partial?: true } }> = 
         <Link to={tPath(t.slug, '/auction')} className={buttonClass('quiet', 'sm')} aria-label={`Auction screen of ${t.name}`}>
           Auction
         </Link>
+        {t.role === 'owner' && (
+          <Button
+            type="button"
+            variant="quiet"
+            size="sm"
+            onClick={() => setDuplicating(true)}
+            aria-label={`Duplicate ${t.name}`}
+            data-testid="tournament-duplicate"
+          >
+            <Copy /> Duplicate
+          </Button>
+        )}
       </div>
+      {t.role === 'owner' && (
+        <DuplicateTournamentDialog isOpen={duplicating} onClose={() => setDuplicating(false)} tournament={{ id: t.tournament_id, name: t.name }} />
+      )}
     </article>
   );
 };

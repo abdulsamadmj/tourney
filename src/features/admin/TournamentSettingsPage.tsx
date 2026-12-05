@@ -23,6 +23,7 @@ import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
 import { MalayalamCommentaryPanel } from './MalayalamCommentaryPanel';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
+import { DuplicateTournamentDialog } from '@/features/dashboard/DuplicateTournamentDialog';
 
 
 const Field: React.FC<{ label: string; hint?: string; className?: string; tall?: boolean; children: React.ReactNode }> = ({
@@ -511,6 +512,9 @@ const OwnerSections: React.FC<OwnerProps> = ({ tournament, slug, reduce, members
     }
   };
 
+  // ---- Duplicate
+  const [duplicateOpen, setDuplicateOpen] = useState(false);
+
   // ---- Delete
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [typed, setTyped] = useState('');
@@ -601,6 +605,15 @@ const OwnerSections: React.FC<OwnerProps> = ({ tournament, slug, reduce, members
         <div className="divide-y divide-line -my-3">
           <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-ink">Duplicate tournament</h3>
+              <p className="text-xs text-muted mt-0.5">A new tournament with the same settings, teams, players and fixtures. You own the copy.</p>
+            </div>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setDuplicateOpen(true)} data-testid="settings-duplicate">
+              Duplicate
+            </Button>
+          </div>
+          <div className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
               <h3 className="text-sm font-semibold text-ink">Transfer ownership</h3>
               <p className="text-xs text-muted mt-0.5">Hand this tournament to a co-admin. You stay on as a co-admin.</p>
             </div>
@@ -628,6 +641,8 @@ const OwnerSections: React.FC<OwnerProps> = ({ tournament, slug, reduce, members
           </div>
         </div>
       </Panel>
+
+      <DuplicateTournamentDialog isOpen={duplicateOpen} onClose={() => setDuplicateOpen(false)} tournament={tournament} />
 
       <Modal
         isOpen={transferOpen}
