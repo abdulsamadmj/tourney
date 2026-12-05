@@ -606,7 +606,7 @@ html[data-theme="kit-launch"] body {
   --kl-head: max(26px, 4.2vh);
   --kl-timer-h: 5.6vh;
   --kl-leader-h: 7vh;
-  --kl-purse-row: max(40px, 5.4vh);
+  --kl-purse-row: max(36px, 4.8vh);
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 34% minmax(0, 1fr);
 }
@@ -616,7 +616,7 @@ html[data-theme="kit-launch"] body {
 .kl-stage[data-orient="portrait"] .kl-pos { margin-bottom: 1vh; }
 .kl-stage[data-orient="portrait"] .kl-leader { grid-template-rows: 1vh minmax(0, 1fr); }
 .kl-stage[data-orient="portrait"] .kl-leader-crest { --s: 4.6vh; }
-.kl-stage[data-orient="portrait"] .kl-lower { gap: 1.4vh; padding: 0.8vh 0 16px; }
+.kl-stage[data-orient="portrait"] .kl-lower { gap: 1.4vh; padding: 0.8vh 0 calc(10px + env(safe-area-inset-bottom, 0px)); min-height: 0; }
 .kl-stage[data-orient="portrait"] .kl-stream { flex: none; height: calc(var(--n) * max(30px, 4.6vh)); max-height: none; }
 .kl-stage[data-orient="portrait"] .kl-purse { gap: 6px; padding: 0 8px; }
 .kl-stage[data-orient="portrait"] .kl-hero-label { margin-bottom: 0.3vh; }
