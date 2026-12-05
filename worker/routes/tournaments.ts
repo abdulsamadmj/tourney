@@ -34,6 +34,7 @@ import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/to
 import { storedSoundsProblem } from './soundboard';
 import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '../../src/lib/tournament/wrappedSettings';
 import { storedTrackProblem } from './wrapped';
+import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
 
@@ -198,6 +199,9 @@ const EXTRA_SETTINGS_MAX_CHARS = 16_000;
  *
  * `extra_settings.wrapped` (Auction Wrapped: `{ music: 'builtin' | 'off' | { url } }`) is validated
  * by parseWrappedSettings (an uploaded track must be stored for this tournament).
+ *
+ * `extra_settings.og` (link preview images) is ignored here: only the og upload writes it, and it
+ * does not count against the size limit of the other keys.
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -212,6 +216,8 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
   delete body.theme;
   delete body.extra_settings;
   if (extra && 'error' in extra) throw badRequest(extra.error);
+  // Link preview entries are written by PUT /api/tournaments/:id/og/:kind only (worker/routes/og.ts).
+  if (extra && OG_SETTINGS_KEY in extra.patch) delete extra.patch[OG_SETTINGS_KEY];
   if (soundboardRaw !== undefined) extra = { patch: { ...(extra?.patch ?? {}), [SOUNDBOARD_SETTINGS_KEY]: soundboardRaw } };
   if (extra && SOUNDBOARD_SETTINGS_KEY in extra.patch && extra.patch[SOUNDBOARD_SETTINGS_KEY] !== null) {
     const board = parseSoundboardConfig(extra.patch[SOUNDBOARD_SETTINGS_KEY], p.id);
@@ -239,7 +245,7 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
       .prepare(
         `UPDATE tournament_settings SET extra_settings = json_patch(extra_settings, ?1)
          WHERE tournament_id = ?2 AND length(json_patch(extra_settings, ?1)) <= ?3
-           AND length(json_remove(json_patch(extra_settings, ?1), '$.${SOUNDBOARD_SETTINGS_KEY}')) <= ?4
+           AND length(json_remove(json_patch(extra_settings, ?1), '$.${SOUNDBOARD_SETTINGS_KEY}', '$.${OG_SETTINGS_KEY}')) <= ?4
          RETURNING tournament_id`,
       )
       .bind(JSON.stringify(extra.patch), p.id, EXTRA_SETTINGS_MAX_CHARS, EXTRA_SETTINGS_OTHER_MAX_CHARS)

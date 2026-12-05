@@ -14,6 +14,8 @@ import { RouteMeta } from '@/lib/seo/RouteMeta';
 /** Auction Wrapped: the public story page, and the dev-only slide preview for skin authors. */
 const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedPage'));
 const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/WrappedDevPreview'));
+/** Dev-only preview of the link preview cards (`/dev/og?kind=&theme=`), same builds as `/dev/wrapped`. */
+const OgDevPreview = React.lazy(() => import('@/features/og/OgDevPreview'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
 const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
@@ -114,6 +116,16 @@ export const App: React.FC = () => {
               <Route path="/invite" element={<InvitePage />} />
               {/* Break-glass organiser recovery link: /recover#<token> (scripts/cf-platform.ts) */}
               <Route path="/recover" element={<RecoverPage />} />
+              {WRAPPED_DEV && (
+                <Route
+                  path="/dev/og"
+                  element={
+                    <React.Suspense fallback={null}>
+                      <OgDevPreview />
+                    </React.Suspense>
+                  }
+                />
+              )}
               {WRAPPED_DEV && (
                 <Route
                   path="/dev/wrapped"

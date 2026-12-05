@@ -19,6 +19,7 @@ import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
 import * as narration from './routes/narration';
+import * as og from './routes/og';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
 import * as replay from './routes/replay';
@@ -150,6 +151,10 @@ route('GET', '/api/tournaments/:id/wrapped/music/:file', wrapped.serveMusic, { f
 // Auction replay timeline (src/lib/auction/replay.ts), same visibility as the auction reads
 route('GET', '/api/tournaments/:id/replay', replay.replay);
 
+// Link preview images (docs/design/LINK_PREVIEWS.md WP2): drawn in an admin's browser, uploaded here;
+// served at /og/t/<slug>/<kind>.png (below, outside /api).
+route('PUT', '/api/tournaments/:id/og/:kind', og.upload, { kind: 'tournament|auction|wrapped|replay' });
+
 // Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
 // writes, public reads with the tournament's visibility.
 const CLIP_FILE = { file: '[0-9a-f]{40}\\.(?:opus|mp3)' };
@@ -231,6 +236,13 @@ export default {
       return response;
     }
     if (url.pathname.startsWith('/media/')) return media.serve(request, env, exec);
+    if (url.pathname.startsWith('/og/t/')) {
+      try {
+        return await og.serve(request, env, exec);
+      } catch (e) {
+        return errorResponse(e);
+      }
+    }
     return handlePages(request, env, exec, url);
   },
 

@@ -24,7 +24,46 @@ right tags already in it.
 | `/og/t/<slug>/<kind>.png?v=<hash>` | same | cache-busting: the meta tag always carries `?v=` = the stored image's content hash (or `0`), so platforms refetch after a change |
 
 Stored images: R2 `og/<tournamentId>/<kind>.png`; their hashes in
-`tournament_settings.extra_settings.og = { [kind]: { hash, inputs, at } }` (no migration).
+`tournament_settings.extra_settings.og = { [kind]: { hash, inputs, at, type, summary? } }` (no migration).
+
+### `extra_settings.og` entries (WP2 writes, WP1 reads; shared code: `src/lib/og/contract.ts`)
+| field | what |
+|---|---|
+| `hash` | sha1 hex (40 chars) of the stored image bytes. The `?v=` of the image URL (the full hash; the server also accepts a prefix of 8+ chars). |
+| `inputs` | a short hex **string**: the hash of what the card was drawn from (`src/lib/og/inputs.ts`). Opaque; only the admin's browser compares it. Not an object. |
+| `at` | ISO time of the upload. |
+| `type` | `png` or `jpeg` (the client falls back to JPEG q0.88 when the PNG is over 300 KB). Use it for `og:image:type` (`image/png` / `image/jpeg`); the URL keeps `.png`. |
+| `summary` | `wrapped` only, optional: one line (<= 160 chars) for the page description, e.g. `Rahul Raj K to Switch FC for 540 · Switch FC spent 940`. Read it as `extra_settings.og.wrapped.summary`. |
+
+The settings PATCH ignores any `og` key a client sends (server-owned); only the upload below writes it.
+
+### Upload and serving (WP2)
+- `PUT /api/tournaments/:id/og/:kind?inputs=<hex 8-64>[&summary=<text>]`: owner / co-admin; raw body
+  `image/png` or `image/jpeg`, <= 400 KB, type sniffed from the bytes, dimensions read from the PNG
+  IHDR / JPEG SOF and required to be exactly 1200x630. Stores R2 `og/<id>/<kind>.png`, merges the
+  entry into `extra_settings.og` and answers `{ kind, entry, og }`. Rate: 30 new images per
+  tournament per hour (an upload of the same bytes again only refreshes `inputs` / `at`).
+- `GET /og/t/<slug>/<kind>.png[?v=]`: public tournament with a stored image: that image
+  (`x-og-source: stored`); `Cache-Control: public, max-age=31536000, immutable` when `v` matches the
+  stored hash, else `public, max-age=300`. Otherwise (no image, unknown slug, private or disabled
+  tournament): the content of `/og/site/default.png` (`x-og-source: fallback`, `public, max-age=120`;
+  a built-in plain 1200x630 PNG if that asset is missing). The edge keeps any copy at most 5 minutes,
+  so a tournament made private stops serving its image from this Worker within minutes.
+
+### Drawing and refreshing (WP2, client)
+- Cards: `src/features/og/OgCard.tsx` + `og.css`, one template themed by the tournament theme's
+  tokens (`data-theme` on the card), light per-theme accents; logos shown bare (max box, natural
+  aspect), monograms only without a logo; important content inside the central ~1000x520.
+  Preview: `/dev/og?kind=&theme=[&auction=before|live|after&logo=0&long=1&export=1]` (dev / demo builds).
+- Render: `src/features/og/render.ts` mounts the card offscreen and reuses the Wrapped exporter
+  (`slideToPng(node, 1200, 630)`, unchanged); PNG, JPEG q0.88 (then lower) above 300 KB.
+- Input hash and staleness: `src/lib/og/inputs.ts` (`OG_TEMPLATE_VERSION` bump redraws everything).
+- Auto-refresh: `src/features/og/refresh.ts` (one image at a time, idle time, visible tab, at most
+  once per kind per minute, public tournaments only unless forced); triggers in
+  `useOgAutoRefresh.ts`: entering / moving between admin pages (incl. the auction console), the
+  name / logo / date / venue / theme / visibility changing, the auction status changing on the
+  console (live, completed), the dashboard (public tournaments, once per 10 min), and Settings >
+  Link previews > "Refresh link previews" (`OgPreviewsPanel.tsx`). Cloudflare backend only.
 
 ## Meta per route (WP1 resolver; tournament data from one D1 read by slug, edge-cached 60 s)
 | Route | title | description | image |
