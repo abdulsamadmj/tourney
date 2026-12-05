@@ -16,6 +16,7 @@ import { detectNewPicks, pickKey } from './picks';
 import { lineOf } from './formation';
 import { POS_SHORT, splitName } from './shared';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -92,8 +93,8 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
   // A pick whose player / team never loads is dropped (never blocks the queue).
   useEffect(() => {
     if (!head || (headPlayer && headTeam)) return;
-    const t = window.setTimeout(() => shift(head.key), 4000);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => shift(head.key), 4000);
+    return () => stageClearTimeout(t);
   }, [head, headPlayer, headTeam]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (live.loading) return null;

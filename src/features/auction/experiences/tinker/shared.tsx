@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Player, Team } from '@/types/database.types';
 import { monogram, readableInk, stageSizeOf, teamFill } from '../../live';
 import { BadgeImage, badgeAttrs, useTeamBadge } from '../../console/TeamBadge';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    TINKER v2 shared bits: timing, team colour, crest, photo, fit-to-width type.
@@ -50,8 +51,8 @@ export function useAutoDone(onDone: () => void, ms: number) {
   const cb = useRef(onDone);
   cb.current = onDone;
   useEffect(() => {
-    const t = window.setTimeout(() => cb.current(), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => cb.current(), ms);
+    return () => stageClearTimeout(t);
   }, [ms]);
 }
 
@@ -60,8 +61,8 @@ export function useElapsed(ms: number, key: string | null): boolean {
   const [doneKey, setDoneKey] = useState<string | null>(null);
   useEffect(() => {
     if (key == null) return;
-    const t = window.setTimeout(() => setDoneKey(key), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDoneKey(key), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return key != null && doneKey === key;
 }

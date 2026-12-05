@@ -13,6 +13,7 @@ import { STICKER_ASPECT, fitSheet } from './layout';
 import { STAMP_LEAD, playRevealCue, preloadPressRounds } from './sfx';
 import { Greek, Print, Roller, SLAM } from './parts';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -394,11 +395,11 @@ const Headline: React.FC<{ text: string }> = ({ text }) => {
 const RollerAt: React.FC<{ delay: number; ms: number }> = ({ delay, ms }) => {
   const [on, setOn] = React.useState(false);
   useEffect(() => {
-    const a = window.setTimeout(() => setOn(true), delay);
-    const b = window.setTimeout(() => setOn(false), delay + ms + 60);
+    const a = stageTimeout(() => setOn(true), delay);
+    const b = stageTimeout(() => setOn(false), delay + ms + 60);
     return () => {
-      window.clearTimeout(a);
-      window.clearTimeout(b);
+      stageClearTimeout(a);
+      stageClearTimeout(b);
     };
   }, [delay, ms]);
   return on ? <Roller ms={ms} from={0.1} /> : null;

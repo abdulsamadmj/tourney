@@ -8,8 +8,12 @@
  * Controls (auto-hiding, like a video player): play / pause, 1x / 2x / 4x, "skip the gaps" (jumps
  * over dead time between lots), a scrubber with lot markers, previous / next lot, "Lot 12 / 44",
  * and Share (copies a link to this moment). `?t=<seconds>` or `?lot=<n>` opens at a moment.
- * Keys: K play / pause, ← → previous / next lot. Sound follows the stage's sound toggle; the
- * narrator is off by default here.
+ * Keys: K play / pause, ← → previous / next lot (Space stays the overlays' "skip", never a button
+ * press). A click on the stage plays / pauses; on touch, a tap first brings the controls back,
+ * then plays / pauses. Paused freezes the whole stage (useStageFreeze: stage time, overlays,
+ * ceremonies, CSS / Motion animations, sound) and play carries on from the same frame. A hidden
+ * tab pauses and resumes on return. Sound follows the stage's sound toggle; the narrator is off
+ * by default here.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -20,6 +24,7 @@ import { LOT_SEEK_LEAD_MS, lotAt, lotSeekTime, replayGaps, replayMomentFromSearc
 import { LiveAuctionStage, useChromeActive } from '../LiveAuctionScreen';
 import { StageClockContext } from '../live/stageClock';
 import { useReplayAuction } from './useReplayAuction';
+import { useStageFreeze } from './useStageFreeze';
 import { REPLAY_SPEEDS, useReplayClock, type ReplayClock } from './useReplayClock';
 
 type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; tl: ReplayTimeline };
@@ -89,6 +94,29 @@ const ReplayPlayer: React.FC<{ tl: ReplayTimeline }> = ({ tl }) => {
   const initial = useMemo(() => (typeof window === 'undefined' ? null : replayMomentFromSearch(tl, window.location.search)), [tl]);
   const clock = useReplayClock(tl, initial ?? 0);
   const live = useReplayAuction(tl, clock, tournament, settings);
+  useStageFreeze();
+
+  // A hidden tab pauses (timers throttle there, and nobody is watching) and plays on return.
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
+  useEffect(() => {
+    let auto = false;
+    const onVisibility = () => {
+      const c = clockRef.current;
+      if (document.visibilityState === 'hidden') {
+        if (c.anchor.playing) {
+          auto = true;
+          c.pause();
+        }
+      } else if (auto) {
+        auto = false;
+        c.play();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, []);
+
   return (
     <StageClockContext.Provider value={clock.stageClock}>
       <LiveAuctionStage live={live} narratorContext="replay" liveWiring={false} resetKey={clock.seekSeq}>
@@ -162,6 +190,36 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // A click on the stage plays / pauses, like a video. Not on the controls, the sound chrome, a
+  // ceremony (its click is the skip), or any link / button / field. On touch, a tap while the
+  // controls are hidden only brings them back (useChromeActive); the next tap plays / pauses.
+  const visibleRef = useRef(false);
+  useEffect(() => {
+    let downType = '';
+    let downVisible = false;
+    const onDown = (e: PointerEvent) => {
+      downType = e.pointerType;
+      downVisible = visibleRef.current;
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0) return;
+      const el = e.target instanceof Element ? e.target : null;
+      if (!el?.closest('[data-screen="live-auction"]')) return;
+      if (el.closest('button, a, input, select, textarea, label, [role="button"], [data-replay-controls], [data-replay-start], [data-chrome], [data-overlay]')) return;
+      if (window.getSelection()?.toString()) return;
+      if (downType === 'touch' && !downVisible) return;
+      const k = keys.current;
+      if (!k.started) k.start();
+      else k.toggle();
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    document.addEventListener('click', onClick);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      document.removeEventListener('click', onClick);
+    };
+  }, []);
+
   const share = async () => {
     const url = `${window.location.origin}${path('/replay')}?t=${Math.floor(t / 1000)}`;
     try {
@@ -179,12 +237,17 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
   };
 
   const visible = chrome || !playing;
+  visibleRef.current = visible;
   const lotPlayer = lot ? players.get(lot.player_id) : null;
 
   return (
     <>
       {!started && (
-        <div className="absolute inset-0 z-[76] flex items-center justify-center bg-bg/55 backdrop-blur-[2px]" data-replay-start="">
+        <div
+          className="absolute inset-0 z-[76] flex items-center justify-center bg-bg/55 backdrop-blur-[2px]"
+          data-replay-start=""
+          onClick={e => e.target === e.currentTarget && start()}
+        >
           <button
             type="button"
             onClick={start}
@@ -206,6 +269,10 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
       <div
         className={`absolute inset-x-0 bottom-0 z-[75] px-2 pb-2 sm:px-4 sm:pb-3 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
         data-replay-controls=""
+        // Space is the overlays' skip, never a press of the focused button (no second toggle).
+        onKeyDown={e => {
+          if ((e.key === ' ' || e.code === 'Space') && e.target instanceof HTMLButtonElement) e.preventDefault();
+        }}
       >
         <div className="mx-auto max-w-5xl rounded-card-sm border border-line bg-surface/90 backdrop-blur-md shadow-card px-3 pt-2.5 pb-2 text-ink">
           {/* Scrubber: gaps shaded when skipped, lot markers coloured by outcome */}

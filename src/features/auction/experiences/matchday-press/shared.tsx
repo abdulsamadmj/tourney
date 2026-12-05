@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import type { Player, Team } from '@/types/database.types';
 import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
 import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /** Paper + ink hexes (for luminance maths only; styling uses tokens). */
 export const PAPER = '#F1EBDD';
@@ -86,8 +87,8 @@ export function shortName(full: string | undefined | null): string {
 
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 

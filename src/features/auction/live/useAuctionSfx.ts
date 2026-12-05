@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { claimOnce, playSfx, resolveSfxPack, sfxEngine, type SfxPack } from '@/lib/sfx';
 import type { AuctionEvent, LiveAuctionState } from './types';
 import { OVERLAY_RULES } from './useEventQueue';
-import { useStageClock } from './stageClock';
+import { stageNow, useStageClock } from './stageClock';
 
 /** Minimum gap between burst sounds (ms). */
 const BURST_THROTTLE_MS = 110;
@@ -43,7 +43,7 @@ export function useLastSeconds(
     if (!active || endsAt == null || clock.frozenAt != null) return;
     const rate = clock.rate > 0 ? clock.rate : 1;
     const timers: number[] = [];
-    const now = Date.now();
+    const now = stageNow();
     for (let s = from; s >= 1; s--) {
       const at = endsAt - (s * 1000) / rate;
       if (at < now - 120) continue;

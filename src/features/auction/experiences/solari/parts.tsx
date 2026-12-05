@@ -4,6 +4,7 @@ import type { Player, Team } from '@/types/database.types';
 import { monogram, readableInk, teamFill, useCountdown } from '../../live';
 import { CrestTile, FlapRow } from './Flap';
 import { useTeamBadge } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 export const BG_HEX = '#0C0B09';
 export const AMBER = 'var(--accent)';
@@ -92,10 +93,10 @@ export function useHoldUntil(until: number | null) {
   const [, force] = useState(0);
   useEffect(() => {
     if (!until) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => force(x => x + 1), ms + 10);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => force(x => x + 1), ms + 10);
+    return () => stageClearTimeout(t);
   }, [until]);
-  return until != null && Date.now() < until;
+  return until != null && stageNow() < until;
 }

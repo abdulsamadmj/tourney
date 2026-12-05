@@ -41,12 +41,13 @@ import {
   gavelHandleGeometry,
   gavelHeadGeometry,
 } from './geo';
+import { isStageFrozen, stageNow, stagePerfNow, subscribeStageTime } from '../../../live/stageClock';
 
 export type SceneCueKind = 'bid' | 'burst' | 'sold' | 'unsold' | 'nominated';
 export interface SceneCue {
   id: string;
   kind: SceneCueKind;
-  /** Event start, Date.now() ms. */
+  /** Event start, stageNow() ms. */
   t0: number;
   /** `?hmt=` fixed time inside the sold timeline. */
   frozen: number | null;
@@ -489,7 +490,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
   useEffect(() => {
     const prev = st.cue;
     st.cue = cue;
-    const now = Date.now();
+    const now = stageNow();
     if (!cue) {
       if (prev && (prev.kind === 'sold' || prev.kind === 'unsold')) {
         // Skip or end: back to rest within 300ms.
@@ -511,9 +512,9 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
       case 'burst':
         // The gavel never moves for a bid: the paddle does. A lead change already started its
         // dip-and-raise from the leader effect; a re-bid by the leading club raises it again.
-        if (Date.now() - st.paddle.lastRaise > 200 && st.paddle.target) {
+        if (stageNow() - st.paddle.lastRaise > 200 && st.paddle.target) {
           startPaddle(cue.kind === 'burst' ? 'burst' : 'same', cue.t0, st.paddle.target);
-          st.paddle.lastRaise = Date.now();
+          st.paddle.lastRaise = stageNow();
         }
         break;
       case 'sold': {
@@ -568,7 +569,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
   };
   useEffect(() => {
     const pd = st.paddle;
-    const now = Date.now();
+    const now = stageNow();
     if (pd.target === undefined) {
       // First mount: show the current leader resting (no animation).
       pd.target = leader;
@@ -587,7 +588,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
 
   // Ring empty → the card leaves.
   useEffect(() => {
-    const now = Date.now();
+    const now = stageNow();
     if (idle && st.cardId && st.cardOut == null) st.cardOut = now;
     invalidate();
   }, [idle]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -595,12 +596,14 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
   useEffect(() => {
     invalidate();
   }, [paused, reduced, timerEndsAt, invalidate]);
+  // The replay resuming (stage time runs again): carry on drawing from the held frame.
+  useEffect(() => subscribeStageTime(() => invalidate()), [invalidate]);
 
   // Idle drift: sub-pixel motion, re-rendered at ~15fps; nothing while paused / hidden / reduced.
   useEffect(() => {
     if (paused || reduced) return;
     const id = window.setInterval(() => {
-      if (!document.hidden) invalidate();
+      if (!document.hidden && !isStageFrozen()) invalidate();
     }, 66);
     return () => window.clearInterval(id);
   }, [paused, reduced, invalidate]);
@@ -641,8 +644,8 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
   const camArr = useMemo(() => [] as number[], []);
 
   useFrame(({ camera, scene }) => {
-    const now = Date.now();
-    const pnow = performance.now();
+    const now = stageNow();
+    const pnow = stagePerfNow();
     const dt = Math.min(100, st.last ? pnow - st.last : 16);
     st.last = pnow;
     const p = st.props;
@@ -838,11 +841,13 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
        Only lowers quality (DPR 1, then no shadows); it never leaves 3D. Measured only while
        animating continuously in a visible tab, never in the first 5s after the scene is ready;
        gaps of 100ms or more (rAF paused, tab hidden, a busy machine stalling) are not counted. */
-    if (!st.readyAt && st.ready) st.readyAt = pnow;
-    const warm = st.readyAt > 0 && pnow - st.readyAt > 5000;
+    // The frame-rate guard measures real frames (performance.now()), not stage time.
+    const realNow = performance.now();
+    if (!st.readyAt && st.ready) st.readyAt = realNow;
+    const warm = st.readyAt > 0 && realNow - st.readyAt > 5000;
     if (moving && PERF_GUARD && warm && level < 2 && !document.hidden && !(c && c.frozen != null)) {
       const pf = st.perf;
-      const dtp = pf.prev ? pnow - pf.prev : Infinity;
+      const dtp = pf.prev ? realNow - pf.prev : Infinity;
       if (dtp < 100) {
         pf.t += dtp;
         pf.n += 1;
@@ -856,10 +861,11 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
           }
         }
       }
-      pf.prev = pnow;
+      pf.prev = realNow;
     } else st.perf.prev = 0;
 
-    if (moving && !document.hidden) invalidate();
+    // Stage time frozen (the replay paused): hold the frame; the stage-time listener redraws on play.
+    if (moving && !document.hidden && !isStageFrozen()) invalidate();
   });
 
   const shadowsOn = level < 2;
@@ -1004,7 +1010,7 @@ const MiniWorld: React.FC<SceneProps> = props => {
   useEffect(() => {
     const prev = st.cue;
     st.cue = cue;
-    const now = Date.now();
+    const now = stageNow();
     if (!cue) {
       if (prev && (prev.kind === 'sold' || prev.kind === 'unsold')) st.gavel.start('settle', now);
     } else if (cue.id !== prev?.id && !reduced) {
@@ -1016,6 +1022,7 @@ const MiniWorld: React.FC<SceneProps> = props => {
   useEffect(() => {
     invalidate();
   }, [timerEndsAt, idle, paused, reduced, invalidate]);
+  useEffect(() => subscribeStageTime(() => invalidate()), [invalidate]);
 
   useEffect(() => {
     const r = requestAnimationFrame(() => requestAnimationFrame(onReady));
@@ -1023,7 +1030,7 @@ const MiniWorld: React.FC<SceneProps> = props => {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useFrame(() => {
-    const now = Date.now();
+    const now = stageNow();
     const p = st.props;
     const c = st.cue;
     const left = p.timerEndsAt != null ? (p.timerEndsAt - now) / 1000 : null;
@@ -1039,7 +1046,7 @@ const MiniWorld: React.FC<SceneProps> = props => {
     if (c && !p.reduced && c.kind === 'sold') sq = squashAt(tC, T.soldImpact, 0.94, 50);
     if (block.current) block.current.scale.y = sq;
     const busy = st.gavel.moving(now) || (c != null && c.frozen == null && c.kind === 'sold' && tC < 1000);
-    if (busy && !document.hidden) invalidate();
+    if (busy && !document.hidden && !isStageFrozen()) invalidate();
   });
   void player;
 

@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { packPlan, PACK_STEPS, revealBeats, revealElapsed, type PackStep, type RevealPlan } from '../../../rounds/timing';
 import { setRoundsBusy } from '../../../rounds/busy';
+import { stageClearTimeout, stageNow, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 /** Pack beats and onDone (plan.end); marks the screen busy while it plays. */
 export function usePackClock(key: string, reduced: boolean, onDone?: () => void) {
@@ -19,16 +20,16 @@ export function usePackClock(key: string, reduced: boolean, onDone?: () => void)
     setRoundsBusy(busy, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 420));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 420));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(busy, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(busy, false);
     };
   }, [key, plan]);
@@ -38,17 +39,17 @@ export function usePackClock(key: string, reduced: boolean, onDone?: () => void)
 /** `t` = ms since the reveal started (advanced at each beat); `mountT` = where this viewer came in. */
 export function useRevealClock(startedAt: number, plan: RevealPlan) {
   const [clock, setClock] = useState(() => {
-    const t = revealElapsed(startedAt, Date.now());
+    const t = revealElapsed(startedAt, stageNow());
     return { t, mountT: t, startedAt };
   });
   useEffect(() => {
-    const t0 = revealElapsed(startedAt, Date.now());
-    const anchor = performance.now() - t0;
+    const t0 = revealElapsed(startedAt, stageNow());
+    const anchor = stagePerfNow() - t0;
     setClock({ t: t0, mountT: t0, startedAt });
     const timers = revealBeats(plan, t0).map(b =>
-      window.setTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (performance.now() - anchor))
+      stageTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (stagePerfNow() - anchor))
     );
-    return () => timers.forEach(x => window.clearTimeout(x));
+    return () => timers.forEach(x => stageClearTimeout(x));
   }, [startedAt, plan]);
   return clock;
 }

@@ -6,6 +6,13 @@ import { useOverlayQueue, type ActiveOverlay, type OverlayQueue } from './useEve
 import { usePrefersReducedMotion } from './useReducedMotion';
 import { useAuctionSfx } from './useAuctionSfx';
 import type { AuctionIntensityStore } from './useAuctionIntensity';
+import { settleStage } from './stageClock';
+
+/**
+ * A skip while the stage is frozen (the replay paused) lets it run this long, so the skipped
+ * overlay's exit animation plays out instead of hanging mid-frame. No-op on a running stage.
+ */
+const SKIP_SETTLE_MS = 900;
 
 export interface AuctionOverlayHostProps {
   experience: AuctionExperience;
@@ -96,6 +103,7 @@ export const AuctionOverlayHost: React.FC<AuctionOverlayHostProps> = ({
         const el = e.target as HTMLElement | null;
         if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
         e.preventDefault();
+        settleStage(SKIP_SETTLE_MS);
         q.skip();
       }
     };
@@ -139,6 +147,10 @@ interface LayerProps {
 const OverlayLayer: React.FC<LayerProps> = ({ active, experience, live, done, reducedMotion, compact }) => {
   const { event, burst } = active;
   const onDone = useCallback(() => done(event.id), [done, event.id]);
+  const onSkip = useCallback(() => {
+    settleStage(SKIP_SETTLE_MS);
+    done(event.id);
+  }, [done, event.id]);
   const common = { live, onDone, reducedMotion, compact };
   const skippable = event.type !== 'bid';
 
@@ -162,7 +174,7 @@ const OverlayLayer: React.FC<LayerProps> = ({ active, experience, live, done, re
     <div
       className="absolute inset-0"
       style={{ pointerEvents: skippable ? 'auto' : 'none' }}
-      onClick={skippable ? onDone : undefined}
+      onClick={skippable ? onSkip : undefined}
       data-overlay={event.type}
       role={skippable ? 'button' : undefined}
       aria-label={skippable ? 'Skip' : undefined}

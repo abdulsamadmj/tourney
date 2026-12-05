@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import { markBadgeFailed, monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
 import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
 export const DD_BG = '#0A0E1F';
@@ -69,8 +70,8 @@ export const fmt = (n: number | null | undefined) => {
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
@@ -79,8 +80,8 @@ export function useElapsed(ms: number, key: unknown): boolean {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
-    const t = window.setTimeout(() => setDone(true), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(true), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return done;
 }

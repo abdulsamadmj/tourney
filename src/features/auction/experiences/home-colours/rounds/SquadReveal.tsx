@@ -13,6 +13,7 @@ import { chase, scarfVars } from './bits';
 import { standSizes, useRevealClock } from './layout';
 import { playHomeReveal } from './sfx';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -105,12 +106,12 @@ export const HomeSquadReveal: React.FC<SquadRevealProps> = ({ team, members, var
       shapes: ['square' as const],
       flat: true,
     };
-    const timer = window.setTimeout(() => {
+    const timer = stageTimeout(() => {
       void fire({ ...base, angle: -60, origin: { x: 0.03, y: -0.02 } });
       void fire({ ...base, angle: -120, origin: { x: 0.97, y: -0.02 } });
     }, 360);
     return () => {
-      window.clearTimeout(timer);
+      stageClearTimeout(timer);
       fire.reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

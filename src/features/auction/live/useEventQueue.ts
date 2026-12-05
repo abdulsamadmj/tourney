@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import type { AuctionEvent, OverlayEvent } from './types';
+import { stageClearTimeout, stageNow, stageTimeout } from './stageClock';
 
 /** Overlay timing rules (spec 0.3). */
 export const OVERLAY_RULES = {
@@ -116,7 +117,7 @@ export function useOverlayQueue(events: AuctionEvent[], options: UseOverlayQueue
     if (!enabled) return;
     for (const ev of fresh) {
       if (ev.type === 'status') continue;
-      const now = Date.now();
+      const now = stageNow();
       let burst = 1;
       if (ev.type === 'bid') {
         bidTimes.current = [...bidTimes.current, ev.at].filter(t => ev.at - t <= OVERLAY_RULES.burstWindowMs);
@@ -131,8 +132,9 @@ export function useOverlayQueue(events: AuctionEvent[], options: UseOverlayQueue
   useEffect(() => {
     if (!active) return;
     const id = active.event.id;
-    const t = window.setTimeout(() => dispatch({ type: 'done', id }), OVERLAY_RULES.safetyMs[active.event.type]);
-    return () => window.clearTimeout(t);
+    // Stage time: holds while the replay is paused, so a paused ceremony is not dismissed.
+    const t = stageTimeout(() => dispatch({ type: 'done', id }), OVERLAY_RULES.safetyMs[active.event.type]);
+    return () => stageClearTimeout(t);
   }, [active]);
 
   // Bounded wait: the head of the queue takes over after maxQueueWaitMs
@@ -140,9 +142,9 @@ export function useOverlayQueue(events: AuctionEvent[], options: UseOverlayQueue
   useEffect(() => {
     if (!head || !active) return;
     const id = active.event.id;
-    const wait = Math.max(0, head.enqueuedAt + OVERLAY_RULES.maxQueueWaitMs - Date.now());
-    const t = window.setTimeout(() => dispatch({ type: 'done', id }), wait);
-    return () => window.clearTimeout(t);
+    const wait = Math.max(0, head.enqueuedAt + OVERLAY_RULES.maxQueueWaitMs - stageNow());
+    const t = stageTimeout(() => dispatch({ type: 'done', id }), wait);
+    return () => stageClearTimeout(t);
   }, [head, active]);
 
   const done = useCallback((eventId: string) => dispatch({ type: 'done', id: eventId }), []);

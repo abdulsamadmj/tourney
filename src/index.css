@@ -117,3 +117,14 @@ body {
 .animate-live-dot {
   animation: live-dot 1.2s infinite ease-in-out;
 }
+
+/*
+ * The auction replay paused (LiveAuctionStage sets `data-paused` on its root while stage time is
+ * frozen): every theme's CSS animations hold on their current frame and carry on from it on play.
+ * Unlayered and !important so it beats any theme's own animation shorthand.
+ */
+[data-screen='live-auction'][data-paused] *,
+[data-screen='live-auction'][data-paused] *::before,
+[data-screen='live-auction'][data-paused] *::after {
+  animation-play-state: paused !important;
+}

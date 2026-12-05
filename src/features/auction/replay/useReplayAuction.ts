@@ -3,6 +3,7 @@ import { advanceReplayState, replayStateAt, type ReplayState, type ReplayTimelin
 import type { Tournament, TournamentSettings } from '@/types/database.types';
 import { diffSnapshots, type LiveSnapshot } from '../live/diff';
 import { deriveLiveState, withClockWindow } from '../live/useLiveAuction';
+import { stageNow } from '../live/stageClock';
 import type { AuctionEvent, LiveAuctionState } from '../live/types';
 import { clockEndT, indexReplay, replaySnapshot } from './snapshot';
 import type { ReplayClock } from './useReplayClock';
@@ -55,7 +56,8 @@ export function useReplayAuction(tl: ReplayTimeline, clock: ReplayClock, tournam
     const drafts = diffSnapshots(d.prev, snapshot, d.seen);
     d.prev = snapshot;
     if (!drafts.length) return d.events;
-    const now = Date.now();
+    // Stage time (../live/stageClock), like the bids' wall-mapped times and the stage's own clock.
+    const now = stageNow();
     const stamped = drafts.map(draft => {
       const seq = ++d.seq;
       // A bid's own (wall-mapped) time, so bursts read the real spacing of the bids.

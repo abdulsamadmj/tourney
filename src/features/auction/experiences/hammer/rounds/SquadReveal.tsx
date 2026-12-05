@@ -13,6 +13,7 @@ import { assetUrl, usePreloadPhotos, useRevealBusy, useRevealClock } from './clo
 import { playHammerReveal, preloadHammerSamples } from './sfx';
 import { lotCardSizes } from './layout';
 import './rounds.css';
+import { stageClearTimeout, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -48,14 +49,14 @@ export const HammerSquadReveal: React.FC<SquadRevealProps> = ({ team, members, v
   const gavel = useRef<GavelHandle>(null);
   const originRef = useRef<HTMLDivElement>(null);
   const prevLanded = useRef<number | null>(null);
-  const msTo = (at: number) => anchor + at - performance.now();
+  const msTo = (at: number) => anchor + at - stagePerfNow();
 
   // Intro and curtain.
   useEffect(() => {
     if (mountT < plan.introEnd - 300) playHammerReveal({ kind: 'intro' }, cueKey, opts);
     if (mountT < plan.introEnd - 700) {
-      const id = window.setTimeout(() => playHammerReveal({ kind: 'curtain' }, cueKey, opts), Math.max(0, msTo(plan.introEnd - 760)));
-      return () => window.clearTimeout(id);
+      const id = stageTimeout(() => playHammerReveal({ kind: 'curtain' }, cueKey, opts), Math.max(0, msTo(plan.introEnd - 760)));
+      return () => stageClearTimeout(id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cueKey, mountT, plan.introEnd, sound]);

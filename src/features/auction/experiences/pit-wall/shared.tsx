@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Team } from '@/types/database.types';
 import { monogram, relativeLuminance, teamFill } from '../../live';
 import { BadgeImage, badgeAttrs, useTeamBadge } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    Pit Wall: shared atoms and helpers (DIRECTIONS_V2.md section 4).
@@ -86,21 +87,21 @@ export const shortName = (full: string | null | undefined) => {
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 export function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }
@@ -110,8 +111,8 @@ export function useElapsed(ms: number, key: string | null): boolean {
   const [done, setDone] = useState<string | null>(null);
   useEffect(() => {
     if (key == null) return;
-    const t = window.setTimeout(() => setDone(key), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(key), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return key != null && done === key;
 }

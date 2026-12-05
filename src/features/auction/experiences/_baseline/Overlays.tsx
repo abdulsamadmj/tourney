@@ -2,12 +2,13 @@ import React, { useEffect } from 'react';
 import { motion } from 'motion/react';
 import type { BidEvent, NominatedEvent, OverlayProps, SoldEvent, UnsoldEvent } from '../types';
 import { monogram, readableInk } from '../../live';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /** Call onDone after `ms` (re-armed if the overlay remounts). */
 function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 

@@ -5,6 +5,7 @@ import confetti from 'canvas-confetti';
 import type { OverlayProps, SoldEvent } from '../types';
 import { walletLeft } from '../../live';
 import { Chip, EASE_IN, SNAP, fillOf, fmt, glue, inkOn, nameK, splitName, useAutoDone } from './shared';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 const TOTAL_MS = 4400;
 
@@ -137,11 +138,11 @@ export const PitWallSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, 
       startVelocity: 58,
       disableForReducedMotion: true,
     };
-    const t1 = window.setTimeout(() => void fire({ ...base, particleCount: 45, angle: 62, origin: { x: 0, y: 1 } }), 2300);
-    const t2 = window.setTimeout(() => void fire({ ...base, particleCount: 45, angle: 118, origin: { x: 1, y: 1 } }), 2360);
+    const t1 = stageTimeout(() => void fire({ ...base, particleCount: 45, angle: 62, origin: { x: 0, y: 1 } }), 2300);
+    const t2 = stageTimeout(() => void fire({ ...base, particleCount: 45, angle: 118, origin: { x: 1, y: 1 } }), 2360);
     return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      stageClearTimeout(t1);
+      stageClearTimeout(t2);
       fire.reset();
     };
   }, [reduced, compact, fill, secondary]);

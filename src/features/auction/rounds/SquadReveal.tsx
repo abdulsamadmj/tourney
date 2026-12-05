@@ -10,6 +10,7 @@ import { playRevealCue } from './sfx';
 import { setRoundsBusy } from './busy';
 import { POS_SHORT, ShowCrest, paintOf, rand, splitName, useShowInk, useViewport } from './shared';
 import './rounds.css';
+import { stageClearTimeout, stageNow, stagePerfNow, stageTimeout } from '../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -82,18 +83,18 @@ export const SquadReveal: React.FC<SquadRevealProps> = ({ team, members, variant
   const prevLanded = useRef<number | null>(null);
   // Clock: `t` = ms since the reveal started, advanced at each beat.
   const [clock, setClock] = useState(() => {
-    const t = revealElapsed(startedAt, Date.now());
+    const t = revealElapsed(startedAt, stageNow());
     return { t, mountT: t, startedAt };
   });
   useEffect(() => {
-    const t0 = revealElapsed(startedAt, Date.now());
-    const anchor = performance.now() - t0;
+    const t0 = revealElapsed(startedAt, stageNow());
+    const anchor = stagePerfNow() - t0;
     prevLanded.current = null;
     setClock({ t: t0, mountT: t0, startedAt });
     const timers = revealBeats(plan, t0).map(b =>
-      window.setTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (performance.now() - anchor))
+      stageTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (stagePerfNow() - anchor))
     );
-    return () => timers.forEach(x => window.clearTimeout(x));
+    return () => timers.forEach(x => stageClearTimeout(x));
   }, [startedAt, plan]);
   const { t, mountT } = clock;
   const m = revealMomentAt(plan, t);

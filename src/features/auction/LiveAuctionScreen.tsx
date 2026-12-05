@@ -18,6 +18,7 @@ import {
   useLiveAuction,
   useOverlayQueue,
   usePrefersReducedMotion,
+  useStageFrozen,
 } from './live';
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
@@ -102,6 +103,8 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   const tournamentId = useOptionalTournament()?.tournament.id;
   useSoundboardSfx(liveWiring ? tournamentId : undefined);
   const chrome = useChromeActive();
+  // Stage time frozen (the replay paused): `data-paused` holds every CSS animation (src/index.css).
+  const frozen = useStageFrozen();
   // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
   // (packs / reveals mark themselves busy).
   const liveRef = useRef(live);
@@ -122,7 +125,7 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   }, [resetKey, reset]);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction">
+    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction" data-paused={frozen ? '' : undefined}>
       {live.loading ? (
         <div className="h-full flex flex-col items-center justify-center gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-line border-t-accent animate-spin" />

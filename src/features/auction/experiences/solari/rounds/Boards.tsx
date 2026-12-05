@@ -12,6 +12,7 @@ import { FlapRow, ReducedCtx, Silk, boardName } from '../Flap';
 import { AMBER, Crest, fillOf, teamInk, two } from '../parts';
 import { boardSurname, clockText, fitTiles, tilesW } from './util';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 const DARK = '#0C0B09';
@@ -23,13 +24,13 @@ function useClock(): string {
     let id = 0;
     const arm = () => {
       const d = new Date();
-      id = window.setTimeout(() => {
+      id = stageTimeout(() => {
         setNow(clockText(new Date()));
         arm();
       }, 60_000 - (d.getSeconds() * 1000 + d.getMilliseconds()) + 30);
     };
     arm();
-    return () => window.clearTimeout(id);
+    return () => stageClearTimeout(id);
   }, []);
   return now;
 }

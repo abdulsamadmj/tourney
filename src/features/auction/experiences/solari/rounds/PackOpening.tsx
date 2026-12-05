@@ -12,6 +12,7 @@ import { Louvre } from './Louvre';
 import { playSolariPack } from './sfx';
 import { boardSurname, fitTiles, settle } from './util';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 const DARK = '#0C0B09';
 
@@ -58,16 +59,16 @@ export const SolariPackOpening: React.FC<PackOpeningProps> = ({ pick, player, te
     setRoundsBusy(`sf-po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 260));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 260));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`sf-po:${key}`, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`sf-po:${key}`, false);
     };
   }, [key, reduced]);

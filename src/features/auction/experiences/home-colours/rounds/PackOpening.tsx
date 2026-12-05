@@ -10,6 +10,7 @@ import { EASE_SNAP, Roundel, nameK, splitName } from '../shared';
 import { chase, scarfVars } from './bits';
 import { playHomePack } from './sfx';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 /**
  * Home Colours pack opening (~5.4 s, the shared packPlan beats), on the stage's three bands. The
@@ -35,16 +36,16 @@ export const HomePackOpening: React.FC<PackOpeningProps> = ({ pick, player, team
     setRoundsBusy(`hcr-po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 380));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 380));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`hcr-po:${key}`, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`hcr-po:${key}`, false);
     };
   }, [key, reduced]);

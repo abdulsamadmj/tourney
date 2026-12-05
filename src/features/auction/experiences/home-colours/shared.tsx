@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import { markBadgeFailed, markBadgeLoaded, monogram, readableInk, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
 import { badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
 export const HC_BG = '#181716';
@@ -171,21 +172,21 @@ export const Roundel: React.FC<{
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 export function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }
@@ -195,8 +196,8 @@ export function useElapsed(ms: number, key: unknown): boolean {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
-    const t = window.setTimeout(() => setDone(true), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(true), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return done;
 }
@@ -217,12 +218,12 @@ export function useLagged<V>(value: V, ms: number): V {
       return;
     }
     // Every change lands on its own schedule (a burst must not starve the lagged value).
-    const t = window.setTimeout(() => {
+    const t = stageTimeout(() => {
       timers.current = timers.current.filter(x => x !== t);
       setV(value);
     }, ms);
     timers.current.push(t);
   }, [value, ms]);
-  useEffect(() => () => timers.current.forEach(t => window.clearTimeout(t)), []);
+  useEffect(() => () => timers.current.forEach(t => stageClearTimeout(t)), []);
   return v;
 }

@@ -3,6 +3,7 @@ import { motion, useAnimate } from 'motion/react';
 import type { AnimationSequence } from 'motion/react';
 import type { BidEvent, OverlayProps } from '../types';
 import { Crest, EASE, EASE_IN, OPEN, PUNCH, SHUT, fillOf, fmt, inkOn, useAutoDone } from './shared';
+import { stageNow } from '../../live/stageClock';
 
 /** A shutter is open until this time (ms): a bid landing before then cuts the open block over. */
 let openUntil = 0;
@@ -41,7 +42,7 @@ export const KitBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone, r
   useAutoDone(onDone, total);
   const [scope, animate] = useAnimate();
   const [box, setBox] = useState<Box | null>(null);
-  const cut = useRef(Date.now() < openUntil);
+  const cut = useRef(stageNow() < openUntil);
 
   const team = event.team;
   const fill = fillOf(team);
@@ -51,7 +52,7 @@ export const KitBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone, r
   useLayoutEffect(() => {
     if (isBurst) return;
     if (!compact && scope.current) setBox(measureZone(scope.current as HTMLElement));
-    openUntil = Date.now() + 760;
+    openUntil = stageNow() + 760;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

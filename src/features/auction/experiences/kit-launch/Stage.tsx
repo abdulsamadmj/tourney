@@ -21,6 +21,7 @@ import {
   useUntil,
 } from './shared';
 import { preloadKitSamples } from './sfx';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /* --------------------------------------------------------------------------
    Timing
@@ -40,8 +41,8 @@ function useLagged<T>(value: T, key: string, lagMs: number): T {
   latest.current = value;
   useEffect(() => {
     if (lagMs <= 0 || key === shown.key) return;
-    const t = window.setTimeout(() => setShown({ key, value: latest.current }), lagMs);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setShown({ key, value: latest.current }), lagMs);
+    return () => stageClearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, lagMs]);
   // While not lagging, follow the live value so the next lag starts from it.
@@ -131,9 +132,9 @@ const HeroValue: React.FC<{
     if (!fromBid || !changed || reduced || !scope.current) return;
     setHot(true);
     animate(scope.current, { scale: [PUNCH, 1] }, { duration: DUR, ease: EASE });
-    const t = window.setTimeout(() => setHot(false), T.hot);
+    const t = stageTimeout(() => setHot(false), T.hot);
     return () => {
-      window.clearTimeout(t);
+      stageClearTimeout(t);
       setHot(false);
     };
   }, [value, bidKey, reduced, animate, scope]);
@@ -341,14 +342,14 @@ function useShutterSwap(content: PhotoContent, reduced: boolean) {
     if (reduced) return;
     setFrozen(lastRendered.current);
     setPhase('close');
-    const t1 = window.setTimeout(() => {
+    const t1 = stageTimeout(() => {
       setFrozen(null);
       setPhase('open');
     }, 150);
-    const t2 = window.setTimeout(() => setPhase('rest'), 320);
+    const t2 = stageTimeout(() => setPhase('rest'), 320);
     return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
+      stageClearTimeout(t1);
+      stageClearTimeout(t2);
       setFrozen(null);
       setPhase('rest');
     };

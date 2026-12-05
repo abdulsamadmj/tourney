@@ -1,6 +1,7 @@
 import React, { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
 import type { ResolvedBadge } from '../../live/teamBadge';
+import { stagePerfNow } from '../../live/stageClock';
 
 /* =============================================================================
    Split-flap tiles.
@@ -30,7 +31,7 @@ let jobs: Job[] = [];
 let raf = 0;
 function pump() {
   raf = 0;
-  const now = performance.now();
+  const now = stagePerfNow();
   const due: Job[] = [];
   const keep: Job[] = [];
   for (const j of jobs) {
@@ -43,7 +44,7 @@ function pump() {
 }
 /** Run fn after ms on the shared frame clock. Returns a cancel function. */
 export function later(ms: number, fn: () => void): () => void {
-  const job: Job = { at: performance.now() + ms, fn, dead: false };
+  const job: Job = { at: stagePerfNow() + ms, fn, dead: false };
   jobs.push(job);
   if (!raf) raf = requestAnimationFrame(pump);
   return () => {

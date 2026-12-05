@@ -21,6 +21,7 @@ import {
   useFitWidth,
 } from './shared';
 import { preloadTinkerSamples } from './sfx';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    TINKER v2 stage: one sheet, three islands (bid, player, purses).
@@ -33,7 +34,7 @@ function recentBid(events: AuctionEvent[], playerId: string | null, ms: number):
     const e = events[i];
     if (e.type === 'bid') {
       if (playerId && e.player && e.player.id !== playerId) return null;
-      return Date.now() - e.at < ms ? e : null;
+      return stageNow() - e.at < ms ? e : null;
     }
     if (e.type === 'nominated' || e.type === 'sold' || e.type === 'unsold') return null;
   }
@@ -45,10 +46,10 @@ function useUntil(until: number | null) {
   const [, bump] = useState(0);
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
 }
 

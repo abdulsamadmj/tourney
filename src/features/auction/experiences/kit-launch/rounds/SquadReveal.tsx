@@ -13,6 +13,7 @@ import { kitCardSizes } from './layout';
 import { usePreloadPhotos, useRevealBusy, useRevealClock } from './clock';
 import { playKitReveal, preloadKitRoundSamples } from './sfx';
 import './rounds.css';
+import { stageClearTimeout, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -52,15 +53,15 @@ export const KitSquadReveal: React.FC<SquadRevealProps> = ({ team, members, vari
   useRevealBusy(`klr-sr:${cueKey}`, t, plan.settled);
   useEffect(() => preloadKitRoundSamples(), []);
   usePreloadPhotos(order.map(x => x.player?.photo_url));
-  const msTo = (at: number) => anchor + at - performance.now();
+  const msTo = (at: number) => anchor + at - stagePerfNow();
   const shakeRef = useRef<HTMLDivElement>(null);
   const prevLanded = useRef<number | null>(null);
 
   useEffect(() => {
     if (mountT < plan.introEnd - 300) playKitReveal({ kind: 'intro' }, cueKey, opts);
     if (mountT < plan.introEnd - 450) {
-      const id = window.setTimeout(() => playKitReveal({ kind: 'open' }, cueKey, opts), Math.max(0, msTo(plan.introEnd - 460)));
-      return () => window.clearTimeout(id);
+      const id = stageTimeout(() => playKitReveal({ kind: 'open' }, cueKey, opts), Math.max(0, msTo(plan.introEnd - 460)));
+      return () => stageClearTimeout(id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cueKey, mountT, plan.introEnd, sound]);
@@ -295,7 +296,7 @@ const Lockup: React.FC<{ team: SquadRevealProps['team']; mine: boolean; total: n
     const fire = confetti.create(canvas.current, { resize: true, useWorker: false });
     const fill = fillOf(team);
     const second = team.secondary_color || '#ffffff';
-    const id = window.setTimeout(() => {
+    const id = stageTimeout(() => {
       const base = {
         particleCount: phone ? 60 : 110,
         spread: 64,
@@ -312,7 +313,7 @@ const Lockup: React.FC<{ team: SquadRevealProps['team']; mine: boolean; total: n
       void fire({ ...base, angle: 240, origin: { x: 0.98, y: -0.02 } });
     }, 320);
     return () => {
-      window.clearTimeout(id);
+      stageClearTimeout(id);
       fire.reset();
     };
   }, [team, reduced, phone]);

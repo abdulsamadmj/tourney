@@ -3,8 +3,9 @@
  * replay runs through the live pipeline unchanged (diffSnapshots -> events -> overlays, SFX, stage).
  *
  * Times: the timeline is in auction time (ms after `origin`). Screens compare timestamps with
- * Date.now() (bid flashes, the bid clock, intensity), so every timestamp in the snapshot is mapped
- * to wall time by `toWall` (the replay clock's anchor: where the playhead is now, and its speed).
+ * stage time (stageNow(), ../live/stageClock: Date.now() on a live screen; held while the replay is
+ * paused) for bid flashes, the bid clock and intensity, so every timestamp in the snapshot is mapped
+ * to stage time by `toWall` (the replay clock's anchor: where the playhead is now, and its speed).
  */
 import { bidEvents, type ReplayPick, type ReplayState, type ReplayTimeline } from '@/lib/auction/replay';
 import { clockSeconds } from '@/lib/auction/clock';

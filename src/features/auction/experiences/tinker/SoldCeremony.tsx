@@ -4,6 +4,7 @@ import { motion, useAnimate } from 'motion/react';
 import type { OverlayProps, SoldEvent } from '../types';
 import { memberCount, walletLeft } from '../../live';
 import { ANCHOR, Crest, EASE, EASE_OVER, PhotoImg, fillOf, fmt, modeFor, rectOf, useAutoDone, useFitWidth } from './shared';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    Sold ceremony (spec 7, 4500ms, skippable by the host).
@@ -127,7 +128,7 @@ export const TinkerSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, l
   useLayoutEffect(() => {
     if (!L || compact || !scope.current) return;
     const timers: number[] = [];
-    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, ms));
+    const at = (ms: number, fn: () => void) => timers.push(stageTimeout(fn, ms));
     const { start, photo } = L;
     const dx = photo.cx - (start.x + start.w / 2);
     const dy = photo.cy - (start.y + start.h / 2);
@@ -154,7 +155,7 @@ export const TinkerSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, l
     if (reduced) {
       animate(scope.current, { opacity: [0, 1] }, { duration: 0.15 });
       at(OUT, () => animate(scope.current, { opacity: 0 }, { duration: 0.15 }));
-      return () => timers.forEach(clearTimeout);
+      return () => timers.forEach(stageClearTimeout);
     }
 
     // 0: clear, photo straightens and glides
@@ -200,7 +201,7 @@ export const TinkerSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, l
       flyOut();
     });
     return () => {
-      timers.forEach(clearTimeout);
+      timers.forEach(stageClearTimeout);
       confetti.reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

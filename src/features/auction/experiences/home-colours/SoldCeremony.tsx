@@ -4,6 +4,7 @@ import confetti from 'canvas-confetti';
 import type { OverlayProps, SoldEvent } from '../types';
 import { walletLeft } from '../../live';
 import { Digits, EASE_IN, EASE_SNAP, Roundel, fillOf, fmt, inkOn, nameK, splitName, useAutoDone } from './shared';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 const TOTAL_MS = 4500;
 /** Beats (s), DIRECTIONS_V2 section 6 "Sold ceremony". */
@@ -58,12 +59,12 @@ export const HomeSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, liv
     const fire = confetti.create(canvasRef.current, { resize: true, useWorker: false });
     const colors = [team?.primary_color ?? fill, secondary, '#FFFFFF'];
     const base = { particleCount: 90, spread: 62, startVelocity: 52, ticks: 240, gravity: 1.05, scalar: 1.15, colors, shapes: ['square' as const], flat: true };
-    const t = window.setTimeout(() => {
+    const t = stageTimeout(() => {
       void fire({ ...base, angle: -60, origin: { x: 0.03, y: -0.02 } });
       void fire({ ...base, angle: -120, origin: { x: 0.97, y: -0.02 } });
     }, B.purse * 1000);
     return () => {
-      window.clearTimeout(t);
+      stageClearTimeout(t);
       fire.reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

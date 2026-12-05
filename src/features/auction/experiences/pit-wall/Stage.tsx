@@ -23,6 +23,7 @@ import {
   useUntil,
 } from './shared';
 import { preloadPitSamples } from './sfx';
+import { stageNow } from '../../live/stageClock';
 
 /* ==========================================================================
    PIT WALL stage (DIRECTIONS_V2.md §4)
@@ -68,7 +69,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
   // The ring empties one render before the host hands us the ceremony: bridge that frame with the
   // fresh sold / unsold event so the tower and photo never flash to standby underneath it.
   const last = live.lastEvent;
-  const pending = !activeEvent && last && (last.type === 'sold' || last.type === 'unsold') && Date.now() - last.at < 500 ? last : null;
+  const pending = !activeEvent && last && (last.type === 'sold' || last.type === 'unsold') && stageNow() - last.at < 500 ? last : null;
   const ev = activeEvent ?? pending;
   const soldEv = ev?.type === 'sold' ? ev : null;
   const unsoldEv = ev?.type === 'unsold' ? ev : null;

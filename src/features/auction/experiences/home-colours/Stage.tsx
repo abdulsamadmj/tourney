@@ -20,6 +20,7 @@ import {
   useUntil,
 } from './shared';
 import { preloadHomeSamples } from './sfx';
+import { stagePerfNow } from '../../live/stageClock';
 
 /* --------------------------------------------------------------------------
    Events
@@ -192,12 +193,12 @@ const TimeBar: React.FC<{ endsAt: number | null; total: number; paused: boolean;
   // Refill: when the fraction jumps up, step from the old value to the new one in 12 steps, 240ms.
   const prev = useRef(raw);
   const refill = useRef<{ from: number; at: number } | null>(null);
-  if (raw > prev.current + 0.04 && !reduced) refill.current = { from: prev.current, at: performance.now() + (T.refill - T.chase) };
+  if (raw > prev.current + 0.04 && !reduced) refill.current = { from: prev.current, at: stagePerfNow() + (T.refill - T.chase) };
   prev.current = raw;
   let shown = raw;
   const r = refill.current;
   if (r) {
-    const t = (performance.now() - r.at) / 240;
+    const t = (stagePerfNow() - r.at) / 240;
     if (t >= 1) refill.current = null;
     else shown = t < 0 ? r.from : r.from + (raw - r.from) * (Math.floor(t * 12) / 12);
   }

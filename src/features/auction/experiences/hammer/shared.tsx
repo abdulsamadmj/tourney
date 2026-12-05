@@ -4,6 +4,7 @@ import type { AuctionEvent, BidEvent } from '../types';
 import { markBadgeFailed, monogram, relativeLuminance, teamFill, useResolvedBadge, type ResolvedBadge } from '../../live';
 import { BadgeOr, badgeAttrs } from '../../console/TeamBadge';
 import { frozenT, startOf } from './bus';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values; used only for luminance maths on team colours). */
 export const HM_BG = '#0A100D';
@@ -85,7 +86,7 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
   const frozen = freeze && ev ? frozenFor(ev.id) : null;
   const calc = () => {
     if (!ev) return 0;
-    const t = frozen ?? Date.now() - startOf(ev);
+    const t = frozen ?? stageNow() - startOf(ev);
     let i = 0;
     while (i < marks.length && t >= marks[i]) i++;
     return i;
@@ -96,8 +97,8 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
     setN(calc());
     if (!ev || frozen != null) return;
     const t0 = startOf(ev);
-    const timers = marks.map(m => window.setTimeout(() => setN(calc()), Math.max(0, t0 + m - Date.now()) + 1));
-    return () => timers.forEach(clearTimeout);
+    const timers = marks.map(m => stageTimeout(() => setN(calc()), Math.max(0, t0 + m - stageNow()) + 1));
+    return () => timers.forEach(stageClearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, frozen]);
   return ev ? n : 0;
@@ -107,9 +108,9 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
 export function useDoneAfter(ev: { id: string; at: number }, ms: number, onDone: () => void, freeze = false) {
   useEffect(() => {
     if (freeze && frozenFor(ev.id) != null) return;
-    const left = startOf(ev) + ms - Date.now();
-    const t = window.setTimeout(onDone, Math.max(0, left));
-    return () => window.clearTimeout(t);
+    const left = startOf(ev) + ms - stageNow();
+    const t = stageTimeout(onDone, Math.max(0, left));
+    return () => stageClearTimeout(t);
   }, [ev, ms, onDone, freeze]);
 }
 

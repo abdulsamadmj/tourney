@@ -6,17 +6,18 @@ import { startOf, useHammerBus } from './bus';
 import { T, ease, sample } from './choreo';
 import { Gavel2D } from './Gavel2D';
 import { Crest, fillOf, fmt, frozenFor, inkOn, nameScale, posShort, splitName, useDoneAfter } from './shared';
+import { stageNow } from '../../live/stageClock';
 
 /** Milliseconds since the sale, every frame until `end` (frozen by `?hmt=`). */
 function useSaleClock(ev: SoldEvent, end: number): number {
   const frozen = frozenFor(ev.id);
-  const [t, setT] = useState(() => frozen ?? Date.now() - startOf(ev));
+  const [t, setT] = useState(() => frozen ?? stageNow() - startOf(ev));
   useEffect(() => {
     if (frozen != null) return;
     const t0 = startOf(ev);
     let raf = 0;
     const step = () => {
-      const x = Date.now() - t0;
+      const x = stageNow() - t0;
       setT(x);
       if (x < end) raf = requestAnimationFrame(step);
     };
@@ -62,10 +63,10 @@ export const HammerSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, l
   // Skipped mid-ceremony: silence the cues still scheduled (cheer, fanfare, plaque knock).
   // Guarded against StrictMode's mount / unmount / mount in dev.
   useEffect(() => {
-    const mountedAt = Date.now();
+    const mountedAt = stageNow();
     return () => {
-      const elapsed = Date.now() - startOf(event);
-      if (Date.now() - mountedAt > 150 && elapsed < T.soldDone - 200) stopAllScheduled(0.12);
+      const elapsed = stageNow() - startOf(event);
+      if (stageNow() - mountedAt > 150 && elapsed < T.soldDone - 200) stopAllScheduled(0.12);
     };
   }, [event]);
 

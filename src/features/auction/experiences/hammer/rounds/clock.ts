@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { packPlan, PACK_STEPS, revealBeats, revealElapsed, type PackStep, type RevealPlan } from '@/features/auction/rounds/timing';
 import { setRoundsBusy } from '@/features/auction/rounds/busy';
+import { stageClearTimeout, stageNow, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 export interface RevealClock {
   /** ms since the reveal started, advanced at each beat of the shared plan. */
@@ -8,24 +9,24 @@ export interface RevealClock {
   /** `t` when this viewer arrived (late joiners land mid-sequence). */
   mountT: number;
   startedAt: number;
-  /** performance.now() of the reveal's t = 0 on this screen (for frame-exact flights). */
+  /** stagePerfNow() of the reveal's t = 0 on this screen (for frame-exact flights). */
   anchor: number;
 }
 
 /** The squad reveal clock on the shared timeline (rounds/timing.ts): same beats on every screen. */
 export function useRevealClock(startedAt: number, plan: RevealPlan): RevealClock {
   const [clock, setClock] = useState<RevealClock>(() => {
-    const t = revealElapsed(startedAt, Date.now());
-    return { t, mountT: t, startedAt, anchor: performance.now() - t };
+    const t = revealElapsed(startedAt, stageNow());
+    return { t, mountT: t, startedAt, anchor: stagePerfNow() - t };
   });
   useEffect(() => {
-    const t0 = revealElapsed(startedAt, Date.now());
-    const anchor = performance.now() - t0;
+    const t0 = revealElapsed(startedAt, stageNow());
+    const anchor = stagePerfNow() - t0;
     setClock({ t: t0, mountT: t0, startedAt, anchor });
     const timers = revealBeats(plan, t0).map(b =>
-      window.setTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (performance.now() - anchor))
+      stageTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (stagePerfNow() - anchor))
     );
-    return () => timers.forEach(x => window.clearTimeout(x));
+    return () => timers.forEach(x => stageClearTimeout(x));
   }, [startedAt, plan]);
   return clock;
 }
@@ -52,16 +53,16 @@ export function usePackClock(key: string, reduced: boolean, onDone: (() => void)
     setRoundsBusy(`po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 380));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 380));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`po:${key}`, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`po:${key}`, false);
     };
   }, [key, reduced, doneRef]);
