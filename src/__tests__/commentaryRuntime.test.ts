@@ -1,131 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Narrator, type LineKind } from '@/lib/announcer/narrator';
 import { parseClipManifest, parseSpokenNames } from '@/lib/announcer/library/manifest';
 import { parseManifest, parseSpoken } from '../../worker/narration/manifest';
-import {
-  CommentaryRuntime,
-  FakeClock,
-  ML_PHRASEBOOK,
-  PREVIEW_T0,
-  buildDemoInventory,
-  buildInventory,
-  buildRoster,
-  inventoryKey,
-  liveRoster,
-  mlPriceWord,
-  type AuctionScript,
-  type CommentaryLine,
-  type CommentaryManifestView,
-  type CommentaryPort,
-  type CommentaryRuntimeOptions,
-  type DirectedLine,
-  type SpokenNames,
-} from '@/lib/commentary';
-import { LiveAuctionSim } from './helpers/liveAuctionSim';
+import { ML_PHRASEBOOK, PREVIEW_T0, buildDemoInventory, inventoryKey, liveRoster, mlPriceWord } from '@/lib/commentary';
+import { manifestFor, poolRoster, runAuction as run, spokenOf, wholeAuction } from './helpers/commentaryRun';
 
 /**
  * The integrated commentary path (what useCommentary runs) over the synthetic whole auction:
  * LiveAuctionState snapshots → CommentaryRuntime (own intensity store, StoryEngine, director,
  * randomiser detection, prefetch) → a fake engine port that behaves like engine.sayCommentary (a
- * line with a part missing from the manifest is dropped) on the real Narrator and a fake clock.
+ * line with a part missing from the manifest is dropped) on the real Narrator and a fake clock
+ * (helpers/commentaryRun.ts).
  */
 
-const whole = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'auction', 'whole-auction.json'), 'utf8')) as AuctionScript;
-const spokenOf = (s: AuctionScript): SpokenNames => ({
-  teams: Object.fromEntries(s.teams.filter(t => t.spoken).map(t => [t.id, t.spoken!])),
-  players: Object.fromEntries(s.players.filter(p => p.spoken).map(p => [p.id, p.spoken!])),
-  orgs: s.orgs ?? {},
-});
-
-/** The manifest the pipeline would render for this script (scripts/narration/inventory.ts does the same). */
-function manifestFor(s: AuctionScript, spoken: SpokenNames, drop: (text: string) => boolean = () => false): Set<string> {
-  const roster = buildRoster({
-    teams: s.teams,
-    players: s.players.map(p => ({ id: p.id, full_name: p.name, position: p.position, notes: p.notes ?? null })),
-    settings: { bid_increment: s.settings.increment, min_starting_bid: s.settings.startingBid, token_budget_per_team: s.settings.budget },
-    auctionPlayers: s.players.filter(p => !p.team).map(() => ({ starting_bid: s.settings.startingBid })),
-    spoken,
-  });
-  return new Set(buildInventory(ML_PHRASEBOOK, roster).filter(i => !drop(i.text)).map(i => inventoryKey(i.ref, i.text)));
-}
-
-const KIND: Record<CommentaryLine['kind'], LineKind> = { nominate: 'major', sold: 'major', unsold: 'major', status: 'major', bid: 'bid', timer: 'timer', color: 'color' };
-
-interface Run {
-  spoken: Array<{ t: number; line: DirectedLine; cut: boolean }>;
-  notRendered: DirectedLine[];
-  prefetches: CommentaryLine[][];
-  bids: Array<{ t: number; amount: number }>;
-  runtime: CommentaryRuntime;
-}
-
-function run(script: AuctionScript, keys: Set<string>, spoken: SpokenNames, opts: CommentaryRuntimeOptions = {}): Run {
-  const clock = new FakeClock();
-  const sim = new LiveAuctionSim(script, clock.now);
-  const out: Run = { spoken: [], notRendered: [], prefetches: [], bids: [], runtime: null as never };
-  const byText = new Map<string, DirectedLine>();
-  let timer: unknown = null;
-  const narrator = new Narrator(
-    {
-      speak(text, onEnd) {
-        if (timer) clock.clearTimeout(timer);
-        timer = clock.setTimeout(onEnd, byText.get(text)?.estMs ?? 800);
-      },
-      cancel() {
-        if (timer) clock.clearTimeout(timer);
-        timer = null;
-      },
-    },
-    {
-      clock,
-      onStart: (text, _k, at) => {
-        const line = byText.get(text);
-        if (line) out.spoken.push({ t: at - PREVIEW_T0, line, cut: false });
-      },
-      onCut: text => {
-        const s = [...out.spoken].reverse().find(x => x.line.parts.map(p => p.text).join(' | ') === text);
-        if (s) s.cut = true;
-      },
-    }
-  );
-  const view: CommentaryManifestView = { spoken, has: (ref, text) => keys.has(inventoryKey(ref, text)) };
-  const port: CommentaryPort = {
-    now: () => clock.now(),
-    say(line, o) {
-      // engine.sayCommentary: every part must be in the manifest, else the line is dropped.
-      if (!line.parts.every(p => keys.has(inventoryKey(p.ref, p.text)))) {
-        out.notRendered.push(line);
-        o.onSettle('dropped');
-        return false;
-      }
-      const text = line.parts.map(p => p.text).join(' | ');
-      byText.set(text, line);
-      narrator.say(text, KIND[line.kind], { ...o, durationMs: line.estMs });
-      return true;
-    },
-    prefetch: lines => void out.prefetches.push(lines),
-    manifest: () => view,
-  };
-  const rt = new CommentaryRuntime(port, opts);
-  out.runtime = rt;
-  rt.update(sim.live); // mount: nothing on screen is replayed
-  const steps = [...script.steps].sort((a, b) => a.t - b.t);
-  let i = 0;
-  for (let ms = 0; ms <= script.endMs; ms += 50) {
-    if (ms > 0) clock.advance(50);
-    while (i < steps.length && steps[i].t <= ms) {
-      const step = steps[i++];
-      sim.apply(step);
-      if (step.do === 'bid') out.bids.push({ t: ms, amount: step.amount });
-      rt.update(sim.live);
-    }
-    if (ms % 200 === 0) rt.tick(sim.live);
-  }
-  return out;
-}
-
+const whole = wholeAuction();
 const spoken = spokenOf(whole);
 const keys = manifestFor(whole, spoken);
 const R = run(whole, keys, spoken);
@@ -153,9 +40,15 @@ describe('commentary runtime over the whole auction (integrated path, fake engin
 
   it('bid calls start within 950 ms of their bid and call the current price', () => {
     for (const s of R.spoken.filter(x => x.line.kind === 'bid')) {
-      const b = [...R.bids].reverse().find(x => x.t <= s.t)!;
+      // The bid it was decided on (a newer bid in the very ms the call starts cuts it at once).
+      const b = [...R.bids].reverse().find(x => x.t <= s.line.at - PREVIEW_T0)!;
       expect(s.t - b.t).toBeLessThanOrEqual(950);
       expect(s.line.parts[0].text).toBe(`${mlPriceWord(b.amount)}!`);
+      const newer = R.bids.find(x => x.t > b.t);
+      if (newer && newer.t <= s.t) {
+        expect(newer.t, 'a stale call never starts after a newer bid').toBe(s.t);
+        expect(s.cut).toBe(true);
+      }
     }
   });
 
@@ -192,13 +85,7 @@ describe('commentary runtime: a player rendered after the manifest is left unnam
 });
 
 describe('commentary runtime over a partial inventory (the offline demo bundle, onlyRendered)', () => {
-  const roster = buildRoster({
-    teams: whole.teams,
-    players: whole.players.filter(p => !p.team).map(p => ({ id: p.id, full_name: p.name, position: p.position, notes: null })),
-    settings: { bid_increment: whole.settings.increment, min_starting_bid: whole.settings.startingBid, token_budget_per_team: whole.settings.budget },
-    auctionPlayers: whole.players.filter(p => !p.team).map(() => ({ starting_bid: whole.settings.startingBid })),
-    spoken,
-  });
+  const roster = poolRoster(whole, spoken);
   const demoKeys = new Set(buildDemoInventory(ML_PHRASEBOOK, roster).map(i => inventoryKey(i.ref, i.text)));
   const plain = run(whole, demoKeys, spoken);
   const only = run(whole, demoKeys, spoken, { onlyRendered: true });

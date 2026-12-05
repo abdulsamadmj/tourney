@@ -6,8 +6,9 @@ import { DEMO_DEFAULT_CREDIT, fetchSourceManifest, staticNarrationSource } from 
 import { ClipLibrary } from '@/lib/announcer/library/clipLibrary';
 import { parseCommentaryPref } from '@/lib/announcer/library/prefs';
 import {
-  DEMO_GROUPS,
+  DEMO_MOMENTS,
   DEMO_NAME_PARTS,
+  DEMO_VARIANTS,
   DEMO_PRICE_PARTS,
   ML_PHRASEBOOK,
   buildDemoInventory,
@@ -126,12 +127,14 @@ describe('demo inventory (sync.ts --demo) over the demo seed', () => {
   const fullKeys = new Set(full.map(i => inventoryKey(i.ref, i.text)));
   const has = (ref: string, text: string) => items.some(i => i.ref === ref && i.text === text);
 
-  it('is small enough to render on a laptop: 60-150 clips (about 15% of the full inventory)', () => {
-    expect(items.length).toBeGreaterThanOrEqual(60);
-    expect(items.length).toBeLessThanOrEqual(150);
-    expect(items.length).toBe(120);
-    expect(full.length).toBeGreaterThan(items.length * 5);
-    expect(inventoryStats(ML_PHRASEBOOK, items).byKind).toEqual({ generic: 46, price: 40, team: 18, player: 16 });
+  it('stays well under the full inventory (loose bounds: the phrasebook grows)', () => {
+    // 120 clips with 1-2 variants per group; up to 6 variants per group now (about 320 today).
+    expect(items.length).toBeGreaterThanOrEqual(200);
+    expect(items.length).toBeLessThanOrEqual(900);
+    expect(full.length).toBeGreaterThan(items.length * 2);
+    const kinds = inventoryStats(ML_PHRASEBOOK, items).byKind;
+    expect(kinds.price).toBeGreaterThanOrEqual(40); // the price ladder 50-250 (rising), openings (calm), the top (peak), and any alternative call forms
+    expect(kinds.generic).toBeGreaterThan(100);
   });
 
   it('is a subset of the full inventory (same text, no duplicates)', () => {
@@ -159,13 +162,25 @@ describe('demo inventory (sync.ts --demo) over the demo seed', () => {
     expect(has('peak', `${mlPriceWord(140)}!`)).toBe(false);
   });
 
-  it('covers the core moments and only phrasebook groups that exist', () => {
+  it('covers every group (moment x level) of the demo moments with up to 6 variants, read from the phrasebook', () => {
     const groups = new Set(ML_PHRASEBOOK.templates.map(t => templateGroup(t.id)));
-    for (const g of Object.keys(DEMO_GROUPS)) expect(groups.has(g), g).toBe(true);
     for (const id of [...DEMO_NAME_PARTS, ...Object.keys(DEMO_PRICE_PARTS)]) expect(groups.has(id), id).toBe(true);
-    const sources = new Set(items.flatMap(i => i.sources.map(templateGroup)));
+    const moments = new Set(ML_PHRASEBOOK.templates.map(t => t.moment));
+    for (const m of DEMO_MOMENTS) expect(moments.has(m), m).toBe(true);
+    const said = new Set(items.flatMap(i => i.sources));
+    // Every variant group of a demo moment (whatever the phrasebook holds now) keeps min(6, n) variants.
+    const byGroup = new Map<string, string[]>();
+    for (const t of ML_PHRASEBOOK.templates) {
+      if (!(DEMO_MOMENTS as readonly string[]).includes(t.moment)) continue;
+      byGroup.set(templateGroup(t.id), [...(byGroup.get(templateGroup(t.id)) ?? []), t.id]);
+    }
+    expect(byGroup.size).toBeGreaterThan(30);
+    for (const [g, ids] of byGroup) {
+      const kept = ids.filter(id => said.has(id));
+      expect(kept.length, g).toBe(Math.min(DEMO_VARIANTS, ids.length));
+    }
     for (const g of ['nominate.intro.calm', 'bid.first.calm', 'bid.raise.calm', 'countdown.once.calm', 'countdown.twice.calm', 'sold.hammer.calm', 'sold.team', 'unsold.lead']) {
-      expect(sources.has(g), g).toBe(true);
+      expect(byGroup.has(g), g).toBe(true);
     }
   });
 

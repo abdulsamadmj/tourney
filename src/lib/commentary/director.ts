@@ -26,6 +26,15 @@
  *
  * Every part is a phrasebook template filled from the roster, so the output is always inside the
  * inventory (inventory.ts) the voice pipeline rendered.
+ *
+ * Variant memory (owner: "don't say the same things for at least 5 player biddings"): every
+ * template the director says is remembered with the lot it was said on (VariantMemory, kept for
+ * the director's life, i.e. the auction session). A pool (moment + level + tags) offers first the
+ * variants not said in the last `variantWindowLots` lots (5; picked at random among them), else the
+ * least recently said one, so a line never comes back within 5 lots while the pool has enough
+ * variants, never twice in one lot before every variant had its turn, and a long bidding war
+ * cycles through them. Standalone parts with alternatives (`part.price.rising.2`…) rotate the same
+ * way. With `setRendered` the choice is among rendered variants only, under the same rule.
  */
 import type { AuctionEvent } from '@/features/auction/live/types';
 import { levelRank, type Cue, type IntensityLevel, type IntensityState } from '@/features/auction/live/intensity';
@@ -85,6 +94,10 @@ export interface DirectedLine extends CommentaryLine {
   cueSerial?: number;
   /** Story point spent by this line. */
   pointId?: string;
+  /** Lot number (counted from 1 per director, at each nomination) the line was said on. */
+  lot: number;
+  /** Variants that took their turn in the variant memory without being said (an intro dropped for length). */
+  skipped?: string[];
 }
 
 export type LineOutcome = 'spoken' | 'cut' | 'dropped';
@@ -115,6 +128,10 @@ export interface DirectorConfig {
   fastRevealThreshold: number;
   /** Variant rotation seed. */
   seed: number;
+  /** A variant is not said again within this many lots (the current one included) while others are fresh. */
+  variantWindowLots: number;
+  /** Random source in [0, 1) for variant choice (tests); default: a generator seeded with `seed`. */
+  random?: () => number;
 }
 
 export const DIRECTOR_DEFAULTS: DirectorConfig = {
@@ -134,20 +151,80 @@ export const DIRECTOR_DEFAULTS: DirectorConfig = {
   countdownLateMs: 600,
   fastRevealThreshold: 10,
   seed: 11,
+  variantWindowLots: 5,
 };
 
 /* ------------------------------------------------------------------ helpers */
 
-/** Variant rotation: seeded, never the same variant twice in a row per pool (like LinePicker). */
+/** Seeded random source in [0, 1) (an LCG, deterministic per seed). */
+export function seededRandom(seed = 11): () => number {
+  let s = seed >>> 0 || 1;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+/**
+ * Which variant (template id) was said on which lot, for the whole auction session. A choice
+ * prefers variants not used in the last `windowLots` lots (the current lot included), at random
+ * among them; when every variant was used in that window, the least recently used one. In-memory
+ * only, deterministic for a given random source.
+ */
+export class VariantMemory {
+  private used = new Map<string, { lot: number; seq: number }>();
+  private seq = 0;
+  constructor(readonly windowLots = 5) {}
+
+  /** Last use of a variant (lot, and a global order number), if any. */
+  lastUse(id: string): { lot: number; seq: number } | undefined {
+    return this.used.get(id);
+  }
+
+  /** Used in the window ending at `lot` (said on this lot or the `windowLots - 1` before it). */
+  recent(id: string, lot: number): boolean {
+    const u = this.used.get(id);
+    return !!u && lot - u.lot < this.windowLots;
+  }
+
+  /** Remember that `id` was said on `lot`. */
+  use(id: string, lot: number) {
+    this.used.set(id, { lot, seq: ++this.seq });
+  }
+
+  /**
+   * Index of the variant to say on `lot` among `ids`: a random one of those not used in the window
+   * (never-used ones first; one draw from `random`, none when there is a single candidate), else
+   * the least recently used.
+   */
+  choose(ids: readonly string[], lot: number, random: () => number): number {
+    if (ids.length <= 1) return 0;
+    let fresh: number[] = [];
+    ids.forEach((id, i) => {
+      if (!this.recent(id, lot)) fresh.push(i);
+    });
+    const unused = fresh.filter(i => !this.used.has(ids[i]));
+    if (unused.length) fresh = unused;
+    if (fresh.length === 1) return fresh[0];
+    if (fresh.length > 1) return fresh[Math.floor(random() * fresh.length) % fresh.length];
+    let best = 0;
+    for (let i = 1; i < ids.length; i++) if (this.used.get(ids[i])!.seq < this.used.get(ids[best])!.seq) best = i;
+    return best;
+  }
+}
+
+/**
+ * Variant rotation: `choose` applies the session's VariantMemory (no repeat within the lot window,
+ * else least recently used); `index` is the plain rotation for shapes (seeded, never the same
+ * index twice in a row per pool, like LinePicker).
+ */
 export class VariantPicker {
   private last = new Map<string, number>();
-  private s: number;
-  constructor(seed = 11) {
-    this.s = seed >>> 0 || 1;
-  }
-  private rng(): number {
-    this.s = (this.s * 1664525 + 1013904223) >>> 0;
-    return this.s / 2 ** 32;
+  readonly random: () => number;
+  readonly memory: VariantMemory;
+  constructor(seed = 11, opts: { random?: () => number; memory?: VariantMemory; windowLots?: number } = {}) {
+    this.random = opts.random ?? seededRandom(seed);
+    this.memory = opts.memory ?? new VariantMemory(opts.windowLots);
   }
   index(pool: string, count: number): number {
     if (count <= 1) {
@@ -155,13 +232,21 @@ export class VariantPicker {
       return 0;
     }
     const prev = this.last.get(pool);
-    let i = Math.floor(this.rng() * count) % count;
+    let i = Math.floor(this.random() * count) % count;
     if (i === prev) {
-      const j = Math.floor(this.rng() * (count - 1)) % (count - 1);
+      const j = Math.floor(this.random() * (count - 1)) % (count - 1);
       i = j >= (prev ?? 0) ? j + 1 : j;
     }
     this.last.set(pool, i);
     return i;
+  }
+  /** Index into `ids` (template ids) for a line on `lot`, by the variant memory. */
+  choose(ids: readonly string[], lot: number): number {
+    return this.memory.choose(ids, lot, this.random);
+  }
+  /** Remember the variants a line said. */
+  use(ids: readonly string[], lot: number) {
+    for (const id of ids) this.memory.use(id, lot);
   }
 }
 
@@ -187,6 +272,7 @@ export function estimateMs(parts: readonly { text: string }[]): number {
 }
 
 type Part = { text: string; ref: VoiceRef; id: string };
+type PickOpts = { freshOnly?: boolean };
 
 const FALLBACK: Record<LevelKey, LevelKey[]> = {
   hush: ['hush', 'calm', 'building'],
@@ -224,6 +310,8 @@ interface Spend {
 export class CommentaryDirector {
   readonly cfg: DirectorConfig;
   private idx: PhraseIndex;
+  /** Templates by variant group (`part.price.rising` → itself and its `.n` alternatives). */
+  private groups = new Map<string, Template[]>();
   private ros: RosterIndex;
   private picker: VariantPicker;
   private serial = 0;
@@ -246,7 +334,23 @@ export class CommentaryDirector {
     this.cfg = { ...DIRECTOR_DEFAULTS, ...config };
     this.idx = new PhraseIndex(book);
     this.ros = new RosterIndex(roster);
-    this.picker = new VariantPicker(this.cfg.seed);
+    this.picker = new VariantPicker(this.cfg.seed, { random: this.cfg.random, windowLots: this.cfg.variantWindowLots });
+    for (const t of book.templates) {
+      const g = t.id.replace(/\.\d+$/, '');
+      const list = this.groups.get(g) ?? [];
+      list.push(t);
+      this.groups.set(g, list);
+    }
+  }
+
+  /** The session's variant memory (debug, tests). */
+  get variants(): VariantMemory {
+    return this.picker.memory;
+  }
+
+  /** The lot lines are said on now (the open lot, else the last one). */
+  private get lotNow(): number {
+    return this.lot?.no ?? this.lotNo;
   }
 
   /** Mid-auction mount / a new live instance: events at or below `seq` are not narrated. */
@@ -451,8 +555,9 @@ export class CommentaryDirector {
       // organisation, "{org} എന്ന തട്ടകത്തിൽ നിന്ന്... | {player}! | {price}...".
       const shapes = progress || !player ? 1 : player.orgSpoken ? 3 : 2;
       const shape = shapes === 1 ? 0 : this.picker.index('nominate.calm.shape', shapes);
-      const sentence = shape === 1 && player ? this.pick('nominate.name', 'calm', undefined, pv) : null;
-      const origin = shape === 2 && player ? this.pick('nominate.origin', 'calm', undefined, pv) : null;
+      // The name and origin sentences have few variants: when all were said in the last lots, the intro shape.
+      const sentence = shape === 1 && player ? this.pick('nominate.name', 'calm', undefined, pv, { freshOnly: true }) : null;
+      const origin = shape === 2 && player ? this.pick('nominate.origin', 'calm', undefined, pv, { freshOnly: true }) : null;
       if (origin && estimateMs([origin, bare, pricePart].filter(Boolean) as Part[]) <= this.cfg.maxNominateMs) slots = [{ part: origin, kind: 'origin' }, { part: bare }, { part: pricePart }];
       else if (sentence) slots = [{ part: sentence }, { part: posShort, drop: 1, kind: 'position' }, { part: pricePart }];
       else slots = [{ part: intro, drop: 2 }, { part: bare }, { part: price ? this.pickLevel('nominate.base', 'calm') : null, drop: 1 }, { part: pricePart }];
@@ -465,9 +570,12 @@ export class CommentaryDirector {
     const est = () => estimateMs(slots.map(x => x.part).filter(Boolean) as Part[]);
     for (let rank = 1; rank <= 2 && est() > this.cfg.maxNominateMs; rank++) slots = slots.filter(x => x.drop !== rank);
     const parts = slots.map(x => x.part);
+    // An intro dropped for length still takes its turn (else the same long one is tried, and dropped, every lot).
+    const skipped = intro && !parts.includes(intro) ? [intro.id] : undefined;
     const positionSaid = slots.some(x => x.kind === 'position' && x.part);
     const originSaid = slots.some(x => x.kind === 'origin' && x.part);
-    const line = this.make('nominate', lvl, parts, now, progress ? { storyline: 'progress' } : {});
+    const line = this.make('nominate', lvl, parts, now, { ...(progress ? { storyline: 'progress' } : {}), skipped });
+    if (!line && skipped) this.picker.use(skipped, this.lotNow);
     if (line) {
       if (progress) this.spendPoint(line, progress, now);
       out.push(line);
@@ -490,7 +598,7 @@ export class CommentaryDirector {
         break;
       }
       if (!colour && lvl === 'calm' && player && this.budgetOk(now, lvl)) {
-        const origin = player.orgSpoken && !originSaid ? this.pick('nominate.origin', 'calm', undefined, pv) : null;
+        const origin = player.orgSpoken && !originSaid ? this.pick('nominate.origin', 'calm', undefined, pv, { freshOnly: true }) : null;
         const info = origin ?? (!positionSaid && pos ? this.pick('nominate.position', 'calm', { position: pos }) : null);
         if (info && this.fits(startAt, estimateMs([info]), endsAt)) {
           colour = this.make('color', lvl, [info], now, { storyline: origin ? 'origin' : 'position', expiresAt: startAt + this.cfg.colourTtlMs });
@@ -627,7 +735,8 @@ export class CommentaryDirector {
     let parts: Array<Part | null>;
     if (peak === 'calm') {
       // The team sentence, or just the team when a two-part storyline follows (keeps it short).
-      const teamLine = !team ? null : suffix.length > 1 ? this.fixed('part.team.rising', tv) : this.pick('sold.team', 'calm', undefined, tv);
+      // (The sentence gives way to the team part when every variant was said in the last lots.)
+      const teamLine = !team ? null : (suffix.length > 1 ? null : this.pick('sold.team', 'calm', undefined, tv, { freshOnly: true })) ?? this.fixed('part.team.rising', tv);
       parts = [hammer, pricePart, teamLine, ...(suffix.length ? suffix : [this.pickLevel('sold.reaction', 'calm')])];
     } else if (peak === 'building') {
       parts = [hammer, team ? this.fixed('part.team.rising', tv) : null, pricePart, ...(suffix.length ? suffix : [])];
@@ -929,28 +1038,44 @@ export class CommentaryDirector {
     return { text, ref: t.ref, id: t.id };
   }
 
-  /** A fixed part by template id. */
+  /**
+   * A fixed part by template id, or one of its alternatives (`${id}.n` templates, e.g. another
+   * price call form), rotated by the variant memory like a pool.
+   */
   private fixed(id: string, values: SlotValues = {}): Part | null {
-    const t = this.idx.byId.get(id);
-    return t ? this.fill(t, values) : null;
+    const alts = this.groups.get(id);
+    if (!alts || alts.length <= 1 || !alts.some(t => t.id === id)) {
+      const t = this.idx.byId.get(id);
+      return t ? this.fill(t, values) : null;
+    }
+    return this.choose(alts, values);
   }
 
-  /** A rotated variant from a pool (only templates whose slots can be filled). */
-  private pick(moment: Moment, level: LevelKey | null, tags?: Record<string, TagValue>, values: SlotValues = {}): Part | null {
-    let pool = this.idx.pool({ moment, level, tags }).filter(t => slotsOf(t.text).every(s => values[s]));
+  /**
+   * A variant from a pool (only templates whose slots can be filled), chosen by the variant memory.
+   * `freshOnly`: null when every variant was said within the lot window (an optional form with a
+   * fallback, e.g. the name sentence, gives way instead of repeating).
+   */
+  private pick(moment: Moment, level: LevelKey | null, tags?: Record<string, TagValue>, values: SlotValues = {}, o: PickOpts = {}): Part | null {
+    return this.choose(this.idx.pool({ moment, level, tags }), values, o);
+  }
+
+  /** Among fillable (and, with `setRendered`, rendered) templates: fresh in the lot window, else least recently said. */
+  private choose(templates: readonly Template[], values: SlotValues, o: PickOpts = {}): Part | null {
+    let pool = templates.filter(t => slotsOf(t.text).every(s => values[s]));
     if (this.rendered) pool = pool.filter(t => this.fill(t, values));
+    if (o.freshOnly) pool = pool.filter(t => !this.picker.memory.recent(t.id, this.lotNow));
     if (!pool.length) return null;
-    const key = `${moment}|${level ?? '*'}|${tags ? JSON.stringify(tags) : ''}`;
-    return this.fill(pool[this.picker.index(key, pool.length)], values);
+    return this.fill(pool[this.picker.choose(pool.map(t => t.id), this.lotNow)], values);
   }
 
   /** `pick` with the level fallback chain (hush → calm…). */
-  private pickLevel(moment: Moment, level: LevelKey, tags?: Record<string, TagValue>, values: SlotValues = {}): Part | null {
+  private pickLevel(moment: Moment, level: LevelKey, tags?: Record<string, TagValue>, values: SlotValues = {}, o: PickOpts = {}): Part | null {
     for (const l of FALLBACK[level]) {
-      const p = this.pick(moment, l, tags, values);
+      const p = this.pick(moment, l, tags, values, o);
       if (p) return p;
     }
-    return this.pick(moment, null, tags, values);
+    return this.pick(moment, null, tags, values, o);
   }
 
   private make(
@@ -958,13 +1083,16 @@ export class CommentaryDirector {
     level: IntensityLevel | 'hush',
     parts: Array<Part | null>,
     now: number,
-    o: { storyline?: string; delayMs?: number; expiresAt?: number; cueSerial?: number } = {}
+    o: { storyline?: string; delayMs?: number; expiresAt?: number; cueSerial?: number; skipped?: string[] } = {}
   ): DirectedLine | null {
     const real = parts.filter(Boolean) as Part[];
     if (!real.length) return null;
     const estMs = estimateMs(real);
+    // Remember what was said (the variant memory: no repeat within the lot window).
+    this.picker.use([...real.map(p => p.id), ...(o.skipped ?? [])], this.lotNow);
     const line: DirectedLine = {
       id: ++this.serial,
+      lot: this.lotNow,
       kind,
       level,
       parts: real.map(p => ({ text: p.text, ref: p.ref })),
@@ -974,6 +1102,7 @@ export class CommentaryDirector {
       ...(o.storyline ? { storyline: o.storyline } : {}),
       ...(o.delayMs ? { delayMs: o.delayMs } : {}),
       ...(o.cueSerial != null ? { cueSerial: o.cueSerial } : {}),
+      ...(o.skipped?.length ? { skipped: o.skipped } : {}),
     };
     if (kind === 'color') {
       line.expiresAt = o.expiresAt ?? now + this.cfg.colourTtlMs;

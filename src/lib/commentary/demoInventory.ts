@@ -1,74 +1,62 @@
 /**
- * The demo inventory (`scripts/narration/sync.ts --demo`): the smallest set of clips that makes a
- * short offline demo auction sound like the real commentary, because rendering costs minutes per
- * clip on a laptop. A subset of the full inventory (inventory.ts), never new text, so every demo
- * clip is also a production clip for the same voice and spellings.
+ * The demo inventory (`scripts/narration/sync.ts --demo`): a small set of clips that makes a short
+ * offline demo auction sound like the real commentary, because rendering costs minutes per clip on
+ * a laptop. A subset of the full inventory (inventory.ts), never new text, so every demo clip is
+ * also a production clip for the same voice and spellings.
  *
  *  - Prices: the standalone price parts over the ladder, capped where the demo autopilot really
  *    goes (openings 50-70, raises of 1-3 increments, 3-8 bids: finals mostly 100-250).
- *  - Names: "{player}!" for the auction pool, "ടീം {team}!" / "ടീം {team}..." for every team, and
- *    one "ടീം {team} സ്വന്തമാക്കി" sentence per team (the calm sale).
- *  - Lines: the first one or two variants of each core moment (nomination, bids, countdown, sale,
- *    unsold, start, lull, first sale, between lots), mostly at the calm / building levels where a
- *    demo spends its time. No storylines, no rare callouts, no organisations or position sentences
- *    per player.
+ *  - Names: "{player}!" for the auction pool, "ടീം {team}!" / "ടീം {team}..." for every team, the
+ *    "ടീം {team} സ്വന്തമാക്കി" sentences per team (the calm sale) and the name sentences per
+ *    pool player (the calm nomination).
+ *  - Lines: the first `DEMO_VARIANTS` (6) variants of every group (moment x level) of the moments
+ *    every demo lot reaches (nomination, bids, countdown, sale, unsold, status, lull, first sale,
+ *    between lots), read from the phrasebook, so new variants and levels are picked up. Enough
+ *    variety for the director's variant memory (no line again within 5 lots). No storylines, no
+ *    rare callouts, no organisations.
  *
  * The player speaks only rendered parts in the demo (CommentaryRuntime `onlyRendered`), so a moment
  * left out here is just silent, or the line is said without that part.
  */
 import { buildInventory, type InventoryItem } from './inventory';
-import type { Phrasebook, Template } from './phrasebook';
+import type { Moment, Phrasebook, Template } from './phrasebook';
 import type { CommentaryRoster } from './roster';
 
-/** Variant groups (template id without its `.n`) and how many of their first variants to keep. */
-export const DEMO_GROUPS: Readonly<Record<string, number>> = {
-  // Nomination: intro, opening-price phrase, position (short form at building and above, a calm colour line).
-  'nominate.intro.calm': 2,
-  'nominate.intro.building': 1,
-  'nominate.intro.heated': 1,
-  'nominate.base.calm': 1,
-  'nominate.base.short': 1,
-  'nominate.position.gk.short': 1,
-  'nominate.position.def.short': 1,
-  'nominate.position.mid.short': 1,
-  'nominate.position.fwd.short': 1,
-  'nominate.position.allrounder.short': 1,
+/** Variants kept per group (template id without its `.n`): the first ones, in phrasebook order. */
+export const DEMO_VARIANTS = 6;
+
+/** Moments the demo renders: every group (level, tags) of these, up to DEMO_VARIANTS variants each. */
+export const DEMO_MOMENTS: readonly Moment[] = [
+  // Nomination: intro, name sentence, position, opening-price phrase.
+  'nominate.intro',
+  'nominate.name',
+  'nominate.position',
+  'nominate.base',
   // Bids.
-  'bid.first.calm': 2,
-  'bid.first.building': 1,
-  'bid.first.heated': 1,
-  'bid.raise.calm': 2,
-  'bid.raise.building': 2,
-  'bid.raise.heated': 1,
-  'bid.war.calm': 1,
-  'bid.war.building': 1,
-  'bid.war.heated': 1,
-  'bid.jump.calm': 1,
-  'bid.jump.building': 1,
+  'bid.first',
+  'bid.raise',
+  'bid.war',
+  'bid.jump',
   // Countdown.
-  'countdown.once.calm': 2,
-  'countdown.once.hot': 1,
-  'countdown.once.hush': 1,
-  'countdown.twice.calm': 2,
-  'countdown.twice.hot': 1,
-  'countdown.twice.hush': 1,
-  'countdown.last': 1,
+  'countdown.once',
+  'countdown.twice',
+  'countdown.last',
   // Sale and no sale.
-  'sold.hammer.calm': 2,
-  'sold.hammer.hot': 1,
-  'sold.team': 1,
-  'sold.reaction.calm': 2,
-  'sold.reaction.building': 1,
-  'sold.reaction.heated': 1,
-  'unsold.lead': 1,
-  'unsold.comfort': 1,
-  // A few colour moments the demo always reaches.
-  'callout.firstsale': 1,
-  'callout.lull': 1,
-  'status.start': 1,
-  'between.breath': 1,
-  'between.recap': 1,
-};
+  'sold.hammer',
+  'sold.team',
+  'sold.reaction',
+  'unsold.lead',
+  'unsold.comfort',
+  // Colour moments the demo always reaches, and the auction status.
+  'callout.firstSale',
+  'callout.lull',
+  'between.breath',
+  'between.recap',
+  'status.start',
+  'status.pause',
+  'status.resume',
+  'status.end',
+];
 
 /** Standalone name parts kept (each expands over the roster's teams / players). */
 export const DEMO_NAME_PARTS: readonly string[] = ['part.player.rising', 'part.team.rising', 'part.team.calm'];
@@ -91,12 +79,13 @@ const variantNo = (id: string) => {
   return m ? Number(m[1]) : 1;
 };
 
-/** The demo's templates: the kept variants of DEMO_GROUPS, the name parts and the price parts. */
+/** The demo's templates: the first DEMO_VARIANTS of each group of DEMO_MOMENTS, the name parts and the price parts (with their alternatives). */
 export function demoTemplates(book: Phrasebook): Template[] {
+  const moments = new Set<string>(DEMO_MOMENTS);
   return book.templates.filter(t => {
-    if (DEMO_NAME_PARTS.includes(t.id) || Object.hasOwn(DEMO_PRICE_PARTS, t.id)) return true;
     const g = templateGroup(t.id);
-    return Object.hasOwn(DEMO_GROUPS, g) && variantNo(t.id) <= DEMO_GROUPS[g];
+    const part = DEMO_NAME_PARTS.includes(g) || Object.hasOwn(DEMO_PRICE_PARTS, g);
+    return (part || moments.has(t.moment)) && variantNo(t.id) <= DEMO_VARIANTS;
   });
 }
 
@@ -106,11 +95,11 @@ export function demoTemplates(book: Phrasebook): Template[] {
  */
 export function buildDemoInventory(book: Phrasebook, roster: CommentaryRoster): InventoryItem[] {
   const keep = demoTemplates(book);
-  const words = keep.filter(t => !Object.hasOwn(DEMO_PRICE_PARTS, t.id));
-  const out = buildInventory({ ...book, templates: words }, roster);
+  const isPrice = (t: Template) => Object.hasOwn(DEMO_PRICE_PARTS, templateGroup(t.id));
+  const out = buildInventory({ ...book, templates: keep.filter(t => !isPrice(t)) }, roster);
   for (const t of keep) {
-    if (!Object.hasOwn(DEMO_PRICE_PARTS, t.id)) continue;
-    const range = DEMO_PRICE_PARTS[t.id];
+    if (!isPrice(t)) continue;
+    const range = DEMO_PRICE_PARTS[templateGroup(t.id)];
     const prices = roster.prices.filter(p => p >= range.min && p <= range.max);
     out.push(...buildInventory({ ...book, templates: [t] }, { ...roster, prices }));
   }
