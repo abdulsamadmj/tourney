@@ -7,7 +7,8 @@ import { currentTurnTeam } from '../../../rounds/contract';
 import { pickKey } from '../../../rounds/picks';
 import { lineOf } from '../../../rounds/formation';
 import { sortMembers } from '../../../rounds/SquadReveal';
-import { useViewport } from '../../../rounds/shared';
+import { squadsGridOf, useViewport } from '../../../rounds/shared';
+import { stageLayoutOf } from '../../../live/useStageSize';
 import { usePrefersReducedMotion } from '../../../live/useReducedMotion';
 import { Chip, EASE_SNAP, Shield, fillOf, inkOn, nameScale, pad2, posShort, splitName } from '../shared';
 import { NewsTicker } from './parts';
@@ -47,6 +48,8 @@ export const DeadlineRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, 
   const left = live.unsold.length + hidden.length;
   const fill = turn ? fillOf(turn) : 'var(--surface-2)';
   const reduced = usePrefersReducedMotion();
+  const { w: vw, h: vh } = useViewport();
+  const layout = stageLayoutOf(vw, vh);
   const ticker = shown.length
     ? shown
         .slice(0, 12)
@@ -58,7 +61,14 @@ export const DeadlineRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, 
     : 'Randomiser round under way · no packs opened yet · every pick is free';
 
   return (
-    <motion.div className="ddr-bd ddr-rb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} data-randomiser-board="">
+    <motion.div
+      className="ddr-bd ddr-rb"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3 }}
+      data-randomiser-board=""
+      data-layout={layout === 'desk' ? undefined : layout}
+    >
       <header className="ddr-strap">
         <span className="dd-plate dd-plate--hot ddr-breaking">
           <span className="dd-in">
@@ -211,21 +221,32 @@ export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players 
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
   const n = teams.length;
-  // One row of columns up to six clubs (the biggest type), then a grid.
-  const cols = n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5;
-  const gRows = Math.max(1, Math.ceil(n / cols));
+  // One row of columns up to six clubs (the biggest type), then a grid. Phones: fewer columns
+  // and the board scrolls (squadsGridOf).
+  const grid = squadsGridOf(n, vw, vh, n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5);
+  const { cols, scroll } = grid;
+  const gRows = grid.rows;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const total = teams.reduce((s, t) => s + (t.members?.length ?? 0), 0);
   const longest = Math.min(18, Math.max(8, ...teams.flatMap(t => membersOf(t, players).map(m => (m.player?.full_name ?? '').length))));
   // Row height: the grid (≈ 76 % of the height) split into team boxes, minus each box's header;
   // name size also fits the longest name in a column (condensed caps ≈ 0.42 em per letter).
   const boxH = (vh * 0.76) / gRows - vh * 0.02;
-  const rowH = Math.max(14, Math.min(vh * 0.075, (boxH - Math.max(44, vh * 0.08)) / most));
+  const rowH = scroll ? Math.max(28, Math.min(40, vh * 0.05)) : Math.max(14, Math.min(vh * 0.075, (boxH - Math.max(44, vh * 0.08)) / most));
   // Condensed italic caps ≈ 0.4 em per letter, beside a position column of ≈ 1.8 em.
   const colW = (vw * 0.95) / cols - vw * 0.016;
-  const nameFs = Math.max(11, Math.min(rowH * 0.62, (colW - vw * 0.02 - 44) / (longest * 0.4 + 1.8)));
+  const fitFs = (colW - vw * 0.02 - 44) / (longest * 0.4 + 1.8);
+  const nameFs = scroll ? Math.max(13, Math.min(rowH * 0.6, 20, fitFs)) : Math.max(11, Math.min(rowH * 0.62, fitFs));
   return (
-    <motion.div className="ddr-bd ddr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="">
+    <motion.div
+      className="ddr-bd ddr-sb"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.35 }}
+      data-squads-board=""
+      data-layout={grid.layout === 'desk' ? undefined : grid.layout}
+      data-fit={scroll ? 'scroll' : undefined}
+    >
       <header className="ddr-strap">
         <span className="dd-plate dd-plate--hot ddr-breaking">
           <span className="dd-in">Window closed</span>
