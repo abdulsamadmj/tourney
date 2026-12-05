@@ -79,6 +79,7 @@ describe('legacy URLs and links', () => {
     }
     await admin.goto(`${WEB}/dashboard`);
     await admin.getByTestId('dashboard-page').waitFor();
+    await admin.getByTestId('tournament-card').first().waitFor();
     assert.deepEqual(await admin.getByTestId('tournament-card').evaluateAll((els: Element[]) => els.map(e => e.getAttribute('data-slug'))), [SLUG]);
   });
 
