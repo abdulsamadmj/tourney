@@ -2,7 +2,8 @@
  * Captains and their invite links (the tournament's owner and co-admins only).
  *
  *   GET    /api/admin/captains?tournament_id=     that tournament's captains with team and link status
- *   POST   /api/admin/captains                    {team_id, display_name, email?} -> captain + invite link
+ *   POST   /api/admin/captains                    {team_id, display_name, email?, phone?} -> captain + invite link
+ *   PATCH  /api/admin/captains/:id                {phone} the captain's WhatsApp number (null or '' clears it)
  *   POST   /api/admin/captains/:id/invite         regenerate: revokes the old link(s), returns a new one
  *   POST   /api/admin/captains/:id/invite/share   one more link, nobody signed out (auction console share button)
  *   DELETE /api/admin/captains/:id/invite         revoke (the link stops working, its sessions end)
@@ -15,6 +16,10 @@
  * Links are shown once: only their SHA-256 is stored, so a lost link is regenerated, not
  * looked up. Captains created here have no password (NO_PASSWORD); an email is optional and
  * only recorded on the profile.
+ *
+ * profiles.phone is the captain's number, for sending them their link on WhatsApp (Teams page).
+ * Normalised like player phones (src/lib/phone.ts) and private (worker/schema.ts PRIVATE_COLUMNS):
+ * only these admin routes and GET /api/captains (also admin-only) return it.
  */
 import {
   INSERT_INVITES_SQL,
@@ -32,6 +37,7 @@ import { notify, requireTournamentRole, requireUser, roleAtLeast, tournamentRole
 import { badRequest, conflict, id, json, notFound, nowIso, readJson, str } from '../http';
 import { EMAIL_RE } from './auth';
 import { queryTournamentId } from './tournaments';
+import { normalizePhone } from '../../src/lib/phone';
 
 export interface InviteLink {
   captain_user_id: string;
@@ -58,6 +64,7 @@ interface CaptainRow {
   id: string;
   display_name: string;
   email: string | null;
+  phone: string | null;
   team_id: string | null;
   team_name: string | null;
   team_slug: string | null;
@@ -73,7 +80,7 @@ export async function list(c: Ctx): Promise<Response> {
   const [captains, invites, sessions] = await db.batch([
     db
       .prepare(
-        `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+        `SELECT p.id, p.display_name, p.email, p.phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
            FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
           WHERE p.role = 'captain' AND p.tournament_id = ?1 ORDER BY t.name IS NULL, t.name, p.display_name`,
       )
@@ -119,7 +126,15 @@ export async function list(c: Ctx): Promise<Response> {
   );
 }
 
-/** POST /api/admin/captains {team_id, display_name, email?}: captain account + team + invite link. */
+/** `phone` of a body normalised (src/lib/phone.ts): undefined when not sent; 400 when not a phone number. */
+function bodyPhone(body: Record<string, unknown>): string | null | undefined {
+  if (!('phone' in body) || body.phone === undefined) return undefined;
+  const r = normalizePhone(body.phone);
+  if (!r.ok) throw badRequest(`phone ${r.error}`, [{ field: 'phone', message: r.error }]);
+  return r.value;
+}
+
+/** POST /api/admin/captains {team_id, display_name, email?, phone?}: captain account + team + invite link. */
 export async function create(c: Ctx): Promise<Response> {
   requireUser(c);
   const body = await readJson(c.request, 4096);
@@ -128,6 +143,7 @@ export async function create(c: Ctx): Promise<Response> {
   if (!displayName) throw badRequest('display_name is required');
   const rawEmail = (str(body, 'email', { max: 254 }) ?? '').trim().toLowerCase();
   if (rawEmail && !EMAIL_RE.test(rawEmail)) throw badRequest('Enter a valid email address.');
+  const phone = bodyPhone(body) ?? null;
 
   const db = c.env.DB;
   const team = await db
@@ -159,8 +175,8 @@ export async function create(c: Ctx): Promise<Response> {
       .prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
       .bind(userId, placeholderEmail(userId), NO_PASSWORD, now, now),
     db
-      .prepare(`INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, 'captain', ?, ?, ?)`)
-      .bind(userId, displayName, rawEmail || null, team.tournament_id, now, now),
+      .prepare(`INSERT INTO profiles (id, display_name, email, phone, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'captain', ?, ?, ?)`)
+      .bind(userId, displayName, rawEmail || null, phone, team.tournament_id, now, now),
     db.prepare('UPDATE teams SET captain_user_id = ?, updated_at = ? WHERE id = ? AND captain_user_id IS NULL').bind(userId, now, teamId),
     insertInvites(db, [invite]),
   ]);
@@ -190,7 +206,7 @@ export async function create(c: Ctx): Promise<Response> {
 async function managedCaptain(c: Ctx, userId: string): Promise<CaptainRow> {
   requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug,
+    `SELECT p.id, p.display_name, p.email, p.phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug,
             COALESCE(p.tournament_id, t.tournament_id) AS tournament_id
        FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
       WHERE p.id = ? AND p.role = 'captain'`,
@@ -200,6 +216,19 @@ async function managedCaptain(c: Ctx, userId: string): Promise<CaptainRow> {
   if (!row || !row.tournament_id || !roleAtLeast(tournamentRole(c, row.tournament_id), 'admin')) throw notFound('Captain not found');
   const { tournament_id: _, ...captain } = row;
   return captain;
+}
+
+/**
+ * PATCH /api/admin/captains/:id {phone}: the captain's WhatsApp number, normalised; null or ''
+ * clears it. Answers the captain as GET /api/admin/captains lists them (without the link status).
+ */
+export async function update(c: Ctx, p: Record<string, string>): Promise<Response> {
+  const captain = await managedCaptain(c, p.id);
+  const body = await readJson(c.request, 1024);
+  const phone = bodyPhone(body);
+  if (phone === undefined) throw badRequest('Nothing to update: send phone.');
+  await c.env.DB.prepare('UPDATE profiles SET phone = ?, updated_at = ? WHERE id = ?').bind(phone, nowIso(), captain.id).run();
+  return json({ ...captain, email: isPlaceholderEmail(captain.email) ? null : captain.email, phone });
 }
 
 /** POST /api/admin/captains/:id/invite: new link; the previous one stops working. */
@@ -275,7 +304,7 @@ export async function regenerateAll(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const { results } = await db
     .prepare(
-      `SELECT p.id, p.display_name, p.email, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+      `SELECT p.id, p.display_name, p.email, p.phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
          FROM teams t JOIN profiles p ON p.id = t.captain_user_id AND p.role = 'captain'
         WHERE t.tournament_id = ? ORDER BY t.name`,
     )

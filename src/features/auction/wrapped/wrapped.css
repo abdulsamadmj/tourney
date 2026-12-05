@@ -762,6 +762,132 @@
     padding: 0 13px;
   }
 }
+/* video button labels: "Save video" / "Video" on narrow phones */
+.wr-lab-short {
+  display: none;
+}
+@media (max-width: 480px) {
+  .wr-lab-long {
+    display: none;
+  }
+  .wr-lab-short {
+    display: inline;
+  }
+}
+@media (max-width: 380px) {
+  .wr-bar {
+    gap: 6px;
+  }
+}
+@media (max-width: 400px) {
+  .wr-menu-caret {
+    display: none;
+  }
+}
+@media (max-width: 340px) {
+  .wr-lab-short {
+    display: none;
+  }
+}
+
+/* the "Save all" menu (images / videos) */
+.wr-menu-wrap {
+  position: relative;
+}
+.wr-menu-caret {
+  opacity: 0.7;
+  transition: transform 160ms ease;
+}
+.wr-menu-caret[data-open] {
+  transform: rotate(180deg);
+}
+.wr-menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+}
+.wr-menu {
+  position: absolute;
+  z-index: 7;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 220px;
+  padding: 6px;
+  border-radius: 16px;
+  background: rgb(26 26 26);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.wr-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.wr-menu-item:hover,
+.wr-menu-item:focus-visible {
+  background: rgb(255 255 255 / 0.1);
+}
+.wr-menu-hint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  opacity: 0.55;
+}
+.wr-menu-note {
+  margin: 0;
+  padding: 8px 12px 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: rgb(255 255 255 / 0.7);
+  white-space: normal;
+}
+
+/* video progress (above the bar) */
+.wr-making {
+  min-width: min(340px, calc(100vw - 24px));
+}
+.wr-making-text {
+  flex: 1;
+  min-width: 0;
+}
+.wr-making-text p {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wr-making-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.18);
+  overflow: hidden;
+}
+.wr-making-bar > div {
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 200ms linear;
+}
+.wr-making-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  opacity: 0.8;
+  min-width: 3ch;
+  text-align: right;
+}
+
 .wr-export-host {
   position: fixed;
   left: -20000px;

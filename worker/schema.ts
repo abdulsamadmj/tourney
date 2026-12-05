@@ -381,10 +381,13 @@ export function toIsoTimestamp(value: unknown): string | null {
  * Columns that decodeRow leaves out unless asked (`keepPrivate`), so a `SELECT *` that reaches a
  * response never carries them by accident. players.phone (0011): only the tournament's owner,
  * co-admins and platform admins, and the captain of the player's team may see it
- * (worker/context.ts phoneScope, worker/db/queries.ts listPlayers / listTeams).
+ * (worker/context.ts phoneScope, worker/db/queries.ts listPlayers / listTeams). profiles.phone
+ * (a captain's number, for sending them their link on WhatsApp): the tournament's admins
+ * (GET /api/captains, GET /api/admin/captains) and the account itself (its session payload).
  */
 export const PRIVATE_COLUMNS: Partial<Record<TableName, readonly string[]>> = {
   players: ['phone'],
+  profiles: ['phone'],
 };
 
 export interface DecodeOptions {

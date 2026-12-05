@@ -7,7 +7,8 @@
  *
  * One controller per page: `setActive(on)` fades in / out (and suspends the AudioContext while
  * off, so a paused or muted story costs nothing), `hit()` a soft whoosh on slide changes,
- * `dispose()` fades out and closes. Never used by the PNG export (it stays silent).
+ * `dispose()` fades out and closes. Never used by the PNG export (it stays silent); the video export
+ * renders the same voices offline (video/audio.ts).
  */
 import { StepClock, eventsAt, stepSeconds, type NoteEvent, type Song } from './sequencer';
 import { songFor } from './songs';
@@ -20,12 +21,14 @@ export interface MusicController {
   dispose(): void;
 }
 
-const MASTER = 0.75;
+export const MASTER = 0.75;
 const LOOKAHEAD = 0.12;
 const TICK_MS = 25;
 const mtof = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
 
 type Ctx = AudioContext;
+/** The voices and the master chain also render offline (the video export, video/audio.ts). */
+type AnyCtx = BaseAudioContext;
 
 function audioContext(): Ctx | null {
   const AC = typeof window !== 'undefined' ? (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext) : undefined;
@@ -33,7 +36,7 @@ function audioContext(): Ctx | null {
 }
 
 /** Master chain: voices -> bus (low-pass for the swell) -> fader -> compressor -> out, plus a reverb send. */
-function chain(ctx: Ctx) {
+export function chain(ctx: AnyCtx) {
   const fader = ctx.createGain();
   fader.gain.value = 0;
   const comp = ctx.createDynamicsCompressor();
@@ -96,7 +99,7 @@ function activator(ctx: Ctx, fader: GainNode, onFirst: () => void, onOn?: () => 
 
 // ---- voices ------------------------------------------------------------------------------------
 
-function voices(ctx: Ctx, out: AudioNode, verb: AudioNode) {
+export function voices(ctx: AnyCtx, out: AudioNode, verb: AudioNode) {
   const noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noiseBuf.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
