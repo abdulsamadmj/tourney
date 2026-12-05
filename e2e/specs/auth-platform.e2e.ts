@@ -84,7 +84,13 @@ async function tournamentId(page: Page, slug: string): Promise<string> {
   return t.tournament_id;
 }
 
-const visible = (page: Page, testId: string) => page.getByTestId(testId).filter({ visible: true });
+/**
+ * Elements of `testId` that are visible: the console renders a desktop table and phone cards with
+ * the same test id, one of them `display: none`. The `:visible` selector, not `.filter({ visible })`:
+ * that option only exists from playwright-core 1.51, and older versions (the loader takes whichever
+ * playwright-core resolves first, see lib/browser.ts) ignore it silently and count the hidden copy.
+ */
+const visible = (page: Page, testId: string) => page.locator(`[data-testid="${testId}"]:visible`);
 
 /** The operator path: `node scripts/cf-platform.ts recovery-link <email>`, its SQL run on this D1. Returns the link. */
 function recoveryLink(email: string): string {

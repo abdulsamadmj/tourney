@@ -84,12 +84,15 @@ describe('link preview images', () => {
       if (r.method() === 'PUT' && r.url().includes('/og/')) puts.push(r.url());
     });
     await page.goto(`${WEB}/t/${SLUG}`);
+    const stored = await ogOf(page);
     await page.waitForTimeout(6000);
     assert.deepEqual(puts, []);
-    // nothing stored yet: the fallback image
+    assert.deepEqual(await ogOf(page), stored, 'the visit stored nothing');
+    // The fallback image while nothing is stored. Specs that run earlier may already have made the
+    // images: auth-platform signs the seed tournament's admin in, and their dashboard draws them.
     const r = await served(page, `/og/t/${SLUG}/tournament.png?v=0`);
     assert.equal(r.status, 200);
-    assert.match(r.source, /^(fallback|builtin)$/);
+    assert.match(r.source, stored.tournament ? /^stored$/ : /^(fallback|builtin)$/);
   });
 
   it("an organiser's admin visit makes the images in the background", async () => {
