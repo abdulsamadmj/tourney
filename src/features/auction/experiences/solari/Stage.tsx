@@ -15,6 +15,10 @@ import { preloadSolariSamples } from './sfx';
 
 const EASE: [number, number, number, number] = [0.3, 0, 0.1, 1];
 
+/** Padding that clears the notch / home bar on phones (env() is 0 elsewhere). */
+const safePad = (y: string, x: string) =>
+  `max(${y}, env(safe-area-inset-top)) max(${x}, env(safe-area-inset-right)) max(${y}, env(safe-area-inset-bottom)) max(${x}, env(safe-area-inset-left))`;
+
 // ------------------------------------------------------------------ small pieces
 const PosTag: React.FC<{ pos: string; size: number }> = ({ pos, size }) =>
   pos ? (
@@ -234,6 +238,8 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
 
   const [centerRef, center] = useBox<HTMLDivElement>();
   const cw = center.w || 1;
+  // Tall layouts: the bids area (the 1fr row) is measured so phones show as many rows as fit.
+  const [bidsRef, bidsBox] = useBox<HTMLDivElement>();
   const lastLen = Math.max(4, blankLen || Array.from(name.last).length);
   const digits = Math.max(3, String(value ?? '').length);
   const leaderLen = leader ? Array.from(boardName(leader.name)).length : 10;
@@ -244,7 +250,7 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     const surF = Math.min(13 * vh, (cw * 0.98) / tilesEm(lastLen));
     return (
       <ReducedCtx.Provider value={reducedMotion}>
-        <div className="sf-stage sf-root" style={{ gridTemplateColumns: '44% minmax(0,1fr)', columnGap: '4vw', padding: '5vh 4vw' }} data-solari-stage="short">
+        <div className="sf-stage sf-root" style={{ gridTemplateColumns: '44% minmax(0,1fr)', columnGap: '4vw', padding: safePad('5vh', '4vw') }} data-solari-stage="short">
           <div className="min-h-0 min-w-0 grid" style={{ gridTemplateColumns: 'auto minmax(0,1fr)', columnGap: '3vw', alignItems: 'center' }}>
             <Photo player={player} reduced={reducedMotion} style={{ height: '46vh', aspectRatio: '4 / 5' }} dim={idle} />
             <div ref={centerRef} className="min-w-0 flex flex-col" style={{ gap: '2vh' }} data-sf-slat="">
@@ -280,17 +286,22 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     const pad = md ? 32 : 16;
     const heroH = md ? 28 : sm ? 22 : 18; // vh
     const photoW = md ? '42%' : sm ? '36%' : '30%';
-    const nBids = md ? 5 : sm ? 3 : 2;
     const inner = W - pad * 2;
     const surF = Math.min(9 * vh, (cw * 0.98) / tilesEm(lastLen));
     const bidF = Math.min((md ? 20 : 16) * vh, (inner - 48) / (tilesEm(digits) + 0.12));
-    const leadF = Math.min(5.2 * vh, inner / (tilesEm(leaderLen) + 1.5));
+    // Crest (up to ~1.9em for wide club badges) + gap before the tiles: never past the right edge.
+    const leadF = Math.min(5.2 * vh, inner / (tilesEm(leaderLen) + 2.4));
     const l3 = Math.max(14, 2.6 * vh);
+    // As many bid rows as the measured area holds (a row is ~2.1em, the last-lot block ~5.4em + lift).
+    const showLast = Boolean(lastLot) && winH >= 700;
+    const lastH = showLast ? l3 * 5.6 + 14 : 0;
+    const fitRows = bidsBox.h > 0 ? Math.floor((bidsBox.h - lastH) / (l3 * 2.15)) : 0;
+    const nBids = Math.max(1, Math.min(md ? 5 : 4, fitRows || (md ? 5 : sm ? 3 : 2)));
     return (
       <ReducedCtx.Provider value={reducedMotion}>
         <div
           className="sf-stage sf-root"
-          style={{ gridTemplateRows: `auto ${heroH}vh auto auto minmax(0,1fr) ${md && !kiosk ? 'auto' : ''}`, rowGap: '2.2vh', padding: `2vh ${pad}px` }}
+          style={{ gridTemplateRows: `auto ${heroH}vh auto auto minmax(0,1fr) ${md && !kiosk ? 'auto' : ''}`, rowGap: '2.2vh', padding: safePad('2vh', `${pad}px`) }}
           data-solari-stage="tall"
         >
           <header className="flex items-center justify-between" style={{ minHeight: 5.5 * vh }}>
@@ -325,9 +336,9 @@ export const SolariStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
 
           <Leader team={leader} size={leadF} empty={leaderEmpty} />
 
-          <div className="min-h-0 flex flex-col justify-between" style={{ gap: '1vh' }}>
+          <div ref={bidsRef} className="min-h-0 flex flex-col justify-between" style={{ gap: '1vh' }}>
             <Bids bids={bids} n={nBids} size={l3} reduced={reducedMotion} />
-            {lastLot && winH >= 700 && <LastLotRow lot={lastLot} size={l3} reduced={reducedMotion} lift={14} />}
+            {showLast && lastLot && <LastLotRow lot={lastLot} size={l3} reduced={reducedMotion} lift={14} />}
           </div>
 
           {md && !kiosk && (
