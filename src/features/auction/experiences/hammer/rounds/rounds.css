@@ -792,3 +792,77 @@
 .hmr-sb-pos { font-size: 0.72em; background: var(--accent); color: var(--accent-ink); padding: 0.16em 0.3em 0.06em; width: 2.8em; text-align: center; flex: none; }
 .hmr-sb-name { flex: 1; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hmr-sb-c { width: 1.3em; height: 1.3em; border-radius: 50%; display: grid; place-items: center; background: var(--hm-plate-ink); color: var(--accent); font-size: 0.7em; flex: none; }
+
+/* ==========================================================================
+   Boards on phones (data-layout from stageLayoutOf; desk screens never get it)
+   ========================================================================== */
+/* randomiser, portrait: the club at the rostrum and the lot card on a high baize, the order of
+   sale under it, a swipeable row of lots drawn at the foot */
+.hmr-rb[data-layout='portrait'] { --hmr-baize-top: 31vh; --hmr-baize-h: 6vh; --hm-fs-label: 11px; }
+.hmr-rb[data-layout='portrait'] .hmr-beam { left: 76%; }
+.hmr-rb[data-layout='portrait'] .hmr-teamwash { background: radial-gradient(ellipse 60% 30% at 30% 18%, color-mix(in srgb, var(--hmr-team) 34%, transparent), transparent 72%); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-top { left: 4vw; right: calc(4vw + 96px); top: calc(1.6vh + env(safe-area-inset-top, 0px)); flex-wrap: wrap; gap: 0.6vh 3vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-top .hmr-brass { font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-hero { left: 4vw; top: 8.6vh; width: 58vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-hero-in { gap: 0.9vh; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-crest { height: min(8vh, 16vw); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-name { font-size: min(calc(9vw * var(--hm-k, 1)), 5.4vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-line { font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-card { left: 80vw; top: calc(var(--hmr-baize-top) + 3vh - 20vh); height: 20vh; width: calc(20vh * 0.75); max-width: 30vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-card .hmr-back-num { font-size: min(8vh, 11vw); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-card .hmr-back-cap { font-size: 9px; letter-spacing: 0.3em; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-card .hmr-back-line { font-size: min(1.6vh, 3vw); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-gavel { display: none; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-order { left: 4vw; right: 4vw; width: auto; top: calc(var(--hmr-baize-top) + var(--hmr-baize-h) + 2.4vh); bottom: calc(17vh + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-order ol { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-order li { flex: none; height: min(5.6vh, 48px); gap: 2.6vw; padding-right: 3vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-slab { width: 1.4vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-num { width: 5vw; font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-chip { width: min(7vw, 3.8vh); height: min(7vw, 3.8vh); font-size: min(3vw, 1.7vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-team { font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-pips i { width: 1vw; height: 1.6vh; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-lots { left: 0; right: 0; top: auto; height: 15vh; bottom: calc(1.2vh + env(safe-area-inset-bottom, 0px)); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-lots-h, .hmr-rb[data-layout='portrait'] .hmr-rb-empty { padding-left: 4vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-empty { font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-tickets { display: flex; gap: 3vw; overflow-x: auto; overscroll-behavior: contain; scroll-snap-type: x proximity; scrollbar-width: none; padding: 0 4vw 1vh; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-tickets::-webkit-scrollbar { display: none; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-ticket { flex: none; width: 52vw; scroll-snap-align: start; gap: 2vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-ticket-slab { width: 1.4vw; }
+.hmr-rb[data-layout='portrait'] .hmr-rb-ticket-photo { width: min(15vw, 8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-ticket-name { font-size: min(5vw, 2.8vh); }
+.hmr-rb[data-layout='portrait'] .hmr-rb-ticket-lot, .hmr-rb[data-layout='portrait'] .hmr-rb-ticket-team { font-size: 10px; }
+
+/* randomiser, landscape phone: the desk stage, legible labels */
+.hmr-rb[data-layout='short'] { --hm-fs-label: 10px; }
+.hmr-rb[data-layout='short'] .hmr-rb-order li { height: 7.4vh; }
+.hmr-rb[data-layout='short'] .hmr-rb-team, .hmr-rb[data-layout='short'] .hmr-rb-num { font-size: 4vh; }
+.hmr-rb[data-layout='short'] .hmr-rb-ticket-lot, .hmr-rb[data-layout='short'] .hmr-rb-ticket-team { font-size: 9px; }
+.hmr-rb[data-layout='short'] .hmr-rb-tickets { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.hmr-rb[data-layout='short'] .hmr-rb-ticket:nth-child(n + 5) { display: none; }
+
+/* squads catalogue on a phone: one page per row, the catalogue scrolls */
+.hmr-sb[data-layout] .hmr-rb-top { left: 4vw; right: calc(4vw + 96px); top: calc(1.6vh + env(safe-area-inset-top, 0px)); flex-wrap: wrap; gap: 0.4vh 3vw; --hm-fs-label: 10px; }
+.hmr-sb[data-layout] .hmr-rb-top .hmr-brass { font-size: 16px; }
+.hmr-sb[data-layout] .hmr-sb-line { font-size: 15px; }
+.hmr-sb[data-layout='portrait'] .hmr-sb-tour { display: none; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-grid {
+  left: 0;
+  right: 0;
+  top: calc(9vh + env(safe-area-inset-top, 0px));
+  bottom: 0;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 14px 3vw;
+  padding: 4px 4vw calc(72px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.hmr-sb[data-layout='short'][data-fit='scroll'] .hmr-sb-grid { top: 16vh; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-page { min-height: auto; overflow: visible; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-head { gap: 10px; padding: 8px 12px; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-crest { height: 34px; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-team, .hmr-sb[data-fit='scroll'] .hmr-sb-head b { font-size: 20px; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-page ul { padding: 4px 12px 8px; }
+.hmr-sb[data-fit='scroll'] .hmr-sb-page li { gap: 8px; font-size: calc(var(--hmr-row-h) * 0.48); }

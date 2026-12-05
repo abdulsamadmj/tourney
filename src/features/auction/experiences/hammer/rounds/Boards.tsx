@@ -7,6 +7,8 @@ import { pickKey } from '@/features/auction/rounds/picks';
 import { lineOf } from '@/features/auction/rounds/formation';
 import { sortMembers } from '@/features/auction/rounds/SquadReveal';
 import { PlayerPhoto } from '@/features/auction/console/PlayerPhoto';
+import { squadsGridOf, useViewport } from '@/features/auction/rounds/shared';
+import { stageLayoutOf } from '@/features/auction/live/useStageSize';
 import { Chip, Crest, EASE_SNAP, fillOf, inkOn, nameScale, pad2, posShort, shortName } from '../shared';
 import { RostrumGavel } from './RostrumGavel';
 import { assetUrl } from './clock';
@@ -31,6 +33,8 @@ export const HammerRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, st
   const turnTeam = turnId ? live.teamsById[turnId] ?? null : null;
   const fill = turnTeam ? fillOf(turnTeam) : 'var(--surface-2)';
   const nextLot = pad2(state.picks.length + 1);
+  const { w: vw, h: vh } = useViewport();
+  const layout = stageLayoutOf(vw, vh);
 
   return (
     <motion.div
@@ -41,6 +45,7 @@ export const HammerRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, st
       animate={{ opacity: 1 }}
       transition={{ duration: 0.35 }}
       data-randomiser-board=""
+      data-layout={layout === 'desk' ? undefined : layout}
     >
       <div className="hmr-room" />
       <div className="hmr-curtain" />
@@ -181,16 +186,20 @@ function membersOf(team: Team, players: Map<string, Player>): Member[] {
 export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
   const teams = live.teams;
   const n = teams.length;
-  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5;
-  const rows = Math.max(1, Math.ceil(n / cols));
+  const { w: vw, h: vh } = useViewport();
+  // Phones: fewer columns and the catalogue scrolls (squadsGridOf).
+  const grid = squadsGridOf(n, vw, vh, n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5);
+  const { cols, rows, scroll } = grid;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   // Row height: the page height split between the head and the players.
   const pageH = (84 - (rows - 1) * 2) / rows;
-  const rowH = Math.min(4.6, (pageH - 9) / most);
+  const rowH = scroll ? `${Math.round(Math.max(30, Math.min(38, vh * 0.048)))}px` : `${Math.min(4.6, (pageH - 9) / most)}vh`;
   return (
     <motion.div
       className="hmr-board hmr-sb"
-      style={{ ...textures, '--hmr-cols': cols, '--hmr-row-h': `${rowH}vh` } as React.CSSProperties}
+      style={{ ...textures, '--hmr-cols': cols, '--hmr-row-h': rowH } as React.CSSProperties}
+      data-layout={grid.layout === 'desk' ? undefined : grid.layout}
+      data-fit={scroll ? 'scroll' : undefined}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
