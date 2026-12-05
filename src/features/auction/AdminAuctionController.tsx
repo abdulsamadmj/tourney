@@ -21,6 +21,7 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
+import { WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
 import {
   AddToTeamDialog,
   AssignPlayerDialog,
@@ -1251,6 +1252,8 @@ const TeamsColumn: React.FC<{
   const inRing = Boolean(auction.current_player_id);
   const [shareFor, setShareFor] = useState<Team | null>(null);
   const [bigScreen, setBigScreen] = useState(false);
+  const path = useTournamentPath();
+  const wrapped = auctionFinished(auction) && hasRealSale(live.auctionPlayers);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Teams">
       <header className="tf-panel-head">
@@ -1269,6 +1272,14 @@ const TeamsColumn: React.FC<{
             <MonitorPlay className="w-3.5 h-3.5" />
             Big screen
           </button>
+          {wrapped && (
+            <WrappedButton
+              to={path('/wrapped')}
+              newTab
+              label="Wrapped"
+              className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
+            />
+          )}
         </span>
       </header>
       <BigScreenDialog open={bigScreen} onClose={() => setBigScreen(false)} />

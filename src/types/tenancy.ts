@@ -39,6 +39,11 @@ export interface TournamentSummary extends Membership {
   team_count: number;
   player_count: number;
   auction_status: Auction['status'] | null;
+  /**
+   * Real auction sales (randomiser placements excluded): the dashboard links to Auction Wrapped
+   * when > 0. Optional: absent on backends that do not report it.
+   */
+  sold_count?: number;
   created_at: string;
 }
 

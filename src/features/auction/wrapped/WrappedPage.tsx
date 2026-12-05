@@ -1,0 +1,394 @@
+/**
+ * `/t/:slug/wrapped`: the Auction Wrapped story of a tournament (public like the big screen).
+ *
+ * A story viewer: progress bars, tap left / right (or arrow keys) to move, press and hold to
+ * pause (Space toggles), about 5 s per slide. Each slide is the theme's skin (useWrappedSkin) in
+ * a 1080x1920 box scaled to fit the screen, on black. "Save image" exports the current slide as a
+ * 1080x1920 PNG (export.ts; phones get the share sheet so it goes straight to Instagram), "Save
+ * all" every slide, "Copy link" the page URL. `?theme=<id>` previews another theme, `?skin=shared`
+ * the shared skin.
+ */
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, Download, Images, Link2, Loader2, Pause, Play, Share2, X } from 'lucide-react';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { dataService } from '@/lib/supabase/dataService';
+import { useToast } from '@/components/ui/Toast';
+import { STORY_H, STORY_W, type WrappedSlideKind, type WrappedStats } from './contract';
+import { exportName, hasStory, slidesFor } from './slides';
+import { useWrappedSkin } from './useWrappedSkin';
+import { sharedWrappedSkin } from './SharedSkin';
+import { canShareFiles, prefersShareSheet, shareOrDownload, slideToPng } from './export';
+import './wrapped.css';
+
+const SLIDE_MS = 5000;
+const LONG_SLIDE_MS = 7000;
+const HOLD_MS = 220;
+const BAR_H = 64;
+
+type Load = { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'ready'; stats: WrappedStats };
+
+function useStats(tournamentId: string): Load {
+  const [load, setLoad] = useState<Load>({ kind: 'loading' });
+  useEffect(() => {
+    let alive = true;
+    setLoad({ kind: 'loading' });
+    dataService
+      .getWrapped(tournamentId)
+      .then(stats => alive && setLoad({ kind: 'ready', stats }))
+      .catch(e => alive && setLoad({ kind: 'error', message: e instanceof Error ? e.message : String(e) }));
+    return () => {
+      alive = false;
+    };
+  }, [tournamentId]);
+  return load;
+}
+
+/** Largest scale at which the 1080x1920 story fits the viewport minus the toolbar. */
+function useFitScale(): number {
+  const calc = () => {
+    if (typeof window === 'undefined') return 0.3;
+    const w = window.innerWidth;
+    const h = window.innerHeight - BAR_H;
+    return Math.max(0.05, Math.min(w / STORY_W, h / STORY_H));
+  };
+  const [scale, setScale] = useState(calc);
+  useEffect(() => {
+    const on = () => setScale(calc());
+    window.addEventListener('resize', on);
+    window.visualViewport?.addEventListener('resize', on);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.visualViewport?.removeEventListener('resize', on);
+    };
+  }, []);
+  return scale;
+}
+
+export const WrappedPage: React.FC = () => {
+  const { tournament, path } = useTournament();
+  const load = useStats(tournament.id);
+  const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}${path('/wrapped')}` : path('/wrapped');
+
+  useEffect(() => {
+    const prev = document.title;
+    document.title = `Auction Wrapped · ${tournament.name}`;
+    const html = document.documentElement;
+    const prevOverflow = html.style.overflow;
+    html.style.overflow = 'hidden';
+    return () => {
+      document.title = prev;
+      html.style.overflow = prevOverflow;
+    };
+  }, [tournament.name]);
+
+  if (load.kind === 'loading') {
+    return (
+      <div className="wr-page wr-page-msg" aria-busy="true">
+        <Loader2 className="animate-spin" size={32} aria-label="Loading" />
+      </div>
+    );
+  }
+  if (load.kind === 'error') {
+    return (
+      <div className="wr-page wr-page-msg">
+        <p>Could not load Auction Wrapped.</p>
+        <p className="wr-page-small">{load.message}</p>
+        <Link to={path('/')} className="wr-page-link">
+          Back to {tournament.name}
+        </Link>
+      </div>
+    );
+  }
+  if (!hasStory(load.stats)) {
+    return (
+      <div className="wr-page wr-page-msg">
+        <p className="wr-page-big">No Wrapped yet</p>
+        <p className="wr-page-small">The story appears once the auction has made its first sale.</p>
+        <Link to={path('/')} className="wr-page-link">
+          Back to {tournament.name}
+        </Link>
+      </div>
+    );
+  }
+  return <StoryViewer stats={load.stats} shareUrl={shareUrl} homePath={path('/')} />;
+};
+
+const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: string }> = ({ stats, shareUrl, homePath }) => {
+  const themed = useWrappedSkin();
+  // `?skin=shared` shows the shared skin in any theme (to compare with a theme's own)
+  const { Slide } = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('skin') === 'shared' ? sharedWrappedSkin : themed;
+  const toast = useToast();
+  const slides = useMemo(() => slidesFor(stats), [stats]);
+  const count = slides.length;
+  const scale = useFitScale();
+
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [busy, setBusy] = useState<null | 'one' | 'all'>(null);
+  const [copied, setCopied] = useState(false);
+  const [readyShare, setReadyShare] = useState<File[] | null>(null);
+  const [hidden, setHidden] = useState(typeof document !== 'undefined' && document.hidden);
+  const progressRef = useRef(0);
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  const kind = slides[index];
+  const duration = kind === 'squads' ? LONG_SLIDE_MS : SLIDE_MS;
+  const stopped = paused || held || busy !== null || hidden || readyShare !== null;
+  const atEnd = index === count - 1;
+
+  const go = useCallback(
+    (d: number) => {
+      setIndex(i => {
+        const n = Math.min(count - 1, Math.max(0, i + d));
+        if (n !== i) progressRef.current = 0;
+        else if (d < 0) progressRef.current = 0;
+        return n;
+      });
+    },
+    [count]
+  );
+
+  useEffect(() => {
+    const on = () => setHidden(document.hidden);
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+
+  // progress clock (rAF; written straight to the active bar to avoid a render per frame)
+  useEffect(() => {
+    progressRef.current = 0;
+  }, [index]);
+  useEffect(() => {
+    if (stopped) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = now - last;
+      last = now;
+      progressRef.current = Math.min(1, progressRef.current + dt / duration);
+      if (barRef.current) barRef.current.style.transform = `scaleX(${progressRef.current})`;
+      if (progressRef.current >= 1) {
+        if (!atEnd) go(1);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [stopped, duration, atEnd, go, index]);
+
+  // keyboard
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (e.key === 'ArrowRight') go(1);
+      else if (e.key === 'ArrowLeft') go(-1);
+      else if (e.key === ' ') {
+        e.preventDefault();
+        setPaused(p => !p);
+      } else return;
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [go]);
+
+  // tap left/right, press-and-hold pauses
+  const press = useRef<{ t: number; x: number; timer: number } | null>(null);
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const timer = window.setTimeout(() => setHeld(true), HOLD_MS);
+    press.current = { t: performance.now(), x: e.clientX, timer };
+  };
+  const endPress = (e: React.PointerEvent<HTMLDivElement>, cancel = false) => {
+    const p = press.current;
+    press.current = null;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    const wasHold = performance.now() - p.t >= HOLD_MS;
+    setHeld(false);
+    if (cancel || wasHold) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    go(e.clientX - rect.left < rect.width * 0.3 ? -1 : 1);
+  };
+
+  // ---- export: render a still copy offscreen at 1:1, then serialize it -------------------------
+  const [still, setStill] = useState<{ kind: WrappedSlideKind; index: number; n: number } | null>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const pending = useRef<(() => void) | null>(null);
+  const cache = useRef(new Map<number, File>());
+  useLayoutEffect(() => {
+    if (still && pending.current) {
+      const done = pending.current;
+      pending.current = null;
+      requestAnimationFrame(() => done());
+    }
+  }, [still]);
+
+  const renderPng = useCallback(
+    async (i: number): Promise<File> => {
+      const hit = cache.current.get(i);
+      if (hit) return hit;
+      await new Promise<void>(resolve => {
+        pending.current = resolve;
+        setStill({ kind: slides[i], index: i, n: Math.random() });
+      });
+      const node = hostRef.current?.firstElementChild as HTMLElement | null;
+      if (!node) throw new Error('Slide not rendered');
+      const blob = await slideToPng(node);
+      const file = new File([blob], exportName(stats, slides[i], i), { type: 'image/png' });
+      cache.current.set(i, file);
+      return file;
+    },
+    [slides, stats]
+  );
+
+  const deliver = async (files: File[]) => {
+    const outcome = await shareOrDownload(files, {
+      title: `${stats.tournament.name} · Auction Wrapped`,
+      preferShare: prefersShareSheet(),
+    });
+    if (outcome === 'needs-tap') setReadyShare(files);
+    else if (outcome === 'downloaded') toast.success(files.length > 1 ? `${files.length} images saved` : 'Image saved', '1080 × 1920, ready for your story');
+  };
+
+  const saveOne = async () => {
+    if (busy) return;
+    setBusy('one');
+    try {
+      await deliver([await renderPng(index)]);
+    } catch (e) {
+      toast.error('Could not save the image', e instanceof Error ? e.message : String(e));
+    } finally {
+      setStill(null);
+      setBusy(null);
+    }
+  };
+
+  const saveAll = async () => {
+    if (busy) return;
+    setBusy('all');
+    try {
+      const files: File[] = [];
+      for (let i = 0; i < count; i++) files.push(await renderPng(i));
+      await deliver(files);
+    } catch (e) {
+      toast.error('Could not save the images', e instanceof Error ? e.message : String(e));
+    } finally {
+      setStill(null);
+      setBusy(null);
+    }
+  };
+
+  const shareReady = async () => {
+    const files = readyShare;
+    setReadyShare(null);
+    if (!files) return;
+    const outcome = await shareOrDownload(files, { title: `${stats.tournament.name} · Auction Wrapped`, preferShare: true });
+    if (outcome === 'downloaded') toast.success('Image saved');
+  };
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = shareUrl;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  const touch = prefersShareSheet();
+  const shareLabel = touch && canShareFiles([new File([''], 'x.png', { type: 'image/png' })]) ? 'Share' : 'Save image';
+  const boxW = Math.round(STORY_W * scale);
+  const boxH = Math.round(STORY_H * scale);
+
+  return (
+    <div className="wr-page" data-wrapped-viewer="">
+      <div className="wr-stage" style={{ height: `calc(100dvh - ${BAR_H}px)` }}>
+        <div className="wr-story" style={{ width: boxW, height: boxH }}>
+          <div className="wr-story-inner" style={{ transform: `scale(${scale})` }}>
+            <Slide key={`${kind}-${index}`} kind={kind} stats={stats} index={index} count={count} still={false} shareUrl={shareUrl} />
+          </div>
+
+          <div className="wr-progress" aria-hidden>
+            {slides.map((k, i) => (
+              <div key={k} className="wr-progress-track">
+                <div
+                  ref={i === index ? barRef : undefined}
+                  className="wr-progress-fill"
+                  style={{ transform: `scaleX(${i < index ? 1 : i === index ? progressRef.current : 0})` }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="wr-topbar">
+            {stats.finished === false && <span className="wr-live">Live · so far</span>}
+            <button type="button" className="wr-icon" onClick={() => setPaused(p => !p)} aria-label={paused ? 'Play' : 'Pause'}>
+              {paused ? <Play size={18} /> : <Pause size={18} />}
+            </button>
+            <Link to={homePath} className="wr-icon" aria-label="Close">
+              <X size={20} />
+            </Link>
+          </div>
+
+          <div
+            className="wr-tap"
+            onPointerDown={onPointerDown}
+            onPointerUp={e => endPress(e)}
+            onPointerCancel={e => endPress(e, true)}
+            onPointerLeave={e => press.current && endPress(e, true)}
+            onContextMenu={e => e.preventDefault()}
+            role="presentation"
+          />
+          <span className="sr-only" aria-live="polite">
+            Slide {index + 1} of {count}
+          </span>
+        </div>
+      </div>
+
+      <div className="wr-bar" style={{ height: BAR_H }}>
+        <button type="button" className="wr-btn wr-btn-primary" onClick={saveOne} disabled={busy !== null} data-action="save-one">
+          {busy === 'one' ? <Loader2 size={18} className="animate-spin" /> : touch ? <Share2 size={18} /> : <Download size={18} />}
+          <span>{shareLabel}</span>
+        </button>
+        <button type="button" className="wr-btn" onClick={saveAll} disabled={busy !== null} data-action="save-all">
+          {busy === 'all' ? <Loader2 size={18} className="animate-spin" /> : <Images size={18} />}
+          <span>Save all</span>
+        </button>
+        <button type="button" className="wr-btn" onClick={copyLink} data-action="copy-link">
+          {copied ? <Check size={18} /> : <Link2 size={18} />}
+          <span>{copied ? 'Copied' : 'Copy link'}</span>
+        </button>
+      </div>
+
+      {readyShare && (
+        <div className="wr-ready" role="dialog" aria-label="Share">
+          <p>{readyShare.length > 1 ? `${readyShare.length} images ready` : 'Image ready'}</p>
+          <button type="button" className="wr-btn wr-btn-primary" onClick={shareReady}>
+            <Share2 size={18} />
+            <span>Tap to share</span>
+          </button>
+          <button type="button" className="wr-btn" onClick={() => setReadyShare(null)}>
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* offscreen 1:1 still copy for the PNG export */}
+      <div ref={hostRef} className="wr-export-host" aria-hidden>
+        {still && (
+          <Slide kind={still.kind} stats={stats} index={still.index} count={count} still shareUrl={shareUrl} />
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default WrappedPage;

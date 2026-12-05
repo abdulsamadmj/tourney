@@ -22,6 +22,7 @@ import * as recovery from './routes/recovery';
 import * as soundboard from './routes/soundboard';
 import * as storage from './routes/storage';
 import * as tenants from './routes/tenants';
+import * as wrapped from './routes/wrapped';
 import * as t from './routes/tournaments';
 
 export { AuctionRoom } from './auction/room';
@@ -138,6 +139,8 @@ route('GET', '/api/tournaments/:id/auction-players', auction.auctionPlayers);
 route('GET', '/api/auctions/:id/bids', auction.bids);
 route('POST', '/api/tournaments/:id/auction/:op', auction.command);
 route('GET', '/api/realtime/:id', auction.realtime);
+// Auction Wrapped stats (src/lib/auction/wrapped.ts), same visibility as the auction reads
+route('GET', '/api/tournaments/:id/wrapped', wrapped.wrapped);
 
 // Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
 // writes, public reads with the tournament's visibility.

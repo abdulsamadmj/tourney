@@ -20,6 +20,7 @@ import {
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 import { useSoundboardSfx } from './useSoundboardSfx';
+import { WrappedQrBadge, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -99,6 +100,10 @@ export const LiveAuctionScreen: React.FC = () => {
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
       <RoundsStage live={live} reducedMotion={reducedMotion} />
+      {/* Auction over: a small QR to the Wrapped story (subtle, over the final squads board) */}
+      {!live.loading && auctionFinished(live.auction) && hasRealSale(live.auctionPlayers) && (
+        <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} />
+      )}
 
       {!kiosk && (
         <Link

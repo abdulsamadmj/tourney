@@ -31,6 +31,7 @@ import type {
   TournamentSummary,
   TournamentViewer,
 } from '@/types/tenancy';
+import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import type { DataService, PlayerUpdate, ProvisionCaptainInput, RandomiseResult, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
@@ -222,6 +223,9 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
       const snap = liveSnapshotForAuction(auctionId);
       if (snap && limit <= snap.bidLimit) return snap.bids.slice(0, limit);
       return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
+    },
+    async getWrapped(tournamentId: string) {
+      return get<WrappedStats>(`/api/tournaments/${enc(tournamentId)}/wrapped`);
     },
     async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number) {
       return post<{ success: boolean; message?: string }>(`/api/tournaments/${enc(tournamentId)}/auction/bid`, {

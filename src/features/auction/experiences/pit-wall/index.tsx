@@ -7,6 +7,7 @@ import { PitWallUnsoldStamp } from './UnsoldStamp';
 import { PitWallNominatedIntro } from './NominatedIntro';
 import { pitWallSfx } from './sfx';
 import { pitWallRounds } from './rounds';
+import { pitWallWrapped } from './wrapped';
 
 /** Pit Wall: a timing tower and a telemetry bar (DIRECTIONS_V2.md section 4). */
 const pitWall: AuctionExperience = {
@@ -28,6 +29,7 @@ const pitWall: AuctionExperience = {
   NominatedIntro: PitWallNominatedIntro,
   sfx: pitWallSfx,
   rounds: pitWallRounds,
+  wrapped: pitWallWrapped,
 };
 
 export default pitWall;

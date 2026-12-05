@@ -71,6 +71,11 @@ const TournamentCard: React.FC<{ t: TournamentSummary & { partial?: true } }> = 
         <Link to={tPath(t.slug, '/auction')} className={buttonClass('quiet', 'sm')} aria-label={`Auction screen of ${t.name}`}>
           Auction
         </Link>
+        {(t.sold_count ?? 0) > 0 && (
+          <Link to={tPath(t.slug, '/wrapped')} className={buttonClass('quiet', 'sm')} aria-label={`Auction Wrapped of ${t.name}`} data-wrapped-link="">
+            Wrapped
+          </Link>
+        )}
         {t.role === 'owner' && (
           <Button
             type="button"
