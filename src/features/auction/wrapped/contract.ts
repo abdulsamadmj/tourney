@@ -67,6 +67,11 @@ export interface WrappedStats {
   /** Longest lot (first bid to last bid) and the quickest sale. */
   longestLot: { player: WrappedPlayer; team: WrappedTeam | null; seconds: number } | null;
   quickestSale: { player: WrappedPlayer; team: WrappedTeam; seconds: number; price: number } | null;
+  /**
+   * Optional (added with the API): true when the auction has finished (status `completed` or
+   * phase `done`). The page labels an unfinished auction's story "so far". Absent = unknown.
+   */
+  finished?: boolean;
   /** Every club's haul, most spent first. */
   squads: { team: WrappedTeam; signings: number; spent: number; topBuy: { player: WrappedPlayer; price: number } | null }[];
 }

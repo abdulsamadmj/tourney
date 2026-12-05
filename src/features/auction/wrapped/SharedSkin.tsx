@@ -450,7 +450,7 @@ function LongestLot(p: WrappedSlideProps) {
 function Squads(p: WrappedSlideProps) {
   const rows = p.stats.squads.slice(0, 12);
   const max = Math.max(1, ...rows.map(r => r.spent));
-  const rowH = Math.min(150, Math.floor(1080 / Math.max(rows.length, 1)));
+  const rowH = Math.min(140, Math.floor(960 / Math.max(rows.length, 1)));
   const badge = Math.round(rowH * 0.56);
   return (
     <Frame props={p}>

@@ -50,6 +50,8 @@ import {
   TIMER_SECONDS_MIN,
 } from '@/lib/tournament/limits';
 import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
+import { buildWrapped } from '@/lib/auction/wrapped';
+import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import {
   REMOVABLE_STATUSES,
   UNSOLD_STATUSES,
@@ -1576,6 +1578,48 @@ const legacyDataService = {
       return (data ?? []) as Bid[];
     }
     return s.bids.slice(0, limit);
+  },
+
+  /**
+   * Auction Wrapped stats (contract: src/features/auction/wrapped/contract.ts; engine:
+   * src/lib/auction/wrapped.ts). Demo: computed from the local store; Supabase: from its tables.
+   * The Cloudflare backend asks GET /api/tournaments/:id/wrapped.
+   */
+  async getWrapped(tournamentId: string): Promise<WrappedStats> {
+    if (isSupabaseConfigured()) {
+      const [t, settings, teams, players, aps, auction] = await Promise.all([
+        supabase.from('tournaments').select('*').eq('id', tournamentId).single(),
+        supabase.from('tournament_settings').select('token_budget_per_team').eq('tournament_id', tournamentId).maybeSingle(),
+        supabase.from('teams').select('*, wallet:team_wallets(*)').eq('tournament_id', tournamentId),
+        supabase.from('players').select('id, full_name, photo_url, position').eq('tournament_id', tournamentId),
+        supabase.from('auction_players').select('*').eq('tournament_id', tournamentId).order('order_index'),
+        supabase.from('auctions').select('id, status').eq('tournament_id', tournamentId).maybeSingle(),
+      ]);
+      for (const r of [t, settings, teams, players, aps, auction]) if (r.error) throw r.error;
+      const bids = auction.data
+        ? await supabase.from('bids').select('player_id, team_id, amount, created_at').eq('auction_id', auction.data.id).order('created_at').limit(5000)
+        : { data: [], error: null };
+      if (bids.error) throw bids.error;
+      const stats = buildWrapped({
+        tournament: t.data as Tournament,
+        settings: settings.data,
+        teams: (teams.data ?? []) as Team[],
+        players: (players.data ?? []) as Player[],
+        auctionPlayers: (aps.data ?? []) as AuctionPlayer[],
+        bids: (bids.data ?? []) as Bid[],
+      });
+      return { ...stats, finished: auction.data?.status === 'completed' };
+    }
+    const s = localStore.slice(tournamentId);
+    const stats = buildWrapped({
+      tournament: s.tournament,
+      settings: s.settings,
+      teams: s.teams.map(t => ({ ...t, wallet: s.wallets[t.id] ?? null })),
+      players: s.players,
+      auctionPlayers: s.auctionPlayers,
+      bids: s.bids,
+    });
+    return { ...stats, finished: s.auction.status === 'completed' || s.auction.phase === 'done' };
   },
 
   // TRANSACTIONAL BIDDING: place_bid
