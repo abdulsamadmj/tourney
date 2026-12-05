@@ -35,4 +35,10 @@ interface Env {
    * Honoured only while STORAGE_TEST_LOOPBACK is in force. Never set in wrangler.jsonc.
    */
   STORAGE_TEST_DOH_URL?: string;
+  /**
+   * Tests only: origin that stands in for https://www.myinstants.com in the soundboard's search and
+   * import fetches (worker/routes/soundboard.ts; a fake in worker/__tests__/http/fakeMyinstants.ts).
+   * Honoured only when the request host is localhost. Never set in wrangler.jsonc.
+   */
+  MYINSTANTS_BASE?: string;
 }
