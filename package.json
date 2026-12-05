@@ -44,6 +44,7 @@
     "wrangler": "^4.170.0"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "2.0.1",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@supabase/supabase-js": "^2.119.2",

@@ -1,20 +1,22 @@
 /**
  * Settings > "Link previews" (owner / co-admins): small thumbnails of the four images that links to
  * this tournament show on WhatsApp, Instagram, X, Slack and the rest, their state, and a manual
- * "Refresh link previews" (redraws and uploads all four now). The images also refresh on their own
- * (refresh.ts); this panel is for checking them.
+ * "Refresh link previews" (the server draws them again now: POST /api/tournaments/:id/og/refresh,
+ * rate-limited). The images are drawn on the server on their own (worker/og/renderer.ts: when first
+ * requested, after edits, and every 30 minutes); this panel is for checking them.
  *
- * A thumbnail is the stored image when the tournament is public and one is stored, else the card
- * drawn live (exactly what would be uploaded).
+ * A thumbnail is the served image (/og/t/<slug>/<kind>.png?v=<hash>, which the server draws if it
+ * is not up to date) for a public tournament, else the card drawn live in the page (private
+ * tournaments never get an image; the demo build has no server).
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useTournament } from '@/features/tournament/TournamentContext';
-import { OG_H, OG_KINDS, OG_W, ogImagePath, type OgKind } from '@/lib/og/contract';
-import { ogInputsHash, ogKindApplies } from '@/lib/og/inputs';
+import { OG_H, OG_KINDS, OG_W, type OgKind } from '@/lib/og/contract';
+import { ogKindApplies } from '@/lib/og/inputs';
 import { OgCard } from './OgCard';
-import { loadOgSource, ogStatus, ogUploadsAvailable, requestOgRefresh, subscribeOgStatus, type OgSource, type OgStatus } from './refresh';
+import { fetchOgStatus, loadOgSource, ogServerAvailable, refreshOgImages, type OgServerStatus, type OgSource } from './refresh';
 
 const LABEL: Record<OgKind, string> = {
   tournament: 'Tournament pages',
@@ -26,7 +28,7 @@ const LABEL: Record<OgKind, string> = {
 const THUMB_W = 264;
 const SCALE = THUMB_W / OG_W;
 
-function ago(iso: string | undefined): string {
+function ago(iso: string | null | undefined): string {
   if (!iso) return '';
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
   if (s < 60) return 'just now';
@@ -37,28 +39,52 @@ function ago(iso: string | undefined): string {
 
 export const OgPreviewsPanel: React.FC<{ index?: string }> = ({ index = '10' }) => {
   const { slug, tournament, settings } = useTournament();
-  const [status, setStatus] = useState<OgStatus>(() => ogStatus(slug));
-  const [source, setSource] = useState<OgSource | null>(status.source ?? null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [source, setSource] = useState<OgSource | null>(null);
+  const [status, setStatus] = useState<OgServerStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => subscribeOgStatus(slug, s => {
-    setStatus(s);
-    if (s.source) setSource(s.source);
-  }), [slug]);
+  const loadStatus = useCallback(async () => {
+    if (!ogServerAvailable) return;
+    try {
+      setStatus(await fetchOgStatus(tournament.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [tournament.id]);
 
-  // Fresh data for the live thumbnails whenever the tournament or its settings change.
+  // Fresh data whenever the tournament or its settings change (a save re-draws on the server).
   useEffect(() => {
     let alive = true;
     loadOgSource(slug)
-      .then(s => alive && (setSource(s), setLoadError(null)))
-      .catch(e => alive && setLoadError(e instanceof Error ? e.message : String(e)));
+      .then(s => alive && (setSource(s), setError(null)))
+      .catch(e => alive && setError(e instanceof Error ? e.message : String(e)));
+    void loadStatus();
     return () => {
       alive = false;
     };
-  }, [slug, tournament, settings]);
+  }, [slug, tournament, settings, loadStatus]);
 
-  const busy = status.state === 'checking' || status.state === 'rendering';
-  const og = { ...(source?.stored ?? {}), ...status.og };
+  const refresh = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const s = await refreshOgImages(tournament.id, true);
+      setStatus(s);
+      const failed = (s.results ?? []).filter(r => !r.ok);
+      if (!s.done) setMessage('Still drawing: the images update in a minute.');
+      else if (failed.length) setMessage(failed.some(f => f.reason === 'quota' || f.reason === 'budget') ? "Today's drawing allowance is used up; the images update tomorrow." : 'Some images could not be drawn; they are retried automatically.');
+      else setMessage('Link previews updated.');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const serverImages = ogServerAvailable && tournament.is_public && status?.visible;
 
   return (
     <section className="tf-panel" data-testid="settings-og">
@@ -69,37 +95,39 @@ export const OgPreviewsPanel: React.FC<{ index?: string }> = ({ index = '10' }) 
       <div className="p-4 sm:p-5 space-y-4">
         <p className="text-xs text-muted max-w-2xl">
           The picture people see when a link to this tournament is shared on WhatsApp, Instagram, X, Slack and the rest. It is drawn in this
-          tournament's theme and updates on its own when the name, logo, date, theme, teams or the auction change.
+          tournament's theme on our server and updates on its own when the name, logo, date, theme, teams or the auction change.
           {!tournament.is_public && ' The tournament is private, so shared links show a generic Tourney picture until you make it public.'}
         </p>
 
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 max-w-[600px]">
           {OG_KINDS.map(kind => {
-            const entry = og[kind];
+            const k = status?.kinds.find(x => x.kind === kind);
             const applies = source ? ogKindApplies(kind, source.data) : true;
-            const upToDate = !!(entry && source && entry.inputs === ogInputsHash(kind, source.data));
-            const drawing = status.state === 'rendering' && status.kind === kind;
             const state = !applies
-              ? 'After the auction'
-              : drawing
-                ? 'Updating…'
-                : entry
-                  ? upToDate
-                    ? `Up to date · ${ago(entry.at)}`
-                    : 'Out of date'
-                  : 'Not made yet';
-            const showStored = tournament.is_public && entry && upToDate;
+              ? 'Shows the tournament card until the auction'
+              : !serverImages
+                ? 'Preview'
+                : k?.upToDate
+                  ? `Up to date · ${ago(k.at)}`
+                  : busy
+                    ? 'Updating…'
+                    : 'Drawn when first shared';
             return (
-              <figure key={kind} className="m-0 space-y-1.5" data-og-thumb={kind}>
-                <div
-                  className="relative overflow-hidden border border-line bg-surface-2"
-                  style={{ width: THUMB_W, height: Math.round(OG_H * SCALE) }}
-                >
-                  {showStored ? (
-                    <img src={ogImagePath(slug, kind, entry)} alt={`${LABEL[kind]} link preview`} width={THUMB_W} height={Math.round(OG_H * SCALE)} className="block" />
-                  ) : source && applies ? (
+              <figure key={kind} className="m-0 space-y-1.5" data-og-thumb={kind} data-og-state={k?.upToDate ? 'up-to-date' : 'stale'}>
+                <div className="relative overflow-hidden border border-line bg-surface-2" style={{ width: THUMB_W, height: Math.round(OG_H * SCALE) }}>
+                  {serverImages && k ? (
+                    <img
+                      key={`${k.path}:${k.at ?? ''}`}
+                      src={k.path}
+                      alt={`${LABEL[kind]} link preview`}
+                      width={THUMB_W}
+                      height={Math.round(OG_H * SCALE)}
+                      className="block"
+                      loading="lazy"
+                    />
+                  ) : source ? (
                     <div aria-hidden="true" style={{ width: OG_W, height: OG_H, transform: `scale(${SCALE})`, transformOrigin: '0 0', pointerEvents: 'none' }}>
-                      <OgCard kind={kind} data={source.data} theme={source.theme} />
+                      <OgCard kind={applies ? kind : 'tournament'} data={source.data} theme={source.theme} />
                     </div>
                   ) : null}
                 </div>
@@ -113,20 +141,17 @@ export const OgPreviewsPanel: React.FC<{ index?: string }> = ({ index = '10' }) 
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={!ogUploadsAvailable || busy}
-            onClick={() => requestOgRefresh(slug, { force: true, delayMs: 0 })}
-            data-testid="og-refresh"
-          >
+          <Button type="button" variant="secondary" size="sm" disabled={!serverImages || busy} onClick={() => void refresh()} data-testid="og-refresh">
             <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
             {busy ? 'Refreshing…' : 'Refresh link previews'}
           </Button>
-          {!ogUploadsAvailable && <span className="text-xs text-muted">Link previews are made on the live site.</span>}
-          {status.state === 'error' && status.error && <span className="text-xs text-bad" role="status">Last update failed: {status.error}</span>}
-          {loadError && <span className="text-xs text-bad">{loadError}</span>}
+          {!ogServerAvailable && <span className="text-xs text-muted">Link previews are made on the live site.</span>}
+          {message && (
+            <span className="text-xs text-muted" role="status">
+              {message}
+            </span>
+          )}
+          {error && <span className="text-xs text-bad">{error}</span>}
         </div>
       </div>
     </section>

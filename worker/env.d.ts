@@ -41,4 +41,10 @@ interface Env {
    * Honoured only when the request host is localhost. Never set in wrangler.jsonc.
    */
   MYINSTANTS_BASE?: string;
+  /**
+   * Tests only: base URL of a fake Browser Run (worker/__tests__/http/fakeRenderer.ts) that the link
+   * preview renderer (worker/og/renderer.ts) POSTs the card HTML to instead of opening a browser.
+   * Honoured only when it is an http://127.0.0.1 or http://localhost URL. Never set in wrangler.jsonc.
+   */
+  OG_RENDER_MOCK?: string;
 }

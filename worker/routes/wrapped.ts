@@ -10,6 +10,7 @@
  * per location. Private tournaments are never cached.
  */
 import { buildWrapped, type WrappedInput } from '../../src/lib/auction/wrapped';
+import type { WrappedStats } from '../../src/features/auction/wrapped/contract';
 import {
   WRAPPED_TRACK_CONTENT_TYPES,
   WRAPPED_TRACK_FILE_RE,
@@ -38,7 +39,20 @@ export async function wrapped(c: Ctx, p: Record<string, string>): Promise<Respon
     if (hit) return hit;
   }
 
-  const db = c.env.DB;
+  const stats = await loadWrappedStats(c.env.DB, t);
+
+  const response = json(stats);
+  // json() sends no-store; public answers may be cached for a minute (edge and browser).
+  response.headers.set('cache-control', t.is_public ? `public, max-age=${CACHE_SECONDS}` : 'private, no-store');
+  if (t.is_public) c.exec.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => undefined));
+  return response;
+}
+
+/** The Wrapped stats of a tournament: one D1 batch, then the pure engine. Also used by the link preview cards (worker/og/facts.ts). */
+export async function loadWrappedStats(
+  db: D1Database,
+  t: { id: string; name: string; slug: string; logo_url: string | null; tournament_date: string | null },
+): Promise<WrappedStats> {
   const [settings, teams, wallets, players, aps, bids, auction] = await db.batch([
     db.prepare('SELECT token_budget_per_team FROM tournament_settings WHERE tournament_id = ?1').bind(t.id),
     db.prepare('SELECT id, name, logo_url, primary_color, secondary_color FROM teams WHERE tournament_id = ?1').bind(t.id),
@@ -77,13 +91,7 @@ export async function wrapped(c: Ctx, p: Record<string, string>): Promise<Respon
     bids: bids.results as unknown as WrappedInput['bids'],
   };
   const a = (auction.results as Row[])[0];
-  const stats = { ...buildWrapped(input), finished: !!a && (a.status === 'completed' || a.phase === 'done') };
-
-  const response = json(stats);
-  // json() sends no-store; public answers may be cached for a minute (edge and browser).
-  response.headers.set('cache-control', t.is_public ? `public, max-age=${CACHE_SECONDS}` : 'private, no-store');
-  if (t.is_public) c.exec.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => undefined));
-  return response;
+  return { ...buildWrapped(input), finished: !!a && (a.status === 'completed' || a.phase === 'done') };
 }
 
 /* ------------------------------------------------------------------------------------ music */

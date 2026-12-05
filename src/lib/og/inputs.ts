@@ -1,21 +1,25 @@
 /**
- * What each Open Graph card is drawn from, its input hash, and when an admin's browser should
- * redraw it (docs/design/LINK_PREVIEWS.md, WP2). Pure: shared by the card templates
- * (src/features/og/OgCard.tsx), the auto-refresh (src/features/og/refresh.ts) and the unit tests.
+ * What each Open Graph card is drawn from, its input hash, and when it must be redrawn
+ * (docs/design/LINK_PREVIEWS.md). Pure: shared by the Worker (worker/og/**: the server computes the
+ * hash from D1 on every page and image request, and it is the `?v=` of the image URL), the server
+ * card template (src/lib/og/cardHtml.ts), the in-app preview (src/features/og/OgCard.tsx) and the
+ * unit tests.
  *
  * A stored image is stale when its `inputs` differs from the hash of the current inputs. The hash
  * covers only what the card shows (name, logo, date, venue, theme, plus per kind: the teams count,
- * the team names / badges / colours and the auction state, the wrapped headline stats, the replay
- * totals) and OG_TEMPLATE_VERSION, so a template change redraws every card once.
+ * the team names / badges / colours and the auction state (with the sold count and spend once it is
+ * over), the wrapped headline (top signing, biggest spender), the replay totals) and
+ * OG_TEMPLATE_VERSION, so a template change redraws every card once.
  */
-import type { WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
-import { OG_KINDS, OG_SUMMARY_MAX, type OgKind, type OgMap } from './contract';
+import type { WrappedStats, WrappedTeam } from '../../features/auction/wrapped/contract';
+import { OG_KINDS, OG_SUMMARY_MAX, type OgKind } from './contract';
 
-/** Bump when the card templates change visibly: every stored card is redrawn on the next admin visit. */
-export const OG_TEMPLATE_VERSION = 1;
-
-/** Never redraw the same kind of the same tournament more often than this (auto-refresh). */
-export const OG_MIN_INTERVAL_MS = 60_000;
+/**
+ * Bump when the card template (src/lib/og/cardHtml.ts, src/features/og/og.css) changes visibly:
+ * every hash changes, so every card is redrawn on its next request (and by the cron).
+ * 2: drawn on the server (Browser Run); the auction card's results line is hashed.
+ */
+export const OG_TEMPLATE_VERSION = 2;
 
 export type OgAuctionState = 'before' | 'live' | 'after';
 
@@ -96,6 +100,14 @@ export function ogKindApplies(kind: OgKind, d: OgCardData): boolean {
   return true;
 }
 
+/**
+ * The kind whose image a URL of `kind` serves: wrapped and replay show the tournament card until
+ * they have something to show (ogKindApplies), so no separate image is drawn for them.
+ */
+export function ogEffectiveKind(kind: OgKind, d: OgCardData): OgKind {
+  return ogKindApplies(kind, d) ? kind : 'tournament';
+}
+
 const teamKey = (t: Pick<WrappedTeam, 'name' | 'logoUrl'> | null | undefined) => (t ? [t.name, t.logoUrl ?? ''] : null);
 
 /** The values a kind's card shows (what its hash covers). */
@@ -107,7 +119,13 @@ export function ogInputsOf(kind: OgKind, d: OgCardData): unknown {
     case 'tournament':
       return [...common, d.teams.length];
     case 'auction':
-      return [...common, d.auction, d.teams.map(x => [x.name, x.logoUrl ?? '', x.primary ?? '', x.secondary ?? ''])];
+      return [
+        ...common,
+        d.auction,
+        d.teams.map(x => [x.name, x.logoUrl ?? '', x.primary ?? '', x.secondary ?? '']),
+        // the results line (players sold, tokens spent) is shown once the auction is over
+        d.auction === 'after' && w ? [w.totals.playersSold, w.totals.spent] : null,
+      ];
     case 'wrapped':
       return [
         ...common,
@@ -142,40 +160,6 @@ export function ogInputsHash(kind: OgKind, d: OgCardData): string {
 
 export function ogInputsHashes(d: OgCardData): Record<OgKind, string> {
   return Object.fromEntries(OG_KINDS.map(k => [k, ogInputsHash(k, d)])) as Record<OgKind, string>;
-}
-
-/**
- * The kinds to redraw now, in OG_KINDS order: applicable, and stored `inputs` missing or different,
- * and (unless `force`) not tried within OG_MIN_INTERVAL_MS (`lastTry`: kind -> ms of the last
- * attempt). `force` (the manual refresh) redraws every applicable kind.
- */
-export function staleOgKinds(
-  d: OgCardData,
-  stored: OgMap,
-  lastTry: Partial<Record<OgKind, number>>,
-  now: number,
-  opts: { force?: boolean } = {},
-): OgKind[] {
-  return OG_KINDS.filter(kind => {
-    if (!ogKindApplies(kind, d)) return false;
-    if (opts.force) return true;
-    if (stored[kind]?.inputs === ogInputsHash(kind, d)) return false;
-    const last = lastTry[kind];
-    return last === undefined || now - last >= OG_MIN_INTERVAL_MS;
-  });
-}
-
-/**
- * Stale kinds held back by OG_MIN_INTERVAL_MS: how long until the first of them may be redrawn
- * (ms), or null when none is waiting. The auto-refresh checks again then, so a change made within a
- * minute of the last drawing is not lost.
- */
-export function ogRetryDelay(d: OgCardData, stored: OgMap, lastTry: Partial<Record<OgKind, number>>, now: number): number | null {
-  const due = new Set(staleOgKinds(d, stored, lastTry, now));
-  const waits = staleOgKinds(d, stored, {}, now)
-    .filter(k => !due.has(k))
-    .map(k => Math.max(0, OG_MIN_INTERVAL_MS - (now - (lastTry[k] ?? now))));
-  return waits.length ? Math.min(...waits) : null;
 }
 
 const fmtNum = (n: number) => Math.round(n).toLocaleString('en-IN');

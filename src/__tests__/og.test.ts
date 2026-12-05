@@ -1,7 +1,8 @@
 /**
  * Link preview images (docs/design/LINK_PREVIEWS.md WP2): the shared contract (src/lib/og/contract.ts:
  * sniffing and dimensions, the stored entries, `?v=` matching, the wrapped summary) and the input
- * hash / staleness decision of the auto-refresh (src/lib/og/inputs.ts).
+ * hash and effective kind (src/lib/og/inputs.ts). The server side (card page, renderer rules) is in
+ * src/__tests__/ogServer.test.ts and worker/__tests__/ogPolicy.test.ts.
  */
 import { describe, expect, it } from 'vitest';
 import {
@@ -15,19 +16,16 @@ import {
   versionMatches,
 } from '../lib/og/contract';
 import {
-  OG_MIN_INTERVAL_MS,
   auctionStateOf,
   hash16,
   ogCardDataOf,
   ogInputsHash,
   ogInputsHashes,
+  ogEffectiveKind,
   ogKindApplies,
-  ogRetryDelay,
-  staleOgKinds,
   wrappedSummaryOf,
   type OgSourceInput,
 } from '../lib/og/inputs';
-import { mergeOg } from '../features/og/refresh';
 import { SAMPLE_WRAPPED } from '../features/auction/wrapped/sample';
 
 const pngHeader = (w: number, h: number) => {
@@ -102,14 +100,6 @@ describe('stored entries', () => {
     expect(parseOgSummary('x'.repeat(OG_SUMMARY_MAX))).toBe('x'.repeat(OG_SUMMARY_MAX));
     expect(parseOgSummary('x'.repeat(OG_SUMMARY_MAX + 1))).toEqual({ error: expect.any(String) });
   });
-
-  it('merges entries by upload time', () => {
-    const a = { tournament: { hash, inputs: '11111111', at: '2026-12-06T10:00:00Z', type: 'png' as const } };
-    const b = { tournament: { hash, inputs: '22222222', at: '2026-12-06T11:00:00Z', type: 'png' as const } };
-    expect(mergeOg(a, b).tournament?.inputs).toBe('22222222');
-    expect(mergeOg(b, a).tournament?.inputs).toBe('22222222');
-    expect(mergeOg({}, a)).toEqual(a);
-  });
 });
 
 const source = (over: Partial<OgSourceInput> = {}): OgSourceInput => ({
@@ -173,41 +163,16 @@ describe('input hash', () => {
   });
 });
 
-describe('staleness', () => {
-  const d = ogCardDataOf(source());
-  const hashes = ogInputsHashes(d);
-  const entry = (inputs: string) => ({ hash: 'a'.repeat(40), inputs, at: '2026-12-06T00:00:00Z', type: 'png' as const });
-  const now = 1_000_000_000;
-
-  it('missing or different inputs are stale; matching ones are not', () => {
-    expect(staleOgKinds(d, {}, {}, now)).toEqual(['tournament', 'auction', 'wrapped', 'replay']);
-    const stored = { tournament: entry(hashes.tournament), auction: entry('ffffffff'), wrapped: entry(hashes.wrapped) };
-    expect(staleOgKinds(d, stored, {}, now)).toEqual(['auction', 'replay']);
-  });
-
-  it('never more than once per kind per minute, unless forced', () => {
-    const tried = { auction: now - 10_000, replay: now - OG_MIN_INTERVAL_MS };
-    expect(staleOgKinds(d, {}, tried, now)).toEqual(['tournament', 'wrapped', 'replay']);
-    expect(staleOgKinds(d, {}, tried, now, { force: true })).toEqual(['tournament', 'auction', 'wrapped', 'replay']);
-    const upToDate = Object.fromEntries(Object.entries(hashes).map(([k, h]) => [k, entry(h)]));
-    expect(staleOgKinds(d, upToDate, {}, now)).toEqual([]);
-    expect(staleOgKinds(d, upToDate, {}, now, { force: true })).toHaveLength(4);
-  });
-
-  it('a change held back by the minute rule is retried when the minute is up', () => {
-    const upToDate = Object.fromEntries(Object.entries(hashes).map(([k, h]) => [k, entry(h)]));
-    expect(ogRetryDelay(d, upToDate, { tournament: now - 1000 }, now)).toBeNull();
-    const changed = { ...upToDate, tournament: entry('ffffffff'), auction: entry('eeeeeeee') };
-    expect(ogRetryDelay(d, changed, { tournament: now - 20_000, auction: now - 50_000 }, now)).toBe(10_000);
-    // not held back (never tried): drawn now, no retry needed
-    expect(ogRetryDelay(d, changed, {}, now)).toBeNull();
-  });
-
-  it('wrapped and replay wait for the auction', () => {
+describe('effective kind', () => {
+  it('wrapped and replay show the tournament card until the auction has data', () => {
     const empty = ogCardDataOf(source({ auction: { status: 'pending' }, wrapped: null }));
     expect(ogKindApplies('wrapped', empty)).toBe(false);
     expect(ogKindApplies('replay', empty)).toBe(false);
-    expect(staleOgKinds(empty, {}, {}, now, { force: true })).toEqual(['tournament', 'auction']);
+    expect(ogEffectiveKind('wrapped', empty)).toBe('tournament');
+    expect(ogEffectiveKind('replay', empty)).toBe('tournament');
+    expect(ogEffectiveKind('auction', empty)).toBe('auction');
+    const done = ogCardDataOf(source());
+    for (const k of ['tournament', 'auction', 'wrapped', 'replay'] as const) expect(ogEffectiveKind(k, done)).toBe(k);
   });
 });
 

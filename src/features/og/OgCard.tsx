@@ -1,5 +1,8 @@
 /**
- * The 1200x630 link preview cards of a tournament (docs/design/LINK_PREVIEWS.md WP2): one template,
+ * The 1200x630 link preview cards of a tournament, in-app (docs/design/LINK_PREVIEWS.md): the live
+ * preview in Settings > Link previews (private tournaments, images not drawn yet) and /dev/og. The
+ * images links show are drawn on the server from the same markup and og.css
+ * (src/lib/og/cardHtml.ts): change both together and bump OG_TEMPLATE_VERSION. One template,
  * themed through the tournament theme's CSS variables (`data-theme` on the card itself, so it renders
  * in the tournament's theme whatever the page shows), with light per-theme accents in og.css.
  *
@@ -9,7 +12,7 @@
  *   a monogram only when there is no logo.
  * - Export-safe CSS (see src/features/auction/wrapped/SharedSkin.tsx): no backdrop-filter, no
  *   url(#id) references outside the card, images as <img>.
- * The PNG is made by src/features/og/render.ts; `/dev/og?kind=&theme=` previews a card at 1:1.
+ * `/dev/og?kind=&theme=` previews a card at 1:1.
  */
 import React, { useState } from 'react';
 import { FitText } from '@/features/auction/wrapped/parts';

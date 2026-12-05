@@ -8,6 +8,10 @@ import { loadSession } from './auth/session';
 import { impersonationGuard, type Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
 import { handlePages } from './pages';
+import { ogRenderer } from './og/stub';
+
+/** wrangler.jsonc triggers.crons: the link preview cron (the other one is the daily cleanup). */
+const OG_CRON = '*/30 * * * *';
 import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
@@ -30,6 +34,7 @@ import * as wrapped from './routes/wrapped';
 import * as t from './routes/tournaments';
 
 export { AuctionRoom } from './auction/room';
+export { OgRenderer } from './og/renderer';
 
 type Params = Record<string, string>;
 type Handler = (c: Ctx, p: Params) => Promise<Response>;
@@ -152,8 +157,11 @@ route('GET', '/api/tournaments/:id/wrapped/music/:file', wrapped.serveMusic, { f
 // Auction replay timeline (src/lib/auction/replay.ts), same visibility as the auction reads
 route('GET', '/api/tournaments/:id/replay', replay.replay);
 
-// Link preview images (docs/design/LINK_PREVIEWS.md WP2): drawn in an admin's browser, uploaded here;
-// served at /og/t/<slug>/<kind>.png (below, outside /api).
+// Link preview images (docs/design/LINK_PREVIEWS.md): drawn on the server with Browser Run
+// (worker/og/renderer.ts), served at /og/t/<slug>/<kind>.png and /og/card/<slug>/<kind> (below,
+// outside /api). Status and the manual refresh for organisers; the earlier in-browser upload is kept.
+route('GET', '/api/tournaments/:id/og', og.status);
+route('POST', '/api/tournaments/:id/og/refresh', og.refresh);
 route('PUT', '/api/tournaments/:id/og/:kind', og.upload, { kind: 'tournament|auction|wrapped|replay' });
 
 // Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
@@ -244,6 +252,13 @@ export default {
         return errorResponse(e);
       }
     }
+    if (url.pathname.startsWith('/og/card/')) {
+      try {
+        return await og.card(request, env);
+      } catch (e) {
+        return errorResponse(e);
+      }
+    }
     return handlePages(request, env, exec, url);
   },
 
@@ -253,8 +268,14 @@ export default {
    * list), rate events older than 2 days, co-admin invites expired or revoked more than 30 days ago,
    * used or expired email tokens, expired verifications (OAuth state, recovery links) and platform audit
    * rows older than 365 days. Then log platform totals.
+   * The 30-minute cron (OG_CRON) only wakes the link preview renderer.
    */
-  async scheduled(_controller, env): Promise<void> {
+  async scheduled(controller, env): Promise<void> {
+    // Every 30 minutes: out-of-date link preview images (worker/og/renderer.ts, bounded per run).
+    if (controller.cron === OG_CRON) {
+      await ogRenderer(env).cron(env.BETTER_AUTH_URL || 'https://tourney.samadmj4.workers.dev');
+      return;
+    }
     const now = new Date();
     const nowIso = now.toISOString();
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();

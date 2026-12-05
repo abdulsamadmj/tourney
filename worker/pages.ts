@@ -5,16 +5,19 @@
  * /sitemap.xml here instead of straight to the static assets. For a GET/HEAD of a page this reads
  * the built index.html from the ASSETS binding and streams it through HTMLRewriter: <title> set,
  * the static description / theme-color / robots / canonical / og / twitter tags removed, and the
- * resolved tags (src/lib/seo/meta.ts) injected after <title>. A /t/<slug> route costs one D1 read,
- * edge-cached for 60 s per slug (caches.default; a no-op on *.workers.dev, where D1 is read each
- * time). Anything else (a real file under these paths, other methods) goes to the assets as before.
+ * resolved tags (src/lib/seo/meta.ts) injected after <title>. A /t/<slug> route costs one D1 batch
+ * (worker/og/facts.ts: the image's `?v=` is the hash of what its card shows), plus the Wrapped batch
+ * on the auction / wrapped / replay pages once the auction has data, edge-cached for 60 s per slug
+ * (caches.default; a no-op on *.workers.dev, where D1 is read each time). Anything else (a real file under these paths, other methods) goes to the assets as before.
  *
  * CPU: the resolver and tag rendering take tens of microseconds, HTMLRewriter streams the ~2 KB
  * shell; well under the Workers Free 10 ms budget (measured in src/__tests__/seoMeta.test.ts and
  * worker/__tests__/http/pages.api.ts).
  */
+import { OG_KINDS } from '../src/lib/og/contract';
 import { parseRoute, renderHeadTags, resolveMeta, type SeoTournament, type StoredOgImage } from '../src/lib/seo/meta';
 import { robotsTxt, sitemapEntries, sitemapXml, type SitemapTournament } from '../src/lib/seo/sitemap';
+import { loadOgFacts, needsWrapped, ogKindStates, ogWrappedSummary, type OgFacts } from './og/facts';
 
 /** Seconds a tournament's meta row stays in the edge cache. */
 export const META_CACHE_SECONDS = 60;
@@ -22,55 +25,32 @@ export const META_CACHE_SECONDS = 60;
 export const SITEMAP_CACHE_SECONDS = 600;
 const SITEMAP_LIMIT = 5000;
 
-interface MetaRow {
-  name: string;
-  slug: string;
-  is_public: number;
-  disabled_at: string | null;
-  description: string | null;
-  logo_url: string | null;
-  venue_name: string | null;
-  venue_address: string | null;
-  tournament_date: string | null;
-  start_time: string | null;
-  end_time: string | null;
-  status: string | null;
-  theme: string | null;
-  og: string | null;
-  auction_status: string | null;
-  auction_phase: string | null;
-  team_count: number | null;
-  sold_count: number | null;
-}
-
 /** Cached form: only what the resolver may use. A private / disabled / unknown slug caches `{ visible: false }`. */
 type CachedMeta = SeoTournament | { slug: string; visible: false };
 
-const META_SQL = `SELECT t.name, t.slug, t.is_public, t.disabled_at, t.description, t.logo_url, t.venue_name, t.venue_address,
-        t.tournament_date, t.start_time, t.end_time, t.status,
-        json_extract(s.extra_settings, '$.theme') AS theme,
-        json_extract(s.extra_settings, '$.og') AS og,
-        a.status AS auction_status, a.phase AS auction_phase,
-        (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
-        (SELECT COUNT(*) FROM auction_players WHERE tournament_id = t.id AND status = 'sold') AS sold_count
-   FROM tournaments t
-   LEFT JOIN tournament_settings s ON s.tournament_id = t.id
-   LEFT JOIN auctions a ON a.tournament_id = t.id
-  WHERE t.slug = ?1`;
+/** Route sections whose image needs the Wrapped stats (the auction results line, wrapped, replay). */
+const WRAPPED_SECTIONS = new Set(['auction', 'wrapped', 'replay']);
 
-function parseOg(raw: string | null): Record<string, StoredOgImage> | null {
-  if (!raw) return null;
-  try {
-    const v: unknown = JSON.parse(raw);
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, StoredOgImage>) : null;
-  } catch {
-    return null;
+/**
+ * The tournament's facts (worker/og/facts.ts) as the resolver's input. Private or disabled: nothing
+ * but the slug survives. `og[kind]` carries the image's `?v=`: the input hash the server computes
+ * from what the card shows (so platforms refetch when it changes), the type of the stored image when
+ * it has that hash (else PNG, what a new render normally is), and the Wrapped description.
+ */
+export function toSeoTournament(facts: OgFacts | null, slug: string): CachedMeta {
+  if (!facts || !facts.visible) return { slug, visible: false };
+  const row = facts.row;
+  const states = ogKindStates(facts);
+  const og: Record<string, StoredOgImage> = {};
+  for (const kind of OG_KINDS) {
+    // Without the Wrapped stats only the tournament card's hash is known (the page does not show the others).
+    if (needsWrapped(kind) && !facts.wrappedLoaded) continue;
+    const { effective, hash } = states[kind];
+    const stored = facts.stored[effective];
+    og[kind] = { hash, type: stored && stored.inputs === hash ? stored.type : 'png' };
   }
-}
-
-/** A D1 row as the resolver's input. Private or disabled: nothing but the slug survives. */
-export function toSeoTournament(row: MetaRow | null, slug: string): CachedMeta {
-  if (!row || !row.is_public || row.disabled_at) return { slug, visible: false };
+  const summary = facts.wrappedLoaded ? ogWrappedSummary(facts) : null;
+  if (summary && og.wrapped) og.wrapped.summary = summary;
   return {
     slug: row.slug,
     name: row.name,
@@ -88,20 +68,30 @@ export function toSeoTournament(row: MetaRow | null, slug: string): CachedMeta {
     auctionStatus: row.auction_status,
     auctionPhase: row.auction_phase,
     soldCount: row.sold_count,
-    theme: typeof row.theme === 'string' ? row.theme : null,
-    og: parseOg(row.og),
+    theme: facts.data.theme,
+    og,
   };
 }
 
 /** Cache key of a slug's meta row (a synthetic URL on this host; never served). */
-function cacheKey(origin: string, slug: string): Request {
-  return new Request(`${origin}/__meta-cache/t/${encodeURIComponent(slug)}`);
+function cacheKey(origin: string, slug: string, wrapped: boolean): Request {
+  return new Request(`${origin}/__meta-cache/t/${encodeURIComponent(slug)}${wrapped ? '?w=1' : ''}`);
 }
 
-/** The tournament's meta row: edge cache first, else one D1 read (then cached for 60 s). */
-export async function loadTournamentMeta(env: Env, exec: ExecutionContext, origin: string, slug: string): Promise<CachedMeta> {
+/** Drops a slug's cached meta (after a write that changes it: the image `?v=` must follow at once). */
+export async function purgeTournamentMeta(origin: string, slug: string): Promise<void> {
   const cache = (globalThis as { caches?: CacheStorage }).caches?.default;
-  const key = cacheKey(origin, slug);
+  if (!cache) return;
+  await Promise.all([cache.delete(cacheKey(origin, slug, false)), cache.delete(cacheKey(origin, slug, true))]).catch(() => undefined);
+}
+
+/**
+ * The tournament's meta: edge cache first, else one D1 batch (plus the Wrapped batch when `wrapped`
+ * and the auction has data), then cached for 60 s.
+ */
+export async function loadTournamentMeta(env: Env, exec: ExecutionContext, origin: string, slug: string, wrapped = false): Promise<CachedMeta> {
+  const cache = (globalThis as { caches?: CacheStorage }).caches?.default;
+  const key = cacheKey(origin, slug, wrapped);
   if (cache) {
     try {
       const hit = await cache.match(key);
@@ -110,8 +100,7 @@ export async function loadTournamentMeta(env: Env, exec: ExecutionContext, origi
       // cache unavailable: read D1
     }
   }
-  const row = await env.DB.prepare(META_SQL).bind(slug).first<MetaRow>();
-  const meta = toSeoTournament(row, slug);
+  const meta = toSeoTournament(await loadOgFacts(env.DB, { slug }, { wrapped }), slug);
   if (cache) {
     const body = new Response(JSON.stringify(meta), {
       headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${META_CACHE_SECONDS}` },
@@ -147,7 +136,7 @@ export async function servePage(request: Request, env: Env, exec: ExecutionConte
 
   // Fetch the shell without the browser's conditional headers (a 304 has no body to rewrite).
   const shellPromise = env.ASSETS.fetch(new Request(new URL('/', url), { method: 'GET' }));
-  const tournament = route.kind === 'tournament' ? await loadTournamentMeta(env, exec, url.origin, route.slug) : null;
+  const tournament = route.kind === 'tournament' ? await loadTournamentMeta(env, exec, url.origin, route.slug, WRAPPED_SECTIONS.has(route.section)) : null;
   const shell = await shellPromise;
   if (!shell.ok || !(shell.headers.get('content-type') ?? '').includes('text/html')) return shell;
 

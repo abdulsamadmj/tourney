@@ -13,7 +13,6 @@ import { tPath } from '@/lib/tournament/paths';
 import type { TournamentStatus } from '@/types/database.types';
 import type { Membership, TournamentSummary } from '@/types/tenancy';
 import { DuplicateTournamentDialog } from './DuplicateTournamentDialog';
-import { useOgDashboardRefresh } from '@/features/og/useOgAutoRefresh';
 
 const STATUS: Record<TournamentStatus, { label: string; tone: TagTone }> = {
   draft: { label: 'Draft', tone: 'muted' },
@@ -156,9 +155,6 @@ export const DashboardPage: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [membershipKey]);
-
-  // Link preview images of the public tournaments listed here, refreshed in the background when stale.
-  useOgDashboardRefresh(list ? list.filter(t => !t.partial) : null);
 
   const cap = config.limits.tournaments_per_account;
   const owned = (list ?? memberships).filter(t => t.role === 'owner').length;

@@ -2,8 +2,8 @@
  * Global setup for `npm run test:api` (vitest.api.config.ts):
  *   1. applies migrations/ to a fresh local D1 in a temp persist dir;
  *   2. writes the fixture rows (fixtures.ts) with `wrangler d1 execute --file`;
- *   3. starts the fake Google (fakeGoogle.ts), the fake myinstants (fakeMyinstants.ts, MYINSTANTS_BASE)
- *      and `wrangler dev --local` on a free port with
+ *   3. starts the fake Google (fakeGoogle.ts), the fake myinstants (fakeMyinstants.ts, MYINSTANTS_BASE),
+ *      the fake Browser Run (fakeRenderer.ts, OG_RENDER_MOCK) and `wrangler dev --local` on a free port with
  *      RATE_LIMITS=off, a test BETTER_AUTH_SECRET, test Google client keys, GOOGLE_OAUTH_MOCK and
  *      STORAGE_TEST_LOOPBACK=on (tenant buckets on a local fake S3, worker/storage/loopback.ts);
  *   4. waits for GET /api/auth/me, then provides the base URL, fixtures, fake Google URL, the
@@ -20,6 +20,7 @@ import { join, resolve } from 'node:path';
 import type { TestProject } from 'vitest/node';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeGoogle } from './fakeGoogle';
 import { startFakeMyinstants } from './fakeMyinstants';
+import { startFakeRenderer } from './fakeRenderer';
 import { buildFixtures, type Fixtures } from './fixtures';
 
 declare module 'vitest' {
@@ -32,6 +33,8 @@ declare module 'vitest' {
     apiPersist: string;
     /** Base URL of the fake myinstants (MYINSTANTS_BASE of the Worker). */
     myinstantsBase: string;
+    /** Base URL of the fake Browser Run (OG_RENDER_MOCK of the Worker), with its /__mode and /__calls controls. */
+    renderBase: string;
   }
 }
 
@@ -96,6 +99,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const inspector = Number(process.env.API_INSPECTOR_PORT) || (await freePort());
   const google = await startFakeGoogle(Number(process.env.API_GOOGLE_PORT) || 0);
   const myinstants = await startFakeMyinstants(Number(process.env.API_MYINSTANTS_PORT) || 0);
+  const renderer = await startFakeRenderer(Number(process.env.API_RENDER_PORT) || 0);
   const authSecret = `api-test-${crypto.randomUUID()}`;
   let output = '';
   const child = spawn(
@@ -106,7 +110,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
       '--var', `BETTER_AUTH_SECRET:${authSecret}`, '--var', `GOOGLE_CLIENT_ID:${FAKE_CLIENT_ID}`,
       '--var', `GOOGLE_CLIENT_SECRET:${FAKE_CLIENT_SECRET}`, '--var', `GOOGLE_OAUTH_MOCK:${google.base}`,
       '--var', 'STORAGE_TEST_LOOPBACK:on', '--var', `STORAGE_TEST_DOH_URL:${google.base}/dns-query`,
-      '--var', `MYINSTANTS_BASE:${myinstants.base}`,
+      '--var', `MYINSTANTS_BASE:${myinstants.base}`, '--var', `OG_RENDER_MOCK:${renderer.base}`,
       '--show-interactive-dev-session=false',
     ],
     { cwd: ROOT, env: ENV, detached: true, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -128,6 +132,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
     }
     await google.close();
     await myinstants.close();
+    await renderer.close();
     rmSync(dir, { recursive: true, force: true });
     // Only the stand-in shell placed above, and only if no build replaced it meanwhile.
     try {
@@ -150,5 +155,6 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide('authSecret', authSecret);
   project.provide('apiPersist', persist);
   project.provide('myinstantsBase', myinstants.base);
+  project.provide('renderBase', renderer.base);
   return stop;
 }

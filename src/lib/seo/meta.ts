@@ -40,14 +40,15 @@ export const THEME_COLORS: Readonly<Record<string, string>> = {
 };
 
 /**
- * What one entry of `tournament_settings.extra_settings.og` may hold (written by WP2, contract in
- * docs/design/LINK_PREVIEWS.md and src/lib/og/contract.ts). Read leniently: anything malformed is
- * ignored.
+ * A tournament image as the resolver reads it. On the server (worker/pages.ts) `hash` is the input
+ * hash the Worker computes from what the card shows (src/lib/og/inputs.ts), so the `?v=` changes
+ * whenever the card would; on the client (seoTournamentFromBundle) it is the input hash of the last
+ * image drawn (`extra_settings.og[kind].inputs`). Read leniently: anything malformed is ignored.
  */
 export interface StoredOgImage {
-  /** sha1 hex of the stored image: the `?v=` of its URL. */
+  /** The `?v=` of the image URL. */
   hash?: unknown;
-  /** Opaque hash of the card's inputs (the admin's browser compares it; unused here). */
+  /** Hash of the card's inputs as stored in extra_settings.og (unused here). */
   inputs?: unknown;
   at?: unknown;
   /** 'png' | 'jpeg': og:image:type (the URL keeps .png). */
@@ -116,7 +117,13 @@ export function seoTournamentFromBundle(
   const extra = settings?.extra_settings && typeof settings.extra_settings === 'object' && !Array.isArray(settings.extra_settings)
     ? (settings.extra_settings as Record<string, unknown>)
     : {};
-  const og = extra.og && typeof extra.og === 'object' && !Array.isArray(extra.og) ? (extra.og as Record<string, StoredOgImage>) : null;
+  const raw = extra.og && typeof extra.og === 'object' && !Array.isArray(extra.og) ? (extra.og as Record<string, StoredOgImage>) : null;
+  // The server's `?v=` is the input hash: the stored entry's `inputs` (its `hash` is of the bytes).
+  const og = raw
+    ? Object.fromEntries(
+        Object.entries(raw).map(([k, e]) => [k, e && typeof e === 'object' ? { ...e, hash: typeof e.inputs === 'string' ? e.inputs : e.hash } : e]),
+      )
+    : null;
   return {
     slug: t.slug,
     name: t.name,
@@ -254,7 +261,7 @@ export function factsLine(t: SeoTournament): string {
   return [t.venueName?.trim() || null, formatDate(t.date), teams, statusLabel(t)].filter(Boolean).join(' · ');
 }
 
-/** `?v=` of a tournament image: the stored hash (hex / base64url-ish, max 64 chars) or 0. */
+/** `?v=` of a tournament image: its hash (hex / base64url-ish, max 64 chars) or 0. */
 export function ogHash(t: SeoTournament, kind: TournamentImageKind): string {
   const h = t.og?.[kind]?.hash;
   return typeof h === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(h) ? h : '0';
@@ -269,13 +276,13 @@ export function siteImagePath(page: SiteImage): string {
   return `/og/site/${page}.png`;
 }
 
-/** extra_settings.og.wrapped.summary when WP2 stored one (a short string), else null. */
+/** The Wrapped description (the server computes it from the top signing and biggest spender), else null. */
 export function wrappedSummary(t: SeoTournament): string | null {
   const s = t.og?.wrapped?.summary;
   return typeof s === 'string' && s.trim() ? clip(s, 160) : null;
 }
 
-/** MIME type of a stored tournament image (JPEG when WP2 had to re-encode a large PNG). */
+/** MIME type of a tournament image (JPEG when the renderer had to re-encode a large PNG). */
 export function ogImageType(t: SeoTournament, kind: TournamentImageKind): string {
   return t.og?.[kind]?.type === 'jpeg' ? 'image/jpeg' : 'image/png';
 }

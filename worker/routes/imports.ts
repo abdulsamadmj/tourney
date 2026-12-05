@@ -19,6 +19,7 @@ import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT } from '../limits';
 import type { CsvRecord } from '../../src/lib/import/csv';
 import { MAX_IMPORT_ROWS, checkPlayers, checkTeams, type ImportCheck } from '../../src/lib/import/rules';
+import { prewarmOg } from '../og/prewarm';
 
 const MAX_BODY = 1024 * 1024;
 
@@ -160,6 +161,7 @@ export async function teams(c: Ctx): Promise<Response> {
     db.prepare(INSERT_INVITES_SQL).bind(JSON.stringify(invites.map(inviteJson))),
   ]);
   notify(c, tournamentId, 'auction', 'import');
+  prewarmOg(c, tournamentId);
   return json(
     {
       created: teamRows.length,
