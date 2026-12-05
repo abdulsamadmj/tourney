@@ -15,7 +15,7 @@
  */
 import type { ClipEntry, ClipManifest, CommentaryLine } from '@/lib/commentary/types';
 import { joinBuffers, playBuffer, setHall, trimSilence } from '../hall';
-import { clipUrl, fetchClipManifest, indexClips, partId, type ManifestResult } from './manifest';
+import { clipUrl, fetchClipManifest, fetchSourceManifest, indexClips, partId, type ManifestResult, type NarrationSource } from './manifest';
 
 export type ClipLibraryState = 'loading' | 'ready' | 'missing' | 'error';
 
@@ -48,6 +48,8 @@ export interface ClipLibraryOptions {
   fetch?: typeof fetch;
   /** API origin ('' = same origin). */
   base?: string;
+  /** Read the manifest and clips from here instead of the tournament's narration API (the offline demo's static bundle). */
+  source?: NarrationSource;
   /** Decode encoded bytes (default: an OfflineAudioContext at `sampleRate`). */
   decode?: (bytes: ArrayBuffer) => Promise<AudioBuffer>;
   /** Playback (default: the shared hall on the sfx AudioContext). Tests inject a fake. */
@@ -132,7 +134,9 @@ export class ClipLibrary {
   /** Fetch the manifest (once; call again after `reload`). */
   load(): Promise<ManifestResult> {
     if (this.loading) return this.loading;
-    this.loading = fetchClipManifest(this.tournamentId, this.fetchImpl, this.opts.base).then(r => {
+    const src = this.opts.source;
+    const fetched = src ? fetchSourceManifest(src, this.fetchImpl) : fetchClipManifest(this.tournamentId, this.fetchImpl, this.opts.base);
+    this.loading = fetched.then(r => {
       if (this.disposed) return r;
       if (r.state === 'ready') this.setManifest(r.manifest);
       else {
@@ -294,7 +298,10 @@ export class ClipLibrary {
     const running = this.rawInflight.get(e.key);
     if (running) return running;
     const job = (async () => {
-      const res = await this.fetchImpl(clipUrl(this.tournamentId, e, this.opts.base), { credentials: 'include' });
+      const src = this.opts.source;
+      const res = src
+        ? await this.fetchImpl(src.clipUrl(e), { credentials: 'same-origin' })
+        : await this.fetchImpl(clipUrl(this.tournamentId, e, this.opts.base), { credentials: 'include' });
       if (!res.ok) throw new Error(`clip ${e.key}: HTTP ${res.status}`);
       const bytes = await res.arrayBuffer();
       this.stats.fetched++;
@@ -390,6 +397,9 @@ export class ClipLibrary {
     this.raw.clear();
   }
 }
+
+/** For the engine, which loads this chunk lazily. */
+export { staticNarrationSource } from './manifest';
 
 export function createClipLibrary(opts: ClipLibraryOptions): ClipLibrary {
   return new ClipLibrary(opts);

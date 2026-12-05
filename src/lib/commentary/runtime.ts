@@ -68,6 +68,12 @@ export interface CommentaryRuntimeOptions {
   nominateAfterCeremonyMs?: number;
   /** Re-plan the prefetch at most this often while nothing changes (ms). */
   prefetchEveryMs?: number;
+  /**
+   * The manifest is a partial inventory (the offline demo's small bundle): the director picks only
+   * rendered variants and leaves out parts with no clip (CommentaryDirector.setRendered). Off by
+   * default: a full render behaves exactly as before.
+   */
+  onlyRendered?: boolean;
 }
 
 const NOMINATE_AFTER_CEREMONY_MS = 4200;
@@ -243,6 +249,7 @@ export class CommentaryRuntime {
     this.manifest = m;
     this.roster = liveRoster(live, m, this.opts.maxPrice, this.book);
     this.director.setRoster(this.roster);
+    if (this.opts.onlyRendered) this.director.setRendered(m ? (ref, text) => m.has(ref, text) : null);
     this.prefetchSig = '';
   }
 

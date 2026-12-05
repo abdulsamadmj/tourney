@@ -29,6 +29,8 @@
  *    `sayCommentary(CommentaryLine)` speaks (same line kinds, priorities and no-backlog rules); English
  *    lines are dropped (never English in the middle of Malayalam), Kokoro is not loaded, and a line
  *    whose clips are not all decoded is skipped at once. Otherwise everything above is unchanged.
+ *    The offline demo (VITE_BACKEND=demo) reads a static clip bundle instead of the API and then
+ *    defaults to Malayalam (library/demo.ts, scripts/narration/DEMO.md).
  */
 import { sfxEngine } from '@/lib/sfx/engine';
 import { Narrator, type LineKind, type SayOptions } from './narrator';
@@ -54,6 +56,7 @@ import type { KokoroClient, NeuralStatus } from './neural/client';
 import type { ClipManifest, CommentaryKind, CommentaryLang, CommentaryLine, VoiceRef } from '@/lib/commentary/types';
 import type { ClipLibrary, ClipLibraryState } from './library/clipLibrary';
 import { COMMENTARY_STORAGE_KEY, commentaryUrlOverride, parseCommentaryPref, serializeCommentaryPref, type CommentaryPref } from './library/prefs';
+import { DEMO_NARRATION_BASE } from './library/demo';
 
 export interface AnnouncerVoiceInfo {
   name: string;
@@ -173,11 +176,14 @@ const COMMENTARY_KIND: Record<CommentaryKind, LineKind> = {
 /** The narrator's key for a commentary line (its parts' text). */
 export const commentaryText = (line: CommentaryLine) => line.parts.map(p => p.text).join(' ');
 
+/** Language when none is stored: Malayalam in the offline demo when its clip bundle is present (library/demo.ts), else English. */
+const COMMENTARY_FALLBACK: CommentaryPref = { lang: DEMO_NARRATION_BASE ? 'ml' : 'en' };
+
 function readCommentaryPref(): CommentaryPref {
   try {
-    return parseCommentaryPref(window.localStorage.getItem(COMMENTARY_STORAGE_KEY));
+    return parseCommentaryPref(window.localStorage.getItem(COMMENTARY_STORAGE_KEY), COMMENTARY_FALLBACK);
   } catch {
-    return parseCommentaryPref(null);
+    return parseCommentaryPref(null, COMMENTARY_FALLBACK);
   }
 }
 
@@ -383,7 +389,7 @@ class AnnouncerEngine {
     window.addEventListener('pagehide', () => this.narrator.stop());
     window.addEventListener('storage', e => {
       if (e.key === COMMENTARY_STORAGE_KEY) {
-        this.commentaryPref = parseCommentaryPref(e.newValue);
+        this.commentaryPref = parseCommentaryPref(e.newValue, COMMENTARY_FALLBACK);
         this.onLangChanged();
         return;
       }
@@ -636,7 +642,9 @@ class AnnouncerEngine {
       .then(m => {
         if (this.libraryTournament !== id) return;
         // warmAll: keep every clip's compressed bytes (~10 MB) so prefetching is decode-only.
-        const lib = m.createClipLibrary({ tournamentId: id, warmAll: true, onState: () => this.refresh() });
+        // The offline demo has no narration API: its clips are a static bundle (library/demo.ts).
+        const source = DEMO_NARRATION_BASE ? m.staticNarrationSource(DEMO_NARRATION_BASE) : undefined;
+        const lib = m.createClipLibrary({ tournamentId: id, warmAll: true, onState: () => this.refresh(), ...(source ? { source } : {}) });
         lib.setHall(this.delivery);
         this.library = lib;
         if (debugHooks()) (window as unknown as { __tinkerClipLibrary?: ClipLibrary }).__tinkerClipLibrary = lib;

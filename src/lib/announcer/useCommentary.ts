@@ -4,6 +4,7 @@ import type { AuctionIntensityStore } from '@/features/auction/live/useAuctionIn
 import type { ClipManifest } from '@/lib/commentary/types';
 import type { CommentaryRuntime, CommentaryManifestView, CommentaryPort } from '@/lib/commentary/runtime';
 import { announcerEngine } from './engine';
+import { DEMO_NARRATION_BASE } from './library/demo';
 
 /** How often the commentary clock runs (countdown calls, quiet-moment storylines, reveals). */
 const TICK_MS = 200;
@@ -46,7 +47,8 @@ export function useCommentary(live: LiveAuctionState, intensity: AuctionIntensit
     let rt: CommentaryRuntime | null = null;
     void import('@/lib/commentary/runtime').then(m => {
       if (cancelled) return;
-      rt = new m.CommentaryRuntime(port, { intensity: intensity ?? null });
+      // The demo's bundle is a small inventory (sync.ts --demo): speak only what was rendered.
+      rt = new m.CommentaryRuntime(port, { intensity: intensity ?? null, onlyRendered: !!DEMO_NARRATION_BASE });
       runtime.current = rt;
       rt.update(liveRef.current);
       id = window.setInterval(() => rt?.tick(liveRef.current), TICK_MS);
