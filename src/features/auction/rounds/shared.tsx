@@ -1,0 +1,78 @@
+import React, { useEffect, useState } from 'react';
+import type { Player, PlayerPosition, Team } from '@/types/database.types';
+import { readableInk, relativeLuminance, teamFill } from '../live/teamIdentity';
+import { useThemeInk } from '../console/useThemeInk';
+
+export const POS_SHORT: Record<PlayerPosition, string> = { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD', ALL_ROUNDER: 'ALL' };
+export const POS_WORD: Record<PlayerPosition, string> = {
+  GK: 'Goalkeeper',
+  DEF: 'Defender',
+  MID: 'Midfielder',
+  FWD: 'Forward',
+  ALL_ROUNDER: 'All-rounder',
+};
+
+export function splitName(full: string | null | undefined): { first: string; last: string } {
+  const parts = (full ?? '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { first: '', last: parts[0] ?? 'Player' };
+  return { first: parts.slice(0, -1).join(' '), last: parts[parts.length - 1] };
+}
+
+/** Deterministic 0..1 noise (particles look random but are stable between renders). */
+export const rand = (i: number, salt: number) => {
+  const x = Math.sin(i * 127.1 + salt * 311.7) * 43758.5453;
+  return x - Math.floor(x);
+};
+
+export interface TeamPaint {
+  fill: string;
+  second: string;
+  ink: string;
+}
+
+/** Team colours placed on the (dark) show stage. */
+export function paintOf(team: Pick<Team, 'primary_color' | 'secondary_color'> | null | undefined, darkInk: string): TeamPaint {
+  if (!team) return { fill: '#3a3a3a', second: '#bbbbbb', ink: '#ffffff' };
+  const fill = teamFill(team, darkInk);
+  let second = fill === team.primary_color ? team.secondary_color || '#ffffff' : team.primary_color;
+  // A second colour lost on the dark stage (e.g. navy on night blue) reads as white instead.
+  if (Math.abs(relativeLuminance(second) - relativeLuminance(darkInk)) < 0.08) second = '#ffffff';
+  return { fill, second, ink: readableInk(fill, darkInk) };
+}
+
+function cssVar(name: string, fallback: string): string {
+  if (typeof window === 'undefined') return fallback;
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+/** The show stage: the darker and lighter of the theme's bg / ink (light themes get an ink-dark stage). */
+export function useShowInk(): { dark: string; light: string; bg: string } {
+  const { bg, darkInk } = useThemeInk();
+  const light = darkInk === bg ? cssVar('--ink', '#ffffff') : bg;
+  return { dark: darkInk, light: /^#/.test(light) ? light : '#ffffff', bg };
+}
+
+/** Viewport size (re-renders on resize). */
+export function useViewport(): { w: number; h: number } {
+  const read = () => ({ w: typeof window === 'undefined' ? 1920 : window.innerWidth, h: typeof window === 'undefined' ? 1080 : window.innerHeight });
+  const [vp, setVp] = useState(read);
+  useEffect(() => {
+    const on = () => setVp(read());
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return vp;
+}
+
+/** Crest for the show: team logo if any, else the monogram plate in team colours. */
+export const ShowCrest: React.FC<{ team: Team; paint: TeamPaint; className?: string; monogram: string }> = ({ team, paint, className = '', monogram }) => (
+  <div
+    className={`rd-crest ${className}`}
+    style={{ '--c-fill': paint.fill, '--c-edge': paint.second, '--c-ink': paint.ink } as React.CSSProperties}
+    aria-hidden
+  >
+    {team.logo_url ? <img src={team.logo_url} alt="" draggable={false} /> : <span>{monogram}</span>}
+  </div>
+);
+
+export type PlayerLike = Player | null | undefined;

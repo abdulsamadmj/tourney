@@ -13,16 +13,33 @@
  *    every command, sells (or marks unsold) when the bid clock runs out and draws the next player
  *    a few seconds after each result, through the same queue as everyone else's commands. It runs
  *    with no screen open. Timing rules: src/lib/auction/clock.ts.
+ * 5. Phases (auctions.phase / phase_state, docs/design/ROUNDS_AND_REVEAL.md): the live auction,
+ *    the turn-by-turn randomiser round ("open pack"), the squad reveal, done. Auction commands only
+ *    run in 'auction'; automation is inert elsewhere. Pure turn rules: src/lib/auction/rounds.ts.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot } from './snapshot';
 import { fairPick } from '../../src/lib/fairRandom';
 import { nextAutoAction, type AutomationFields } from '../../src/lib/auction/clock';
 import type { Actor } from '../auth/session';
-import { allocateRandomly } from '../../src/lib/auction/randomiser';
+import { allocateRandomly, fairShuffle } from '../../src/lib/auction/randomiser';
+import {
+  REMOVABLE_STATUSES,
+  UNSOLD_STATUSES,
+  applyPick,
+  advanceRound,
+  canStartReveal,
+  revealOrderProblem,
+  roundOrder,
+  startReveal,
+  startRound,
+  type SquadCounts,
+} from '../../src/lib/auction/rounds';
+import type { AuctionPhase, AuctionPhaseState, SquadRevealState } from '../../src/types/database.types';
 import {
   checkBid,
   checkNominate,
+  checkPhase,
   checkSell,
   checkStatusChange,
   checkUnsold,
@@ -50,13 +67,28 @@ export type AuctionCommand =
   /** Unsold players go back into the pool for another round. */
   | { op: 'requeue' }
   /** Unsold players are given, free and at random, to teams with open squad spots. */
-  | { op: 'randomise' };
+  | { op: 'randomise' }
+  // Randomiser round and squad reveal (docs/design/ROUNDS_AND_REVEAL.md, section 2).
+  | { op: 'round_start' }
+  | { op: 'open_pack'; teamId: string }
+  | { op: 'round_skip' }
+  | { op: 'round_end' }
+  | { op: 'remove_player'; playerId: string }
+  /** Reverse a sale (auction or randomiser): the player leaves the team, the price is refunded, the player is unsold again. */
+  | { op: 'undo_sale'; playerId: string }
+  | { op: 'reveal_start'; order?: string[] }
+  | { op: 'reveal_goto'; index: number }
+  | { op: 'reveal_end' };
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
 
 const MAX_SNAPSHOT_CHARS = 900_000;
 
-const AUCTION_COLS = 'id, tournament_id, status, current_player_id, current_bid, current_bidder_team_id, bid_count';
+const AUCTION_COLS = 'id, tournament_id, status, current_player_id, current_bid, current_bidder_team_id, bid_count, phase';
+
+/** The columns the automation alarm reads (src/lib/auction/clock.ts AutomationFields). */
+const AUTOMATION_COLS = `status, current_player_id, current_bidder_team_id, bid_count, timer_seconds, bid_reset_seconds,
+                  timer_started_at, auto_sell, auto_draw, updated_at, phase`;
 
 /** The room's own actor for automated sells / unsold / draws (shows as "system:auto" in logs). */
 const AUTO_ACTOR: Actor = {
@@ -198,6 +230,33 @@ export class AuctionRoom extends DurableObject<Env> {
         case 'randomise':
           result = await this.randomise(tournamentId, actor);
           break;
+        case 'round_start':
+          result = await this.roundStart(tournamentId, actor);
+          break;
+        case 'open_pack':
+          result = await this.openPack(tournamentId, actor, cmd.teamId);
+          break;
+        case 'round_skip':
+          result = await this.roundSkip(tournamentId, actor);
+          break;
+        case 'round_end':
+          result = await this.roundEnd(tournamentId, actor);
+          break;
+        case 'remove_player':
+          result = await this.removePlayer(tournamentId, actor, cmd.playerId);
+          break;
+        case 'undo_sale':
+          result = await this.undoSale(tournamentId, actor, cmd.playerId);
+          break;
+        case 'reveal_start':
+          result = await this.revealStart(tournamentId, actor, cmd.order);
+          break;
+        case 'reveal_goto':
+          result = await this.revealGoto(tournamentId, actor, cmd.index);
+          break;
+        case 'reveal_end':
+          result = await this.revealEnd(tournamentId, actor);
+          break;
         default:
           result = { ok: false, error: err(400, 'unknown_op', 'Unknown auction command') };
       }
@@ -244,6 +303,8 @@ export class AuctionRoom extends DurableObject<Env> {
       db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, cmd.playerId),
     ]);
     const auction = first<AuctionState>(auctionRes);
+    const wrongPhase = checkPhase(auction);
+    if (wrongPhase) return { ok: false, error: wrongPhase };
     const problem = checkBid(
       { tournamentId, playerId: cmd.playerId, teamId: cmd.teamId, amount: cmd.amount },
       {
@@ -292,7 +353,7 @@ export class AuctionRoom extends DurableObject<Env> {
       db.prepare('SELECT name FROM teams WHERE id = ?').bind(teamId),
       db.prepare('SELECT full_name FROM players WHERE id = ?').bind(playerId),
     ]);
-    const problem = checkSell(playerId, { actor, auction, wallet: first<WalletState>(walletRes) });
+    const problem = (actor.role === 'admin' ? checkPhase(auction) : null) ?? checkSell(playerId, { actor, auction, wallet: first<WalletState>(walletRes) });
     if (problem || !auction || !teamId) return { ok: false, error: problem ?? err(409, 'no_bids', 'No bids have been placed for this player.') };
 
     const price = auction.current_bid;
@@ -337,7 +398,7 @@ export class AuctionRoom extends DurableObject<Env> {
   private async unsold(tournamentId: string, actor: Actor, playerId: string): Promise<CommandResult> {
     const db = this.env.DB;
     const auction = await db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId).first<AuctionState>();
-    const problem = checkUnsold(playerId, { actor, auction });
+    const problem = (actor.role === 'admin' ? checkPhase(auction) : null) ?? checkUnsold(playerId, { actor, auction });
     if (problem || !auction) return { ok: false, error: problem! };
     const now = new Date().toISOString();
     await db.batch([
@@ -379,7 +440,9 @@ export class AuctionRoom extends DurableObject<Env> {
     ]);
     const auction = first<AuctionState>(auctionRes);
     const settings = first<BidSettings>(settingsRes);
-    const problem = checkNominate(startingBid, { actor, auction, settings, auctionPlayerStatus: first<{ status: string }>(apRes)?.status ?? null });
+    const problem =
+      (actor.role === 'admin' ? checkPhase(auction) : null) ??
+      checkNominate(startingBid, { actor, auction, settings, auctionPlayerStatus: first<{ status: string }>(apRes)?.status ?? null });
     if (problem || !auction) return { ok: false, error: problem! };
 
     const start = nominationStartingBid(startingBid, settings);
@@ -416,11 +479,7 @@ export class AuctionRoom extends DurableObject<Env> {
       }
       const db = this.env.DB;
       const [auctionRes, poolRes] = await db.batch([
-        db.prepare(
-          `SELECT status, current_player_id, current_bidder_team_id, bid_count, timer_seconds, bid_reset_seconds,
-                  timer_started_at, auto_sell, auto_draw, updated_at
-             FROM auctions WHERE tournament_id = ?`,
-        ).bind(tournamentId),
+        db.prepare(`SELECT ${AUTOMATION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
         db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
       ]);
       const next = nextAutoAction(first<AutomationFields>(auctionRes), first<{ n: number }>(poolRes)?.n ?? 0);
@@ -443,11 +502,7 @@ export class AuctionRoom extends DurableObject<Env> {
   private async autoStep(tournamentId: string): Promise<void> {
     const db = this.env.DB;
     const [auctionRes, poolRes] = await db.batch([
-      db.prepare(
-        `SELECT status, current_player_id, current_bidder_team_id, bid_count, timer_seconds, bid_reset_seconds,
-                timer_started_at, auto_sell, auto_draw, updated_at
-           FROM auctions WHERE tournament_id = ?`,
-      ).bind(tournamentId),
+      db.prepare(`SELECT ${AUTOMATION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
       db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
     ]);
     const auction = first<AutomationFields>(auctionRes);
@@ -488,6 +543,8 @@ export class AuctionRoom extends DurableObject<Env> {
 
   private async requeueUnsold(tournamentId: string, actor: Actor): Promise<CommandResult> {
     if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can put players back in the pool.') };
+    const wrongPhase = checkPhase(await this.env.DB.prepare('SELECT phase FROM auctions WHERE tournament_id = ?').bind(tournamentId).first<{ phase: string }>());
+    if (wrongPhase) return { ok: false, error: wrongPhase };
     const res = await this.env.DB
       .prepare(
         `UPDATE auction_players SET status = 'upcoming', auctioned_at = NULL
@@ -503,7 +560,7 @@ export class AuctionRoom extends DurableObject<Env> {
     if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can run the randomiser.') };
     const db = this.env.DB;
     const [auctionRes, unsoldRes, teamsRes, settingsRes] = await db.batch([
-      db.prepare('SELECT current_player_id FROM auctions WHERE tournament_id = ?').bind(tournamentId),
+      db.prepare('SELECT current_player_id, phase FROM auctions WHERE tournament_id = ?').bind(tournamentId),
       db.prepare(`SELECT player_id FROM auction_players WHERE tournament_id = ? AND status IN ('unsold', 'passed') ORDER BY player_id`).bind(tournamentId),
       db.prepare(
         `SELECT t.id, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
@@ -511,6 +568,8 @@ export class AuctionRoom extends DurableObject<Env> {
       ).bind(tournamentId),
       db.prepare('SELECT max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
     ]);
+    const wrongPhase = checkPhase(first<{ phase: string }>(auctionRes));
+    if (wrongPhase) return { ok: false, error: wrongPhase };
     if (first<{ current_player_id: string | null }>(auctionRes)?.current_player_id) {
       return { ok: false, error: err(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.') };
     }
@@ -553,6 +612,299 @@ export class AuctionRoom extends DurableObject<Env> {
     };
   }
 
+  // ---------------------------------------------------------------- phases (ROUNDS_AND_REVEAL.md)
+
+  /**
+   * Everything the randomiser round needs, in one read: the auction (phase, phase_state, ring),
+   * the unsold pool, squad sizes, max_squad_size, and (for open_pack) the team's captain.
+   */
+  private async loadRound(tournamentId: string, teamId: string | null = null) {
+    const db = this.env.DB;
+    const [auctionRes, unsoldRes, teamsRes, settingsRes, teamRes] = await db.batch([
+      db.prepare('SELECT id, phase, phase_state, current_player_id FROM auctions WHERE tournament_id = ?').bind(tournamentId),
+      db
+        .prepare(`SELECT player_id FROM auction_players WHERE tournament_id = ? AND status IN ('unsold', 'passed') ORDER BY player_id`)
+        .bind(tournamentId),
+      db
+        .prepare(
+          `SELECT t.id, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
+             FROM teams t WHERE t.tournament_id = ? ORDER BY t.id`,
+        )
+        .bind(tournamentId),
+      db.prepare('SELECT max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
+      db.prepare('SELECT id, captain_user_id FROM teams WHERE id = ? AND tournament_id = ?').bind(teamId, tournamentId),
+    ]);
+    const row = first<{ id: string; phase: AuctionPhase | null; phase_state: string | null; current_player_id: string | null }>(auctionRes);
+    const teams = (teamsRes.results ?? []) as { id: string; members: number }[];
+    const counts: Record<string, number> = Object.fromEntries(teams.map(t => [t.id, t.members]));
+    return {
+      auction: row ? { id: row.id, phase: (row.phase ?? 'auction') as AuctionPhase, state: parseState(row.phase_state), ring: row.current_player_id } : null,
+      unsold: ((unsoldRes.results ?? []) as { player_id: string }[]).map(r => r.player_id),
+      teams,
+      counts: counts as SquadCounts,
+      max: first<{ max_squad_size: number }>(settingsRes)?.max_squad_size || 10,
+      team: first<{ id: string; captain_user_id: string | null }>(teamRes),
+    };
+  }
+
+  /** Write a phase change (and its state) to the auctions row; updated_at restarts the auto-draw gap. */
+  private phaseWrite(auctionId: string, phase: AuctionPhase, state: AuctionPhaseState | null, now: string): D1PreparedStatement {
+    return this.env.DB
+      .prepare('UPDATE auctions SET phase = ?, phase_state = ?, updated_at = ? WHERE id = ?')
+      .bind(phase, state ? JSON.stringify(state) : null, now, auctionId);
+  }
+
+  /** round_start: the unsold players are opened as packs, one team at a time, fewest members first. */
+  private async roundStart(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can start the randomiser round.') };
+    const { auction, unsold, teams, counts, max } = await this.loadRound(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const wrongPhase = checkPhase({ phase: auction.phase });
+    if (wrongPhase) return { ok: false, error: wrongPhase };
+    if (auction.ring) return { ok: false, error: err(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.') };
+    if (!unsold.length) return { ok: false, error: err(409, 'nothing_unsold', 'There are no unsold players.') };
+    const order = roundOrder(teams, max);
+    if (!order.length) return { ok: false, error: err(409, 'no_open_spots', 'Every team is full (max_squad_size).') };
+    const now = new Date().toISOString();
+    const state = startRound(order, counts, max, unsold.length, now);
+    await this.phaseWrite(auction.id, 'randomiser', state, now).run();
+    return { ok: true, data: { success: true, state } };
+  }
+
+  /**
+   * open_pack: the team whose turn it is gets one unsold player, chosen fairly, free. Its captain
+   * presses the button, or an admin does on the team's behalf.
+   */
+  private async openPack(tournamentId: string, actor: Actor, teamId: string): Promise<CommandResult> {
+    if (actor.role !== 'admin' && actor.role !== 'captain') return { ok: false, error: err(403, 'forbidden', 'Only captains and admins can open packs.') };
+    const { auction, unsold, counts, max, team } = await this.loadRound(tournamentId, teamId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const wrongPhase = checkPhase({ phase: auction.phase }, 'randomiser');
+    const state = auction.state?.kind === 'randomiser' ? auction.state : null;
+    if (wrongPhase || !state) return { ok: false, error: wrongPhase ?? err(409, 'wrong_phase', 'The randomiser round is not running.') };
+    if (!team) return { ok: false, error: err(404, 'team_not_found', 'Team does not belong to this tournament.') };
+    if (state.done) return { ok: false, error: err(409, 'round_done', 'The randomiser round is over.') };
+    const current = state.order[state.turn];
+    if (actor.role === 'captain' && (team.captain_user_id !== actor.userId || current !== teamId)) {
+      return { ok: false, error: err(403, 'not_your_turn', 'It is not your turn to open a pack.') };
+    }
+    if (current !== teamId) return { ok: false, error: err(409, 'not_your_turn', "It is another team's turn to open a pack.") };
+    if ((counts[teamId] ?? 0) >= max) return { ok: false, error: err(409, 'squad_full', `Squad is full (max ${max} players). Skip this turn.`) };
+    const playerId = fairPick(unsold);
+    if (!playerId) return { ok: false, error: err(409, 'pool_empty', 'There are no unsold players left.') };
+
+    const now = new Date().toISOString();
+    const { state: next, pick } = applyPick(
+      state,
+      { player_id: playerId, team_id: teamId, at: now, by: actor.role === 'admin' ? 'admin' : 'captain' },
+      counts,
+      max,
+      unsold.length,
+    );
+    const db = this.env.DB;
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, jersey_number, assigned_at)
+           SELECT ?, ?, ?, id, 'auction_acquired', 0, player_number, ? FROM players WHERE id = ?
+           ON CONFLICT (tournament_id, player_id) DO UPDATE SET
+             team_id = excluded.team_id, assignment_type = 'auction_acquired', acquisition_price = 0`,
+        )
+        .bind(crypto.randomUUID(), tournamentId, teamId, now, playerId),
+      db
+        .prepare(
+          `UPDATE auction_players SET status = 'sold', final_price = 0, winning_team_id = ?, auctioned_at = ?, allocation = 'random'
+            WHERE tournament_id = ? AND player_id = ? AND status IN ('unsold', 'passed')`,
+        )
+        .bind(teamId, now, tournamentId, playerId),
+      db
+        .prepare(`UPDATE auctions SET phase_state = ?, updated_at = ? WHERE id = ? AND phase = 'randomiser'`)
+        .bind(JSON.stringify(next), now, auction.id),
+    ]);
+    return { ok: true, data: { success: true, pick, state: next } };
+  }
+
+  /** round_skip: the turn moves on without a pick (a captain who is not there, a full squad). */
+  private async roundSkip(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can skip a turn.') };
+    const { auction, unsold, counts, max } = await this.loadRound(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const wrongPhase = checkPhase({ phase: auction.phase }, 'randomiser');
+    const state = auction.state?.kind === 'randomiser' ? auction.state : null;
+    if (wrongPhase || !state) return { ok: false, error: wrongPhase ?? err(409, 'wrong_phase', 'The randomiser round is not running.') };
+    if (state.done) return { ok: false, error: err(409, 'round_done', 'The randomiser round is over.') };
+    const next = advanceRound(state, counts, max, unsold.length);
+    const now = new Date().toISOString();
+    await this.phaseWrite(auction.id, 'randomiser', next, now).run();
+    return { ok: true, data: { success: true, state: next } };
+  }
+
+  /**
+   * round_end: back to the live auction, from the randomiser round, the squad reveal or done (the
+   * admin's way back). The picks stay as data (auction_players, team_members).
+   */
+  private async roundEnd(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can end the randomiser round.') };
+    const auction = await this.phaseRow(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    if ((auction.phase ?? 'auction') === 'auction') return { ok: false, error: checkPhase(auction, 'randomiser')! };
+    await this.phaseWrite(auction.id, 'auction', null, new Date().toISOString()).run();
+    return { ok: true, data: { success: true, phase: 'auction' } };
+  }
+
+  /**
+   * remove_player: take a player out of the auction (the catalogue row is deleted) while they are
+   * upcoming, unsold or passed; never in the ring or sold. The player stays registered.
+   */
+  private async removePlayer(tournamentId: string, actor: Actor, playerId: string): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can remove players from the auction.') };
+    const { auction, unsold } = await this.loadRound(tournamentId);
+    const db = this.env.DB;
+    const row = await db
+      .prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?')
+      .bind(tournamentId, playerId)
+      .first<{ status: string }>();
+    if (!row) return { ok: false, error: err(404, 'player_not_in_catalogue', 'Player is not in the auction pool.') };
+    if (!(REMOVABLE_STATUSES as readonly string[]).includes(row.status)) {
+      const why = row.status === 'in_ring' ? 'is in the ring' : 'has been sold';
+      return { ok: false, error: err(409, 'player_locked', `This player ${why} and cannot be removed.`) };
+    }
+    const statements: D1PreparedStatement[] = [
+      db
+        .prepare(`DELETE FROM auction_players WHERE tournament_id = ? AND player_id = ? AND status IN ('upcoming', 'unsold', 'passed')`)
+        .bind(tournamentId, playerId),
+    ];
+    // The last unsold player removed mid-round: nothing is left to open, the round is done.
+    const state = auction?.phase === 'randomiser' && auction.state?.kind === 'randomiser' ? auction.state : null;
+    const now = new Date().toISOString();
+    if (auction && state && !state.done && (UNSOLD_STATUSES as readonly string[]).includes(row.status) && unsold.length <= 1) {
+      statements.push(this.phaseWrite(auction.id, 'randomiser', { ...state, done: true }, now));
+    }
+    const res = await db.batch(statements);
+    if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player changed while this was processed. Try again.') };
+    return { ok: true, data: { success: true, player_id: playerId, status: row.status } };
+  }
+
+  /**
+   * undo_sale: reverse a sale, whether bought in the live auction or placed by the randomiser. The
+   * player leaves the winning team, the price goes back to that team's purse (a 'refund'
+   * transaction keeps the ledger whole) and the player is unsold again, ready for "Back to auction",
+   * the randomiser or removal. Live auction or after the reveal only (not mid-round or mid-reveal).
+   */
+  private async undoSale(tournamentId: string, actor: Actor, playerId: string): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can undo a sale.') };
+    const db = this.env.DB;
+    const [auctionRes, rowRes, playerRes] = await db.batch([
+      db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
+      db
+        .prepare('SELECT status, final_price, winning_team_id FROM auction_players WHERE tournament_id = ? AND player_id = ?')
+        .bind(tournamentId, playerId),
+      db.prepare('SELECT full_name FROM players WHERE id = ?').bind(playerId),
+    ]);
+    const auction = first<AuctionState>(auctionRes);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const phase = auction.phase ?? 'auction';
+    if (phase !== 'auction' && phase !== 'done') {
+      return { ok: false, error: err(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.') };
+    }
+    const row = first<{ status: string; final_price: number | null; winning_team_id: string | null }>(rowRes);
+    if (!row) return { ok: false, error: err(404, 'player_not_in_catalogue', 'Player is not in the auction pool.') };
+    if (row.status !== 'sold' || !row.winning_team_id) return { ok: false, error: err(409, 'not_sold', 'This player has not been sold.') };
+
+    const teamId = row.winning_team_id;
+    const price = Math.max(0, row.final_price ?? 0);
+    const now = new Date().toISOString();
+    const name = first<{ full_name: string }>(playerRes)?.full_name ?? 'player';
+    const statements: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE auction_players SET status = 'unsold', final_price = NULL, winning_team_id = NULL, allocation = NULL, auctioned_at = ?
+            WHERE tournament_id = ? AND player_id = ? AND status = 'sold'`,
+        )
+        .bind(now, tournamentId, playerId),
+      db
+        .prepare(`DELETE FROM team_members WHERE tournament_id = ? AND player_id = ? AND team_id = ? AND assignment_type = 'auction_acquired'`)
+        .bind(tournamentId, playerId, teamId),
+    ];
+    if (price > 0) {
+      statements.push(
+        db
+          .prepare('UPDATE team_wallets SET spent_tokens = MAX(0, spent_tokens - ?), updated_at = ? WHERE team_id = ? AND tournament_id = ?')
+          .bind(price, now, teamId, tournamentId),
+        db
+          .prepare(
+            `INSERT INTO token_transactions (id, tournament_id, team_id, transaction_type, amount, reference_id, description, created_at)
+             VALUES (?, ?, ?, 'refund', ?, ?, ?, ?)`,
+          )
+          .bind(crypto.randomUUID(), tournamentId, teamId, price, playerId, `Sale of ${name} undone`, now),
+      );
+    }
+    const res = await db.batch(statements);
+    if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player changed while this was processed. Try again.') };
+    return { ok: true, data: { success: true, player_id: playerId, team_id: teamId, refunded: price, status: 'unsold' } };
+  }
+
+  /** reveal_start: the squad reveal, one team at a time (default order: fair random). */
+  private async revealStart(tournamentId: string, actor: Actor, requested?: string[]): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can start the squad reveal.') };
+    const { auction, teams } = await this.loadRound(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    if (auction.ring) return { ok: false, error: err(409, 'ring_busy', 'A player is in the ring. Sell or mark unsold first.') };
+    if (!canStartReveal(auction.phase, auction.state)) {
+      return { ok: false, error: err(409, 'wrong_phase', 'End the randomiser round (or the reveal in progress) first.') };
+    }
+    const ids = teams.map(t => t.id);
+    if (!ids.length) return { ok: false, error: err(409, 'no_teams', 'This tournament has no teams.') };
+    let order: string[];
+    if (requested) {
+      const problem = revealOrderProblem(requested, ids);
+      if (problem) return { ok: false, error: err(400, 'invalid_order', problem) };
+      order = [...requested];
+    } else {
+      order = fairShuffle(ids);
+    }
+    const now = new Date().toISOString();
+    const state = startReveal(order, now);
+    await this.phaseWrite(auction.id, 'squad_reveal', state, now).run();
+    return { ok: true, data: { success: true, state } };
+  }
+
+  /** reveal_goto: show team `index` (the same index again replays it: a new step_at). */
+  private async revealGoto(tournamentId: string, actor: Actor, index: number): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can run the squad reveal.') };
+    const auction = await this.phaseRow(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const wrongPhase = checkPhase(auction, 'squad_reveal');
+    const state = auction.state?.kind === 'squad_reveal' ? auction.state : null;
+    if (wrongPhase || !state) return { ok: false, error: wrongPhase ?? err(409, 'wrong_phase', 'The squad reveal is not running.') };
+    if (!Number.isInteger(index) || index < 0 || index >= state.order.length) {
+      return { ok: false, error: err(400, 'invalid_index', `index must be between 0 and ${state.order.length - 1}`) };
+    }
+    const now = new Date().toISOString();
+    const next: SquadRevealState = { ...state, index, step_at: now };
+    await this.phaseWrite(auction.id, 'squad_reveal', next, now).run();
+    return { ok: true, data: { success: true, state: next } };
+  }
+
+  /** reveal_end: phase done (screens show the final squads board). */
+  private async revealEnd(tournamentId: string, actor: Actor): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can end the squad reveal.') };
+    const auction = await this.phaseRow(tournamentId);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const wrongPhase = checkPhase(auction, 'squad_reveal');
+    if (wrongPhase) return { ok: false, error: wrongPhase };
+    await this.phaseWrite(auction.id, 'done', null, new Date().toISOString()).run();
+    return { ok: true, data: { success: true, phase: 'done' } };
+  }
+
+  private async phaseRow(tournamentId: string): Promise<{ id: string; phase: AuctionPhase; state: AuctionPhaseState | null } | null> {
+    const row = await this.env.DB
+      .prepare('SELECT id, phase, phase_state FROM auctions WHERE tournament_id = ?')
+      .bind(tournamentId)
+      .first<{ id: string; phase: AuctionPhase | null; phase_state: string | null }>();
+    return row ? { id: row.id, phase: row.phase ?? 'auction', state: parseState(row.phase_state) } : null;
+  }
+
   private async setStatus(tournamentId: string, actor: Actor, status: string): Promise<CommandResult> {
     const db = this.env.DB;
     const auction = await db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId).first<AuctionState>();
@@ -577,4 +929,15 @@ export class AuctionRoom extends DurableObject<Env> {
 
 function first<T>(res: D1Result): T | null {
   return ((res.results as T[] | undefined) ?? [])[0] ?? null;
+}
+
+/** auctions.phase_state JSON (null when absent or unreadable). */
+function parseState(raw: string | null | undefined): AuctionPhaseState | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as AuctionPhaseState | null;
+    return v && typeof v === 'object' ? v : null;
+  } catch {
+    return null;
+  }
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Auction, AuctionPlayer, Team } from '@/types/database.types';
-import { Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2 } from 'lucide-react';
+import type { Auction, AuctionPlayer, Player, Team } from '@/types/database.types';
+import { Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, X } from 'lucide-react';
 import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
@@ -18,13 +18,19 @@ import { ConsoleButton, HoldButton, useHold } from './console/HoldButton';
 import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
+import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
+import { RemovePlayerDialog, UndoSaleDialog, RoundsBar, RoundsPanel, StartRevealDialog, StartRoundDialog, type RoundsActions } from './console/AdminRounds';
+import { revealStartBlocker, roundStartBlocker, teamsWithOpenSlots } from './console/rounds';
+import { usePlayerLookup } from './console/useRounds';
 
 type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
 
 /**
  * Admin auction controller (/admin/auction), spec 0.7. Operator console, no page scroll:
  * QUEUE · IN RING · TEAMS, then the event log and session state. Overlays are off here.
- * Keyboard: N nominate next · S hold to sell · U hold for unsold · P pause/resume.
+ * Keyboard: N nominate next · S hold to sell · U hold for unsold · P pause/resume (live auction only);
+ * squad reveal: ← previous · → next · R replay. Outside the live auction the In ring column becomes
+ * the Rounds panel (randomiser round / squad reveal, docs/design/ROUNDS_AND_REVEAL.md).
  */
 export const AdminAuctionController: React.FC = () => {
   const { success, error, info } = useToast();
@@ -42,6 +48,11 @@ export const AdminAuctionController: React.FC = () => {
 
   const player = live.currentPlayer;
   const leader = live.currentBidderTeam;
+  const phase = phaseOf(auction);
+  const inAuction = phase === 'auction';
+  const randomiser = randomiserState(auction);
+  const reveal = squadRevealState(auction);
+  const lookup = usePlayerLookup(live, false);
   // The next player is a fair random draw (made by the server), never a fixed queue order.
   const poolLeft = live.upcoming.length;
   const timerExpired = live.timeLeft != null && live.timeLeft <= 0;
@@ -172,24 +183,74 @@ export const AdminAuctionController: React.FC = () => {
     }
   };
 
-  // ACTION: randomiser (unsold players to teams with open spots; the big screen plays the reveal)
-  const [confirmRandomise, setConfirmRandomise] = useState(false);
-  const handleRandomise = async () => {
-    if (!auction || actionLoading) return;
+  /** Run one console command: busy flag, refresh, toasts. */
+  const run = async (failTitle: string, fn: () => Promise<unknown>, ok?: () => void) => {
+    if (!auction || actionLoading) return false;
     try {
       setActionLoading(true);
-      const r = await dataService.randomiseUnsoldPlayers(auction.tournament_id);
-      setConfirmRandomise(false);
-      success(
-        'Randomiser done',
-        `${r.allocated.length} player${r.allocated.length === 1 ? '' : 's'} placed${r.left_unsold ? `; ${r.left_unsold} left unsold (every team is full)` : ''}. The big screen is revealing them.`,
-      );
+      await fn();
+      ok?.();
       void live.refresh();
+      return true;
     } catch (err: unknown) {
-      error('Randomiser failed', errMsg(err));
+      error(failTitle, errMsg(err));
+      void live.refresh();
+      return false;
     } finally {
       setActionLoading(false);
     }
+  };
+  const tid = auction?.tournament_id ?? '';
+  const teamName = (id: string) => live.teamsById[id]?.name ?? 'the team';
+
+  // ROUNDS: randomiser round (unsold players, one pack per turn) and the squad reveal.
+  const [confirmRound, setConfirmRound] = useState(false);
+  const [confirmReveal, setConfirmReveal] = useState(false);
+  const handleStartRound = () =>
+    void run('Could not start the round', () => dataService.startRandomiserRound(tid), () => {
+      setConfirmRound(false);
+      success('Randomiser round on', 'Captains open their packs in turn. The big screen shows each one.');
+    });
+  const roundActions: RoundsActions = {
+    openFor: teamId =>
+      void run('Could not open the pack', () => dataService.openPack(tid, teamId), () => info('Pack opened', `Opened on behalf of ${teamName(teamId)}.`)),
+    skip: () => void run('Could not skip the turn', () => dataService.skipRandomiserTurn(tid)),
+    endRound: () => void run('Could not end the round', () => dataService.endRandomiserRound(tid), () => info('Round ended', 'Back to the auction.')),
+    revealGoto: index => void run('Could not change the reveal', () => dataService.gotoSquadReveal(tid, index)),
+    endReveal: () => void run('Could not end the reveal', () => dataService.endSquadReveal(tid), () => success('Squad reveal done', 'The big screen shows every squad.')),
+    startReveal: () => setConfirmReveal(true),
+  };
+  const handleStartReveal = (order?: string[]) =>
+    void run('Could not start the reveal', () => dataService.startSquadReveal(tid, order), () => setConfirmReveal(false));
+
+  // REMOVE: a queued or unsold player leaves the auction (stays registered).
+  const [removeTarget, setRemoveTarget] = useState<Player | null>(null);
+  const handleRemove = () => {
+    const p = removeTarget;
+    if (!p) return;
+    void run('Could not remove the player', () => dataService.removeAuctionPlayer(tid, p.id), () => {
+      setRemoveTarget(null);
+      info('Removed from the auction', `${p.full_name} is still registered.`);
+    });
+  };
+
+  // UNDO SALE: a sold player (auction or randomiser) leaves the team, the price is refunded, the player is unsold.
+  const [undoTarget, setUndoTarget] = useState<AuctionPlayer | null>(null);
+  const handleUndoSale = () => {
+    const ap = undoTarget;
+    if (!ap) return;
+    let refunded = 0;
+    const team = ap.winning_team_id ? teamName(ap.winning_team_id) : 'the team';
+    void run(
+      'Could not undo the sale',
+      async () => {
+        refunded = (await dataService.undoSale(tid, ap.player_id)).refunded;
+      },
+      () => {
+        setUndoTarget(null);
+        info('Sale undone', `${ap.player?.full_name ?? 'The player'} is unsold again${refunded > 0 ? `; ${refunded} TKN back to ${team}` : ''}.`);
+      },
+    );
   };
 
   // ACTION: Finish the auction session
@@ -245,7 +306,7 @@ export const AdminAuctionController: React.FC = () => {
 
   const status = auction?.status ?? 'pending';
   const next: NextAction =
-    !auction || status === 'completed'
+    !auction || status === 'completed' || phase !== 'auction'
       ? null
       : status === 'paused'
         ? 'resume'
@@ -259,24 +320,43 @@ export const AdminAuctionController: React.FC = () => {
               ? 'unsold'
               : null;
 
-  const canSell = Boolean(auction?.current_player_id && auction?.current_bidder_team_id) && !actionLoading;
-  const canUnsold = Boolean(auction?.current_player_id) && !actionLoading;
-  const canNominate = Boolean(auction && poolLeft && !player && status !== 'completed') && !actionLoading;
-  const canPause = Boolean(auction) && !actionLoading;
+  // Ring controls only apply in the live auction (not during the randomiser round / squad reveal).
+  const canSell = inAuction && Boolean(auction?.current_player_id && auction?.current_bidder_team_id) && !actionLoading;
+  const canUnsold = inAuction && Boolean(auction?.current_player_id) && !actionLoading;
+  const canNominate = inAuction && Boolean(auction && poolLeft && !player && status !== 'completed') && !actionLoading;
+  const canPause = inAuction && Boolean(auction) && !actionLoading;
+  const finishDisabled = !auction || status === 'completed' || actionLoading || phase === 'randomiser' || phase === 'squad_reveal';
 
   const soldHold = useHold(() => void handleSellPlayer(), !canSell);
   const unsoldHold = useHold(() => void handleMarkUnsold(), !canUnsold);
-  const finishHold = useHold(() => void handleFinish(), !auction || status === 'completed' || actionLoading);
+  const finishHold = useHold(() => void handleFinish(), finishDisabled);
+
+  const maxSquad = rules.maxSquad;
+  const roundBlocker = roundStartBlocker({ phase, ringBusy: Boolean(player), unsold: live.unsold.length, openTeams: teamsWithOpenSlots(live.teams, maxSquad).length });
+  const revealBlocker = revealStartBlocker({ phase, ringBusy: Boolean(player), teams: live.teams.length });
 
   /* ---------------- keyboard ---------------- */
-  const keyRef = useRef({ soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause });
-  keyRef.current = { soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause };
+  const keyRef = useRef({ soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause, inAuction, reveal, busy: actionLoading, roundActions });
+  keyRef.current = { soldHold, unsoldHold, canNominate, canPause, handleNominateRandom, handleTogglePause, inAuction, reveal, busy: actionLoading, roundActions };
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       // No sell / nominate shortcuts behind an open dialog (e.g. the captain link).
       if (document.querySelector('[aria-modal="true"]')) return;
       const k = keyRef.current;
+      // Squad reveal: ← previous · → next · R replay.
+      if (k.reveal) {
+        const r = k.reveal;
+        if (e.repeat || k.busy) return;
+        if (e.key === 'ArrowLeft' && r.index > 0) k.roundActions.revealGoto(r.index - 1);
+        else if (e.key === 'ArrowRight' && r.index < r.order.length - 1) k.roundActions.revealGoto(r.index + 1);
+        else if (e.key.toLowerCase() === 'r') k.roundActions.revealGoto(r.index);
+        else return;
+        e.preventDefault();
+        return;
+      }
+      // N / S / U / P drive the ring: live auction only.
+      if (!k.inAuction) return;
       switch (e.key.toLowerCase()) {
         case 'n':
           if (!e.repeat && k.canNominate) void k.handleNominateRandom();
@@ -345,33 +425,73 @@ export const AdminAuctionController: React.FC = () => {
         busy={actionLoading}
         onNominate={id => void handleNominate(id)}
         onRequeue={() => void handleRequeue()}
-        onRandomise={() => setConfirmRandomise(true)}
+        onRandomise={() => setConfirmRound(true)}
+        roundBlocker={roundBlocker}
+        inAuction={inAuction}
+        unsoldFirst={phase === 'randomiser'}
+        onRemove={setRemoveTarget}
+        canUndo={phase === 'auction' || phase === 'done'}
+        onUndo={setUndoTarget}
       />
-      <RandomiseDialog
-        open={confirmRandomise}
+      <StartRoundDialog
+        open={confirmRound}
         live={live}
+        maxSquad={maxSquad}
         busy={actionLoading}
-        onCancel={() => setConfirmRandomise(false)}
-        onConfirm={() => void handleRandomise()}
+        onCancel={() => setConfirmRound(false)}
+        onConfirm={handleStartRound}
+      />
+      <StartRevealDialog open={confirmReveal} teams={live.teams} busy={actionLoading} onCancel={() => setConfirmReveal(false)} onConfirm={handleStartReveal} />
+      <RemovePlayerDialog player={removeTarget} busy={actionLoading} onCancel={() => setRemoveTarget(null)} onConfirm={handleRemove} />
+      <UndoSaleDialog
+        player={undoTarget?.player ?? null}
+        teamName={undoTarget?.winning_team_id ? teamName(undoTarget.winning_team_id) : undefined}
+        price={undoTarget?.final_price ?? 0}
+        busy={actionLoading}
+        onCancel={() => setUndoTarget(null)}
+        onConfirm={handleUndoSale}
       />
 
-      <RingColumn
-        live={live}
-        auction={auction}
-        rules={rules}
-        next={next}
-        busy={actionLoading}
-        soldHold={soldHold}
-        unsoldHold={unsoldHold}
-        canSell={canSell}
-        canUnsold={canUnsold}
-        canNominate={canNominate}
-        canPause={canPause}
-        poolLeft={poolLeft}
-        onNominateNext={() => void handleNominateRandom()}
-        onTogglePause={() => void handleTogglePause()}
-        onManualBid={(t, a) => void handleManualBid(t, a)}
-      />
+      {inAuction ? (
+        <RingColumn
+          live={live}
+          auction={auction}
+          rules={rules}
+          next={next}
+          busy={actionLoading}
+          soldHold={soldHold}
+          unsoldHold={unsoldHold}
+          canSell={canSell}
+          canUnsold={canUnsold}
+          canNominate={canNominate}
+          canPause={canPause}
+          poolLeft={poolLeft}
+          onNominateNext={() => void handleNominateRandom()}
+          onTogglePause={() => void handleTogglePause()}
+          onManualBid={(t, a) => void handleManualBid(t, a)}
+          footer={
+            <RoundsBar
+              unsold={live.unsold.length}
+              roundBlocker={roundBlocker}
+              revealBlocker={revealBlocker}
+              busy={actionLoading}
+              onRound={() => setConfirmRound(true)}
+              onReveal={() => setConfirmReveal(true)}
+            />
+          }
+        />
+      ) : (
+        <RoundsPanel
+          live={live}
+          phase={phase}
+          randomiser={randomiser}
+          reveal={reveal}
+          maxSquad={maxSquad}
+          busy={actionLoading}
+          lookup={lookup}
+          actions={roundActions}
+        />
+      )}
 
       <TeamsColumn live={live} auction={auction} rules={rules} />
 
@@ -391,7 +511,7 @@ export const AdminAuctionController: React.FC = () => {
         canPause={canPause}
         accentResume={next === 'resume'}
         finishHold={finishHold}
-        finishDisabled={status === 'completed' || actionLoading}
+        finishDisabled={finishDisabled}
         onTogglePause={() => void handleTogglePause()}
         onRefresh={() => void live.refresh()}
         onAutomation={flags => void handleAutomation(flags)}
@@ -419,25 +539,130 @@ const QueueColumn: React.FC<{
   busy: boolean;
   onNominate: (playerId: string) => void;
   onRequeue: () => void;
+  /** Open the randomiser round confirm. */
   onRandomise: () => void;
-}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise }) => {
+  roundBlocker: string | null;
+  inAuction: boolean;
+  /** List the unsold players before the pool (during the randomiser round). */
+  unsoldFirst: boolean;
+  onRemove: (player: Player) => void;
+  /** Undo sale is allowed (live auction, or after the reveal). */
+  canUndo: boolean;
+  onUndo: (row: AuctionPlayer) => void;
+}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise, roundBlocker, inAuction, unsoldFirst, onRemove, canUndo, onUndo }) => {
   const [q, setQ] = useState('');
-  const rest = useMemo(() => {
+  const match = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const list = live.upcoming;
-    if (!needle) return list;
-    return list.filter(ap => {
+    return (ap: AuctionPlayer) => {
+      if (!needle) return true;
       const p = ap.player;
-      return (
-        p?.full_name.toLowerCase().includes(needle) ||
-        p?.nickname?.toLowerCase().includes(needle) ||
-        p?.position.toLowerCase() === needle
+      return Boolean(
+        p?.full_name.toLowerCase().includes(needle) || p?.nickname?.toLowerCase().includes(needle) || p?.position.toLowerCase() === needle,
       );
-    });
-  }, [live.upcoming, q]);
+    };
+  }, [q]);
+  const rest = useMemo(() => live.upcoming.filter(match), [live.upcoming, match]);
+  const unsoldRows = useMemo(() => live.unsold.filter(match), [live.unsold, match]);
+  const soldRows = useMemo(
+    () =>
+      live.sold
+        .filter(match)
+        .sort((a, b) => new Date(b.auctioned_at ?? 0).getTime() - new Date(a.auctioned_at ?? 0).getTime()),
+    [live.sold, match],
+  );
 
-  const nominateDisabled = busy || ringBusy || live.auction?.status === 'completed';
-  const why = ringBusy ? 'Sell or mark the player in the ring unsold first' : undefined;
+  const nominateDisabled = busy || ringBusy || !inAuction || live.auction?.status === 'completed';
+  const why = !inAuction ? 'Back in the live auction only' : ringBusy ? 'Sell or mark the player in the ring unsold first' : undefined;
+
+  const removeButton = (ap: AuctionPlayer) => (
+    <button
+      type="button"
+      className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted opacity-60 transition-colors hover:bg-surface hover:text-bad hover:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-25"
+      disabled={busy || !ap.player}
+      onClick={() => ap.player && onRemove(ap.player)}
+      title={`Remove ${ap.player?.full_name ?? 'player'} from the auction (stays registered)`}
+      aria-label={`Remove ${ap.player?.full_name ?? 'player'} from the auction`}
+      data-testid="remove-player"
+    >
+      <X className="h-3.5 w-3.5" />
+    </button>
+  );
+
+  const poolSection = (
+    <>
+      {unsoldRows.length > 0 && (
+        <li className="sticky top-0 z-[1] border-b border-line bg-surface px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-muted">Pool · {rest.length}</li>
+      )}
+      {rest.map(ap => (
+        <li key={ap.id} className="group flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2 focus-within:bg-surface-2">
+          <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px]" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
+            <p className="font-mono text-[10.5px] text-muted">{ap.player?.position}</p>
+          </div>
+          <button
+            type="button"
+            className={`tf-btn tf-btn-quiet tf-btn-sm !h-7 shrink-0 !px-2 text-[10.5px] ${
+              nominateDisabled ? 'hidden' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100'
+            }`}
+            disabled={nominateDisabled}
+            title={why ?? `Nominate ${ap.player?.full_name ?? ''}`}
+            onClick={() => onNominate(ap.player_id)}
+          >
+            Nominate
+          </button>
+          {removeButton(ap)}
+        </li>
+      ))}
+    </>
+  );
+  const unsoldSection = unsoldRows.length > 0 && (
+    <>
+      <li className="sticky top-0 z-[1] border-b border-line bg-surface px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-muted">Unsold · {unsoldRows.length}</li>
+      {unsoldRows.map(ap => (
+        <li key={ap.id} className="flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2" data-testid="unsold-row">
+          <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px] opacity-80" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
+            <p className="font-mono text-[10.5px] text-muted">
+              {ap.player?.position} · <span className="text-bad">{ap.status === 'passed' ? 'passed' : 'unsold'}</span>
+            </p>
+          </div>
+          {removeButton(ap)}
+        </li>
+      ))}
+    </>
+  );
+
+  const soldSection = soldRows.length > 0 && (
+    <>
+      <li className="sticky top-0 z-[1] border-b border-line bg-surface px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-muted">Sold · {soldRows.length}</li>
+      {soldRows.map(ap => (
+        <li key={ap.id} className="flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2" data-testid="sold-row">
+          <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px] opacity-80" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
+            <p className="truncate font-mono text-[10.5px] text-muted">
+              {ap.winning_team?.name ?? live.teamsById[ap.winning_team_id ?? '']?.name ?? 'team'} ·{' '}
+              {ap.allocation === 'random' ? 'randomiser' : `${ap.final_price ?? 0} TKN`}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="tf-btn tf-btn-quiet tf-btn-sm inline-flex !h-7 shrink-0 items-center gap-1 !px-2 text-[10.5px] disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={busy || !canUndo}
+            onClick={() => onUndo(ap)}
+            title={canUndo ? `Undo the sale of ${ap.player?.full_name ?? 'this player'}: refund the team, player becomes unsold` : 'End the randomiser round or the squad reveal first'}
+            aria-label={`Undo the sale of ${ap.player?.full_name ?? 'this player'}`}
+            data-testid="undo-sale"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Undo
+          </button>
+        </li>
+      ))}
+    </>
+  );
 
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Queue">
@@ -503,8 +728,8 @@ const QueueColumn: React.FC<{
               type="button"
               className="tf-btn tf-btn-quiet tf-btn-sm inline-flex items-center justify-center gap-1.5 !h-8 text-[11px]"
               onClick={onRequeue}
-              disabled={busy}
-              title="Put every unsold player back into the pool for another round of bidding"
+              disabled={busy || !inAuction}
+              title={inAuction ? 'Put every unsold player back into the pool for another round of bidding' : 'Back in the live auction only'}
               data-testid="requeue-unsold"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -514,8 +739,8 @@ const QueueColumn: React.FC<{
               type="button"
               className="tf-btn tf-btn-sm inline-flex items-center justify-center gap-1.5 !h-8 text-[11px]"
               onClick={onRandomise}
-              disabled={busy || ringBusy}
-              title={ringBusy ? 'Sell or mark the player in the ring unsold first' : 'Give unsold players to teams with open spots, at random, free'}
+              disabled={busy || roundBlocker != null}
+              title={roundBlocker ?? 'Unsold players go to teams with open slots: captains open a pack each, in turn, free'}
               data-testid="randomise-unsold"
             >
               <Dices className="w-3.5 h-3.5" />
@@ -525,30 +750,20 @@ const QueueColumn: React.FC<{
         </div>
       )}
 
-      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label="Upcoming players">
-        {rest.map(ap => (
-          <li key={ap.id} className="group flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2 focus-within:bg-surface-2">
-            <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px]" />
-            <div className="min-w-0 flex-1 leading-tight">
-              <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
-              <p className="font-mono text-[10.5px] text-muted">
-                {ap.player?.position}
-              </p>
-            </div>
-            <button
-              type="button"
-              className={`tf-btn tf-btn-quiet tf-btn-sm !h-7 shrink-0 !px-2 text-[10.5px] ${
-                nominateDisabled ? 'hidden' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100'
-              }`}
-              disabled={nominateDisabled}
-              title={why ?? `Nominate ${ap.player?.full_name ?? ''}`}
-              onClick={() => onNominate(ap.player_id)}
-            >
-              Nominate
-            </button>
-          </li>
-        ))}
-        {rest.length === 0 && q && <li className="px-3 py-4 font-mono text-xs text-muted">No match for "{q}"</li>}
+      <ul className="min-h-0 flex-1 overflow-y-auto overscroll-contain" aria-label="Upcoming and unsold players">
+        {unsoldFirst ? (
+          <>
+            {unsoldSection}
+            {poolSection}
+          </>
+        ) : (
+          <>
+            {poolSection}
+            {unsoldSection}
+          </>
+        )}
+        {soldSection}
+        {rest.length + unsoldRows.length + soldRows.length === 0 && q && <li className="px-3 py-4 font-mono text-xs text-muted">No match for "{q}"</li>}
       </ul>
     </section>
   );
@@ -574,6 +789,8 @@ const RingColumn: React.FC<{
   onNominateNext: () => void;
   onTogglePause: () => void;
   onManualBid: (teamId: string, amount: number) => void;
+  /** Under the manual bid (the "after the auction" rounds bar). */
+  footer?: React.ReactNode;
 }> = ({
   live,
   auction,
@@ -590,6 +807,7 @@ const RingColumn: React.FC<{
   onNominateNext,
   onTogglePause,
   onManualBid,
+  footer,
 }) => {
   const player = live.currentPlayer;
   const leader = live.currentBidderTeam;
@@ -730,6 +948,7 @@ const RingColumn: React.FC<{
         </div>
 
         <ManualBid live={live} auction={auction} minNext={minNext} disabled={!player || busy || auction.status !== 'active'} onBid={onManualBid} />
+        {footer}
       </div>
     </section>
   );
@@ -1013,42 +1232,6 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
 /* ======================================================================================== */
 /* SESSION                                                                                  */
 /* ======================================================================================== */
-
-/** Confirm the randomiser: who is unsold and how many open spots the teams have. */
-const RandomiseDialog: React.FC<{ open: boolean; live: LiveAuctionState; busy: boolean; onCancel: () => void; onConfirm: () => void }> = ({
-  open,
-  live,
-  busy,
-  onCancel,
-  onConfirm,
-}) => {
-  const max = live.settings?.max_squad_size ?? 10;
-  const open_ = live.teams.reduce((n, t) => n + Math.max(0, max - memberCount(t)), 0);
-  const n = live.unsold.length;
-  return (
-    <Modal isOpen={open} onClose={onCancel} title="Randomiser" maxWidth="md">
-      <div className="space-y-3 text-sm">
-        <p>
-          Give the <strong>{n} unsold player{n === 1 ? '' : 's'}</strong> to teams with open spots, at random and free (no tokens
-          spent). Squads fill evenly: each player goes to one of the teams with the fewest players.
-        </p>
-        <p className="text-muted text-xs">
-          {open_} open spot{open_ === 1 ? '' : 's'} across {live.teams.length} teams (max {max} per squad).
-          {n > open_ ? ` ${n - open_} will stay unsold.` : ''} The big screen plays the reveal, one player at a time.
-        </p>
-        <div className="flex justify-end gap-2 pt-1">
-          <Button variant="ghost" onClick={onCancel}>
-            Cancel
-          </Button>
-          <Button variant="primary" onClick={onConfirm} isLoading={busy} disabled={!n || !open_} data-testid="randomise-confirm">
-            <Dices className="w-4 h-4" />
-            Run randomiser
-          </Button>
-        </div>
-      </div>
-    </Modal>
-  );
-};
 
 /** "Next automatic step in Ns", ticking. */
 const AutoNext: React.FC<{ auction: Auction; poolLeft: number }> = ({ auction, poolLeft }) => {

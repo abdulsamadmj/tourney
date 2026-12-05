@@ -451,6 +451,11 @@ async function loop(token: number) {
     }
     const { tournament, auction } = await context();
     if (!alive()) return;
+    // The randomiser round, squad reveal and done belong to the admin: the autopilot waits.
+    if (auction && (auction.phase ?? 'auction') !== 'auction') {
+      await sleep(2000);
+      continue;
+    }
     if (auction && auction.status !== 'active' && auction.current_player_id) {
       await dataService.updateAuctionStatus(tournament.id, 'active');
     }

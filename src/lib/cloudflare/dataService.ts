@@ -15,6 +15,9 @@ import type {
   Team,
   Tournament,
   TournamentSettings,
+  RandomiserPick,
+  RandomiserRoundState,
+  SquadRevealState,
 } from '@/types/database.types';
 import type {
   AcceptedInvite,
@@ -251,6 +254,34 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async requeueUnsoldPlayers(tournamentId: string) {
       return (await post<{ requeued: number }>(`/api/tournaments/${enc(tournamentId)}/auction/requeue`, {})).requeued;
+    },
+    // ROUNDS (docs/design/ROUNDS_AND_REVEAL.md): commands run in the AuctionRoom, which pushes the new snapshot.
+    async startRandomiserRound(tournamentId: string): Promise<RandomiserRoundState> {
+      return (await post<{ state: RandomiserRoundState }>(`/api/tournaments/${enc(tournamentId)}/auction/round_start`, {})).state;
+    },
+    async openPack(tournamentId: string, teamId: string): Promise<RandomiserPick> {
+      return (await post<{ pick: RandomiserPick }>(`/api/tournaments/${enc(tournamentId)}/auction/open_pack`, { team_id: teamId })).pick;
+    },
+    async skipRandomiserTurn(tournamentId: string): Promise<RandomiserRoundState> {
+      return (await post<{ state: RandomiserRoundState }>(`/api/tournaments/${enc(tournamentId)}/auction/round_skip`, {})).state;
+    },
+    async endRandomiserRound(tournamentId: string): Promise<void> {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/round_end`, {});
+    },
+    async removeAuctionPlayer(tournamentId: string, playerId: string): Promise<void> {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/remove_player`, { player_id: playerId });
+    },
+    async undoSale(tournamentId: string, playerId: string): Promise<{ refunded: number; team_id: string }> {
+      return post<{ refunded: number; team_id: string }>(`/api/tournaments/${enc(tournamentId)}/auction/undo_sale`, { player_id: playerId });
+    },
+    async startSquadReveal(tournamentId: string, order?: string[]): Promise<SquadRevealState> {
+      return (await post<{ state: SquadRevealState }>(`/api/tournaments/${enc(tournamentId)}/auction/reveal_start`, order ? { order } : {})).state;
+    },
+    async gotoSquadReveal(tournamentId: string, index: number): Promise<SquadRevealState> {
+      return (await post<{ state: SquadRevealState }>(`/api/tournaments/${enc(tournamentId)}/auction/reveal_goto`, { index })).state;
+    },
+    async endSquadReveal(tournamentId: string): Promise<void> {
+      await post(`/api/tournaments/${enc(tournamentId)}/auction/reveal_end`, {});
     },
     async randomiseUnsoldPlayers(tournamentId: string) {
       return post<RandomiseResult>(`/api/tournaments/${enc(tournamentId)}/auction/randomise`, {});

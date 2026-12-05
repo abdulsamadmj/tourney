@@ -1,6 +1,7 @@
 import type React from 'react';
 import type { SfxPack } from '@/lib/sfx/types';
 import type { AnnouncerScript } from '@/lib/announcer/script';
+import type { RoundsVisuals } from '../rounds/contract';
 import type {
   AuctionEvent,
   BidEvent,
@@ -75,4 +76,10 @@ export interface AuctionExperience {
    * shared default script; see README "Narrator".
    */
   announcer?: Partial<AnnouncerScript & { rate?: number; pitch?: number; soldDelayMs?: number }>;
+  /**
+   * Optional theme versions of the randomiser round and squad reveal visuals (pack opening, squad
+   * reveal, the round board, the final squads board); the shared design is the fallback.
+   * Contract: src/features/auction/rounds/contract.ts RoundsVisuals.
+   */
+  rounds?: RoundsVisuals;
 }

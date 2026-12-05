@@ -338,7 +338,7 @@ async function placementOf(db: D1Database, tournamentId: string, playerId: strin
  * Checks a squad / pool change before anything is written and returns the statements that
  * apply it: joining, moving or leaving a team (pre-registered only), and entering or leaving
  * the auction catalogue when the registration status changes. Auction sales are never undone
- * here; that is the auction console's job.
+ * here; that is the undo_sale auction command (AuctionRoom).
  */
 async function placementPlan(
   db: D1Database,
@@ -350,9 +350,9 @@ async function placementPlan(
   const sold = before.member?.assignment_type === 'auction_acquired' || before.pool?.status === 'sold';
   const statusChanged = next.status !== before.status;
   if (before.pool?.status === 'in_ring' && statusChanged) throw conflict('This player is in the auction ring. Sell or mark unsold first.');
-  if (sold && statusChanged) throw conflict('This player was bought at auction; undo the sale on the auction console first.');
+  if (sold && statusChanged) throw conflict('This player was bought at auction; use Undo sale (Players page or the Sold list on the auction console) first.');
   if (sold && next.teamId !== undefined && next.teamId !== before.member?.team_id) {
-    throw conflict('This player was bought at auction; undo the sale on the auction console to change the team.');
+    throw conflict('This player was bought at auction; use Undo sale (Players page or the Sold list on the auction console) to change the team.');
   }
   if (next.status === 'auction_pool' && next.teamId) {
     throw badRequest('Auction pool players get their team when they are sold. Set the player to pre-registered to choose a team.');
@@ -464,7 +464,7 @@ export async function createPlayer(c: Ctx): Promise<Response> {
 /**
  * PATCH /api/players/:id. An optional `team_id` moves a pre-registered player between squads
  * (null = no team); a registration status change moves the player in or out of the auction
- * catalogue. Sold players keep their team (undo the sale on the auction console).
+ * catalogue. Sold players keep their team (undo_sale reverses a sale).
  */
 export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<Response> {
   const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');

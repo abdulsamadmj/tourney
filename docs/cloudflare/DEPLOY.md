@@ -1,6 +1,7 @@
 # Deploying to Cloudflare
 
-Three runbooks in one page:
+Three runbooks in one page (plus the small additive rollouts, newest first: **Part I** auction
+phases `0010`, **Part H** auction automation `0009`):
 
 - **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
   passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
@@ -66,6 +67,34 @@ put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"
 ```
 
 A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part I: randomiser round and squad reveal (0010)
+
+`0010_auction_phases.sql` is additive (two columns; the default means "live auction", so every
+existing auction carries on unchanged). Apply it **before** pushing: the new Worker reads
+`auctions.phase` on every auction command (bids included), so a bid on the new code fails until
+0010 has run. Design: [../design/ROUNDS_AND_REVEAL.md](../design/ROUNDS_AND_REVEAL.md).
+
+| column | meaning |
+|---|---|
+| `auctions.phase` (`'auction'`) | `auction` → `randomiser` (the turn-by-turn "open pack" round for unsold players) → `squad_reveal` → `done`. Nominate / bid / sell / unsold / randomise / requeue answer 409 `wrong_phase` outside `auction`; auto sell / auto draw only act in `auction` |
+| `auctions.phase_state` (NULL) | JSON of the current phase: `RandomiserRoundState` (turn order, turn, lap, picks, done) or `SquadRevealState` (order, index, step_at) |
+
+New commands on `POST /api/tournaments/:id/auction/:op`: `round_start`, `open_pack` (the current
+team's captain or an admin), `round_skip`, `round_end`, `remove_player`, `reveal_start`,
+`reveal_goto`, `reveal_end` (admin).
+
+```bash
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"          # 0009_auction_automation.sql
+d1file migrations/0010_auction_phases.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0010_auction_phases.sql')"
+d1 "SELECT phase, phase_state FROM auctions LIMIT 1"                   # auction, null
+```
+
+Rollback: the previous Worker ignores both columns. If an auction was left in another phase,
+`d1 "UPDATE auctions SET phase = 'auction', phase_state = NULL WHERE tournament_id = '<id>'"`.
 
 ---
 

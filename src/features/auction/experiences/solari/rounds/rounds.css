@@ -1,0 +1,297 @@
+/* ==========================================================================
+   SOLARI rounds: the pack opening, the squad reveal and the round boards as a
+   station departures board. Theme rules hold: flaps only where data changes,
+   double hairlines, amber for the one thing that matters, no glow, no
+   gradients, radius 2px at most. Sizes in px are set inline from the viewport.
+   ========================================================================== */
+
+.sfr-show,
+.sfr-board {
+  position: fixed;
+  inset: 0;
+  z-index: 66;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg);
+  background-image: var(--sf-texture);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sfr-board { z-index: 65; }
+.sfr-show[data-variant='phone'] { z-index: 90; }
+.sfr-show > *,
+.sfr-board > * { flex: none; min-width: 0; }
+
+/* ---------------------------------------------------------------- header / footer */
+.sfr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2vw;
+  min-height: 9vh;
+}
+.sfr-show[data-variant='phone'] .sfr-head { min-height: 0; }
+.sfr-head-label { color: var(--ink); }
+.sfr-head-right { display: flex; align-items: center; gap: 2.4vw; }
+.sfr-foot {
+  display: flex;
+  align-items: center;
+  min-height: 15vh;
+}
+.sfr-show[data-variant='phone'] .sfr-foot { min-height: 0; }
+
+/* ---------------------------------------------------------------- pack opening */
+.sfr-po-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+}
+.sfr-po-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3.2vh;
+  min-width: 0;
+}
+.sfr-po-phone {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 1.4vh;
+}
+.sfr-po-photo { flex: none; }
+
+.sfr-plat,
+.sfr-pass,
+.sfr-dest,
+.sfr-status { display: flex; flex-direction: column; gap: 1.1vh; min-width: 0; }
+.sfr-status { flex-direction: row; align-items: center; gap: 2vw; }
+.sfr-show[data-variant='phone'] .sfr-status { flex-direction: column; align-items: flex-start; gap: 1vh; }
+.sfr-status-to { margin-left: auto; display: inline-flex; align-items: center; gap: 0.35em; color: var(--ink); }
+.sfr-status { width: 100%; }
+.sfr-plat-row { display: flex; align-items: center; gap: 0.6em; }
+.sfr-plat-word { color: var(--ink); }
+.sfr-first { color: var(--ink); }
+.sfr-dest-row { display: inline-flex; align-items: center; gap: 0.3em; }
+.sfr-crest-slot {
+  display: inline-flex;
+  width: 1em;
+  height: 1em;
+  background-color: var(--flap);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.sfr-crest-slot > * { opacity: 0; transition: opacity 120ms linear; }
+.sfr-crest-slot[data-on] > * { opacity: 1; }
+
+/* the status strip: amber hairline above it once boarding */
+.sfr-foot[data-landed] { box-shadow: inset 0 3px 0 var(--accent); }
+
+/* ---------------------------------------------------------------- louvre photo */
+.sfr-louvre {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--flap);
+  border-radius: 2px;
+  perspective: 900px;
+}
+.sfr-louvre-in { position: absolute; inset: 0; }
+.sfr-louvre-under { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 22%; filter: brightness(0.55) contrast(1.04) saturate(0.95); }
+.sfr-slat {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  transform-origin: 50% 0%;
+  animation: sfr-slat 240ms cubic-bezier(0.3, 0.2, 0.6, 1) both;
+  backface-visibility: hidden;
+}
+.sfr-slat-img { position: absolute; left: 0; right: 0; }
+.sfr-slat-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 22%;
+  filter: contrast(1.04) saturate(0.95);
+}
+.sfr-louvre-mono {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: min(12vh, 9vw);
+  color: var(--muted);
+  background-color: var(--surface);
+}
+/* each slat falls on its hinge and rebounds once, like the last flap of a row */
+@keyframes sfr-slat {
+  0% { transform: rotateX(-92deg); filter: brightness(0.25); }
+  70% { transform: rotateX(0deg); filter: brightness(1); }
+  84% { transform: rotateX(12deg); }
+  100% { transform: rotateX(0deg); }
+}
+.sfr-louvre[data-reduced] .sfr-slat { animation: sf-fade 120ms linear both; animation-delay: 0ms !important; }
+/* seams across the panel: one black hairline between slats, hinge notches on the edges */
+.sfr-louvre-seams {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(100% / var(--n) - 2px), #000 calc(100% / var(--n) - 2px), #000 calc(100% / var(--n)));
+  opacity: 0.85;
+}
+
+/* ---------------------------------------------------------------- squad reveal */
+.sfr-sr-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.sfr-sr-board {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sfr-cols,
+.sfr-row {
+  display: grid;
+  align-items: center;
+  column-gap: 1.2vw;
+}
+.sfr-cols { padding-bottom: 0.9vh; border-bottom: 4px double var(--line); }
+.sfr-row {
+  position: relative;
+  border-bottom: 1px solid var(--line);
+}
+.sfr-row-no { color: var(--muted); }
+.sfr-row-first { color: var(--sf-ink-dim); overflow: hidden; text-overflow: ellipsis; }
+.sfr-row-photo {
+  position: relative;
+  aspect-ratio: 1;
+  height: 86%;
+  overflow: hidden;
+  border-radius: 1px;
+  background-color: var(--flap);
+}
+.sfr-row-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; }
+.sfr-row-photo span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--muted);
+}
+/* the row that just landed: amber bar at the left edge and a short highlight */
+.sfr-row[data-now]::before {
+  content: '';
+  position: absolute;
+  left: -0.9vw;
+  top: 12%;
+  bottom: 12%;
+  width: 4px;
+  background-color: var(--accent);
+}
+.sfr-row[data-hit]::after {
+  content: '';
+  position: absolute;
+  inset: 0 -0.9vw;
+  background-color: var(--accent);
+  pointer-events: none;
+  animation: sfr-hit 700ms linear both;
+  mix-blend-mode: soft-light;
+}
+@keyframes sfr-hit {
+  0% { opacity: 0.85; }
+  100% { opacity: 0; }
+}
+.sfr-bench-rule {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+  border-bottom: 4px double var(--line);
+}
+
+/* spotlight: the player who just landed, big */
+.sfr-spot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2vh;
+  min-width: 0;
+  border-left: 4px double var(--line);
+}
+.sfr-spot-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 1em; }
+.sfr-lock {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2.4vh;
+  height: 100%;
+}
+
+/* lockup: one amber line sweeps under every row, top to bottom */
+.sfr-row[data-lock] .sfr-sweep {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background-color: var(--accent);
+  transform-origin: 0 50%;
+  animation: sfr-sweep 900ms cubic-bezier(0.3, 0, 0.1, 1) both;
+}
+@keyframes sfr-sweep {
+  0% { transform: scaleX(0); opacity: 1; }
+  55% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+
+/* intro: the board before the first row */
+.sfr-intro {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3vh;
+  background-color: var(--bg);
+}
+.sfr-intro-row { display: flex; align-items: center; gap: 0.3em; }
+
+/* ---------------------------------------------------------------- boards */
+.sfr-bd-main { flex: 1 1 auto; min-height: 0; display: grid; }
+.sfr-bd-cell { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 1.6vh; }
+.sfr-tbl-row {
+  display: grid;
+  align-items: center;
+  column-gap: 1.2vw;
+  border-bottom: 1px solid var(--line);
+}
+.sfr-tbl-row[data-now] { background-color: var(--surface-2); box-shadow: inset 4px 0 0 var(--accent); }
+.sfr-tbl-row[data-full] { opacity: 0.5; }
+.sfr-squads { display: grid; gap: 0; }
+.sfr-squad { min-width: 0; display: flex; flex-direction: column; }
+.sfr-squad-row { display: grid; align-items: center; column-gap: 0.7em; border-bottom: 1px solid var(--line); min-width: 0; }
+.sfr-squad-row > span { overflow: hidden; text-overflow: ellipsis; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sfr-slat { animation: sf-fade 120ms linear both; }
+  .sfr-row[data-hit]::after,
+  .sfr-row[data-lock] .sfr-sweep { animation: none; opacity: 0; }
+}

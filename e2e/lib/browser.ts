@@ -75,7 +75,14 @@ export interface Frame {
   epoch?: string;
   snapshot?: {
     tournament: { id: string; slug: string };
-    auction: { current_player_id: string | null; current_bid: number; bid_count: number; status: string } | null;
+    auction: {
+      current_player_id: string | null;
+      current_bid: number;
+      bid_count: number;
+      status: string;
+      phase?: string;
+      phase_state?: { kind: string; order: string[]; turn?: number; index?: number; done?: boolean; picks?: { player_id: string; team_id: string; by: string }[] } | null;
+    } | null;
     auctionPlayers: { player_id: string; status: string; final_price: number | null; allocation?: string | null; player?: { full_name: string } }[];
     bids: { tournament_id: string; amount: number; team_id: string }[];
   };

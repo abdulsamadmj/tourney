@@ -275,26 +275,79 @@ describe('automation and the unsold-player randomiser', () => {
     await waitFor('drawn player unsold', () => latest(adminFrames)?.auctionPlayers.some(p => p.player_id === drawn && p.status === 'unsold'));
   });
 
-  it('the randomiser places the unsold players and the big screen reveals them', async () => {
-    screen = await newPage('big screen reveal', { width: 1920, height: 1080 });
-    await screen.goto(`${WEB}${T('/auction')}?theme=hammer&narrate=0&sfx=0`);
+  it('the admin removes an upcoming player from the auction', async () => {
+    const before = latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'upcoming');
+    assert.ok(before.length >= 1, 'an upcoming player to remove');
+    const row = admin.getByTestId('remove-player').first();
+    await row.click();
+    await admin.getByTestId('remove-player-confirm').click();
+    await waitFor('one player fewer in the pool', () => latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'upcoming').length === before.length - 1);
+  });
+
+  it('randomiser round: the captain on turn opens a pack; big screen and phone play it; admin opens on behalf, ends', async () => {
+    screen = await newPage('big screen rounds', { width: 1920, height: 1080 });
+    await screen.goto(`${WEB}${T('/auction')}?theme=deadline-day&narrate=0&sfx=0`);
     await screen.locator('[data-screen="live-auction"]').waitFor();
 
-    const box = admin.getByTestId('unsold-actions');
-    await box.waitFor();
     const unsoldIds = latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'unsold').map(p => p.player_id);
     assert.ok(unsoldIds.length >= 2, `at least two unsold players (${unsoldIds.length})`);
-    await admin.screenshot({ path: `${ctx.out}/console-unsold.png` });
-    await admin.getByTestId('randomise-unsold').click();
-    await admin.getByTestId('randomise-confirm').click();
-    await waitFor('every unsold player placed at random', () => {
-      const rows = latest(adminFrames)?.auctionPlayers ?? [];
-      return unsoldIds.every(id => rows.some(p => p.player_id === id && p.status === 'sold' && p.allocation === 'random'));
-    }, 15_000);
+    await admin.getByTestId('start-round').click();
+    await admin.getByTestId('start-round-confirm').click();
+    await waitFor('randomiser phase', () => latest(adminFrames)?.auction?.phase === 'randomiser');
+    await screen.locator('[data-randomiser-board]').waitFor({ timeout: 15_000 });
+    await admin.screenshot({ path: `${ctx.out}/rounds-console.png` });
 
-    await screen.locator('[data-randomiser]').waitFor({ timeout: 15_000 });
-    await screen.waitForTimeout(2500);
-    await screen.screenshot({ path: `${ctx.out}/reveal-hammer.png` });
+    // The captain whose team is on turn has an enabled OPEN PACK button.
+    let opener: Page | null = null;
+    await waitFor('a captain with OPEN PACK enabled', async () => {
+      for (const c of captains) {
+        const btn = c.page.getByTestId('open-pack');
+        if ((await btn.count()) && (await btn.isEnabled())) {
+          opener = c.page;
+          return true;
+        }
+      }
+      return false;
+    }, 15_000);
+    await (opener as unknown as Page).getByTestId('open-pack').click();
+    await waitFor('first pick', () => (latest(adminFrames)?.auction?.phase_state?.picks?.length ?? 0) >= 1, 15_000);
+    assert.equal(latest(adminFrames)!.auction!.phase_state!.picks![0].by, 'captain');
+    await (opener as unknown as Page).locator('[data-pack-opening]').waitFor({ timeout: 10_000 });
+    await screen.locator('[data-pack-opening]').waitFor({ timeout: 10_000 });
+    await screen.waitForTimeout(2600);
+    await screen.screenshot({ path: `${ctx.out}/rounds-pack-screen.png` });
+    await (opener as unknown as Page).screenshot({ path: `${ctx.out}/rounds-pack-phone.png` });
+
+    // Admin opens the next pack on the team's behalf, until the round is done.
+    await screen.waitForTimeout(4000);
+    for (let i = 0; i < 6 && !latest(adminFrames)?.auction?.phase_state?.done; i++) {
+      const n = latest(adminFrames)!.auction!.phase_state!.picks!.length;
+      await admin.getByTestId('round-open-for').click();
+      await waitFor(`pick ${n + 1}`, () => (latest(adminFrames)?.auction?.phase_state?.picks?.length ?? 0) > n || !!latest(adminFrames)?.auction?.phase_state?.done, 15_000);
+    }
+    const rows = latest(adminFrames)!.auctionPlayers;
+    assert.ok(unsoldIds.every(id => rows.some(p => p.player_id === id && p.status === 'sold' && p.allocation === 'random')), 'every unsold player placed');
+    await hold(admin, admin.getByTestId('round-end'), 1200);
+    await waitFor('back to the auction', () => latest(adminFrames)?.auction?.phase === 'auction');
+  });
+
+  it('squad reveal: big screen and captain phones show it; admin steps through and ends; back to the auction', async () => {
+    await admin.getByTestId('start-reveal').click();
+    await admin.getByTestId('start-reveal-confirm').click();
+    await waitFor('squad reveal phase', () => latest(adminFrames)?.auction?.phase === 'squad_reveal');
+    await screen.locator('[data-squad-reveal]').waitFor({ timeout: 15_000 });
+    await captains[0].page.locator('[data-squad-reveal]').waitFor({ timeout: 15_000 });
+    await screen.waitForTimeout(9000);
+    await screen.screenshot({ path: `${ctx.out}/reveal-screen.png` });
+    await captains[0].page.screenshot({ path: `${ctx.out}/reveal-phone.png` });
+    await admin.getByTestId('reveal-next').click();
+    await waitFor('second team', () => latest(adminFrames)?.auction?.phase_state?.index === 1);
+    await hold(admin, admin.getByTestId('reveal-end'), 1200);
+    await waitFor('done', () => latest(adminFrames)?.auction?.phase === 'done');
+    await screen.locator('[data-squads-board]').waitFor({ timeout: 15_000 });
+    await screen.screenshot({ path: `${ctx.out}/squads-board.png` });
+    await admin.getByTestId('back-to-auction').click();
+    await waitFor('live auction again', () => latest(adminFrames)?.auction?.phase === 'auction');
   });
 
   it('no unexpected page errors (automation and randomiser)', () => {
