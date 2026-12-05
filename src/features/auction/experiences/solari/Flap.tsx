@@ -1,4 +1,6 @@
 import React, { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import type { ResolvedBadge } from '../../live/teamBadge';
 
 /* =============================================================================
    Split-flap tiles.
@@ -398,15 +400,32 @@ export const FlapRow: React.FC<FlapRowProps> = ({
   );
 };
 
-/** Square crest tile: monogram on team primary, seam across the middle. */
+/**
+ * Square crest tile: monogram on team primary, seam across the middle. With a club badge
+ * (`badge`) the tile turns into a plate holding the badge, the team colour kept as the tile's
+ * left stripe (`stripe`, else `edge`, else `fill`) and the flap seam still across the middle.
+ */
 export const CrestTile: React.FC<{
   label: string;
   fill: string;
   ink: string;
   edge?: string;
+  badge?: ResolvedBadge;
+  /** Team colour for the stripe on a badge plate (defaults to edge / fill). */
+  stripe?: string;
   className?: string;
   style?: React.CSSProperties;
-}> = ({ label, fill, ink, edge, className, style }) => (
+}> = ({ label, fill, ink, edge, badge, stripe, className, style }) =>
+  badge?.kind === 'logo' ? (
+    <span
+      className={`sf-badge-tile relative inline-flex items-center justify-center shrink-0 ${className ?? ''}`}
+      style={{ width: '1em', height: '1em', ...style, ['--sf-stripe' as string]: stripe ?? edge ?? fill }}
+      aria-hidden="true"
+      {...badgeAttrs(badge)}
+    >
+      <BadgeImage badge={badge} />
+    </span>
+  ) : (
   <span
     className={`relative inline-flex items-center justify-center shrink-0 font-display font-bold leading-none ${className ?? ''}`}
     style={{
@@ -422,7 +441,7 @@ export const CrestTile: React.FC<{
   >
     <span style={{ fontSize: '0.5em', letterSpacing: '0.02em', paddingTop: '0.06em' }}>{label}</span>
   </span>
-);
+  );
 
 /** Board-style short team name: drop FC/SC/United style suffixes. */
 export function boardName(name: string | null | undefined): string {

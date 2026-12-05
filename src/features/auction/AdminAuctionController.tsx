@@ -12,7 +12,7 @@ import { Modal } from '@/components/ui/Modal';
 import { BACKEND } from '@/lib/backend';
 import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
 import { InviteLinkCard } from '@/features/admin/CaptainsInvitePage';
-import { lotNumberOf, memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
+import { lotNumberOf, memberCount, useBadgePreload, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
 import { ClockSettings } from './console/ClockSettings';
 import { EventLog } from './console/EventLog';
@@ -21,7 +21,7 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
-import { WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
+import { ReplayButton, WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
 import {
   AddToTeamDialog,
   AssignPlayerDialog,
@@ -49,6 +49,7 @@ type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
 export const AdminAuctionController: React.FC = () => {
   const { success, error, info } = useToast();
   const live = useLiveAuction();
+  useBadgePreload(live.teams);
   const { auction, settings } = live;
   const rules = bidRules(settings);
   const [actionLoading, setActionLoading] = useState(false);
@@ -1277,6 +1278,13 @@ const TeamsColumn: React.FC<{
               to={path('/wrapped')}
               newTab
               label="Wrapped"
+              className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
+            />
+          )}
+          {wrapped && (
+            <ReplayButton
+              to={path('/replay')}
+              newTab
               className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
             />
           )}

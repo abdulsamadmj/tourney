@@ -4,14 +4,16 @@ export { intensityUrlOverride } from '@/features/auction/live/intensity';
 export const ANNOUNCER_STORAGE_KEY = 'tinker_announcer';
 export const ANNOUNCER_URL_PARAM = 'narrate';
 
-/** Where the narrator runs: the /auction projector screen or a console (captain). */
-export type AnnouncerContext = 'screen' | 'console';
+/** Where the narrator runs: the /auction projector screen, a console (captain) or the auction replay. */
+export type AnnouncerContext = 'screen' | 'console' | 'replay';
 
 export interface AnnouncerPref {
   /** On/off on the /auction screen (null = default: ON). */
   screen: boolean | null;
   /** On/off in the captain console (null = default: OFF). */
   console: boolean | null;
+  /** On/off in the auction replay (null = default: OFF). */
+  replay: boolean | null;
   /** Chosen voice name (null = auto: best male English voice). */
   voice: string | null;
   /** 0.5..1.5, default 1.0. */
@@ -35,6 +37,7 @@ export interface AnnouncerPref {
 export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = {
   screen: null,
   console: null,
+  replay: null,
   voice: null,
   rate: 1,
   pitch: 0.85,
@@ -46,7 +49,7 @@ export const DEFAULT_ANNOUNCER_PREF: AnnouncerPref = {
   pitchLift: true,
 };
 
-/** Default on/off per context: ON for the projector screen, OFF in consoles. */
+/** Default on/off per context: ON for the projector screen, OFF in consoles and the replay. */
 export const defaultNarratorOn = (ctx: AnnouncerContext) => ctx === 'screen';
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
@@ -61,6 +64,7 @@ export function parseAnnouncerPref(raw: string | null | undefined): AnnouncerPre
     return {
       screen: bool(v.screen),
       console: bool(v.console),
+      replay: bool(v.replay),
       voice: typeof v.voice === 'string' && v.voice ? v.voice : null,
       rate: num(v.rate, DEFAULT_ANNOUNCER_PREF.rate, 0.5, 1.5),
       pitch: num(v.pitch, DEFAULT_ANNOUNCER_PREF.pitch, 0.5, 1.5),
@@ -82,7 +86,7 @@ export function serializeAnnouncerPref(p: AnnouncerPref): string {
 
 /** Effective on/off for a context (pref, else the context default). */
 export function narratorOn(p: AnnouncerPref, ctx: AnnouncerContext): boolean {
-  const v = ctx === 'screen' ? p.screen : p.console;
+  const v = ctx === 'screen' ? p.screen : ctx === 'replay' ? p.replay : p.console;
   return v ?? defaultNarratorOn(ctx);
 }
 

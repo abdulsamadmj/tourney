@@ -1,5 +1,6 @@
 export * from './types';
-export { useLiveAuction, type UseLiveAuctionOptions } from './useLiveAuction';
+export { useLiveAuction, deriveLiveState, withClockWindow, currentLotBids, type UseLiveAuctionOptions, type DerivedLiveState } from './useLiveAuction';
+export { StageClockContext, useStageClock, stageSecondsLeft, WALL_CLOCK, type StageClock } from './stageClock';
 export { useOverlayQueue, OVERLAY_RULES, type OverlayQueue, type ActiveOverlay } from './useEventQueue';
 export { AuctionOverlayHost, type AuctionOverlayHostProps } from './AuctionOverlayHost';
 export { useCountdown } from './useCountdown';
@@ -12,3 +13,18 @@ export { lastLotOf, lotNumberOf, type LastLot } from './lastLot';
 export { bidRules, maxAffordableBid, type BidRules } from './bidRules';
 export * from './intensity';
 export { useAuctionIntensity, useAuctionIntensityState, AuctionIntensityStore, type AuctionIntensitySnapshot } from './useAuctionIntensity';
+export {
+  badgeUrl,
+  badgeRecord,
+  badgeTone,
+  markBadgeFailed,
+  markBadgeLoaded,
+  preloadBadge,
+  preloadBadges,
+  resolveBadge,
+  useBadgePreload,
+  useResolvedBadge,
+  type BadgeTone,
+  type BadgeRecord,
+  type ResolvedBadge,
+} from './teamBadge';

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Player, Team } from '@/types/database.types';
 import { monogram, readableInk, stageSizeOf, teamFill } from '../../live';
+import { BadgeImage, badgeAttrs, useTeamBadge } from '../../console/TeamBadge';
 
 /* ==========================================================================
    TINKER v2 shared bits: timing, team colour, crest, photo, fit-to-width type.
@@ -17,7 +18,7 @@ export const EASE_OVER = [0.34, 1.56, 0.64, 1] as const;
 export const TK_BG = '#FFFFFF';
 export const TK_INK = '#000000';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on white (secondary when the primary would vanish on paper). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -113,13 +114,23 @@ export function useFitWidth<T extends HTMLElement>(deps: unknown[]) {
 }
 
 /* ------------------------------------------------------------------- crest
-   A flat square in team primary, Anton monogram in readable ink, 1px ink border. */
+   A flat square in team primary, Anton monogram in readable ink, 1px ink border. With an uploaded
+   club badge: the same square as a paper plate (dark plate for white artwork), the badge contained
+   inside and the team colour kept as an inner keyline. */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
   className?: string;
   style?: React.CSSProperties;
 }> = ({ team, className = '', style }) => {
+  const badge = useTeamBadge(team);
   const fill = team ? fillOf(team) : 'transparent';
+  if (team && badge.kind === 'logo') {
+    return (
+      <span className={`tk-crest ${className}`} style={{ ['--tk-team' as string]: fill, ...style }} aria-hidden="true" {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
   return (
     <span
       className={`tk-crest ${className}`}

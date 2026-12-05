@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Player, Team } from '@/types/database.types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
 
 /** Paper + ink hexes (for luminance maths only; styling uses tokens). */
 export const PAPER = '#F1EBDD';
@@ -187,21 +188,38 @@ export function readAnchor(name: string, liveOnly = false): AnchorRect | null {
 
 /* ---------------------------------------------------------------------------
    Crest: a round sticker, flat team fill, ink outline, white die-cut border.
+   With an uploaded club badge: the same sticker, a paper plate inside a team-colour ring, the
+   badge printed in the middle (monogram again if the image fails).
    --------------------------------------------------------------------------- */
 export const Crest: React.FC<{ team: Team | null | undefined; size?: string; className?: string; style?: React.CSSProperties }> = ({
   team,
   size = '2.4em',
   className = '',
   style,
-}) => (
-  <span
-    className={`mp-crest ${className}`}
-    style={{ ['--s' as string]: size, background: fillOf(team), color: inkOn(team), ...style }}
-    aria-hidden
-  >
-    {team ? monogram(team.name) : '—'}
-  </span>
-);
+}) => {
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    return (
+      <span
+        className={`mp-crest ${className}`}
+        style={{ ['--s' as string]: size, ['--mp-ring' as string]: fillOf(team), color: inkOn(team), ...style }}
+        aria-hidden
+        {...badgeAttrs(badge)}
+      >
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`mp-crest ${className}`}
+      style={{ ['--s' as string]: size, background: fillOf(team), color: inkOn(team), ...style }}
+      aria-hidden
+    >
+      {team ? monogram(team.name) : '—'}
+    </span>
+  );
+};
 
 /* ---------------------------------------------------------------------------
    Halftone duotone photo. Petrol screen at 15°, plus a lighter vermilion

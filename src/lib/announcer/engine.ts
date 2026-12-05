@@ -1025,7 +1025,7 @@ class AnnouncerEngine {
   /** Turn the narrator on/off for the active context (persisted; clears a `?narrate` override). */
   setOn(on: boolean) {
     this.forcedOn = null;
-    this.setPref(this.context === 'screen' ? { screen: on } : { console: on });
+    this.setPref(this.context === 'screen' ? { screen: on } : this.context === 'replay' ? { replay: on } : { console: on });
     if (on) {
       this.claim();
       this.maybeLoadNeural();

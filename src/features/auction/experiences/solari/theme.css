@@ -33,6 +33,33 @@
   --flap-ms: 45ms;
   --sf-ink-dim: rgba(242, 235, 221, 0.7);
   --sf-texture: none;
+
+  /* club badge plates (teams.logo_url): board cream for dark artwork, flap black for white artwork */
+  --badge-plate-light: #F2EBDD;
+  --badge-plate-dark: #1C1A16;
+}
+
+/* Club badge in a crest tile: a cream (or flap-black) plate, the team colour as the tile's left
+   stripe, the badge contained, the flap seam still across the middle. */
+.sf-badge-tile {
+  background: var(--badge-plate);
+  border-radius: 2px;
+  box-shadow: inset 0.1em 0 0 var(--sf-stripe, var(--accent));
+  padding: 0.08em 0.06em 0.08em 0.16em;
+  overflow: hidden;
+}
+.sf-badge-tile[data-badge-tone='opaque'] { padding: 0.04em 0.03em 0.04em 0.13em; }
+/* a wide wordmark badge gets a wider tile (two flaps' worth) so it does not shrink to a sliver */
+.sf-badge-tile[data-badge-shape='wide'] { width: 1.45em !important; }
+.sf-badge-tile::after {
+  content: '';
+  position: absolute;
+  left: 0.1em;
+  right: 0;
+  top: 50%;
+  height: max(1px, 0.025em);
+  background: rgb(5 5 4 / 0.45);
+  pointer-events: none;
 }
 
 /* Restyles live in the components layer so Tailwind utilities (absolute, hidden,

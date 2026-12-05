@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent } from '../types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
 
 /** Studio white and ink (token values, used only for luminance maths on team colours). */
 export const KL_BG = '#EFF4F5';
@@ -17,7 +18,7 @@ export const EASE_IN = [0.6, 0, 0.8, 0.2] as const;
 export const SHUT = 'inset(50% 0% 50% 0%)';
 export const OPEN = 'inset(0% 0% 0% 0%)';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on studio white (secondary when the primary would vanish). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -141,6 +142,24 @@ export const Crest: React.FC<{
   const fill = onFill ? alt : primary;
   const edge = !onFill && team && fill !== team.primary_color ? team.primary_color : null;
   const bar = onFill ? null : team?.secondary_color && team.secondary_color !== fill ? team.secondary_color : null;
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    // Club badge: the block becomes a neutral plate framed in the team colour (the secondary when
+    // the crest sits on its own team fill), the secondary bar kept along the bottom.
+    const frame = onFill ? alt : primary;
+    const under = onFill ? null : bar ?? (team.secondary_color !== frame ? team.secondary_color : null);
+    return (
+      <span
+        className={`kl-crest ${className}`}
+        style={{ ...(size ? { ['--s' as string]: size } : null), ['--kl-crest-frame' as string]: frame, ...style }}
+        aria-hidden="true"
+        {...badgeAttrs(badge)}
+      >
+        <BadgeImage badge={badge} />
+        {under && <i className="kl-crest-bar" style={{ background: under }} />}
+      </span>
+    );
+  }
   return (
     <span
       className={`kl-crest ${className}`}

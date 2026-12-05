@@ -10,7 +10,7 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Download, Images, Link2, Loader2, Pause, Play, Share2, X } from 'lucide-react';
+import { Check, Download, History, Images, Link2, Loader2, Pause, Play, Share2, X } from 'lucide-react';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
@@ -111,10 +111,10 @@ export const WrappedPage: React.FC = () => {
       </div>
     );
   }
-  return <StoryViewer stats={load.stats} shareUrl={shareUrl} homePath={path('/')} />;
+  return <StoryViewer stats={load.stats} shareUrl={shareUrl} homePath={path('/')} replayPath={path('/replay')} />;
 };
 
-const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: string }> = ({ stats, shareUrl, homePath }) => {
+const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: string; replayPath: string }> = ({ stats, shareUrl, homePath, replayPath }) => {
   const themed = useWrappedSkin();
   // `?skin=shared` shows the shared skin in any theme (to compare with a theme's own)
   const { Slide } = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('skin') === 'shared' ? sharedWrappedSkin : themed;
@@ -366,6 +366,13 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
           {copied ? <Check size={18} /> : <Link2 size={18} />}
           <span>{copied ? 'Copied' : 'Copy link'}</span>
         </button>
+        {/* The outro: the whole auction, played back on the big screen */}
+        {stats.finished && index === count - 1 && (
+          <Link to={replayPath} className="wr-btn" data-action="replay">
+            <History size={18} />
+            <span>Replay</span>
+          </Link>
+        )}
       </div>
 
       {readyShare && (

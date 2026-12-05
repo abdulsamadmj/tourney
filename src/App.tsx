@@ -13,6 +13,8 @@ import { tPath } from '@/lib/tournament/paths';
 /** Auction Wrapped: the public story page, and the dev-only slide preview for skin authors. */
 const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedPage'));
 const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/WrappedDevPreview'));
+/** Auction replay: the finished auction played back on the big-screen stage (public). */
+const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
 const WRAPPED_DEV = import.meta.env.DEV || PUBLIC_DEMO;
 
@@ -164,6 +166,15 @@ export const App: React.FC = () => {
                   element={
                     <React.Suspense fallback={<div className="fixed inset-0 bg-black" />}>
                       <WrappedPage />
+                    </React.Suspense>
+                  }
+                />
+                {/* Auction replay on the big-screen stage (public like the big screen, no site chrome) */}
+                <Route
+                  path="replay"
+                  element={
+                    <React.Suspense fallback={<div className="fixed inset-0 bg-bg" />}>
+                      <ReplayPage />
                     </React.Suspense>
                   }
                 />

@@ -9,7 +9,7 @@ import { lineOf } from '../../../rounds/formation';
 import { sortMembers } from '../../../rounds/SquadReveal';
 import { useViewport } from '../../../rounds/shared';
 import { usePrefersReducedMotion } from '../../../live/useReducedMotion';
-import { EASE_SNAP, Shield, fillOf, inkOn, nameScale, pad2, posShort, splitName } from '../shared';
+import { Chip, EASE_SNAP, Shield, fillOf, inkOn, nameScale, pad2, posShort, splitName } from '../shared';
 import { NewsTicker } from './parts';
 import './rounds.css';
 
@@ -111,6 +111,7 @@ export const DeadlineRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, 
                   <span className="dd-plate dd-plate--white ddr-rb-next">
                     <span className="dd-in">
                       <span className="dd-label">Next</span>
+                      <Chip team={next} />
                       <b className="dd-display">{next.name}</b>
                     </span>
                   </span>

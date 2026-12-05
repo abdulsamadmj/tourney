@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import type { Team } from '@/types/database.types';
-import { monogram } from '../../../live';
+import { monogram, resolveBadge } from '../../../live';
 import { HM_BG, fillOf, inkOn } from '../shared';
 import { BLOCK, GAVEL } from '../rig';
 
@@ -152,7 +152,31 @@ export function dotTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
+
+const badgeImages = new Map<string, HTMLImageElement>();
+
+/**
+ * The club badge as a drawable image, or null (no badge, failed, or not loaded yet: then `onReady`
+ * fires once it has loaded). Cross-origin badges are requested with CORS: a canvas painted with
+ * an image without CORS headers could not be uploaded to WebGL, so such a badge stays a monogram
+ * on the 3D paddle (the 2D crests still show it).
+ */
+function badgeImage(team: TeamLike, onReady?: () => void): { img: HTMLImageElement; light: boolean } | null {
+  const b = resolveBadge(team);
+  if (b.kind !== 'logo' || typeof Image === 'undefined') return null;
+  let img = badgeImages.get(b.src);
+  if (!img) {
+    img = new Image();
+    if (/^https?:/i.test(b.src) && !b.src.startsWith(location.origin)) img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.src = b.src;
+    badgeImages.set(b.src, img);
+  }
+  if (img.complete && img.naturalWidth > 0) return { img, light: b.tone === 'light' };
+  if (onReady && !img.complete) img.addEventListener('load', onReady, { once: true });
+  return null;
+}
 
 /**
  * Badge face (256px): team primary above a diagonal, secondary below, monogram in readable ink.
@@ -213,7 +237,7 @@ export function paddleHandleGeometry(): THREE.LatheGeometry {
  * Bid paddle face (256px): the club crest printed on the round head: team primary disc with a
  * secondary ring and the monogram in readable ink. Blank (ivory) when no club.
  */
-export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null) {
+export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null, onBadgeReady?: () => void) {
   const g = c.getContext('2d')!;
   const S = c.width;
   g.clearRect(0, 0, S, S);
@@ -224,6 +248,25 @@ export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null) {
   }
   const primary = fillOf(team);
   const secondary = team.secondary_color || primary;
+  const badge = badgeImage(team, onBadgeReady);
+  if (badge) {
+    // Club badge printed on an ivory (or walnut, for white artwork) disc in a team-colour rim.
+    g.fillStyle = primary;
+    g.fillRect(0, 0, S, S);
+    g.fillStyle = badge.light ? '#1B1410' : '#F5EFE2';
+    g.beginPath();
+    g.arc(S / 2, S / 2, S * 0.4, 0, Math.PI * 2);
+    g.fill();
+    const box = S * 0.54;
+    const { naturalWidth: w, naturalHeight: h } = badge.img;
+    const k = Math.min(box / w, box / h);
+    try {
+      g.drawImage(badge.img, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
+    } catch {
+      /* undecodable: plate only */
+    }
+    return;
+  }
   g.fillStyle = secondary;
   g.fillRect(0, 0, S, S);
   g.fillStyle = primary;
