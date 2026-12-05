@@ -4,6 +4,7 @@ import { ownerTournament, requireUser, room, scopedActor, visibleTournament, typ
 import { getAuction, listAuctionPlayers, listBids } from '../db/queries';
 import { HttpError, ID_RE, badRequest, id, int, json, readJson, str } from '../http';
 import { LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
+import { prewarmOg } from '../og/prewarm';
 
 /** GET /api/tournaments/:id/auction -> auction with current_player and current_bidder_team, or null */
 export async function auction(c: Ctx, p: Record<string, string>): Promise<Response> {
@@ -141,6 +142,11 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
   }
   const result = (await room(c.env, p.id).command(p.id, actor, cmd)) as CommandResult;
   if (!result.ok) throw new HttpError(result.error.status, result.error.message, result.error.code);
+  // Link preview images: the auction going live / paused / completed (every card that shows the
+  // auction), the squad reveal ending (the auction is done); a nomination can make a pending auction
+  // live (the auction card). The renderer redraws only what changed (worker/og/renderer.ts).
+  if (cmd.op === 'status' || cmd.op === 'reveal_end') prewarmOg(c, p.id, ['auction', 'wrapped', 'replay']);
+  else if (cmd.op === 'nominate') prewarmOg(c, p.id, ['auction']);
   return json(result.data);
 }
 

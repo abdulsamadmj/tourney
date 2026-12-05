@@ -1,13 +1,11 @@
 /**
- * Dev / demo-build preview of the link preview cards: `/dev/og?kind=<kind>&theme=<id>`.
+ * Dev / demo-build preview of the in-app link preview card: `/dev/og?kind=<kind>&theme=<id>`.
  * Renders one 1200x630 card at 1:1 from sample data (no chrome). The root gets `data-og-ready`
- * once fonts and images have loaded. Options:
+ * once fonts and images have loaded. The images links show are drawn on the server from the same
+ * design (src/lib/og/cardHtml.ts; a live tournament's card page is /og/card/<slug>/<kind>). Options:
  *   &auction=before|live|after   auction state (default after)
  *   &logo=0                      no tournament / team logos (monogram fallbacks)
  *   &long=1                      a very long tournament name
- *   &export=1                    also run the real export (render.ts) and show the encoded image;
- *                                the root then carries data-og-export="<type>:<bytes>" and
- *                                window.__ogExport holds the image as a data URL.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -16,7 +14,6 @@ import { waitForAssets } from '@/features/auction/wrapped/assets';
 import { OG_H, OG_KINDS, OG_W, isOgKind, type OgKind } from '@/lib/og/contract';
 import type { OgAuctionState, OgCardData } from '@/lib/og/inputs';
 import { OgCard } from './OgCard';
-import { renderOgImage } from './render';
 
 const BADGES = ['red-titans', 'blue-thunder', 'golden-hawks', 'neon-strikers'].map(b => `/samples/badges/${b}.svg`);
 
@@ -51,12 +48,6 @@ export function sampleOgData(theme: string, o: { auction?: OgAuctionState; logos
   };
 }
 
-declare global {
-  interface Window {
-    __ogExport?: string;
-  }
-}
-
 export const OgDevPreview: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
   const raw = params.get('kind');
@@ -65,11 +56,8 @@ export const OgDevPreview: React.FC = () => {
   const auction: OgAuctionState = auctionRaw === 'before' || auctionRaw === 'live' ? auctionRaw : 'after';
   const { themeId } = useTheme();
   const data = sampleOgData(themeId, { auction, logos: params.get('logo') !== '0', long: params.get('long') === '1' });
-  const doExport = params.get('export') === '1';
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
-  const [exported, setExported] = useState<{ url: string; type: string; bytes: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const prev = { margin: document.body.style.margin, bg: document.body.style.background };
@@ -86,36 +74,19 @@ export const OgDevPreview: React.FC = () => {
     setReady(false);
     (async () => {
       if (ref.current) await waitForAssets(ref.current);
-      if (!alive) return;
-      if (doExport) {
-        try {
-          const img = await renderOgImage(kind, data, themeId);
-          const url = await new Promise<string>(r => {
-            const fr = new FileReader();
-            fr.onload = () => r(String(fr.result));
-            fr.readAsDataURL(img.blob);
-          });
-          if (!alive) return;
-          window.__ogExport = url;
-          setExported({ url, type: img.type, bytes: img.blob.size });
-        } catch (e) {
-          if (alive) setError(e instanceof Error ? e.message : String(e));
-        }
-      }
       if (alive) setReady(true);
     })();
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, themeId, doExport]);
+  }, [kind, themeId]);
 
   return (
-    <div data-og-ready={ready ? '' : undefined} data-og-export={exported ? `${exported.type}:${exported.bytes}` : undefined} data-og-error={error ?? undefined}>
+    <div data-og-ready={ready ? '' : undefined}>
       <div style={{ width: OG_W, height: OG_H, overflow: 'hidden', position: 'relative' }}>
         <OgCard ref={ref} kind={kind} data={data} theme={themeId} />
       </div>
-      {exported && <img src={exported.url} alt="Exported card" width={OG_W} height={OG_H} style={{ display: 'block', marginTop: 8 }} />}
     </div>
   );
 };

@@ -38,8 +38,8 @@ beforeAll(async () => {
   const b = await createTournament(owner, { name: 'Hidden Secret Cup', slug: `seo-priv-${tag}`, venue_name: 'Secret Ground', is_public: false });
   pub = { id: a.tournament.id, slug: a.tournament.slug };
   priv = { id: b.tournament.id, slug: b.tournament.slug };
-  // What WP2 stores after rendering the images, and a theme (written before the first page read: the
-  // meta row is edge-cached for 60 s).
+  // A theme, and old in-browser image entries (written before the first page read: the meta row is
+  // edge-cached for 60 s). The `?v=` no longer comes from them: the server hashes what the card shows.
   const extra = JSON.stringify({
     theme: 'solari',
     og: { tournament: { hash: 'h1a2b3' }, wrapped: { hash: 'w9', inputs: '0123abcd', type: 'jpeg', summary: 'Top signing: Rahul to Blue FC for 420' } },
@@ -74,7 +74,7 @@ describe('page metadata', () => {
     expect(jsonLd(html)).toBeNull();
   });
 
-  it('GET /t/<public>: tournament tags, escaped name, stored image hash, theme colour, JSON-LD', async () => {
+  it('GET /t/<public>: tournament tags, escaped name, the image input hash, theme colour, JSON-LD', async () => {
     const { res, html } = await page(`/t/${pub.slug}?ref=share`);
     expect(res.status).toBe(200);
     const escaped = 'Evil &quot;Cup&quot; &lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; co';
@@ -82,7 +82,12 @@ describe('page metadata', () => {
     const t = tags(html);
     expect(t['og:title']).toBe(`${escaped} · Tourney`);
     expect(t['og:description']).toContain('Tinker Arena · 12 Dec 2026');
-    expect(t['og:image']).toBe(`${BASE}/og/t/${pub.slug}/tournament.png?v=h1a2b3`);
+    expect(t['og:image']).toMatch(new RegExp(`^${BASE}/og/t/${pub.slug}/tournament\\.png\\?v=[0-9a-f]{16}$`));
+    // the hash of what the server card shows
+    const card = await fetch(`${BASE}/og/card/${pub.slug}/tournament`);
+    expect(t['og:image'].endsWith(`?v=${card.headers.get('x-og-hash')}`)).toBe(true);
+    await card.body?.cancel();
+    expect(t['og:image:type']).toBe('image/png');
     expect(t['twitter:image']).toBe(t['og:image']);
     expect(t['theme-color']).toBe('#0C0B09');
     expect(t.robots).toContain('index');
@@ -94,20 +99,23 @@ describe('page metadata', () => {
     expect(ld?.location).toMatchObject({ name: 'Tinker Arena' });
   });
 
-  it('GET /t/<public>/wrapped?slide=3: Wrapped title, stored summary, wrapped image, canonical without the query', async () => {
+  it('GET /t/<public>/wrapped?slide=3: Wrapped title, wrapped image, canonical without the query', async () => {
     const { html } = await page(`/t/${pub.slug}/wrapped?slide=3`);
     const t = tags(html);
     expect(t['og:title']).toMatch(/^Auction Wrapped · Evil/);
-    expect(t['og:description']).toBe('Top signing: Rahul to Blue FC for 420');
-    expect(t['og:image']).toBe(`${BASE}/og/t/${pub.slug}/wrapped.png?v=w9`);
-    expect(t['og:image:type']).toBe('image/jpeg');
+    // No auction yet: the generic line (a stored summary is not trusted), and the tournament card's hash.
+    expect(t['og:description']).toMatch(/^The story of the Evil/);
+    const v = new URL(t['og:image'].replace(/&amp;/g, '&')).searchParams.get('v');
+    expect(t['og:image']).toBe(`${BASE}/og/t/${pub.slug}/wrapped.png?v=${v}`);
+    expect(tags((await page(`/t/${pub.slug}`)).html)['og:image']).toBe(`${BASE}/og/t/${pub.slug}/tournament.png?v=${v}`);
+    expect(t['og:image:type']).toBe('image/png');
     expect(canonical(html)).toBe(`${BASE}/t/${pub.slug}/wrapped`);
   });
 
   it('GET /t/<public>/auction and /admin: auction image; admin noindex without JSON-LD', async () => {
     const auction = tags((await page(`/t/${pub.slug}/auction`)).html);
     expect(auction['og:title']).toMatch(/^Live auction · /);
-    expect(auction['og:image']).toBe(`${BASE}/og/t/${pub.slug}/auction.png?v=0`);
+    expect(auction['og:image']).toMatch(new RegExp(`^${BASE}/og/t/${pub.slug}/auction\\.png\\?v=[0-9a-f]{16}$`));
     const { res, html } = await page(`/t/${pub.slug}/admin/teams`);
     expect(tags(html).robots).toBe('noindex, nofollow');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');

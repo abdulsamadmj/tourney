@@ -84,6 +84,7 @@ import {
 } from '../platform/settings';
 import { STORAGE_INFO_COLUMNS, storageInfo } from '../platform/storage';
 import { deleteTournament as deleteTenant, transferOwner } from './tenants';
+import { prewarmOg } from '../og/prewarm';
 
 type Params = Record<string, string>;
 
@@ -457,6 +458,7 @@ export async function enableTournament(c: Ctx, p: Params): Promise<Response> {
   );
   notify(c, t.id, 'auction', 'tournament_enabled');
   notify(c, t.id, 'matches', 'tournament_enabled');
+  prewarmOg(c, t.id);
   return json(OK);
 }
 
@@ -470,6 +472,7 @@ export async function setVisibility(c: Ctx, p: Params): Promise<Response> {
     [c.env.DB.prepare('UPDATE tournaments SET is_public = ?, updated_at = ? WHERE id = ?').bind(isPublic ? 1 : 0, new Date().toISOString(), t.id)],
     { action: 'tournament.visibility', ...tournamentTarget(t), detail: { is_public: isPublic } },
   );
+  if (isPublic) prewarmOg(c, t.id);
   return json(OK);
 }
 

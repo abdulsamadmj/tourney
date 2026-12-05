@@ -37,6 +37,7 @@ import { storedTrackProblem } from './wrapped';
 import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
+import { prewarmOg } from '../og/prewarm';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
 
@@ -161,6 +162,8 @@ export async function updateTournament(c: Ctx, p: Record<string, string>): Promi
   const t = await updateRow(db, 'tournaments', { col: 'id', val: p.id }, values);
   notify(c, p.id, 'auction', 'tournament');
   notify(c, p.id, 'matches', 'tournament');
+  // Name, logo, dates, venue, visibility: redraw the link preview images that changed.
+  prewarmOg(c, p.id);
   return json(t);
 }
 
@@ -264,6 +267,8 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
       .run();
   }
   notify(c, p.id, 'auction', 'settings');
+  // The theme (the only setting a card shows): redraw the link preview images that changed.
+  if (extra) prewarmOg(c, p.id);
   return json(s);
 }
 
@@ -337,6 +342,7 @@ export async function createTeam(c: Ctx): Promise<Response> {
       .bind(crypto.randomUUID(), tournamentId, teamId, settings.token_budget_per_team, now),
   ]);
   notify(c, tournamentId, 'auction', 'team');
+  prewarmOg(c, tournamentId);
   return json(decodeRow<Team>('teams', (teamRes.results as Record<string, unknown>[])[0]), 201);
 }
 
@@ -370,6 +376,7 @@ export async function updateTeam(c: Ctx, p: Record<string, string>): Promise<Res
   }
   const t = await updateRow<Team>(db, 'teams', { col: 'id', val: p.id }, values);
   notify(c, t.tournament_id, 'auction', 'team');
+  prewarmOg(c, t.tournament_id);
   return json(t);
 }
 
@@ -378,6 +385,7 @@ export async function deleteTeam(c: Ctx, p: Record<string, string>): Promise<Res
   const { tournamentId } = await requireRowRole(c, 'teams', p.id, 'admin');
   await c.env.DB.prepare('DELETE FROM teams WHERE id = ?').bind(p.id).run();
   notify(c, tournamentId, 'auction', 'team');
+  prewarmOg(c, tournamentId);
   notify(c, tournamentId, 'matches', 'team');
   return json({ success: true });
 }
@@ -618,6 +626,8 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
   if (plan.length) await db.batch(plan);
   notify(c, player.tournament_id, 'auction', 'player');
   if (plan.length) notify(c, player.tournament_id, 'auction', 'team');
+  // A player's name or photo is on the Wrapped card when they are the top signing.
+  prewarmOg(c, player.tournament_id, ['wrapped']);
   return json(player);
 }
 

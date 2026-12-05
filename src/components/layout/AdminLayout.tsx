@@ -2,7 +2,6 @@ import React from 'react';
 import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks, HardDrive } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { useTournament } from '@/features/tournament/TournamentContext';
-import { useOgAutoRefresh } from '@/features/og/useOgAutoRefresh';
 import { RailLayout, type RailItem } from './RailLayout';
 
 const ADMIN_ITEMS: RailItem[] = [
@@ -23,8 +22,6 @@ const ADMIN_ITEMS: RailItem[] = [
 export const AdminLayout: React.FC = () => {
   const { profile } = useAuth();
   const { viewer } = useTournament();
-  // Link preview images: redrawn in the background when what they show changes (organisers only).
-  useOgAutoRefresh();
   return (
     <RailLayout
       items={ADMIN_ITEMS}

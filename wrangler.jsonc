@@ -9,6 +9,9 @@
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
 
+  // src/features/og/og.css is bundled as text for the server-drawn link preview cards (worker/og/card.ts).
+  "rules": [{ "type": "Text", "globs": ["**/*.css"], "fallthrough": true }],
+
   // Built SPA (npm run build -> dist). The Worker runs first for the API, media, the OG images,
   // robots.txt / sitemap.xml and the page routes (worker/pages.ts puts each page's link-preview
   // tags into index.html, docs/design/LINK_PREVIEWS.md). Every other path, /assets/* and the
@@ -60,11 +63,23 @@
   ],
 
   // One AuctionRoom per tournament: serialises bids/sales/nominations and fans out
-  // realtime events over hibernatable WebSockets.
+  // realtime events over hibernatable WebSockets. One OgRenderer for the whole app: draws the
+  // link preview images with Browser Run, one browser at a time, within the daily budget
+  // (worker/og/renderer.ts, docs/design/LINK_PREVIEWS.md "Server rendering").
   "durable_objects": {
-    "bindings": [{ "name": "AUCTION_ROOM", "class_name": "AuctionRoom" }]
+    "bindings": [
+      { "name": "AUCTION_ROOM", "class_name": "AuctionRoom" },
+      { "name": "OG_RENDERER", "class_name": "OgRenderer" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AuctionRoom"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AuctionRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["OgRenderer"] }
+  ],
+
+  // Cloudflare Browser Run (formerly Browser Rendering) for the link preview images, through
+  // @cloudflare/puppeteer. Workers Free: 10 browser minutes a day, 1 new browser per 20 s.
+  "browser": { "binding": "BROWSER" },
 
   "vars": {
     // Prefix for media URLs written into photo_url/logo_url. "/media" serves R2 through
@@ -99,8 +114,10 @@
   // that sealed rows still use.
   "secrets": { "required": ["BETTER_AUTH_SECRET"] },
 
-  // Daily cleanup of expired sessions, old sign-in attempts, rate events and invites.
-  "triggers": { "crons": ["17 3 * * *"] },
+  // "17 3 * * *": daily cleanup of expired sessions, old sign-in attempts, rate events and invites.
+  // "*/30 * * * *": link preview images of recently changed public tournaments that are out of
+  // date (at most 8 per run, worker/og/renderer.ts).
+  "triggers": { "crons": ["17 3 * * *", "*/30 * * * *"] },
 
   "observability": { "enabled": true, "head_sampling_rate": 1 }
 }

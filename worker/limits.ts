@@ -61,6 +61,7 @@ export const RATE_BUCKETS = {
   soundSearch: 'sound_search',
   wrappedTrack: 'wrapped_track',
   ogImage: 'og_image',
+  ogRefresh: 'og_refresh',
 } as const;
 
 /** POST /api/auth/google/start with intent `continue`: per IP per hour. */
@@ -159,6 +160,17 @@ export const ogImageRateRule = (tournamentId: string): RateRule => ({
   max: OG_IMAGES_PER_TOURNAMENT_HOUR,
   windowSec: HOUR,
   message: 'Too many link preview updates for this tournament. Try again in a while.',
+});
+
+/** Settings > Link previews > "Refresh link previews" (a server re-render, worker/routes/og.ts): per tournament per hour. */
+export const OG_REFRESHES_PER_TOURNAMENT_HOUR = 6;
+
+export const ogRefreshRateRule = (tournamentId: string): RateRule => ({
+  bucket: RATE_BUCKETS.ogRefresh,
+  key: tournamentId,
+  max: OG_REFRESHES_PER_TOURNAMENT_HOUR,
+  windowSec: HOUR,
+  message: 'The link previews were refreshed several times in the last hour. Try again later.',
 });
 
 export const soundStoreRateRule = (tournamentId: string): RateRule => ({
