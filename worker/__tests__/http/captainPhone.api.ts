@@ -75,6 +75,29 @@ describe('captain phone: set, normalise, validate', () => {
   });
 });
 
+describe('captain phone from the players list', () => {
+  it("a captain without a number gets the number of the same-name player (admins only); their own number wins", async () => {
+    const w = await world('fromplayer');
+    const listed = async () => (await w.owner.get<CaptainItem[]>(`/api/admin/captains?tournament_id=${w.T}`)).body;
+    const capB = (await listed()).find(c => c.id === w.b.captainUserId)!;
+    expect(capB.phone).toBeNull();
+    // The organiser entered numbers on the players list; the captain is also a player there.
+    const made = await w.owner.post('/api/players', {
+      tournament_id: w.T, full_name: `  ${capB.display_name.toUpperCase()} `, position: 'MID', registration_status: 'auction_pool', phone: '+44 7700 900456',
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    expect((await listed()).find(c => c.id === w.b.captainUserId)?.phone).toBe(B_PHONE);
+    const picker = (await w.owner.get<Profile[]>(`/api/captains?tournament_id=${w.T}`)).body;
+    expect(picker.find(p => p.id === w.b.captainUserId)?.phone).toBe(B_PHONE);
+    // A number saved on the captain account wins over the player's.
+    expect((await w.owner.patch<CaptainItem>(`/api/admin/captains/${w.b.captainUserId}`, { phone: '98765 22222' })).body.phone).toBe('+919876522222');
+    expect((await listed()).find(c => c.id === w.b.captainUserId)?.phone).toBe('+919876522222');
+    // Captains and the public still never see the admin lists.
+    expect([401, 403, 404]).toContain((await w.capA.get(`/api/captains?tournament_id=${w.T}`)).status);
+    expect([401, 403, 404]).toContain((await anon().get(`/api/admin/captains?tournament_id=${w.T}`)).status);
+  });
+});
+
 describe('captain phone privacy', () => {
   it('the captain sees their own number; other captains, organisers of other tournaments and the public never do', async () => {
     const w = await world('privacy');

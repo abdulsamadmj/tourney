@@ -223,10 +223,27 @@ export async function getStandings(db: D1Database, tournamentId: string): Promis
  */
 export async function listCaptains(db: D1Database, tournamentId: string): Promise<Profile[]> {
   const { results } = await db
-    .prepare(`SELECT * FROM profiles WHERE role = 'captain' AND tournament_id = ? ORDER BY display_name`)
+    .prepare(
+      `SELECT p.id, p.display_name, p.email, p.avatar_url, p.role, p.created_at, p.updated_at, p.tournament_id,
+              ${captainPhoneSql('p')} AS phone
+         FROM profiles p WHERE p.role = 'captain' AND p.tournament_id = ? ORDER BY p.display_name`,
+    )
     .bind(tournamentId)
     .all<Row>();
   return results.map(r => decodeRow<Profile>('profiles', r, { keepPrivate: true }));
+}
+
+/**
+ * A captain's WhatsApp number: their own (profiles.phone), else the number on the player of the
+ * same tournament with the same name. Organisers usually enter numbers on the players list, and
+ * a captain account is a separate record from their player row. Admin-only queries use this
+ * (the player's number is already visible to admins).
+ */
+export function captainPhoneSql(alias: string): string {
+  return `COALESCE(NULLIF(${alias}.phone, ''), (SELECT pl.phone FROM players pl
+            WHERE pl.tournament_id = ${alias}.tournament_id AND pl.phone IS NOT NULL AND pl.phone <> ''
+              AND lower(trim(pl.full_name)) = lower(trim(${alias}.display_name))
+            ORDER BY pl.created_at LIMIT 1))`;
 }
 
 /** A profile with its phone: only for the account itself (the session payload). */

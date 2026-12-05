@@ -38,6 +38,7 @@ import { badRequest, conflict, id, json, notFound, nowIso, readJson, str } from 
 import { EMAIL_RE } from './auth';
 import { queryTournamentId } from './tournaments';
 import { normalizePhone } from '../../src/lib/phone';
+import { captainPhoneSql } from '../db/queries';
 
 export interface InviteLink {
   captain_user_id: string;
@@ -80,7 +81,7 @@ export async function list(c: Ctx): Promise<Response> {
   const [captains, invites, sessions] = await db.batch([
     db
       .prepare(
-        `SELECT p.id, p.display_name, p.email, p.phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+        `SELECT p.id, p.display_name, p.email, ${captainPhoneSql('p')} AS phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
            FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
           WHERE p.role = 'captain' AND p.tournament_id = ?1 ORDER BY t.name IS NULL, t.name, p.display_name`,
       )
@@ -206,7 +207,7 @@ export async function create(c: Ctx): Promise<Response> {
 async function managedCaptain(c: Ctx, userId: string): Promise<CaptainRow> {
   requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.display_name, p.email, p.phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug,
+    `SELECT p.id, p.display_name, p.email, ${captainPhoneSql('p')} AS phone, t.id AS team_id, t.name AS team_name, t.slug AS team_slug,
             COALESCE(p.tournament_id, t.tournament_id) AS tournament_id
        FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id
       WHERE p.id = ? AND p.role = 'captain'`,
