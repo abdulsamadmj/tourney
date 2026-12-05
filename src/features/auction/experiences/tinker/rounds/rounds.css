@@ -627,7 +627,8 @@
 .tkr-sr[data-variant='phone'] { --tkr-mx: 16px; }
 .tkr-sr[data-variant='phone'] .tkr-sr-head { top: 2vh; height: max(84px, 11vh); gap: 12px; align-items: center; }
 .tkr-sr[data-variant='phone'] .tkr-sr-crest { --crest: min(6.6vh, 14vw); }
-.tkr-sr[data-variant='phone'] .tkr-sr-sub { margin-bottom: 4px; gap: 0.6em; }
+.tkr-sr[data-variant='phone'] .tkr-sr-sub { margin-bottom: 4px; gap: 2px 0.6em; flex-wrap: wrap; }
+.tkr-sr[data-variant='phone'] .tkr-sr-stats { flex: none; }
 .tkr-sr[data-variant='phone'] .tkr-sr-tag { font-size: 14px; }
 .tkr-sr[data-variant='phone'] .tkr-sr-label { font-size: 12px; }
 .tkr-sr[data-variant='phone'] .tkr-sr-name { font-size: calc(min(4.6vh, 9.5vw) * var(--fit, 1)); }
@@ -741,3 +742,120 @@
 .tkr-sb-team li .tkr-tag { width: 3.4em; text-align: center; font-size: 0.72em; padding: 0.2em 0; }
 .tkr-sb-pname { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tkr-sb-cap { position: static; width: 1.3em; height: 1.3em; font-size: 0.7em; }
+
+/* ==========================================================================
+   BOARDS on phones (the big screen opened on a phone). data-layout is set from JS:
+   'port' = narrow portrait (one stacked column), 'short' = landscape phone (height < 560).
+   The stage layouts above stay as they are.
+   ========================================================================== */
+.tkr-board[data-layout] {
+  --sa-t: env(safe-area-inset-top, 0px);
+  --sa-r: env(safe-area-inset-right, 0px);
+  --sa-b: env(safe-area-inset-bottom, 0px);
+  --sa-l: env(safe-area-inset-left, 0px);
+}
+.tkr-board[data-layout='port'] > .tkr-grid { background-size: calc(100vw / 8) calc(100vw / 8); }
+
+/* randomiser, portrait: head, now opening, turn order (scrolls if long), picks so far */
+.tkr-rb[data-layout='port'] {
+  --tkr-mx: max(18px, 5vw);
+  display: flex;
+  flex-direction: column;
+  gap: max(14px, 2.2vh);
+  padding: calc(max(14px, 2.6vh) + var(--sa-t)) calc(var(--tkr-mx) + var(--sa-r)) calc(max(14px, 2.4vh) + var(--sa-b)) calc(var(--tkr-mx) + var(--sa-l));
+}
+.tkr-rb[data-layout='port'] > .tkr-head { position: static; flex-direction: column; align-items: flex-start; gap: 4px; }
+.tkr-rb[data-layout='port'] .tkr-head-right { font-size: 12px; color: var(--muted); }
+.tkr-rb[data-layout='port'] .tkr-rb-now { position: static; width: auto; flex: none; }
+.tkr-rb[data-layout='port'] .tkr-rb-teamrow { gap: 14px; margin: max(8px, 1.2vh) 0 max(10px, 1.4vh); }
+.tkr-rb[data-layout='port'] .tkr-rb-crest { --crest: min(7vh, 14vw); }
+.tkr-rb[data-layout='port'] .tkr-rb-name { font-size: calc(min(6vh, 11vw) * var(--fit, 1)); }
+.tkr-rb[data-layout='port'] .tkr-rb-now > div > .tkr-rb-name { margin: max(8px, 1.2vh) 0 max(10px, 1.4vh); }
+.tkr-rb[data-layout='port'] .tkr-rb-sub { font-size: max(14px, min(2.2vh, 4.4vw)); }
+.tkr-rb[data-layout='port'] .tkr-rb-order {
+  position: static;
+  order: 2;
+  width: auto;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.tkr-rb[data-layout='port'] .tkr-rb-order ol { margin-top: 6px; }
+.tkr-rb[data-layout='port'] .tkr-rb-order li {
+  grid-template-columns: 22px auto minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 5px;
+  padding: max(7px, 1vh) 0;
+  --crest: max(26px, min(4.2vh, 8.5vw));
+}
+.tkr-rb[data-layout='port'] .tkr-rb-num { font-size: 12px; }
+.tkr-rb[data-layout='port'] .tkr-rb-oname { font-size: max(14px, min(2.1vh, 4.2vw)); }
+.tkr-rb[data-layout='port'] .tkr-rb-state { font-size: 12px; }
+.tkr-rb[data-layout='port'] .tkr-rb-pips { gap: 3px; }
+.tkr-rb[data-layout='port'] .tkr-rb-pips i { width: 8px; height: 8px; }
+.tkr-rb[data-layout='port'] .tkr-rb-picks { position: static; order: 3; width: auto; flex: none; margin-top: auto; }
+.tkr-rb[data-layout='port'] .tkr-rb-empty { margin-top: 8px; font-size: 14px; }
+.tkr-rb[data-layout='port'] .tkr-rb-pickrow { gap: 10px; margin-top: 10px; }
+.tkr-rb[data-layout='port'] .tkr-rb-pick { flex: 0 0 calc((100% - 30px) / 4); width: auto; }
+.tkr-rb[data-layout='port'] .tkr-rb-photo { --photo-w: 20vw; }
+.tkr-rb[data-layout='port'] .tkr-rb-photo .tkr-tape { height: 8px; }
+.tkr-rb[data-layout='port'] .tkr-rb-pickname { margin-top: 8px; font-size: max(13px, min(2vh, 4vw)); }
+.tkr-rb[data-layout='port'] .tkr-rb-pickteam { margin-top: 3px; font-size: 11px; white-space: nowrap; }
+
+/* randomiser, landscape phone: same three islands, type kept readable */
+.tkr-rb[data-layout='short'] .tkr-head { top: calc(4vh + var(--sa-t)); }
+.tkr-rb[data-layout='short'] .tkr-word,
+.tkr-rb[data-layout='short'] .tkr-head-right { font-size: 13px; }
+.tkr-rb[data-layout='short'] .tkr-label { font-size: 12px; }
+.tkr-rb[data-layout='short'] .tkr-rb-now { top: 15vh; width: 52vw; }
+.tkr-rb[data-layout='short'] .tkr-rb-teamrow { margin: 1.4vh 0 2vh; }
+.tkr-rb[data-layout='short'] .tkr-rb-name { font-size: calc(10vh * var(--fit, 1)); }
+.tkr-rb[data-layout='short'] .tkr-rb-sub { font-size: 13px; }
+.tkr-rb[data-layout='short'] .tkr-rb-picks { bottom: calc(5vh + var(--sa-b)); }
+.tkr-rb[data-layout='short'] .tkr-rb-pickname { font-size: 12px; margin-top: 1vh; }
+.tkr-rb[data-layout='short'] .tkr-rb-pickteam { font-size: 10px; }
+.tkr-rb[data-layout='short'] .tkr-rb-order { top: 15vh; bottom: calc(4vh + var(--sa-b)); width: 34vw; overflow-y: auto; overscroll-behavior: contain; }
+.tkr-rb[data-layout='short'] .tkr-rb-order li { padding: 1.2vh 0; column-gap: 8px; --crest: 22px; grid-template-columns: 20px auto minmax(0, 1fr) auto; }
+.tkr-rb[data-layout='short'] .tkr-rb-num,
+.tkr-rb[data-layout='short'] .tkr-rb-state { font-size: 11px; }
+.tkr-rb[data-layout='short'] .tkr-rb-oname { font-size: 13px; }
+.tkr-rb[data-layout='short'] .tkr-rb-pips i { width: 7px; height: 7px; }
+
+/* squads, phones: the head, then every team's island in a scrolling list (2 / 3 columns) */
+.tkr-sb[data-layout] {
+  --tkr-mx: max(16px, 4.5vw);
+  display: flex;
+  flex-direction: column;
+}
+.tkr-sb[data-layout] .tkr-sb-head {
+  position: static;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: calc(max(14px, 2.6vh) + var(--sa-t)) calc(var(--tkr-mx) + var(--sa-r)) 12px calc(var(--tkr-mx) + var(--sa-l));
+}
+.tkr-sb[data-layout] .tkr-sb-title { font-size: min(6vh, 12vw); }
+.tkr-sb[data-layout] .tkr-sb-meta { font-size: 12px; }
+.tkr-sb[data-layout] .tkr-sb-grid {
+  position: static;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 22px 14px;
+  /* room to scroll the last rows clear of the Wrapped QR badge in the corner */
+  padding: 4px calc(var(--tkr-mx) + var(--sa-r)) calc(96px + var(--sa-b)) calc(var(--tkr-mx) + var(--sa-l));
+}
+.tkr-sb[data-layout] .tkr-sb-team { min-height: max-content; }
+.tkr-sb[data-layout] .tkr-sb-teamhead { min-height: 0; gap: 8px; padding-bottom: 6px; --crest: 26px; }
+.tkr-sb[data-layout] .tkr-sb-teamname { font-size: 15px; overflow-wrap: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tkr-sb[data-layout] .tkr-sb-teamhead b { font-size: 13px; }
+.tkr-sb[data-layout] .tkr-sb-team ul { margin-top: 4px; }
+.tkr-sb[data-layout] .tkr-sb-team li { gap: 6px; font-size: 13px; }
+.tkr-sb[data-layout='short'] .tkr-sb-head { flex-direction: row; align-items: baseline; justify-content: space-between; padding-top: calc(12px + var(--sa-t)); padding-bottom: 8px; }
+.tkr-sb[data-layout='short'] .tkr-sb-title { font-size: 9vh; }

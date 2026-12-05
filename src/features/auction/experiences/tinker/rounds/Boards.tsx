@@ -13,6 +13,16 @@ import './rounds.css';
 
 type Member = TeamMember & { player?: Player };
 
+/**
+ * Board layout for the viewport: 'port' on a narrow portrait screen (the big screen opened on a
+ * phone: one stacked column), 'short' on a landscape phone (height < 560), else the stage.
+ */
+function boardLayout(vw: number, vh: number): 'port' | 'short' | undefined {
+  if (vw < 700 && vh > vw) return 'port';
+  if (vh < 560 && vw > vh) return 'short';
+  return undefined;
+}
+
 const membersOf = (team: Team | null | undefined, players: Map<string, Player>): Member[] =>
   (team?.members ?? []).map(m => ({ ...m, player: m.player ?? players.get(m.player_id) }));
 
@@ -24,11 +34,13 @@ export const TinkerRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, st
   const { filled, openOf, nextId, left, shown } = boardCounts(live, state, queued, maxSquad);
   const turnId = currentTurnTeam(state);
   const turnTeam = turnId ? live.teamsById[turnId] ?? null : null;
-  const fit = useFitWidth<HTMLDivElement>([turnTeam?.name, state.done]);
-  const recent = shown.slice(0, 5);
+  const { w: vw, h: vh } = useViewport();
+  const layout = boardLayout(vw, vh);
+  const fit = useFitWidth<HTMLDivElement>([turnTeam?.name, state.done, layout]);
+  const recent = shown.slice(0, layout === 'port' ? 4 : 5);
 
   return (
-    <motion.div className="tkr tkr-board" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-randomiser-board="">
+    <motion.div className="tkr tkr-board tkr-rb" data-layout={layout} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-randomiser-board="">
       <div className="tkr-grid" aria-hidden />
       <header className="tkr-head">
         <span className="tkr-word">
@@ -150,7 +162,8 @@ const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Tinker final squads: every team as its own island on the sheet, players as a plain list. */
 export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
-  const { h: vh } = useViewport();
+  const { w: vw, h: vh } = useViewport();
+  const layout = boardLayout(vw, vh);
   const teams = live.teams;
   const n = teams.length;
   const cols = n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5;
@@ -158,8 +171,12 @@ export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const islandH = (vh * 0.74 - (rows - 1) * vh * 0.05) / rows;
   const rowH = Math.max(14, Math.min(vh * 0.062, (islandH - vh * 0.085) / most));
+  // Phones: readable rows in a scrolling list (two columns upright, three on their side).
+  const gridStyle = layout
+    ? { '--cols': Math.min(n || 1, layout === 'port' ? 2 : 3), '--row-h': layout === 'port' ? '26px' : '24px' }
+    : { '--cols': cols, '--row-h': `${rowH}px` };
   return (
-    <motion.div className="tkr tkr-board tkr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-squads-board="">
+    <motion.div className="tkr tkr-board tkr-sb" data-layout={layout} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-squads-board="">
       <div className="tkr-grid" aria-hidden />
       <header className="tkr-sb-head">
         <div className="tkr-sb-title">
@@ -170,7 +187,7 @@ export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
         </div>
         <span className="tkr-label tkr-sb-meta">{live.tournament?.name ?? ''}</span>
       </header>
-      <div className="tkr-sb-grid" style={{ '--cols': cols, '--row-h': `${rowH}px` } as React.CSSProperties}>
+      <div className="tkr-sb-grid" style={gridStyle as React.CSSProperties}>
         {teams.map((t, ti) => {
           const members = sortMembers(membersOf(t, players)).sort((a, b) => LINE_RANK[lineOf(a.player?.position)] - LINE_RANK[lineOf(b.player?.position)]);
           return (
