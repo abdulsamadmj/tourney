@@ -1,11 +1,11 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, History } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament, TournamentSettings, Match, Team, StandingsRow } from '@/types/database.types';
 import { lotNumberOf, useLiveAuction, useCountdown } from '@/features/auction/live';
-import { hasRealSale } from '@/features/auction/wrapped/WrappedLinks';
+import { auctionFinished, hasRealSale } from '@/features/auction/wrapped/WrappedLinks';
 import { Scoreboard } from '@/components/ui/Scoreboard';
 import { Panel } from '@/components/ui/Panel';
 import { Crest, useCrestColors } from '@/components/ui/Crest';
@@ -172,20 +172,35 @@ const MatchHero: React.FC<{ match: Match }> = ({ match }) => {
 };
 
 /** Link to the Auction Wrapped story once the auction has made sales. */
-const WrappedBanner: React.FC = () => {
+const WrappedBanner: React.FC<{ replay?: boolean }> = ({ replay = false }) => {
   const path = useTournamentPath();
   return (
-    <Link
-      to={path('/wrapped')}
-      className="tf-panel flex items-center justify-between gap-4 px-5 py-4 hover:border-accent transition-colors"
-      data-wrapped-link=""
-    >
-      <span className="min-w-0">
-        <span className="block font-display text-lg font-bold uppercase tracking-wide">Auction Wrapped</span>
-        <span className="block text-sm text-muted">The big signings, the bidding wars and every club's haul, as stories to share.</span>
-      </span>
-      <ArrowRight className="shrink-0 text-accent" aria-hidden />
-    </Link>
+    <div className="flex flex-col sm:flex-row gap-4">
+      <Link
+        to={path('/wrapped')}
+        className="tf-panel flex-1 flex items-center justify-between gap-4 px-5 py-4 hover:border-accent transition-colors"
+        data-wrapped-link=""
+      >
+        <span className="min-w-0">
+          <span className="block font-display text-lg font-bold uppercase tracking-wide">Auction Wrapped</span>
+          <span className="block text-sm text-muted">The big signings, the bidding wars and every club's haul, as stories to share.</span>
+        </span>
+        <ArrowRight className="shrink-0 text-accent" aria-hidden />
+      </Link>
+      {replay && (
+        <Link
+          to={path('/replay')}
+          className="tf-panel sm:w-[34%] flex items-center justify-between gap-4 px-5 py-4 hover:border-accent transition-colors"
+          data-replay-link=""
+        >
+          <span className="min-w-0">
+            <span className="block font-display text-lg font-bold uppercase tracking-wide">Replay</span>
+            <span className="block text-sm text-muted">Watch the whole auction again, lot by lot.</span>
+          </span>
+          <History className="shrink-0 text-accent" aria-hidden />
+        </Link>
+      )}
+    </div>
   );
 };
 
@@ -195,7 +210,7 @@ const HomeHero = memo<{ featured: Match | null }>(({ featured }) => {
   if (live.loading) return <div className="tf-panel h-[300px] md:h-[390px]" aria-busy="true" />;
   const status = live.auction?.status;
   if (status === 'active' || status === 'paused') return <AuctionHero live={live} />;
-  const wrapped = hasRealSale(live.auctionPlayers) ? <WrappedBanner /> : null;
+  const wrapped = hasRealSale(live.auctionPlayers) ? <WrappedBanner replay={auctionFinished(live.auction)} /> : null;
   if (featured) {
     return (
       <div className="flex flex-col gap-4">

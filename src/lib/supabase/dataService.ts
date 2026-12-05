@@ -51,6 +51,7 @@ import {
 } from '@/lib/tournament/limits';
 import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
 import { buildWrapped } from '@/lib/auction/wrapped';
+import { buildReplayTimeline, type ReplayTimeline } from '@/lib/auction/replay';
 import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import {
   REMOVABLE_STATUSES,
@@ -1656,6 +1657,53 @@ const legacyDataService = {
       bids: s.bids,
     });
     return { ...stats, finished: s.auction.status === 'completed' || s.auction.phase === 'done' };
+  },
+
+  /**
+   * Auction replay timeline (src/lib/auction/replay.ts): every lot, bid and result in order, with
+   * inferred nomination times. Demo: built from the local store; Supabase: from its tables. The
+   * Cloudflare backend asks GET /api/tournaments/:id/replay.
+   */
+  async getReplay(tournamentId: string): Promise<ReplayTimeline> {
+    if (isSupabaseConfigured()) {
+      const [t, teams, players, members, aps, auction] = await Promise.all([
+        supabase.from('tournaments').select('*').eq('id', tournamentId).single(),
+        supabase.from('teams').select('*, wallet:team_wallets(*)').eq('tournament_id', tournamentId),
+        supabase.from('players').select('id, full_name, nickname, photo_url, position, player_number').eq('tournament_id', tournamentId),
+        supabase.from('team_members').select('team_id, player_id, assignment_type, acquisition_price, assigned_at').eq('tournament_id', tournamentId),
+        supabase.from('auction_players').select('*').eq('tournament_id', tournamentId).order('order_index'),
+        supabase.from('auctions').select('*').eq('tournament_id', tournamentId).maybeSingle(),
+      ]);
+      for (const r of [t, teams, players, members, aps, auction]) if (r.error) throw r.error;
+      const bids = auction.data
+        ? await supabase.from('bids').select('player_id, team_id, amount, created_at').eq('auction_id', auction.data.id).order('created_at').limit(5000)
+        : { data: [], error: null };
+      if (bids.error) throw bids.error;
+      const teamRows = (teams.data ?? []) as (Team & { wallet?: TeamWallet | TeamWallet[] | null })[];
+      return buildReplayTimeline({
+        tournament: t.data as Tournament,
+        auction: auction.data as Auction | null,
+        teams: teamRows.map(tm => {
+          const w = Array.isArray(tm.wallet) ? tm.wallet[0] : tm.wallet;
+          return { ...tm, allocated_tokens: w?.allocated_tokens ?? null, spent_tokens: w?.spent_tokens ?? null };
+        }),
+        players: (players.data ?? []) as Player[],
+        members: (members.data ?? []) as TeamMember[],
+        auctionPlayers: (aps.data ?? []) as AuctionPlayer[],
+        bids: (bids.data ?? []) as Bid[],
+      });
+    }
+    const s = localStore.slice(tournamentId);
+    return buildReplayTimeline({
+      tournament: s.tournament,
+      auction: s.auction,
+      teams: s.teams.map(t => ({ ...t, allocated_tokens: s.wallets[t.id]?.allocated_tokens ?? null, spent_tokens: s.wallets[t.id]?.spent_tokens ?? null })),
+      players: s.players,
+      members: s.teamMembers,
+      auctionPlayers: s.auctionPlayers,
+      // The demo keeps bids newest first: the builder sorts by time, ties in input order (oldest first).
+      bids: [...s.bids].reverse(),
+    });
   },
 
   // TRANSACTIONAL BIDDING: place_bid
