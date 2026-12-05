@@ -1,6 +1,14 @@
 # Malayalam commentary in Shaiju Damodaran's voice
 
-Status: plan (2026-12-05). Owner brief: "based on the intensity and all, narrate: not just say what's
+Status: **shelved experiment (2026-12-05)**. Not merged, not deployed. Phase 0 voice tests with
+IndicF5 zero-shot (references cut from broadcasts: a talk, a literature-festival recitation, and an
+isolated ISL goal call) sounded like him but not right: the flow and his shouting delivery were not
+there (the owner's verdict after calm, heated and frenzy tests). To revive: Shaiju records the ~50
+frenzy / peak lines himself (real voice) with AI only for calm / rising lines, or an ElevenLabs
+Professional Voice Clone on his own account (paid). Everything below (brain, phrasebook, clip
+library, pipeline) is built and tested and can be picked up as is.
+
+Original status: plan (2026-12-05). Owner brief: "based on the intensity and all, narrate: not just say what's
 on the screen, but comment like a narrator, the best way possible", in Malayalam, in Shaiju
 Damodaran's voice. The owner confirms Shaiju Damodaran has approved the use of his voice.
 
