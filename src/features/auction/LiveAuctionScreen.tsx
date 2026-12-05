@@ -13,6 +13,7 @@ import {
   eventCueKey,
   type AuctionEvent,
   useKiosk,
+  useBadgePreload,
   useLiveAuction,
   useOverlayQueue,
   usePrefersReducedMotion,
@@ -68,6 +69,8 @@ function useChromeActive(ms = 2800): boolean {
 export const LiveAuctionScreen: React.FC = () => {
   const path = useTournamentPath();
   const live = useLiveAuction();
+  // Club badges load before the first sale ceremony needs them (no pop-in mid-reveal).
+  useBadgePreload(live.teams);
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
   const kiosk = useKiosk();

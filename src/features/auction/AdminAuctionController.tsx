@@ -12,7 +12,7 @@ import { Modal } from '@/components/ui/Modal';
 import { BACKEND } from '@/lib/backend';
 import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
 import { InviteLinkCard } from '@/features/admin/CaptainsInvitePage';
-import { lotNumberOf, memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
+import { lotNumberOf, memberCount, useBadgePreload, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
 import { ClockSettings } from './console/ClockSettings';
 import { EventLog } from './console/EventLog';
@@ -49,6 +49,7 @@ type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
 export const AdminAuctionController: React.FC = () => {
   const { success, error, info } = useToast();
   const live = useLiveAuction();
+  useBadgePreload(live.teams);
   const { auction, settings } = live;
   const rules = bidRules(settings);
   const [actionLoading, setActionLoading] = useState(false);

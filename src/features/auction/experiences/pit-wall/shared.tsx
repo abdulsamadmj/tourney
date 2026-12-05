@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { Team } from '@/types/database.types';
 import { monogram, relativeLuminance, teamFill } from '../../live';
+import { BadgeImage, badgeAttrs, useTeamBadge } from '../../console/TeamBadge';
 
 /* ==========================================================================
    Pit Wall: shared atoms and helpers (DIRECTIONS_V2.md section 4).
@@ -24,7 +25,7 @@ export const T = {
   settle: 0.2,
 } as const;
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on carbon (secondary when the primary would vanish on the ground). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -140,14 +141,29 @@ export function classify(w: number, h: number): PwBox {
    Atoms
    -------------------------------------------------------------------------- */
 
-/** Rounded-square crest chip (2px radius), team primary, monogram in Saira 800. */
+/**
+ * Rounded-square crest chip (2px radius), team primary, monogram in Saira 800. With a club badge:
+ * the same chip as a plate (light for dark artwork, carbon for white artwork) holding the badge,
+ * ringed in the team colour (`currentColor`, so the tall-row ring rule follows it).
+ */
 export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: string; style?: React.CSSProperties }> = ({
   team,
   className = '',
   style,
 }) => {
+  const badge = useTeamBadge(team);
   const bg = fillOf(team);
   const edge = team && bg !== team.primary_color ? team.primary_color : undefined;
+  if (team && badge.kind === 'logo') {
+    // The caller's ring (for a chip on a team-colour flood) gives way to the team-colour ring:
+    // the plate itself already stands off any flood.
+    const { boxShadow: _ring, background: _bg, ...rest } = style ?? {};
+    return (
+      <span className={`pw-chip pw-chip--badge ${className}`} style={{ ...rest, color: bg }} aria-hidden="true" {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
   return (
     <span
       className={`pw-chip ${className}`}

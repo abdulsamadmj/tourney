@@ -12,3 +12,18 @@ export { lastLotOf, lotNumberOf, type LastLot } from './lastLot';
 export { bidRules, maxAffordableBid, type BidRules } from './bidRules';
 export * from './intensity';
 export { useAuctionIntensity, useAuctionIntensityState, AuctionIntensityStore, type AuctionIntensitySnapshot } from './useAuctionIntensity';
+export {
+  badgeUrl,
+  badgeRecord,
+  badgeTone,
+  markBadgeFailed,
+  markBadgeLoaded,
+  preloadBadge,
+  preloadBadges,
+  resolveBadge,
+  useBadgePreload,
+  useResolvedBadge,
+  type BadgeTone,
+  type BadgeRecord,
+  type ResolvedBadge,
+} from './teamBadge';

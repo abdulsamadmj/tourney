@@ -1,9 +1,10 @@
 import React, { useId } from 'react';
 import type { Team } from '@/types/database.types';
-import { monogram } from '../../../live';
+import { markBadgeFailed, monogram, useResolvedBadge } from '../../../live';
+import { badgeAttrs } from '../../../console/TeamBadge';
 import { KL_INK, fillOf, inkOn } from '../shared';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Body, collar and cuffs of a flat football shirt (viewBox 0 0 200 220). */
 export const SHIRT_BODY = 'M75 6 Q100 24 125 6 L147 12 L197 47 L179 85 L155 69 L157 213 L43 213 L45 69 L21 85 L3 47 L53 12 Z';
@@ -33,6 +34,7 @@ export const Shirt: React.FC<{
   const crestInk = team ? inkOn(second) : '#8A93A0';
   const surname = (name ?? '').toUpperCase();
   const num = number != null ? String(number) : '?';
+  const badge = useResolvedBadge(team);
   return (
     <svg viewBox="0 0 200 220" className={className} style={style} aria-hidden="true">
       <defs>
@@ -59,7 +61,13 @@ export const Shirt: React.FC<{
       <path d={COLLAR} fill={second} />
       <path d={STITCH} stroke={ink} strokeOpacity="0.35" strokeWidth="1.1" strokeDasharray="3 2.4" fill="none" className="klr-stitch" />
       {face === 'front' ? (
-        team ? (
+        team && badge.kind === 'logo' ? (
+          // The club badge on the chest: a small neutral patch with the secondary edge.
+          <g transform="translate(116 42)" {...badgeAttrs(badge)}>
+            <rect width="30" height="30" fill="var(--badge-plate)" stroke={second} strokeWidth="2" />
+            <image href={badge.src} x="3.5" y="3.5" width="23" height="23" preserveAspectRatio="xMidYMid meet" onError={() => markBadgeFailed(badge.src)} />
+          </g>
+        ) : team ? (
           <g transform="translate(118 44)">
             <rect width="26" height="26" fill={second} />
             <rect y="23.5" width="26" height="2.5" fill={body} opacity="0.6" />
