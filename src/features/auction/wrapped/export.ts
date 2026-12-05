@@ -1,7 +1,7 @@
 /**
- * PNG export of a Wrapped slide, with no dependencies: the slide's DOM is cloned with every
- * computed style inlined, web fonts and images embedded as data URLs, wrapped in an SVG
- * <foreignObject>, decoded as an image and drawn onto a 1080x1920 canvas.
+ * PNG export of a Wrapped slide (and the video export's keyframes), with no dependencies: the
+ * slide's DOM is cloned with every computed style inlined, web fonts and images embedded as data
+ * URLs, wrapped in an SVG <foreignObject>, decoded as an image and drawn onto a 1080x1920 canvas.
  *
  * - Styles: each element gets the computed values that differ from its parent's and from the
  *   browser default for its tag (so inheritance in the clone gives the same result); ::before and
@@ -11,6 +11,8 @@
  *   ranges the slide uses, with their files inlined.
  * - Images: <img> sources and CSS background-image url()s are fetched (CORS; same-origin /media/...
  *   always works) and inlined. An image that cannot be fetched is dropped (its box stays).
+ * - SlideSnapshotter keeps the clone: the video export (video/capture.ts) rasterizes it again per
+ *   keyframe after copying only the animated properties (sync) or re-cloning changed subtrees.
  * Limits (also listed for skin authors in SharedSkin.tsx): no backdrop-filter; url(#id) references
  * only to SVG inside the slide (masks, filters, clip-paths, gradients); <canvas> is snapshotted as an
  * image, <video> is not exported; images from hosts without CORS are dropped.
@@ -103,6 +105,10 @@ interface CloneState {
   images: Promise<void>[];
   fonts: Map<string, { weights: Set<number>; styles: Set<string> }>;
   text: Set<number>;
+  /** Source element -> its clone (for SlideSnapshotter.sync). */
+  map: Map<Element, Element>;
+  /** Source element -> index in `pseudo` of its ::before / ::after rule. */
+  pseudoAt: Map<Element, { cls: string; before?: number; after?: number }>;
 }
 
 const URL_RE = /url\((['"]?)(.*?)\1\)/g;
@@ -126,6 +132,10 @@ function styleText(cs: CSSStyleDeclaration, parent: CSSStyleDeclaration | null, 
     out += `${prop}:${v};`;
   }
   return out;
+}
+
+function pseudoRule(cls: string, which: string, ps: CSSStyleDeclaration): string {
+  return `.${cls}${which}{${styleText(ps, null, null)}animation:none;transition:none;}`;
 }
 
 function noteFont(state: CloneState, cs: CSSStyleDeclaration) {
@@ -193,13 +203,19 @@ function cloneTree(src: Node, parentCs: CSSStyleDeclaration | null, state: Clone
   inlineBackground(state, target, 'mask-image', cs.getPropertyValue('mask-image'));
   inlineBackground(state, target, '-webkit-mask-image', cs.getPropertyValue('-webkit-mask-image'));
 
+  state.map.set(el, clone);
   for (const which of ['::before', '::after'] as const) {
     const ps = win.getComputedStyle(el, which);
     const content = ps.content;
     if (!content || content === 'none' || content === 'normal') continue;
-    const cls = `wrx${state.n++}`;
-    clone.classList.add(cls);
-    state.pseudo.push(`.${cls}${which}{${styleText(ps, null, null)}animation:none;transition:none;}`);
+    let at = state.pseudoAt.get(el);
+    if (!at) {
+      at = { cls: `wrx${state.n++}` };
+      state.pseudoAt.set(el, at);
+      clone.classList.add(at.cls);
+    }
+    at[which === '::before' ? 'before' : 'after'] = state.pseudo.length;
+    state.pseudo.push(pseudoRule(at.cls, which, ps));
     noteFont(state, ps);
     const m = /^"(.*)"$/.exec(content);
     if (m) for (const ch of m[1]) state.text.add(ch.codePointAt(0)!);
@@ -362,54 +378,201 @@ async function fontCss(state: CloneState): Promise<string> {
 // render
 
 const isWebKit = () => /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent);
+const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** camelCase keyframe property (getKeyframes) -> CSS property name. */
+export function cssPropName(key: string): string {
+  if (key === 'cssFloat') return 'float';
+  if (key === 'cssOffset') return 'offset';
+  if (key.startsWith('--')) return key;
+  const kebab = key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`);
+  return /^(webkit|moz|ms)-/.test(kebab) ? `-${kebab}` : kebab;
+}
+
+const KEYFRAME_META = new Set(['offset', 'computedOffset', 'easing', 'composite']);
+
+/** The CSS properties an animation writes. */
+export function animatedProps(effect: KeyframeEffect): string[] {
+  const out = new Set<string>();
+  for (const kf of effect.getKeyframes()) for (const k of Object.keys(kf)) if (!KEYFRAME_META.has(k)) out.add(cssPropName(k));
+  return [...out];
+}
+
+/**
+ * A slide node turned into an exportable clone once (styles inlined, fonts and images embedded),
+ * then rasterized as often as needed. For video keyframes: seek the slide's animations, `sync()`
+ * copies just the animated properties into the clone (no full restyle), `image()` rasterizes.
+ * When the DOM itself changed (a JS-driven skin) call `refresh()` for a full clone; fonts and
+ * images come from the page-lifetime caches, so that is cheaper than the first clone too.
+ */
+export class SlideSnapshotter {
+  private state!: CloneState;
+  private clone!: HTMLElement;
+  private fonts = '';
+  private observer: MutationObserver | null = null;
+
+  private constructor(
+    readonly node: HTMLElement,
+    readonly width: number,
+    readonly height: number,
+  ) {}
+
+  static async open(node: HTMLElement, width = STORY_W, height = STORY_H): Promise<SlideSnapshotter> {
+    node.querySelectorAll('img[loading="lazy"]').forEach(img => img.setAttribute('loading', 'eager'));
+    await waitForAssets(node);
+    const s = new SlideSnapshotter(node, width, height);
+    await s.refresh();
+    return s;
+  }
+
+  /** Full clone of the node's current state. */
+  async refresh(): Promise<void> {
+    const state: CloneState = { pseudo: [], n: 0, images: [], fonts: new Map(), text: new Set(), map: new Map(), pseudoAt: new Map() };
+    const clone = cloneTree(this.node, null, state) as HTMLElement | null;
+    if (!clone) throw new Error('Nothing to export');
+    clone.style.setProperty('margin', '0');
+    clone.style.setProperty('transform', 'none');
+    clone.style.setProperty('position', 'relative');
+    clone.style.setProperty('left', '0');
+    clone.style.setProperty('top', '0');
+    const [css] = await Promise.all([fontCss(state), Promise.all(state.images)]);
+    this.state = state;
+    this.clone = clone;
+    this.fonts = css;
+    this.observer?.takeRecords();
+  }
+
+  /**
+   * Re-clones only what changed in the DOM since the last clone (watched with a MutationObserver
+   * from the first call on): each changed element's subtree. For a skin that re-renders its slide
+   * per frame (a JS clock) this is much cheaper than refresh(), which it falls back to when the
+   * root itself changed.
+   */
+  async refreshChanged(): Promise<void> {
+    if (!this.observer) {
+      this.observer = new MutationObserver(() => undefined);
+      this.observer.observe(this.node, { subtree: true, childList: true, characterData: true, attributes: true });
+      return this.refresh();
+    }
+    const dirty = new Set<Element>();
+    for (const r of this.observer.takeRecords()) {
+      const el = r.type === 'characterData' ? r.target.parentElement : (r.target as Element);
+      if (el) dirty.add(el);
+    }
+    if (dirty.has(this.node)) return this.refresh();
+    const tops = [...dirty].filter(el => {
+      for (let p = el.parentElement; p && p !== this.node; p = p.parentElement) if (dirty.has(p)) return false;
+      return this.node.contains(el);
+    });
+    const state = this.state;
+    const textBefore = state.text.size;
+    for (const el of tops) {
+      const old = state.map.get(el);
+      if (!old) {
+        // a subtree the clone does not have yet (it was display: none): start from its parent
+        if (el.parentElement && el.parentElement !== this.node && state.map.has(el.parentElement)) tops.push(el.parentElement);
+        else return this.refresh();
+        continue;
+      }
+      const parent = el.parentElement;
+      const parentCs = parent ? (parent.ownerDocument.defaultView ?? window).getComputedStyle(parent) : null;
+      const next = cloneTree(el, parentCs, state);
+      if (next) old.replaceWith(next);
+      else old.remove();
+    }
+    await Promise.all(state.images);
+    if (state.text.size !== textBefore) this.fonts = await fontCss(state);
+  }
+
+  /** Stops watching the DOM (refreshChanged). */
+  close(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+  }
+
+  /**
+   * Copies the current values of the properties `anims` animate into the clone. False when that
+   * cannot be done in place (an animated custom property, an element or ::before/::after the clone
+   * does not have): call refresh() then.
+   */
+  sync(anims: readonly Animation[]): boolean {
+    for (const a of anims) {
+      const eff = a.effect;
+      if (!(eff instanceof KeyframeEffect) || !eff.target) continue;
+      const target = eff.target;
+      const props = animatedProps(eff);
+      if (props.some(p => p.startsWith('--'))) return false;
+      const win = target.ownerDocument.defaultView ?? window;
+      const pseudo = eff.pseudoElement;
+      if (pseudo === '::before' || pseudo === '::after') {
+        const ps = win.getComputedStyle(target, pseudo);
+        const at = this.state.pseudoAt.get(target);
+        const i = at?.[pseudo === '::before' ? 'before' : 'after'];
+        if (at && i !== undefined) this.state.pseudo[i] = pseudoRule(at.cls, pseudo, ps);
+        else if (ps.content && ps.content !== 'none' && ps.content !== 'normal') return false;
+        continue;
+      }
+      if (pseudo) continue;
+      const clone = this.state.map.get(target) as HTMLElement | SVGElement | undefined;
+      if (!clone) {
+        if (!this.node.contains(target) && target !== this.node) continue;
+        if (win.getComputedStyle(target).display === 'none') continue;
+        return false;
+      }
+      const cs = win.getComputedStyle(target);
+      for (const p of props) {
+        let v = cs.getPropertyValue(p);
+        if (v.includes('url(') && v.includes('#')) v = localRefs(v);
+        clone.style.setProperty(p, v);
+      }
+    }
+    return true;
+  }
+
+  /** The clone as a decoded SVG image (width x height). */
+  async image(): Promise<HTMLImageElement> {
+    const { width, height } = this;
+    const body = new XMLSerializer().serializeToString(this.clone);
+    const css = escXml(`${this.fonts}\n${this.state.pseudo.join('\n')}`);
+    const svg =
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
+      `<foreignObject x="0" y="0" width="100%" height="100%">` +
+      `<div xmlns="http://www.w3.org/1999/xhtml" style="width:${width}px;height:${height}px;overflow:hidden;margin:0;padding:0"><style>${css}</style>${body}</div>` +
+      `</foreignObject></svg>`;
+    const img = new Image();
+    img.decoding = 'sync';
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await img.decode();
+    // WebKit lays out web fonts in SVG images a beat after decode: give it a moment and decode again.
+    if (isWebKit()) {
+      await new Promise(r => setTimeout(r, 120));
+      await img.decode().catch(() => undefined);
+    }
+    return img;
+  }
+
+  /** The clone drawn onto a fresh width x height canvas. */
+  async canvas(): Promise<HTMLCanvasElement> {
+    const img = await this.image();
+    const canvas = document.createElement('canvas');
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas unavailable');
+    ctx.drawImage(img, 0, 0, this.width, this.height);
+    if (isWebKit()) {
+      // a second draw picks up fonts that arrived after the first
+      await new Promise(r => setTimeout(r, 60));
+      ctx.clearRect(0, 0, this.width, this.height);
+      ctx.drawImage(img, 0, 0, this.width, this.height);
+    }
+    return canvas;
+  }
+}
 
 /** The slide node (STORY_W x STORY_H, rendered at 1:1, `still`) as a PNG blob. */
 export async function slideToPng(node: HTMLElement, width = STORY_W, height = STORY_H): Promise<Blob> {
-  node.querySelectorAll('img[loading="lazy"]').forEach(img => img.setAttribute('loading', 'eager'));
-  await waitForAssets(node);
-  const state: CloneState = { pseudo: [], n: 0, images: [], fonts: new Map(), text: new Set() };
-  const clone = cloneTree(node, null, state) as HTMLElement | null;
-  if (!clone) throw new Error('Nothing to export');
-  clone.style.setProperty('margin', '0');
-  clone.style.setProperty('transform', 'none');
-  clone.style.setProperty('position', 'relative');
-  clone.style.setProperty('left', '0');
-  clone.style.setProperty('top', '0');
-  const [css] = await Promise.all([fontCss(state), Promise.all(state.images)]);
-
-  const wrap = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
-  wrap.setAttribute('style', `width:${width}px;height:${height}px;overflow:hidden;margin:0;padding:0`);
-  const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style');
-  style.textContent = `${css}\n${state.pseudo.join('\n')}`;
-  wrap.appendChild(style);
-  wrap.appendChild(clone);
-  const xhtml = new XMLSerializer().serializeToString(wrap);
-  const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
-    `<foreignObject x="0" y="0" width="100%" height="100%">${xhtml}</foreignObject></svg>`;
-
-  const img = new Image();
-  img.decoding = 'sync';
-  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  await img.decode();
-  // WebKit lays out web fonts in SVG images a beat after decode: give it a moment and decode again.
-  if (isWebKit()) {
-    await new Promise(r => setTimeout(r, 120));
-    await img.decode().catch(() => undefined);
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas unavailable');
-  ctx.drawImage(img, 0, 0, width, height);
-  if (isWebKit()) {
-    // a second draw picks up fonts that arrived after the first
-    await new Promise(r => setTimeout(r, 60));
-    ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
-  }
+  const canvas = await (await SlideSnapshotter.open(node, width, height)).canvas();
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(b => (b ? resolve(b) : reject(new Error('PNG encoding failed'))), 'image/png'));
 }
 

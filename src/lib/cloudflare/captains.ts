@@ -1,6 +1,6 @@
 /** Admin captain + invite-link calls (Cloudflare backend). */
 import type { InviteLink } from '@/lib/import/types';
-import { del, get, post } from './api';
+import { del, get, patch, post } from './api';
 
 export type { InviteLink };
 export type InviteState = 'active' | 'revoked' | 'expired';
@@ -9,6 +9,8 @@ export interface CaptainListItem {
   id: string;
   display_name: string;
   email: string | null;
+  /** WhatsApp number, normalised (src/lib/phone.ts). Admin-only: never in a public answer. */
+  phone: string | null;
   team_id: string | null;
   team_name: string | null;
   team_slug: string | null;
@@ -33,7 +35,10 @@ export const captainsApi = {
    */
   list: (tournamentId?: string) =>
     get<CaptainListItem[]>(`/api/admin/captains${tournamentId ? `?tournament_id=${enc(tournamentId)}` : ''}`),
-  create: (input: { team_id: string; display_name: string; email?: string }) => post<InviteLink>('/api/admin/captains', input),
+  create: (input: { team_id: string; display_name: string; email?: string; phone?: string }) => post<InviteLink>('/api/admin/captains', input),
+  /** The captain's WhatsApp number (normalised by the Worker; null or '' clears it). */
+  setPhone: (captainId: string, phone: string | null) =>
+    patch<Omit<CaptainListItem, 'active_sessions' | 'invite'>>(`/api/admin/captains/${enc(captainId)}`, { phone }),
   regenerate: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite`),
   /** One more link without signing anyone out (the auction console's share button). */
   share: (captainId: string) => post<InviteLink>(`/api/admin/captains/${enc(captainId)}/invite/share`),

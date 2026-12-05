@@ -31,7 +31,7 @@ import { Badge as KlwBadge } from '@/features/auction/experiences/kit-launch/wra
 import { Badge as SfwBadge } from '@/features/auction/experiences/solari/wrapped/parts';
 import { Chip as PwwChip } from '@/features/auction/experiences/pit-wall/wrapped/parts';
 import { BadgeCard as TkwBadgeCard, Crest as TkwCrest } from '@/features/auction/experiences/tinker/wrapped/bits';
-import { Badge as HcwBadge } from '@/features/auction/experiences/home-colours/wrapped/bits';
+import { Crest as HcwCrest } from '@/features/auction/experiences/home-colours/wrapped/bits';
 
 vi.mock('@/theme/ThemeProvider', () => ({ useTheme: () => ({ themeId: 'deadline-day' }) }));
 
@@ -161,7 +161,6 @@ describe('Wrapped: the logo as it is (export-safe), the crest without one', () =
     ['pit-wall', t => <PwwChip team={t} size={80} style={{ boxShadow: '0 0 0 6px #000' }} />],
     ['tinker', t => <TkwCrest team={t} size={80} />],
     ['tinker card', t => <TkwBadgeCard team={t} size={80} />],
-    ['home-colours', t => <HcwBadge team={t} size={80} />],
   ];
   it.each(skins)('%s', (_name, render) => {
     const html = markup(render(wteam(LOGO)));
@@ -171,5 +170,13 @@ describe('Wrapped: the logo as it is (export-safe), the crest without one', () =
     const none = markup(render(wteam(null)));
     expect(none).not.toContain('<img');
     expect(none).not.toContain('wr-logo');
+  });
+
+  it('home-colours (its own bare logo rendering)', () => {
+    const html = markup(<HcwCrest team={wteam(LOGO)} size={80} ring />);
+    expect(html).toMatch(/^<span class="hcw-crest hcw-logo[^"]*"[^>]*data-logo=""><img src="[^"]+"[^>]*style="max-width:80px;max-height:80px"/);
+    expect(html).not.toMatch(/<(svg|circle)\b|box-shadow|background|border-radius/);
+    const none = markup(<HcwCrest team={wteam(null)} size={80} />);
+    expect(none).not.toContain('<img');
   });
 });

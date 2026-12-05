@@ -217,18 +217,22 @@ export async function getStandings(db: D1Database, tournamentId: string): Promis
   return results;
 }
 
-/** Captain accounts bound to one tournament (profiles.tournament_id). */
+/**
+ * Captain accounts bound to one tournament (profiles.tournament_id), phone included: for the
+ * tournament's admins only (GET /api/captains checks the role).
+ */
 export async function listCaptains(db: D1Database, tournamentId: string): Promise<Profile[]> {
   const { results } = await db
     .prepare(`SELECT * FROM profiles WHERE role = 'captain' AND tournament_id = ? ORDER BY display_name`)
     .bind(tournamentId)
     .all<Row>();
-  return decodeAll<Profile>('profiles', results);
+  return results.map(r => decodeRow<Profile>('profiles', r, { keepPrivate: true }));
 }
 
+/** A profile with its phone: only for the account itself (the session payload). */
 export async function getProfile(db: D1Database, userId: string): Promise<Profile | null> {
   const row = await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(userId).first<Row>();
-  return row ? decodeRow<Profile>('profiles', row) : null;
+  return row ? decodeRow<Profile>('profiles', row, { keepPrivate: true }) : null;
 }
 
 export async function findCaptainTeam(db: D1Database, userId: string): Promise<Team | null> {

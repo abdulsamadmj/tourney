@@ -8,6 +8,8 @@
  * `&data=badges` gives clubs and the tournament the demo badges (public/samples/badges: wide
  * wordmark, tall white-on-transparent, square shield, opaque square) to check logos, and
  * `&skin=shared` forces the shared skin in any theme (to compare against a theme's own).
+ * `&viewer=1` mounts the whole story viewer on the sample instead (toolbar, music, PNG and video
+ * export), starting at `slide`; `&music=off` silences it.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { WRAPPED_SLIDES, STORY_H, STORY_W, type WrappedSlideKind, type WrappedStats } from './contract';
@@ -16,6 +18,7 @@ import { slidesFor } from './slides';
 import { useWrappedSkin } from './useWrappedSkin';
 import { sharedWrappedSkin } from './SharedSkin';
 import { waitForAssets } from './assets';
+import { StoryViewer } from './WrappedPage';
 
 const MINIMAL: WrappedStats = {
   ...SAMPLE_WRAPPED,
@@ -49,6 +52,24 @@ const WITH_BADGES: WrappedStats = JSON.parse(JSON.stringify(SAMPLE_WRAPPED), (_k
 
 export const WrappedDevPreview: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
+  if (params.get('viewer') === '1') {
+    const stats = params.get('data') === 'minimal' ? MINIMAL : SAMPLE_WRAPPED;
+    return (
+      <StoryViewer
+        stats={stats}
+        shareUrl={`${window.location.origin}/t/${stats.tournament.slug}/wrapped`}
+        homePath="/"
+        replayPath="/"
+        music={params.get('music') === 'off' ? 'off' : 'builtin'}
+        settingsPath={null}
+        allowSkinPreview
+      />
+    );
+  }
+  return <SlidePreview params={params} />;
+};
+
+const SlidePreview: React.FC<{ params: URLSearchParams }> = ({ params }) => {
   const raw = params.get('slide') as WrappedSlideKind | null;
   const kind: WrappedSlideKind = raw && WRAPPED_SLIDES.includes(raw) ? raw : 'intro';
   const still = params.get('still') === '1';

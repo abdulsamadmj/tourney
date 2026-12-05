@@ -7,8 +7,7 @@ import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { BACKEND } from '@/lib/backend';
-import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
-import { InviteLinkCard } from '@/features/admin/CaptainsInvitePage';
+import { CaptainLinkDialog } from '@/features/admin/CaptainLink';
 import { lotNumberOf, memberCount, useBadgePreload, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
 import { ClockSettings } from './console/ClockSettings';
@@ -1112,47 +1111,6 @@ const CAN_SHARE_LINKS = BACKEND === 'cloudflare';
 /** Auto sell / auto draw run in the Worker's AuctionRoom; the offline demo has its own autopilot. */
 const SERVER_AUTOMATION = BACKEND === 'cloudflare';
 
-/**
- * Per-team captain link from the Teams table: a fresh sign-in link for the team's captain,
- * with copy / share / QR. Nobody is signed out and earlier links keep working, so it is safe
- * while the auction runs.
- */
-const CaptainLinkDialog: React.FC<{ team: Team | null; onClose: () => void }> = ({ team, onClose }) => {
-  const [link, setLink] = useState<InviteLink | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    setLink(null);
-    setFailure(null);
-    if (!team?.captain_user_id) return;
-    let cancelled = false;
-    captainsApi
-      .share(team.captain_user_id)
-      .then(l => !cancelled && setLink(l))
-      .catch((e: Error) => !cancelled && setFailure(e.message));
-    return () => {
-      cancelled = true;
-    };
-  }, [team]);
-  return (
-    <Modal isOpen={!!team} onClose={onClose} title={team ? `Captain link · ${team.name}` : 'Captain link'} maxWidth="lg">
-      {failure ? (
-        <p className="text-sm text-bad" role="alert">
-          {failure}
-        </p>
-      ) : link ? (
-        <InviteLinkCard
-          link={link}
-          footnote={<>Opening it signs the captain straight into the bidding screen. Need it again? Press the link button again for a new one.</>}
-        />
-      ) : (
-        <p className="text-sm text-muted" aria-live="polite">
-          Making a link…
-        </p>
-      )}
-    </Modal>
-  );
-};
-
 const TeamsColumn: React.FC<{
   live: LiveAuctionState;
   auction: Auction;
@@ -1246,7 +1204,14 @@ const TeamsColumn: React.FC<{
           })}
         </tbody>
       </table>
-      {CAN_SHARE_LINKS && <CaptainLinkDialog team={shareFor} onClose={() => setShareFor(null)} />}
+      {CAN_SHARE_LINKS && (
+        // A fresh shared link per press: nobody is signed out and earlier links keep working, so it is safe mid-auction.
+        <CaptainLinkDialog
+          team={shareFor}
+          onClose={() => setShareFor(null)}
+          footnote={<>Opening it now signs the captain straight into the bidding screen while the auction is live (their squad otherwise). Need it again? Press the link button again for a new one.</>}
+        />
+      )}
 
       <div className="mt-auto min-h-0 overflow-hidden border-t border-line">
         <p className="px-3 pb-1 pt-2 font-mono text-[10px] uppercase tracking-widest text-muted">Recent results</p>

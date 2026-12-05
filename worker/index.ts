@@ -109,6 +109,7 @@ route('DELETE', '/api/teams/:id', t.deleteTeam);
 route('GET', '/api/captains', t.captains);
 route('GET', '/api/admin/captains', captains.list);
 route('POST', '/api/admin/captains', captains.create);
+route('PATCH', '/api/admin/captains/:id', captains.update);
 route('POST', '/api/admin/captains/:id/invite', captains.regenerate);
 route('POST', '/api/admin/captains/:id/invite/share', captains.share);
 route('DELETE', '/api/admin/captains/:id/invite', captains.revoke);
