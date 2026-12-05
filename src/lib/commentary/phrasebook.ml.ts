@@ -318,7 +318,7 @@ group('sold.reaction.calm', 'sold.reaction', CALM, 'calm', [
   ['അവർക്ക് സന്തോഷിക്കാം.', 'They can be pleased with that.'],
 ]);
 group('sold.reaction.building', 'sold.reaction', BUILDING, 'rising', [
-  ['നന്നായി വാങ്ങി!', 'Well bought!'],
+  ['ഡൺ ഡീൽ!', 'Done deal! (English, as Kerala auctions say it)'],
   ['ബുദ്ധിപരമായ നീക്കം!', 'A smart move!'],
   ['അർഹിച്ച ജയം!', 'A deserved win!'],
   ['നല്ല കച്ചവടം!', 'Good business!'],

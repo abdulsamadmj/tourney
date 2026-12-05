@@ -200,7 +200,7 @@ The hammer, by how hot the lot got.
 | `sold.reaction.calm.3` | sold.reaction | calm | calm |  | ശാന്തമായ ഒരു ഇടപാട്. | A quiet bit of business. | |
 | `sold.reaction.calm.4` | sold.reaction | calm | calm |  | പുതിയ തട്ടകത്തിലേക്ക് സ്വാഗതം! | Welcome to a new home! | |
 | `sold.reaction.calm.5` | sold.reaction | calm | calm |  | അവർക്ക് സന്തോഷിക്കാം. | They can be pleased with that. | |
-| `sold.reaction.building.1` | sold.reaction | building | rising |  | നന്നായി വാങ്ങി! | Well bought! | |
+| `sold.reaction.building.1` | sold.reaction | building | rising |  | ഡൺ ഡീൽ! | Done deal! (English, as Kerala auctions say it) | |
 | `sold.reaction.building.2` | sold.reaction | building | rising |  | ബുദ്ധിപരമായ നീക്കം! | A smart move! | |
 | `sold.reaction.building.3` | sold.reaction | building | rising |  | അർഹിച്ച ജയം! | A deserved win! | |
 | `sold.reaction.building.4` | sold.reaction | building | rising |  | നല്ല കച്ചവടം! | Good business! | |
