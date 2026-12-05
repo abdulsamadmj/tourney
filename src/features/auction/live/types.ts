@@ -78,6 +78,8 @@ export interface LiveAuctionState {
   tournament: Tournament | null;
   settings: TournamentSettings | null;
   auction: Auction | null;
+  /** The opening bid clock as saved (auction.timer_seconds above is the current window's length). */
+  openingSeconds: number | null;
   /** Player currently in the ring (null when the ring is empty). */
   currentPlayer: Player | null;
   /** auction_players row for the in-ring player. */

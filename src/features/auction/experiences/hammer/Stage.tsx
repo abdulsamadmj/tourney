@@ -237,7 +237,7 @@ const Plaque: React.FC<{ v: View; reduced: boolean; label?: boolean; gavel?: Rea
           animate={{ opacity: 1 }}
         >
           {passed ? (
-            <span className="hm-passed">Passed</span>
+            <span className="hm-passed">Not sold</span>
           ) : (
             <>
               <Value value={v.value} reduced={reduced} />

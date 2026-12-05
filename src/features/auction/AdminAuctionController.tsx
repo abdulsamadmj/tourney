@@ -13,6 +13,7 @@ import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
 import { InviteLinkCard } from '@/features/admin/CaptainsInvitePage';
 import { lotNumberOf, memberCount, useLiveAuction, walletLeft, type LiveAuctionState } from './live';
 import { BidClock } from './console/BidClock';
+import { ClockSettings } from './console/ClockSettings';
 import { EventLog } from './console/EventLog';
 import { ConsoleButton, HoldButton, useHold } from './console/HoldButton';
 import { PlayerPhoto } from './console/PlayerPhoto';
@@ -1315,6 +1316,7 @@ const SessionPanel: React.FC<{
             </span>
           </div>
         )}
+        <ClockSettings tournamentId={auction.tournament_id} opening={live.openingSeconds} afterBid={auction.bid_reset_seconds ?? null} />
         <div className="grid grid-cols-[1fr_1fr_auto] gap-2">
           <ConsoleButton
             tone={accentResume ? 'accent' : 'quiet'}
