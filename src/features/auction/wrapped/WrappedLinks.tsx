@@ -40,11 +40,12 @@ export const WrappedButton: React.FC<{ to: string; className?: string; newTab?: 
 
 /**
  * Big-screen badge: a small QR to the Wrapped page with one line of text, bottom-right, over the
- * final squads board. Black on white for the camera, whatever the theme.
+ * final squads board, lifted above the band where themes put their tickers / footers. Black on
+ * white for the camera, whatever the theme.
  */
 export const WrappedQrBadge: React.FC<{ url: string }> = ({ url }) => (
   <div
-    className="absolute right-3 bottom-3 z-[65] flex items-center gap-2.5 rounded-card-sm bg-surface/90 p-2 pr-3 text-ink shadow-card border border-line"
+    className="absolute right-3 bottom-[calc(clamp(62px,10.5vh,120px)+12px)] z-[65] flex items-center gap-2.5 rounded-card-sm bg-surface/90 p-2 pr-3 text-ink shadow-card border border-line"
     data-wrapped-qr=""
   >
     <div className="rounded-[4px] bg-white p-1 leading-none">
