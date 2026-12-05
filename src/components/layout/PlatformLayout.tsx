@@ -3,7 +3,6 @@ import { Link, Outlet, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft, Building2, LayoutDashboard, LogOut, Menu, ScrollText, SlidersHorizontal, Trophy, Users, X, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
-import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { Avatar } from '@/features/platform/ui';
 
 interface PlatformItem {
@@ -30,7 +29,7 @@ function isActive(item: PlatformItem, pathname: string): boolean {
 
 /**
  * /platform console shell (AUTH_PLATFORM_PLAN.md 4.2): a fixed 216px rail on desktop (drawer on phones)
- * with the five sections, "Back to app", the theme switcher and the signed-in admin. Same `tf-rail`
+ * with the five sections, "Back to app" and the signed-in admin (default theme: themes belong to tournaments). Same `tf-rail`
  * look as the tournament admin, without the tournament switcher (the console sits above tournaments).
  */
 export const PlatformLayout: React.FC = () => {
@@ -85,9 +84,6 @@ export const PlatformLayout: React.FC = () => {
       </nav>
 
       <div className="shrink-0 border-t border-line py-3 flex flex-col gap-1">
-        <div className="px-[18px] pb-1">
-          <ThemeSwitcher placement="up" className="tf-theme-slot" />
-        </div>
         <Link to="/dashboard" className="tf-rail-link !h-9" data-testid="platform-back-to-app">
           <ArrowLeft aria-hidden />
           <span>Back to app</span>

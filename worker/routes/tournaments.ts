@@ -28,6 +28,7 @@ import {
 import { HttpError, ID_RE, badRequest, conflict, forbidden, id, int, json, notFound, nowIso, readJson, str } from '../http';
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
 import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tournament/limits';
+import { extraSettingsPatch } from '../../src/lib/tournament/theme';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
@@ -152,14 +153,23 @@ const SETTINGS_WRITABLE = [
   'min_player_acquisition_price', 'max_players_per_team_auction', 'can_pass', 'nomination_by',
   'match_duration_minutes', 'half_duration_minutes', 'break_duration_minutes', 'default_time_between_matches_minutes',
   'extra_time_enabled', 'penalties_enabled', 'format', 'num_groups', 'teams_advancing_per_group',
-  'points_win', 'points_draw', 'points_loss', 'tie_breaker_rules', 'extra_settings',
+  'points_win', 'points_draw', 'points_loss', 'tie_breaker_rules',
 ] as const;
 
+/** Upper bound for the stored extra_settings JSON (same as any JSON column, worker/schema.ts MAX_TEXT). */
+const EXTRA_SETTINGS_MAX_CHARS = 4_000;
+
 /**
- * PATCH /api/tournaments/:id/settings (owner or co-admin). `max_teams` is capped at
- * MAX_TEAMS_PER_TOURNAMENT. `timer_seconds` (the opening bid clock) and `bid_reset_seconds` (the
- * clock after each bid) are not settings columns: they are taken out of the payload and written
- * to the auctions row.
+ * PATCH /api/tournaments/:id/settings (owner or co-admin; platform admins count as owner).
+ * `max_teams` is capped at MAX_TEAMS_PER_TOURNAMENT. `timer_seconds` (the opening bid clock) and
+ * `bid_reset_seconds` (the clock after each bid) are not settings columns: they are taken out of
+ * the payload and written to the auctions row.
+ *
+ * `theme` (the tournament's stage theme, one of TOURNAMENT_THEME_IDS, or null for the default) is
+ * stored as `extra_settings.theme`. `extra_settings` itself is merged into the stored object (JSON
+ * merge patch, null removes a key) rather than replacing it, so a settings save that does not
+ * mention the theme never resets it. Screens of the tournament get it live through the 'settings'
+ * notification (the pushed snapshot carries the settings).
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -168,11 +178,30 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
   delete body.timer_seconds;
   const reset = int(body, 'bid_reset_seconds', { min: BID_RESET_SECONDS_MIN, max: BID_RESET_SECONDS_MAX });
   delete body.bid_reset_seconds;
+  const extra = extraSettingsPatch(body);
+  delete body.theme;
+  delete body.extra_settings;
+  if (extra && 'error' in extra) throw badRequest(extra.error);
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
   if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
     throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
   }
   const db = c.env.DB;
+  if (extra) {
+    // One statement, so two admins changing different keys at once cannot undo each other.
+    const merged = await db
+      .prepare(
+        `UPDATE tournament_settings SET extra_settings = json_patch(extra_settings, ?)
+         WHERE tournament_id = ? AND length(json_patch(extra_settings, ?)) <= ? RETURNING tournament_id`,
+      )
+      .bind(JSON.stringify(extra.patch), p.id, JSON.stringify(extra.patch), EXTRA_SETTINGS_MAX_CHARS)
+      .first();
+    if (!merged) {
+      const exists = await db.prepare('SELECT 1 FROM tournament_settings WHERE tournament_id = ?').bind(p.id).first();
+      if (!exists) throw notFound();
+      throw badRequest('extra_settings is too large');
+    }
+  }
   const s = await updateRow(db, 'tournament_settings', { col: 'tournament_id', val: p.id }, values);
   if (timer !== undefined || reset !== undefined) {
     await db

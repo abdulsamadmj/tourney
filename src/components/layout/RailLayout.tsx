@@ -3,7 +3,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Globe, LogOut, Menu, PanelLeftClose, PanelLeftOpen, X, type LucideIcon } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
-import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
+import { ThemeSwitcher, useCanPickTheme } from '@/theme/ThemeSwitcher';
 import { Crest } from '@/components/ui/Crest';
 import { Tag, LiveIndicator } from '@/components/ui/Badge';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -64,6 +64,7 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
   const path = useTournamentPath();
   const reduce = useReducedMotion();
   const { tournament, auctionStatus } = useTournamentState();
+  const canPickTheme = useCanPickTheme();
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsed);
   const [drawer, setDrawer] = useState(false);
 
@@ -149,9 +150,12 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
       </nav>
 
       <div className="shrink-0 border-t border-line py-3 flex flex-col gap-1">
-        <div className={`${isCollapsed ? 'px-[13px]' : 'px-[18px]'} pb-1`}>
-          <ThemeSwitcher placement="up" className="tf-theme-slot" />
-        </div>
+        {/* The tournament's theme: its admins pick it for everyone; captains just see it. */}
+        {canPickTheme && (
+          <div className={`${isCollapsed ? 'px-[13px]' : 'px-[18px]'} pb-1`}>
+            <ThemeSwitcher placement="up" className="tf-theme-slot" />
+          </div>
+        )}
         <Link to={path()} className="tf-rail-link !h-9" title={isCollapsed ? 'Public site' : undefined} aria-label={isCollapsed ? 'Public site' : undefined}>
           <Globe aria-hidden />
           {!isCollapsed && <span>Public site</span>}

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   allExperiences,
   defaultExperience,
@@ -6,9 +6,9 @@ import {
   visibleExperiences,
 } from '@/features/auction/experiences/registry';
 import type { AuctionExperience } from '@/features/auction/experiences/types';
+import { previewThemeFromSearch, resolveThemeId } from './resolveTheme';
 
-export const THEME_STORAGE_KEY = 'tinker_theme';
-export const THEME_URL_PARAM = 'theme';
+export { THEME_URL_PARAM } from './resolveTheme';
 
 interface ThemeContextValue {
   /** Active theme id (also `document.documentElement.dataset.theme`). */
@@ -19,44 +19,18 @@ interface ThemeContextValue {
   experiences: AuctionExperience[];
   /** Every registered experience, hidden ones included. */
   allExperiences: AuctionExperience[];
-  /** Switch theme (persisted). Unknown ids are ignored. */
-  setTheme: (id: string) => void;
+  /** This tab was opened with `?theme=<id>`: a tab-only preview that wins over the tournament's theme. */
+  previewing: boolean;
+  /** Set by TournamentProvider (useTournamentThemeSync): the current tournament's stored theme, or null. */
+  setTournamentTheme: (id: string | null) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
-function readStored(): string | null {
-  try {
-    return window.localStorage.getItem(THEME_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeStored(id: string) {
-  try {
-    window.localStorage.setItem(THEME_STORAGE_KEY, id);
-  } catch {
-    // storage unavailable (private mode etc.)
-  }
-}
-
-/** ?theme=<id> (persisted) → localStorage → registry default. */
-function resolveInitialTheme(): string {
-  if (typeof window !== 'undefined') {
-    try {
-      const fromUrl = new URLSearchParams(window.location.search).get(THEME_URL_PARAM);
-      if (fromUrl && getExperience(fromUrl)) {
-        writeStored(fromUrl);
-        return fromUrl;
-      }
-    } catch {
-      // ignore
-    }
-    const stored = readStored();
-    if (stored && getExperience(stored)) return stored;
-  }
-  return defaultExperience.meta.id;
+function readPreview(): string | null {
+  if (typeof window === 'undefined') return null;
+  const id = previewThemeFromSearch(window.location.search);
+  return id && getExperience(id) ? id : null;
 }
 
 function applyToDocument(exp: AuctionExperience) {
@@ -65,8 +39,18 @@ function applyToDocument(exp: AuctionExperience) {
   root.style.colorScheme = exp.meta.colorScheme;
 }
 
+const isKnown = (id: string) => Boolean(getExperience(id));
+
+/**
+ * Applies the page's theme (see resolveTheme.ts): a `?theme=` tab preview, else the current
+ * tournament's theme (stored on the server, chosen by its admins), else the registry default.
+ * Nothing is read from or written to device storage.
+ */
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [themeId, setThemeId] = useState<string>(resolveInitialTheme);
+  // Read once: a tab opened with ?theme=<id> stays on it (lets several themes run side by side).
+  const [preview] = useState<string | null>(readPreview);
+  const [tournamentTheme, setTournamentTheme] = useState<string | null>(null);
+  const themeId = resolveThemeId({ preview, tournament: tournamentTheme }, isKnown, defaultExperience.meta.id);
   const experience = getExperience(themeId) ?? defaultExperience;
 
   useLayoutEffect(() => {
@@ -89,32 +73,16 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => links.forEach(l => l?.remove());
   }, [experience]);
 
-  // Keep tabs in sync when the theme is changed elsewhere
-  useEffect(() => {
-    // A tab opened with ?theme=<id> stays pinned to that theme (lets several themes run side by side)
-    let pinned = false;
-    try {
-      pinned = Boolean(new URLSearchParams(window.location.search).get(THEME_URL_PARAM));
-    } catch {
-      // ignore
-    }
-    const onStorage = (e: StorageEvent) => {
-      if (pinned) return;
-      if (e.key === THEME_STORAGE_KEY && e.newValue && getExperience(e.newValue)) setThemeId(e.newValue);
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, []);
-
-  const setTheme = useCallback((id: string) => {
-    if (!getExperience(id)) return;
-    writeStored(id);
-    setThemeId(id);
-  }, []);
-
   const value = useMemo<ThemeContextValue>(
-    () => ({ themeId: experience.meta.id, experience, experiences: visibleExperiences, allExperiences, setTheme }),
-    [experience, setTheme]
+    () => ({
+      themeId: experience.meta.id,
+      experience,
+      experiences: visibleExperiences,
+      allExperiences,
+      previewing: preview !== null,
+      setTournamentTheme,
+    }),
+    [experience, preview]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
@@ -124,4 +92,17 @@ export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error('useTheme must be used inside <ThemeProvider>');
   return ctx;
+}
+
+/**
+ * Renders the current tournament's theme while the calling component is mounted (TournamentProvider
+ * calls it with the stored theme of the loaded tournament, null while loading). Back to the
+ * default on unmount, i.e. when leaving the tournament.
+ */
+export function useTournamentThemeSync(themeId: string | null): void {
+  const { setTournamentTheme } = useTheme();
+  useLayoutEffect(() => {
+    setTournamentTheme(themeId);
+  }, [themeId, setTournamentTheme]);
+  useLayoutEffect(() => () => setTournamentTheme(null), [setTournamentTheme]);
 }

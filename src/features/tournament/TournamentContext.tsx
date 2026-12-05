@@ -15,6 +15,9 @@ import { dataService } from '@/lib/supabase/dataService';
 import { getActiveSlug, setActiveSlug } from '@/lib/tournament/active';
 import { isNotFoundError } from '@/lib/tournament/errors';
 import { tPath } from '@/lib/tournament/paths';
+import { tournamentThemeOf } from '@/lib/tournament/theme';
+import { useTournamentThemeSync } from '@/theme/ThemeProvider';
+import { SettingsSyncContext, sameSettings } from './settingsSync';
 import type { Tournament, TournamentSettings } from '@/types/database.types';
 import type { TournamentBundle, TournamentViewer } from '@/types/tenancy';
 
@@ -30,6 +33,11 @@ export interface TournamentContextValue {
   path: (sub?: string) => string;
   /** Re-read the bundle (after a settings, slug or visibility change). */
   reload: () => Promise<void>;
+  /**
+   * Replace the settings with a fresher copy (a write's response, or a live snapshot) without a
+   * request. Ignored when unchanged or for another tournament.
+   */
+  syncSettings: (settings: TournamentSettings) => void;
 }
 
 const TournamentContext = createContext<TournamentContextValue | null>(null);
@@ -94,7 +102,20 @@ export const TournamentProvider: React.FC = () => {
     };
   }, [slug, accountKey]);
 
+  const syncSettings = useCallback(
+    (settings: TournamentSettings) => {
+      setState(prev => {
+        if (prev.kind !== 'ready' || prev.slug !== slug) return prev;
+        if (settings.tournament_id !== prev.bundle.tournament.id || sameSettings(prev.bundle.settings, settings)) return prev;
+        return { ...prev, bundle: { ...prev.bundle, settings } };
+      });
+    },
+    [slug],
+  );
+
   const ready = state.kind === 'ready' && state.slug === slug ? state.bundle : null;
+  // Every page of the tournament renders the theme its admins chose (stored server side).
+  useTournamentThemeSync(ready ? tournamentThemeOf(ready.settings) : null);
   const value = useMemo<TournamentContextValue | null>(() => {
     if (!ready) return null;
     const role = ready.viewer.role;
@@ -107,8 +128,9 @@ export const TournamentProvider: React.FC = () => {
       isOwner: role === 'owner',
       path: (sub?: string) => tPath(slug, sub),
       reload: load,
+      syncSettings,
     };
-  }, [ready, slug, load]);
+  }, [ready, slug, load, syncSettings]);
 
   if (state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready') {
     if (state.kind === 'not_found') return <TournamentNotFoundView />;
@@ -124,9 +146,11 @@ export const TournamentProvider: React.FC = () => {
   }
   return (
     <TournamentContext.Provider value={value}>
-      <React.Fragment key={slug}>
-        <Outlet />
-      </React.Fragment>
+      <SettingsSyncContext.Provider value={syncSettings}>
+        <React.Fragment key={slug}>
+          <Outlet />
+        </React.Fragment>
+      </SettingsSyncContext.Provider>
     </TournamentContext.Provider>
   );
 };

@@ -37,6 +37,7 @@ import type {
 import { getActiveSlug } from '@/lib/tournament/active';
 import { NotSupported, TournamentNotFound } from '@/lib/tournament/errors';
 import { slugProblem, suggestSlug } from '@/lib/tournament/slug';
+import { applyMergePatch, extraSettingsPatch } from '@/lib/tournament/theme';
 import {
   APP_LIMITS,
   BID_RESET_SECONDS_DEFAULT,
@@ -579,8 +580,12 @@ function requireDemoOwner(what: string): void {
   );
 }
 
-/** updateTournamentSettings payload: settings columns plus the auction bid clock. */
-export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number; bid_reset_seconds?: number };
+/**
+ * updateTournamentSettings payload: settings columns plus the auction bid clock, and `theme` (the
+ * tournament's stage theme, stored as `extra_settings.theme`; null resets it to the default).
+ * `extra_settings` is merged into the stored object, not replaced (src/lib/tournament/theme.ts).
+ */
+export type SettingsUpdate = Partial<TournamentSettings> & { timer_seconds?: number; bid_reset_seconds?: number; theme?: string | null };
 
 /** Result of the unsold-player randomiser. */
 export interface RandomiseResult {
@@ -849,8 +854,17 @@ const legacyDataService = {
 
   /** `timer_seconds` is the auction bid clock: written to auction.timer_seconds offline, ignored on Supabase. */
   async updateTournamentSettings(tournamentId: string, input: SettingsUpdate): Promise<TournamentSettings> {
-    const { timer_seconds, bid_reset_seconds, ...updates } = input;
+    const { timer_seconds, bid_reset_seconds, theme, extra_settings, ...columns } = input;
+    // Same rules as the Worker: `theme` lives in extra_settings, which is merged, not replaced.
+    const extra = extraSettingsPatch({ theme, extra_settings });
+    if (extra && 'error' in extra) throw new LocalDemoError(400, 'bad_request', extra.error);
     if (isSupabaseConfigured()) {
+      let updates: Partial<TournamentSettings> = columns;
+      if (extra) {
+        const { data: cur, error: readError } = await supabase.from('tournament_settings').select('extra_settings').eq('tournament_id', tournamentId).single();
+        if (readError) throw readError;
+        updates = { ...columns, extra_settings: applyMergePatch((cur as { extra_settings?: unknown } | null)?.extra_settings, extra.patch) };
+      }
       const { data, error } = await supabase
         .from('tournament_settings')
         .update({ ...updates, updated_at: new Date().toISOString() })
@@ -861,7 +875,13 @@ const legacyDataService = {
       return data as TournamentSettings;
     }
     const s = localStore.slice(tournamentId);
-    s.settings = { ...s.settings, ...updates, updated_at: new Date().toISOString() };
+    if (extra && !demoTournamentRole()) throw new LocalDemoError(403, 'forbidden', 'Only the tournament admins can change the theme.');
+    s.settings = {
+      ...s.settings,
+      ...columns,
+      ...(extra ? { extra_settings: applyMergePatch(s.settings.extra_settings, extra.patch) } : {}),
+      updated_at: new Date().toISOString(),
+    };
     if (typeof timer_seconds === 'number') {
       s.auction = { ...s.auction, timer_seconds: clampInt(timer_seconds, TIMER_SECONDS_MIN, TIMER_SECONDS_MAX, s.auction.timer_seconds) };
     }

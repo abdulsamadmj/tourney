@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LogIn, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
-import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
+import { ThemeSwitcher, useCanPickTheme } from '@/theme/ThemeSwitcher';
 import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTournamentState } from './useTournamentState';
 
@@ -25,7 +25,7 @@ export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) =
   );
 };
 
-/** Public top nav (`tf-nav`, 56px): wordmark, five links, LIVE on Auction, theme switcher, auth. */
+/** Public top nav (`tf-nav`, 56px): wordmark, five links, LIVE on Auction, theme picker (tournament admins only), auth. */
 export const Navbar: React.FC = () => {
   const { profile, isOrganiser, signOut } = useAuth();
   const tournament = useOptionalTournament();
@@ -35,6 +35,7 @@ export const Navbar: React.FC = () => {
   const [open, setOpen] = useState(false);
   const reduce = useReducedMotion();
   const auctionLive = auctionStatus === 'active';
+  const canPickTheme = useCanPickTheme();
 
   useEffect(() => setOpen(false), [location.pathname]);
 
@@ -98,8 +99,12 @@ export const Navbar: React.FC = () => {
         </nav>
 
         <div className="ml-auto hidden lg:flex items-center gap-3">
-          <ThemeSwitcher className="tf-theme-slot" />
-          <span className="w-px h-5 bg-line" aria-hidden />
+          {canPickTheme && (
+            <>
+              <ThemeSwitcher className="tf-theme-slot" />
+              <span className="w-px h-5 bg-line" aria-hidden />
+            </>
+          )}
           {authControl}
         </div>
 
@@ -146,7 +151,7 @@ export const Navbar: React.FC = () => {
               ))}
             </nav>
             <div className="tf-container pb-4 pt-3 border-t border-line flex items-center justify-between gap-3">
-              <ThemeSwitcher className="tf-theme-slot" placement="up" />
+              {canPickTheme ? <ThemeSwitcher className="tf-theme-slot" placement="up" /> : <span />}
               {authControl}
             </div>
           </motion.div>

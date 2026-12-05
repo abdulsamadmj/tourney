@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { AuctionPlayer, Bid, Team } from '@/types/database.types';
 import { clockEndsAt, clockSeconds } from '@/lib/auction/clock';
+import { useSettingsSync } from '@/features/tournament/settingsSync';
 import { diffSnapshots, type LiveSnapshot } from './diff';
 import type { AuctionEvent, LiveAuctionState } from './types';
 
@@ -52,6 +53,11 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
   const inFlight = useRef<Promise<void> | null>(null);
   const dirty = useRef(false);
   const mounted = useRef(true);
+  // Fresh settings go back to the tournament context too: a theme the admin picks reaches every
+  // open screen with the next pushed snapshot (the Worker notifies 'settings' on each change).
+  const syncSettings = useSettingsSync();
+  const syncRef = useRef(syncSettings);
+  syncRef.current = syncSettings;
 
   const loadOnce = useCallback(async () => {
     const next = await loadSnapshot(bidLimit);
@@ -60,6 +66,7 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
     prevRef.current = next;
     setSnapshot(next);
     setError(null);
+    syncRef.current?.(next.settings);
     if (drafts.length) {
       const at = Date.now();
       const stamped = drafts.map(d => {

@@ -2,7 +2,14 @@
 
 An **experience** is a theme (semantic tokens) plus a full-screen auction **Stage** and its
 **overlays** (bid flash, sold ceremony, unsold stamp, optional nominated intro). Experiences are
-auto-discovered: drop a folder here and it shows up in the ThemeSwitcher.
+auto-discovered: drop a folder here and it shows up in the ThemeSwitcher. Also add its id to
+`TOURNAMENT_THEME_IDS` in `src/lib/tournament/theme.ts` (the Worker validates the stored theme
+against it; a unit test fails until you do).
+
+The theme is chosen **per tournament by its owner or co-admins** and stored on the server
+(`tournament_settings.extra_settings.theme`, PATCH `/api/tournaments/:id/settings` with
+`{ "theme": "<id>" }`). Every viewer of the tournament renders it; open screens switch live.
+Nothing is stored per device. Pages outside a tournament use the default experience.
 
 Visual direction per experience lives in `docs/design/DIRECTIONS.md` (ids `solari`,
 `matchday-press`, `deadline-day` (default), `knockout`). Where that spec says `src/themes/<id>/`,
@@ -452,11 +459,12 @@ preferred).
 http://127.0.0.1:5291/auction?theme=<id>&autopilot=1&dock=1
 ```
 
-- `?theme=<id>` switches and persists the theme (`localStorage.tinker_theme`).
+- `?theme=<id>` previews a theme in this tab only (never stored, nobody else sees it).
 - `?autopilot=1` runs the demo simulator: nominate → 3–8 bids with occasional bursts → sell
   (≈1 in 7 unsold) → ceremony pause → repeat; reseeds when the pool runs out.
 - `?dock=1` opens the demo dock (toggle with the `` ` `` key or the tiny bottom-right button):
-  Bid, Burst ×3, Sell, Unsold, Next player, Autopilot, Reset demo, theme list.
+  Bid, Burst ×3, Sell, Unsold, Next player, Autopilot, Reset demo, theme list (demo admin only:
+  it sets the demo tournament's theme).
 - `?kiosk=1` projector mode (`useKiosk()` / `StageProps.kiosk`): hide your status strip.
 - `?motion=reduce` forces reduced motion.
 - Check 1920x1080, 1440x900, 1280x720 and 390x844: the page must never scroll

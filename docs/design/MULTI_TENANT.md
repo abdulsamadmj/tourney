@@ -90,7 +90,7 @@ Checked and fine as they are:
 | `liveCache` entries | Keyed by tournament id (`liveCache.ts:29-40`). Only `anyLiveSnapshot` needs the fix above. |
 | Narrator | `src/lib/announcer/engine.ts:287`: BroadcastChannel `tinker_announcer` elects one narrating tab per browser. With two tournaments open in two tabs only the visible tab speaks. Intended; no change. |
 | SFX / haptic de-dupe | `src/lib/sfx/once.ts` is per tab and keyed by bid / player UUIDs (`useAuctionSfx.ts:10-23`). No collision across tournaments. |
-| Preferences | `tinker_theme`, `tinker_announcer`, `tinker_sfx`, `tinker_haptics`, `tf_rail_collapsed`: per browser. Keep. |
+| Preferences | `tinker_announcer`, `tinker_sfx`, `tinker_haptics`, `tf_rail_collapsed`: per browser. Keep. The stage theme is no longer per browser: it is per tournament, set by its admins (`tournament_settings.extra_settings.theme`, see `src/lib/tournament/theme.ts`); the old `tinker_theme` key is ignored. |
 | Demo autopilot | `tinker_autopilot_*` keys (`auctionSimulator.ts:307-367`) are demo-only; pin the simulator to the seeded tournament (section 5). |
 
 ---

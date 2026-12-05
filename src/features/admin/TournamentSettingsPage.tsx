@@ -22,6 +22,7 @@ import {
 import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
 import { MalayalamCommentaryPanel } from './MalayalamCommentaryPanel';
+import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 
 
 const Field: React.FC<{ label: string; hint?: string; className?: string; tall?: boolean; children: React.ReactNode }> = ({
@@ -103,7 +104,9 @@ function useReport() {
   };
 }
 
-const META_KEYS = ['id', 'tournament_id', 'created_at', 'updated_at'] as const;
+// Not sent with the form: meta columns, and extra_settings (the stage theme lives there and is
+// saved on its own by the theme picker; a stale copy here would put back an older theme).
+const META_KEYS = ['id', 'tournament_id', 'created_at', 'updated_at', 'extra_settings'] as const;
 
 export const TournamentSettingsPage: React.FC = () => {
   const { success } = useToast();
@@ -353,6 +356,20 @@ export const TournamentSettingsPage: React.FC = () => {
         </div>
       </div>
     </form>
+
+    <section className="tf-panel" data-testid="settings-theme">
+      <header className="tf-panel-head flex items-center justify-between gap-3">
+        <h2 className="font-display text-sm font-bold uppercase tracking-wider">Stage theme</h2>
+        <span className="font-mono text-[11px] text-muted">08</span>
+      </header>
+      <div className="p-4 sm:p-5 space-y-3">
+        <p className="text-xs text-muted max-w-2xl">
+          The look of this tournament for everyone: the big screen, captains' phones, the public pages and the other admins. Only the
+          owner and co-admins can change it; open screens switch as soon as you pick one.
+        </p>
+        <ThemeSwitcher layout="list" className="max-w-sm" />
+      </div>
+    </section>
 
     <MalayalamCommentaryPanel />
 
