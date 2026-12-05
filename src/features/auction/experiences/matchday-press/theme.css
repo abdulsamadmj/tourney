@@ -598,6 +598,10 @@ canvas.mp-ht-verm { mix-blend-mode: multiply; }
 .mp2-short-left .mp2-thumb { flex: 1 1 0; min-height: 0; height: auto; max-width: 70%; }
 .mp2-short-right { display: flex; flex-direction: column; justify-content: center; gap: 10px; min-width: 0; }
 .mp2-short-right .mp2-ruler { height: 12px; flex: none; }
+.mp2[data-layout="short"] .mp2-short { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); padding-left: calc(var(--pad) + env(safe-area-inset-left, 0px)); padding-right: calc(var(--pad) + env(safe-area-inset-right, 0px)); }
+.mp2-short-left { overflow: hidden; }
+.mp2-short-left .mp2-thumb { max-height: 62%; }
+.mp2-short-right .mp2-ledger-zone { --row: max(24px, 6.6vh); }
 
 /* ---------- idle ---------- */
 .mp2[data-mode="idle"] { grid-template-rows: var(--mp2-mast) minmax(0, 1fr) auto; }
