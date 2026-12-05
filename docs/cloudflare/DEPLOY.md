@@ -469,7 +469,7 @@ immediately is not confirmed**, so R7 checks the live behaviour.
 | 4 | Sign out, sign in as `admin@tourney.app` with the existing password | Dashboard with one card, role Owner. Cookie `__Secure-tf.session_token`. `/platform` opens. |
 | 5 | `/platform` Overview and `/platform/settings` | Totals show; sign-up mode `open`; Google switch disabled "Add Google keys first" if the secrets are not set. |
 | 6 | `/auction`, `/fixtures`, `/standings`, `/teams` signed out | Redirect to `/t/tourney-cup-2026/...`, same content as before. |
-| 7 | An existing captain invite link, and an already open captain session | Lands on `/t/tourney-cup-2026/captain/auction`; can bid. |
+| 7 | An existing captain invite link, and an already open captain session | Lands on `/t/tourney-cup-2026/captain/squad` (on `/captain/auction` while the auction is live); can bid from Auction. |
 | 8 | Sign up with a new email (needs Turnstile) | Wizard → a new tournament; it cannot open `/t/tourney-cup-2026/admin`. Then in the console: view it as that user, disable, delete (clean up). |
 | 9 | Admin → Storage (`/t/tourney-cup-2026/admin/storage`) | Page loads; "Connect your own bucket" is available only when `CRED_KEK_V1` is set. |
 | 10 | Upload a team logo | Works, shown through `/media/...`. |
@@ -614,10 +614,12 @@ off, and you cannot reach the console before signing in). Locked out later: a re
 3. **Teams → Import CSV** (sample: "Download sample CSV"). Rows with `captain_name` create the captain
    and an invite link: press **Download invite links CSV** right after the import (links are shown once).
 4. **Players → Import CSV**, then **Upload photos** (files named after the player or their number).
-5. **Captains**: create captains one by one (name, optional email, team) with Copy / Share / QR code;
-   Regenerate or Revoke a link; Export invite links CSV.
-6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`. It signs them
-   in for 30 days on each device and lands on `/t/<slug>/captain/auction`.
+5. **Captains**: create captains one by one (name, optional email and WhatsApp number, team) with
+   Copy / Share / QR code; Regenerate or Revoke a link; Export invite links CSV.
+6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`, e.g. from
+   **Teams** (Captain link, Copy, or WhatsApp with the link typed in). It signs them in for 30 days
+   on each device and lands on their squad, `/t/<slug>/captain/squad` (the bidding console,
+   `/captain/auction`, while the auction is live).
 7. Optional: **Storage** to keep photos in your own bucket ([BYO_STORAGE.md](./BYO_STORAGE.md));
    **Members** to invite co-admins.
 

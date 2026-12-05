@@ -22,6 +22,13 @@
  * - Photos and badges: use <img> (or the Photo / TeamBadge helpers in parts.tsx). Same-origin
  *   `/media/...` URLs and CORS-enabled hosts embed; a host that refuses CORS is replaced by the
  *   theme surface colour in the PNG.
+ * - Video export (video/): the slide is rendered animated (`still` false), its CSS animations are
+ *   paused and seeked through the Web Animations API, and 4-10 moments of the entrance (up to 3 s)
+ *   are serialized as above and crossfaded, then the still is held. So animate entrances with CSS
+ *   animations (`@keyframes`, staggered with `animation-delay`), not transitions or JS timers.
+ *   Infinite loops stay at their first frame. An entrance driven from JavaScript (a clock in state) must read
+ *   `useWrappedFrameClock` (frameClock.ts) and render that slide time when it is set (Solari's
+ *   flaps do); otherwise the video shows only the still with the push-in for it.
  */
 import React from 'react';
 import { QrCode } from '@/lib/qr/QrCodeSvg';

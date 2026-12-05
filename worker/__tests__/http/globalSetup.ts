@@ -9,11 +9,11 @@
  *   4. waits for GET /api/auth/me, then provides the base URL, fixtures, fake Google URL, the
  *      auth secret and the D1 persist dir (localD1.ts) to the tests;
  * and on teardown kills the wrangler process group it started, stops the fake Google and removes
- * the temp dir. Never touches the shared .wrangler/ state. Ports: API_PORT, API_INSPECTOR_PORT and
- * API_GOOGLE_PORT if set, else free ones.
+ * the temp dir (and the stand-in dist/index.html when it placed one). Never touches the shared
+ * .wrangler/ state. Ports: API_PORT, API_INSPECTOR_PORT and API_GOOGLE_PORT if set, else free ones.
  */
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -75,8 +75,14 @@ async function waitForApi(base: string, child: ChildProcess, log: () => string, 
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const dir = mkdtempSync(join(tmpdir(), 'tourney-api-'));
   const persist = join(dir, 'state');
-  // The assets binding needs its directory to exist; an empty one is enough for API tests.
+  // The assets binding needs its directory to exist; an empty one is enough for API tests. The
+  // page metadata tests (pages.api.ts) need an index.html shell: without a build, the source
+  // index.html stands in (same <head>), removed again on teardown.
   if (!existsSync(join(ROOT, 'dist'))) mkdirSync(join(ROOT, 'dist'), { recursive: true });
+  const shell = join(ROOT, 'dist/index.html');
+  const shellSource = readFileSync(join(ROOT, 'index.html'), 'utf8');
+  const placedShell = !existsSync(shell);
+  if (placedShell) writeFileSync(shell, shellSource);
 
   wrangler(['d1', 'migrations', 'apply', 'tourney', '--local', '--persist-to', persist]);
   const { fixtures, sql } = await buildFixtures();
@@ -123,6 +129,12 @@ export default async function setup(project: TestProject): Promise<() => Promise
     await google.close();
     await myinstants.close();
     rmSync(dir, { recursive: true, force: true });
+    // Only the stand-in shell placed above, and only if no build replaced it meanwhile.
+    try {
+      if (placedShell && readFileSync(shell, 'utf8') === shellSource) rmSync(shell);
+    } catch {
+      // gone already
+    }
   };
 
   const base = `http://127.0.0.1:${port}`;

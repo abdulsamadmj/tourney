@@ -49,6 +49,7 @@ import {
 } from '../limits';
 import { decodeRow } from '../schema';
 import { slugTaken, takenSlugs } from './tenants';
+import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
 
 const NAME_MAX = 120;
 
@@ -208,6 +209,8 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
 
   // Settings: extra_settings as is, the soundboard with its sounds copied.
   const extra = parseJson(settings.extra_settings);
+  // Link preview images belong to the source tournament (R2 og/<id>/): the copy draws its own.
+  delete extra[OG_SETTINGS_KEY];
   let soundKeys: string[] = [];
   if (extra[SOUNDBOARD_SETTINGS_KEY] !== undefined) {
     const sb = await copySoundboard(c.env.MEDIA, from, to, extra);

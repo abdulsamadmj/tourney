@@ -9,10 +9,13 @@ import { LegacyRedirect } from '@/features/authentication/LegacyRedirect';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { tPath } from '@/lib/tournament/paths';
+import { RouteMeta } from '@/lib/seo/RouteMeta';
 
 /** Auction Wrapped: the public story page, and the dev-only slide preview for skin authors. */
 const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedPage'));
 const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/WrappedDevPreview'));
+/** Dev-only preview of the link preview cards (`/dev/og?kind=&theme=`), same builds as `/dev/wrapped`. */
+const OgDevPreview = React.lazy(() => import('@/features/og/OgDevPreview'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
 const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
@@ -106,11 +109,23 @@ export const App: React.FC = () => {
           <BrowserRouter>
             {/* "Viewing as" bar on every route while a platform admin impersonates someone */}
             <ImpersonationBanner />
+            {/* Title, description and link-preview tags of site pages (tournament pages: TournamentProvider) */}
+            <RouteMeta />
             <Routes>
               {/* Captain invite link: /invite#<token> */}
               <Route path="/invite" element={<InvitePage />} />
               {/* Break-glass organiser recovery link: /recover#<token> (scripts/cf-platform.ts) */}
               <Route path="/recover" element={<RecoverPage />} />
+              {WRAPPED_DEV && (
+                <Route
+                  path="/dev/og"
+                  element={
+                    <React.Suspense fallback={null}>
+                      <OgDevPreview />
+                    </React.Suspense>
+                  }
+                />
+              )}
               {WRAPPED_DEV && (
                 <Route
                   path="/dev/wrapped"

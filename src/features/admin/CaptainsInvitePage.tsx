@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, Download, Link2, QrCode as QrIcon, RefreshCw, Share2, ShieldOff, UserPlus } from 'lucide-react';
+import { Download, Link2, QrCode as QrIcon, RefreshCw, ShieldOff, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { Tag, type TagTone } from '@/components/ui/Badge';
 import { useToast } from '@/components/ui/Toast';
-import { QrCode } from '@/lib/qr/QrCodeSvg';
 import { dataService } from '@/lib/supabase/dataService';
 import { captainsApi, type CaptainListItem, type InviteLink } from '@/lib/cloudflare/captains';
 import { downloadInviteLinks } from '@/lib/import/download';
+import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
+import { CaptainPhoneField, InviteLinkCard } from './CaptainLink';
 
 const Field: React.FC<{ label: React.ReactNode; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
@@ -22,61 +23,10 @@ const fmtDate = (iso: string | null | undefined) =>
 
 const STATE_TONE: Record<string, TagTone> = { active: 'good', revoked: 'bad', expired: 'warn' };
 
-/** One freshly created link: shown once, with copy, share and a QR code to scan. */
-export const InviteLinkCard: React.FC<{ link: InviteLink; footnote?: React.ReactNode }> = ({ link, footnote }) => {
-  const { success, error } = useToast();
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const copy = () =>
-    navigator.clipboard
-      .writeText(link.url)
-      .then(() => success('Link copied', `Send it to ${link.display_name} privately.`))
-      .catch(() => error('Copy failed', 'Select the link and copy it by hand.'));
-  const share = () =>
-    navigator
-      .share({ title: `Captain sign-in: ${link.team_name ?? link.display_name}`, text: `${link.display_name}, this is your private captain link for ${link.team_name ?? 'the auction'}. Do not forward it.`, url: link.url })
-      .catch(() => {});
-  return (
-    <div className="space-y-3" data-testid="invite-link-card">
-      <p className="text-sm text-ink">
-        <strong>{link.display_name}</strong>
-        {link.team_name && <> · {link.team_name}</>}
-      </p>
-      <div className="flex flex-col sm:flex-row gap-4 items-start">
-        <div className="shrink-0 rounded-card-sm overflow-hidden border border-line">
-          <QrCode value={link.url} size={176} title={`Invite link QR code for ${link.display_name}`} />
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          <input readOnly value={link.url} onFocus={e => e.currentTarget.select()} className="tf-input w-full font-mono text-xs" aria-label="Invite link" data-testid="invite-url" />
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" onClick={copy}>
-              <Copy className="w-4 h-4" />
-              Copy
-            </Button>
-            {canShare && (
-              <Button size="sm" variant="secondary" onClick={share}>
-                <Share2 className="w-4 h-4" />
-                Share
-              </Button>
-            )}
-          </div>
-          <p className="text-xs text-muted">
-            Works on several devices (phone and laptop) until {fmtDate(link.expires_at)} or until you revoke it. Anyone with this link
-            can bid for the team: send it privately.{' '}
-            {footnote ?? (
-              <>
-                <strong className="text-warn">It is shown only now</strong>; if it gets lost, regenerate it.
-              </>
-            )}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 /**
  * Admin → Captains (Cloudflare backend): create captains, hand out private invite links
- * (copy / share / QR), see link status, regenerate or revoke, export links as CSV.
+ * (copy / share / QR), see link status, regenerate or revoke, export links as CSV, and keep each
+ * captain's WhatsApp number (profiles.phone, admin-only) for sending links from the Teams page.
  */
 export const CaptainsInvitePage: React.FC = () => {
   const { success, error } = useToast();
@@ -84,7 +34,9 @@ export const CaptainsInvitePage: React.FC = () => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [tournamentId, setTournamentId] = useState('');
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ display_name: '', email: '', team_id: '' });
+  const [form, setForm] = useState({ display_name: '', email: '', phone: '', team_id: '' });
+  /** The captain whose phone is being edited in its row. */
+  const [editingPhone, setEditingPhone] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [shown, setShown] = useState<InviteLink | null>(null);
   /** Links created or regenerated on this page since it was opened (for the CSV export). */
@@ -115,12 +67,22 @@ export const CaptainsInvitePage: React.FC = () => {
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
+    const phone = normalizePhone(form.phone);
+    if (!phone.ok) {
+      error('Check the phone number', `Phone ${phone.error}.`);
+      return;
+    }
     setBusy('create');
     try {
-      const link = await captainsApi.create({ team_id: form.team_id, display_name: form.display_name.trim(), email: form.email.trim() || undefined });
+      const link = await captainsApi.create({
+        team_id: form.team_id,
+        display_name: form.display_name.trim(),
+        email: form.email.trim() || undefined,
+        phone: phone.value ?? undefined,
+      });
       remember(link);
       setShown(link);
-      setForm({ display_name: '', email: '', team_id: '' });
+      setForm({ display_name: '', email: '', phone: '', team_id: '' });
       await load();
     } catch (err) {
       error('Could not create captain', (err as Error).message);
@@ -201,6 +163,9 @@ export const CaptainsInvitePage: React.FC = () => {
             <Field label={<>Email <span className="text-muted font-normal normal-case tracking-normal">(optional, for your records)</span></>}>
               <input type="email" maxLength={254} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="captain@example.com" className="tf-input w-full" />
             </Field>
+            <Field label={<>WhatsApp number <span className="text-muted font-normal normal-case tracking-normal">(optional, to send the link from Teams)</span></>}>
+              <input type="tel" inputMode="tel" maxLength={40} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+91 98765 43210" className="tf-input w-full font-mono" data-testid="captain-new-phone" />
+            </Field>
             <Field label={<>Team <span className="text-bad">*</span></>}>
               {loading ? (
                 <div className="text-xs text-muted">Loading teams…</div>
@@ -246,6 +211,28 @@ export const CaptainsInvitePage: React.FC = () => {
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-ink">{c.display_name}</div>
                         <div className="text-xs text-muted">{c.team_name ?? 'No team'}{c.email ? ` · ${c.email}` : ''}</div>
+                        <div className="mt-1 text-xs" data-testid="captain-phone">
+                          {editingPhone === c.id ? (
+                            <CaptainPhoneField
+                              captain={c}
+                              compact
+                              onSaved={phone => {
+                                setCaptains(cs => cs.map(x => (x.id === c.id ? { ...x, phone } : x)));
+                                setEditingPhone(null);
+                              }}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setEditingPhone(c.id)}
+                              className="cursor-pointer font-mono text-muted underline decoration-dotted underline-offset-2 hover:text-ink"
+                              title={c.phone ? 'Change the WhatsApp number' : 'Add a WhatsApp number, to send the link from the Teams page'}
+                              data-testid="captain-phone-edit"
+                            >
+                              {c.phone ? formatPhone(c.phone) : '+ Add WhatsApp number'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="px-3 py-2.5 text-xs">
                         {c.invite ? (

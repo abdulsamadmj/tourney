@@ -45,12 +45,15 @@ export function normalizePhone(raw: unknown): PhoneResult {
   return { ok: true, value: `+${digits}` };
 }
 
-/** WhatsApp chat link for a stored number (`+919876543210` -> `https://wa.me/919876543210`), or null. */
-export function whatsappUrl(phone: string | null | undefined): string | null {
+/**
+ * WhatsApp chat link for a stored number (`+919876543210` -> `https://wa.me/919876543210`), or
+ * null. With `text`, the chat opens with that message typed in (`?text=`, URL-encoded).
+ */
+export function whatsappUrl(phone: string | null | undefined, text?: string): string | null {
   if (!phone) return null;
   const digits = phone.replace(/\D/g, '');
   if (digits.length < PHONE_MIN_DIGITS || digits.length > PHONE_MAX_DIGITS) return null;
-  return `https://wa.me/${digits}`;
+  return text ? `https://wa.me/${digits}?text=${encodeURIComponent(text)}` : `https://wa.me/${digits}`;
 }
 
 /** Readable form of a stored number: `+91 98765 43210` for India, else `+<digits>` as stored. */

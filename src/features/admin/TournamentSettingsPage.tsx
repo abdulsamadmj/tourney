@@ -23,6 +23,7 @@ import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
 import { MalayalamCommentaryPanel } from './MalayalamCommentaryPanel';
 import { WrappedSettingsPanel } from '@/features/auction/wrapped/WrappedSettingsPanel';
+import { OgPreviewsPanel } from '@/features/og/OgPreviewsPanel';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { DuplicateTournamentDialog } from '@/features/dashboard/DuplicateTournamentDialog';
 
@@ -376,6 +377,8 @@ export const TournamentSettingsPage: React.FC = () => {
     <MalayalamCommentaryPanel />
 
     <WrappedSettingsPanel />
+
+    <OgPreviewsPanel />
 
     {isOwner && (
       <OwnerSections

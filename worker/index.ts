@@ -1,11 +1,13 @@
 /**
- * Tourney Worker: JSON API under /api/*, R2 media under /media/*, and the built
- * SPA for everything else (served by the assets binding before the Worker runs).
+ * Tourney Worker: JSON API under /api/*, R2 media under /media/*, page HTML with link-preview
+ * metadata plus robots.txt / sitemap.xml (worker/pages.ts, the routes in wrangler.jsonc
+ * run_worker_first), and the built SPA for everything else (served by the assets binding).
  * Routing is a hand-rolled method + path table, no framework.
  */
 import { loadSession } from './auth/session';
 import { impersonationGuard, type Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
+import { handlePages } from './pages';
 import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
@@ -17,6 +19,7 @@ import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
 import * as narration from './routes/narration';
+import * as og from './routes/og';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
 import * as replay from './routes/replay';
@@ -109,6 +112,7 @@ route('DELETE', '/api/teams/:id', t.deleteTeam);
 route('GET', '/api/captains', t.captains);
 route('GET', '/api/admin/captains', captains.list);
 route('POST', '/api/admin/captains', captains.create);
+route('PATCH', '/api/admin/captains/:id', captains.update);
 route('POST', '/api/admin/captains/:id/invite', captains.regenerate);
 route('POST', '/api/admin/captains/:id/invite/share', captains.share);
 route('DELETE', '/api/admin/captains/:id/invite', captains.revoke);
@@ -147,6 +151,10 @@ route('POST', '/api/tournaments/:id/wrapped/music', wrapped.uploadMusic);
 route('GET', '/api/tournaments/:id/wrapped/music/:file', wrapped.serveMusic, { file: '[0-9a-f]{40}\\.(?:mp3|ogg|m4a|wav)' });
 // Auction replay timeline (src/lib/auction/replay.ts), same visibility as the auction reads
 route('GET', '/api/tournaments/:id/replay', replay.replay);
+
+// Link preview images (docs/design/LINK_PREVIEWS.md WP2): drawn in an admin's browser, uploaded here;
+// served at /og/t/<slug>/<kind>.png (below, outside /api).
+route('PUT', '/api/tournaments/:id/og/:kind', og.upload, { kind: 'tournament|auction|wrapped|replay' });
 
 // Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
 // writes, public reads with the tournament's visibility.
@@ -229,7 +237,14 @@ export default {
       return response;
     }
     if (url.pathname.startsWith('/media/')) return media.serve(request, env, exec);
-    return env.ASSETS.fetch(request);
+    if (url.pathname.startsWith('/og/t/')) {
+      try {
+        return await og.serve(request, env, exec);
+      } catch (e) {
+        return errorResponse(e);
+      }
+    }
+    return handlePages(request, env, exec, url);
   },
 
   /**
