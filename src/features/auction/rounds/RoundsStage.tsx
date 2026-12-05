@@ -17,6 +17,7 @@ import { lineOf } from './formation';
 import { POS_SHORT, splitName } from './shared';
 import './rounds.css';
 import { stageClearTimeout, stageTimeout } from '../live/stageClock';
+import { roundsVariantOf, useStageSize } from '../live/useStageSize';
 
 type Member = TeamMember & { player?: Player };
 
@@ -87,6 +88,9 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
   const { queue, shift } = usePickQueue(live.loading, rState);
   const head = queue[0] ?? null;
   const maxSquad = live.settings?.max_squad_size ?? 10;
+  // Portrait screens (phones, portrait TVs) play the one-column phone design of the shows.
+  const size = useStageSize();
+  const variant = roundsVariantOf(size.width, size.height);
 
   const headPlayer = head ? players.get(head.pick.player_id) ?? null : null;
   const headTeam = head ? live.teamsById[head.pick.team_id] ?? null : null;
@@ -110,7 +114,7 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
           key={`${team.id}@${sState.step_at}`}
           team={team}
           members={membersOf(team, players)}
-          variant="stage"
+          variant={variant}
           playersOnField={live.settings?.players_on_field ?? 7}
           label={`${sState.index + 1} / ${sState.order.length}`}
           startedAt={Date.parse(sState.step_at)}
@@ -134,7 +138,7 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
         pick={head.pick}
         player={headPlayer}
         team={headTeam}
-        variant="stage"
+        variant={variant}
         label={`Pack ${head.pick.seq}${total >= head.pick.seq ? ` of ${total}` : ''}`}
         reducedMotion={reducedMotion}
         sound={sound}
@@ -145,7 +149,7 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
 
   if (!base && !pack) return null;
   return (
-    <div data-rounds-stage={phase}>
+    <div data-rounds-stage={phase} data-rounds-variant={variant}>
       {base}
       <AnimatePresence>{pack}</AnimatePresence>
     </div>

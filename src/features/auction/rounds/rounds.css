@@ -25,6 +25,9 @@
   -webkit-user-select: none;
 }
 .rd-show[data-variant='phone'] { z-index: 90; }
+/* The big screen on a portrait phone plays the phone shows (RoundsStage): keep them in the stage's
+   layer order, under the screen chrome (70), like the stage shows. */
+[data-rounds-stage][data-rounds-variant='phone'] > [data-variant='phone'] { z-index: 66; }
 
 .rd-display {
   font-family: var(--font-display);

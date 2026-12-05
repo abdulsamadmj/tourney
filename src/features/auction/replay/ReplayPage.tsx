@@ -267,7 +267,7 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
       )}
 
       <div
-        className={`absolute inset-x-0 bottom-0 z-[75] px-2 pb-2 sm:px-4 sm:pb-3 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        className={`absolute inset-x-0 bottom-0 z-[75] px-2 pb-2 sm:px-4 sm:pb-3 pointer-coarse:pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] pointer-coarse:pl-[calc(0.5rem+env(safe-area-inset-left,0px))] pointer-coarse:pr-[calc(0.5rem+env(safe-area-inset-right,0px))] transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
         data-replay-controls=""
         // Space is the overlays' skip, never a press of the focused button (no second toggle).
         onKeyDown={e => {
@@ -276,7 +276,7 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
       >
         <div className="mx-auto max-w-5xl rounded-card-sm border border-line bg-surface/90 backdrop-blur-md shadow-card px-3 pt-2.5 pb-2 text-ink">
           {/* Scrubber: gaps shaded when skipped, lot markers coloured by outcome */}
-          <div className="relative h-6 select-none" data-replay-scrubber="">
+          <div className="relative h-6 pointer-coarse:h-11 select-none" data-replay-scrubber="">
             <div className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-line overflow-hidden">
               {skipGaps &&
                 gaps.map(g => (
@@ -342,7 +342,7 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
                   type="button"
                   onClick={() => setSpeed(s)}
                   aria-pressed={speed === s}
-                  className={`h-8 min-w-9 rounded-card-sm px-2 font-mono text-xs font-bold border transition-colors ${speed === s ? 'bg-ink text-bg border-ink' : 'border-line text-ink hover:border-ink'}`}
+                  className={`h-8 min-w-9 pointer-coarse:h-11 pointer-coarse:min-w-11 rounded-card-sm px-2 font-mono text-xs font-bold border transition-colors ${speed === s ? 'bg-ink text-bg border-ink' : 'border-line text-ink hover:border-ink'}`}
                 >
                   {s}×
                 </button>
@@ -352,7 +352,7 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
                 onClick={() => setSkipGaps(!skipGaps)}
                 aria-pressed={skipGaps}
                 title="Skip the dead time between lots"
-                className={`h-8 rounded-card-sm px-2 inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase tracking-wide border transition-colors ${skipGaps ? 'bg-ink text-bg border-ink' : 'border-line text-ink hover:border-ink'}`}
+                className={`h-8 pointer-coarse:h-11 rounded-card-sm px-2 inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase tracking-wide border transition-colors ${skipGaps ? 'bg-ink text-bg border-ink' : 'border-line text-ink hover:border-ink'}`}
               >
                 <ChevronsRight size={14} aria-hidden />
                 Skip gaps
@@ -362,7 +362,7 @@ const ReplayControls: React.FC<{ tl: ReplayTimeline; clock: ReplayClock }> = ({ 
             <button
               type="button"
               onClick={share}
-              className="h-8 rounded-card-sm px-2.5 inline-flex items-center gap-1.5 text-xs font-bold border border-line hover:border-ink"
+              className="h-8 pointer-coarse:h-11 rounded-card-sm px-2.5 inline-flex items-center gap-1.5 text-xs font-bold border border-line hover:border-ink"
               data-action="share-moment"
             >
               {copied ? <Check size={15} aria-hidden /> : <Share2 size={15} aria-hidden />}
@@ -381,7 +381,7 @@ const IconButton: React.FC<{ label: string; onClick: () => void; primary?: boole
     onClick={onClick}
     aria-label={label}
     title={label}
-    className={`inline-flex items-center justify-center rounded-full transition-colors ${primary ? 'h-10 w-10 bg-accent text-accent-ink hover:brightness-110' : 'h-8 w-8 text-ink hover:bg-line/60'}`}
+    className={`inline-flex items-center justify-center rounded-full transition-colors ${primary ? 'h-10 w-10 pointer-coarse:h-12 pointer-coarse:w-12 bg-accent text-accent-ink hover:brightness-110' : 'h-8 w-8 pointer-coarse:h-11 pointer-coarse:w-11 text-ink hover:bg-line/60'}`}
   >
     {children}
   </button>

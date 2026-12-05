@@ -19,6 +19,8 @@ import {
   useOverlayQueue,
   usePrefersReducedMotion,
   useStageFrozen,
+  useStageSize,
+  stageLayoutOf,
 } from './live';
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
@@ -103,6 +105,9 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   const tournamentId = useOptionalTournament()?.tournament.id;
   useSoundboardSfx(liveWiring ? tournamentId : undefined);
   const chrome = useChromeActive();
+  // Phones (portrait, or landscape and short): touch-sized chrome, a link in place of the QR.
+  const size = useStageSize();
+  const phoneSized = stageLayoutOf(size.width, size.height) !== 'desk' && Math.min(size.width, size.height) < 700;
   // Stage time frozen (the replay paused): `data-paused` holds every CSS animation (src/index.css).
   const frozen = useStageFrozen();
   // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
@@ -137,9 +142,10 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
       <RoundsStage key={resetKey} live={live} reducedMotion={reducedMotion} />
-      {/* Auction over: a small QR to the Wrapped story (subtle, over the final squads board) */}
-      {!live.loading && auctionFinished(live.auction) && hasRealSale(live.auctionPlayers) && (
-        <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} />
+      {/* Auction over: a small QR to the Wrapped story (subtle, over the final squads board), never
+          over the randomiser or the reveal. On a phone the screen is the phone: a tappable link. */}
+      {!live.loading && auctionFinished(live.auction) && hasRealSale(live.auctionPlayers) && !ROUNDS_SHOWS.includes(phaseOf(live.auction)) && (
+        phoneSized ? <WrappedPhoneLink to={path('/wrapped')} /> : <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} />
       )}
 
       {!kiosk && (
@@ -156,15 +162,17 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
       ) : (
         <div
           className={`absolute right-2 top-2 z-[70] flex items-center gap-1.5 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          style={phoneSized ? { top: 'calc(0.5rem + env(safe-area-inset-top, 0px))', right: 'calc(0.5rem + env(safe-area-inset-right, 0px))' } : undefined}
           data-chrome="sound"
         >
-          <NarratorToggle size={26} />
-          <SoundToggle size={26} />
+          <NarratorToggle size={phoneSized ? 44 : 26} />
+          <SoundToggle size={phoneSized ? 44 : 26} />
         </div>
       )}
       {PUBLIC_DEMO && liveWiring && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
+          style={phoneSized ? { left: 'calc(0.25rem + env(safe-area-inset-left, 0px))', top: 'calc(0.25rem + env(safe-area-inset-top, 0px))', bottom: 'auto', fontSize: 8, padding: '1px 4px', opacity: 0.5 } : undefined}
           data-demo-badge=""
           aria-label="Demo: simulated auction"
         >
@@ -177,6 +185,22 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
     </div>
   );
 };
+
+/** Phases where a rounds show fills the screen (no Wrapped badge over them). */
+const ROUNDS_SHOWS: string[] = ['randomiser', 'squad_reveal'];
+
+/** The Wrapped link on a phone: bottom-right over the final board, a 44 px touch target. */
+const WrappedPhoneLink: React.FC<{ to: string }> = ({ to }) => (
+  <Link
+    to={to}
+    className="absolute right-3 z-[65] inline-flex min-h-11 items-center gap-2 rounded-card-sm border border-line bg-surface/95 px-3.5 text-ink shadow-card"
+    style={{ bottom: 'calc(clamp(44px, 7vh, 64px) + 10px + env(safe-area-inset-bottom, 0px))' }}
+    data-wrapped-phone-link=""
+  >
+    <span className="font-display text-sm font-extrabold uppercase tracking-wide">Auction Wrapped</span>
+    <span aria-hidden className="font-mono text-sm">→</span>
+  </Link>
+);
 
 /** Public full-viewport auction screen (/auction): the stage, fed by the live auction. */
 export const LiveAuctionScreen: React.FC = () => {
