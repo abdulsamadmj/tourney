@@ -1,10 +1,12 @@
 /* ==========================================================================
-   HOME COLOURS Wrapped: the terrace (DARK graphite, colour comes from the teams).
-   The hero stat is held up by the stand as a card display (a mosaic of cards); clubs are
-   scarves and tifo stripes in flat, full-strength team colour; bunting on the intro and the
-   outro; chant lines in Outfit 900 caps; labels in Geist Mono. Slides are 1080 x 1920 CSS px.
-   Export-safe: no filter / mask / blend / 3D. Entrance motion only, off when data-still="1".
-   Prefix: hcw-.
+   HOME COLOURS Wrapped: stills of the Home Colours stage, portrait, 1080 x 1920 CSS px.
+   Same tokens as theme.css (graphite #181716, surface #222220 / #32312F, line #484642,
+   muted #A3A099, white accent, red #FA4F38), same type (Outfit 900 numbers, 800 caps
+   names, 700 caps labels at 0.12em; Geist Mono 700 amounts and timer), radius 0, flat
+   full-strength team colour in full-width bands. Sizes are the portrait stage's at
+   1080 x 1920 (see DESIGN.md), a little larger where a slide has one hero stat.
+   Export-safe: no filter / backdrop-filter / mask / blend / 3D / canvas. Entrance motion
+   is CSS only, finished by ~1.2s, and off when data-still="1". Prefix: hcw-.
    ========================================================================== */
 
 .hcw {
@@ -13,9 +15,13 @@
   --hcw-s2: #32312f;
   --hcw-line: #484642;
   --hcw-muted: #a3a099;
+  --hcw-bad: #fa4f38;
   --hcw-x: 72px;
   --hcw-display: 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
   --hcw-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* the stage Roundel's monogram reads --font-display */
+  --font-display: var(--hcw-display);
+  --ease-snap: cubic-bezier(0.25, 1, 0.35, 1);
   position: relative;
   width: 1080px;
   height: 1920px;
@@ -31,106 +37,115 @@
 .hcw *::after {
   box-sizing: border-box;
 }
-
+.hcw p,
+.hcw h1 {
+  margin: 0;
+}
 .hcw-abs {
   position: absolute;
   left: 0;
   right: 0;
 }
-.hcw-pad {
-  padding-left: var(--hcw-x);
-  padding-right: var(--hcw-x);
-}
 
-/* top row inside the safe area: kicker flag + slide mark */
-.hcw-head {
-  position: absolute;
-  z-index: 5;
-  top: 262px;
-  left: var(--hcw-x);
-  right: var(--hcw-x);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-}
-.hcw-flag {
-  display: inline-block;
-  padding: 14px 22px 12px;
-  background: #ffffff;
-  color: var(--hcw-bg);
+/* ------------------------------------------------------------------ type atoms */
+.hcw-label {
   font-family: var(--hcw-display);
-  font-weight: 800;
-  font-size: 34px;
+  font-weight: 700;
+  font-size: 27px;
   line-height: 1;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  color: var(--hcw-muted);
   white-space: nowrap;
 }
-.hcw-mark {
-  padding: 12px 16px 10px;
-  background: var(--hcw-bg);
-  font-family: var(--hcw-mono);
+.hcw .hc-digits {
+  display: inline-flex;
+  white-space: nowrap;
+}
+.hcw .hc-dg {
+  display: inline-block;
+  width: 0.6em;
+  text-align: center;
+}
+.hcw .hc-dsep {
+  display: inline-block;
+  width: 0.28em;
+  text-align: center;
+}
+.hcw .hc-roundel {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+/* ------------------------------------------------------------------ head (the stage head) */
+.hcw-head {
+  position: absolute;
+  z-index: 6;
+  top: 256px;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+.hcw-word {
+  font-weight: 900;
+  font-size: 44px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+.hcw-kicker {
   font-weight: 700;
   font-size: 28px;
   line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   color: #ffffff;
   white-space: nowrap;
 }
-
-.hcw-label {
-  font-family: var(--hcw-mono);
-  font-weight: 700;
-  font-size: 32px;
-  line-height: 1;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--hcw-muted);
-}
-.hcw-big {
-  font-family: var(--hcw-display);
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: -0.01em;
-  margin: 0;
-  width: 100%;
-}
-.hcw-first {
-  font-family: var(--hcw-display);
-  font-weight: 700;
-  font-size: 50px;
-  line-height: 1;
-  margin: 0 0 6px;
-}
-.hcw-chant {
-  font-family: var(--hcw-display);
-  font-weight: 900;
-  text-transform: uppercase;
-  letter-spacing: 0;
-  margin: 0;
-  width: 100%;
-}
-.hcw-sub {
-  font-family: var(--hcw-mono);
-  font-weight: 500;
-  font-size: 30px;
-  line-height: 1.25;
-  color: var(--hcw-muted);
-  margin: 0;
+.hcw-mark {
+  margin-left: auto;
 }
 
-/* -------------------------------------------------------------- photo */
+/* ------------------------------------------------------------------ crest */
+.hcw-crest {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.hcw-crest > svg {
+  display: block;
+}
+/* an uploaded logo, bare: no disc, ring, plate or border; capped, natural aspect, never cropped */
+.hcw-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hcw-logo img {
+  display: block;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}
+
+/* ------------------------------------------------------------------ photo (upper band) */
 .hcw-photo {
   position: absolute;
-  left: 0;
   right: 0;
-  top: 0;
   overflow: hidden;
-  background: var(--hcw-surface);
 }
-.hcw-photo > img {
+.hcw-photo[data-full] {
+  left: 0;
+}
+.hcw-photo-move {
   position: absolute;
   inset: 0;
+}
+.hcw-photo-move img {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -142,517 +157,600 @@
   inset: 0;
   display: grid;
   place-items: center;
+  background: var(--hcw-surface);
   font-weight: 900;
-  color: var(--hcw-s2);
   line-height: 1;
+  color: var(--hcw-line);
 }
-.hcw-grade {
+.hcw-photo-dim {
+  position: absolute;
+  inset: 0;
+  background: var(--hcw-bg);
+  opacity: 0.5;
+}
+.hcw-photo-fade {
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(180deg, rgba(24, 23, 22, 0.55) 0, rgba(24, 23, 22, 0) 240px),
-    linear-gradient(0deg, #181716 0, rgba(24, 23, 22, 0.92) 18%, rgba(24, 23, 22, 0) 52%);
+    linear-gradient(to bottom, rgb(24 23 22 / 0.7) 0%, rgb(24 23 22 / 0) 18%),
+    linear-gradient(to right, var(--hcw-bg) 0%, rgb(24 23 22 / 0) 22%),
+    linear-gradient(to top, var(--hcw-bg) 0%, rgb(24 23 22 / 0) 34%);
 }
-
-/* -------------------------------------------------------------- the stand (card display) */
-.hcw-stand {
-  position: absolute;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: center;
-}
-.hcw-stand svg {
-  display: block;
-  overflow: visible;
-}
-.hcw-unit {
-  position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
-}
-
-/* -------------------------------------------------------------- scarf */
-.hcw-scarf {
-  position: absolute;
-  left: 36px;
-  right: 36px;
-}
-.hcw-scarf-body {
-  position: absolute;
-  inset: 0 34px;
-  display: flex;
-  align-items: center;
-  gap: 28px;
-  padding: 0 84px;
-  color: var(--team-ink);
+.hcw-photo[data-full] .hcw-photo-fade {
   background:
-    linear-gradient(
-      90deg,
-      var(--team-2) 0 22px,
-      #ffffff 22px 32px,
-      var(--team-2) 32px 54px,
-      transparent 54px calc(100% - 54px),
-      var(--team-2) calc(100% - 54px) calc(100% - 32px),
-      #ffffff calc(100% - 32px) calc(100% - 22px),
-      var(--team-2) calc(100% - 22px)
-    ),
-    linear-gradient(180deg, var(--team-2) 0 8%, #ffffff 8% 12%, transparent 12% 88%, #ffffff 88% 92%, var(--team-2) 92%), var(--team);
+    linear-gradient(to bottom, rgb(24 23 22 / 0.72) 0%, rgb(24 23 22 / 0) 26%),
+    linear-gradient(to top, rgb(24 23 22 / 0.88) 0%, rgb(24 23 22 / 0) 38%);
 }
-.hcw-fringe {
+/* where the photo stands on a club / tournament slide (the idle stage's photo area) */
+.hcw-panel {
   position: absolute;
-  top: 10%;
-  bottom: 10%;
-  width: 34px;
-  background: repeating-linear-gradient(90deg, transparent 0 3px, var(--team) 3px 9px, transparent 9px 12px, var(--team-2) 12px 18px);
-}
-.hcw-fringe-l {
   left: 0;
-}
-.hcw-fringe-r {
   right: 0;
-}
-.hcw-scarf-name {
-  font-weight: 900;
-  text-transform: uppercase;
-  line-height: 0.95;
-  min-width: 0;
-  flex: 1;
-  margin: 0;
+  background: var(--hcw-surface);
 }
 
-/* -------------------------------------------------------------- tifo (team slides) */
-.hcw-tifo {
+/* ------------------------------------------------------------------ name block */
+.hcw-name {
   position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  overflow: hidden;
-}
-.hcw-tifo-stripes {
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(90deg, var(--team) 0 135px, var(--team-2) 135px 270px);
-}
-.hcw-tifo-fade {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(0deg, #181716 0, rgba(24, 23, 22, 0) 22%), linear-gradient(180deg, rgba(24, 23, 22, 0.5) 0, rgba(24, 23, 22, 0) 220px);
-}
-.hcw-tifo-crest {
-  position: absolute;
-  left: 50%;
-  display: grid;
-  place-items: center;
-}
-.hcw-half {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 50%;
+  z-index: 3;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 36px;
-  padding: 0 36px;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 10px;
+  color: #ffffff;
 }
-.hcw-half-name {
-  font-weight: 900;
-  text-transform: uppercase;
-  text-align: center;
-  line-height: 0.95;
-  margin: 0;
-  width: 100%;
-  color: var(--team-ink);
+.hcw-name[data-dim] {
+  color: var(--hcw-muted);
 }
-.hcw-vs {
-  position: absolute;
-  left: 50%;
-  width: 150px;
-  height: 150px;
-  margin-left: -75px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: #ffffff;
-  color: var(--hcw-bg);
-  font-weight: 900;
-  font-size: 60px;
-  line-height: 1;
-  box-shadow: 0 0 0 10px var(--hcw-bg);
+.hcw-pos {
+  margin-bottom: 6px;
 }
-
-/* crests: roundel svg or the uploaded badge on a white disc */
-.hcw-roundel {
-  display: block;
-  flex: none;
-}
-.hcw-badge {
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 50%;
-  background: #ffffff;
-  overflow: hidden;
-}
-.hcw-badge img {
-  width: 74%;
-  height: 74%;
-  object-fit: contain;
-  display: block;
-}
-
-/* -------------------------------------------------------------- the table (squads as scarves) */
-.hcw-table {
-  position: absolute;
-  left: 36px;
-  right: 36px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.hcw-row {
-  position: relative;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  column-gap: 24px;
-  padding: 0 56px 0 52px;
-  color: var(--team-ink);
-  background:
-    linear-gradient(
-      90deg,
-      var(--team-2) 0 16px,
-      #ffffff 16px 22px,
-      var(--team-2) 22px 34px,
-      transparent 34px calc(100% - 34px),
-      var(--team-2) calc(100% - 34px) calc(100% - 22px),
-      #ffffff calc(100% - 22px) calc(100% - 16px),
-      var(--team-2) calc(100% - 16px)
-    ),
-    var(--team);
-}
-.hcw-row-name {
-  font-weight: 900;
-  text-transform: uppercase;
-  line-height: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.hcw-row-n {
-  font-family: var(--hcw-mono);
-  font-weight: 500;
-  white-space: nowrap;
-  opacity: 0.85;
-}
-.hcw-row-amt {
-  font-family: var(--hcw-mono);
+.hcw-first {
   font-weight: 700;
-  white-space: nowrap;
-  text-align: right;
-  min-width: 4.2ch;
+  font-size: 56px;
+  line-height: 1;
 }
-
-/* -------------------------------------------------------------- bunting */
-.hcw-bunting {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 200px;
-}
-.hcw-bunting svg {
+.hcw-sur {
   width: 100%;
-  height: 100%;
-  display: block;
-  overflow: visible;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
 }
 
-/* -------------------------------------------------------------- white band (outro) */
+/* ------------------------------------------------------------------ hero band */
 .hcw-band {
   position: absolute;
   left: 0;
   right: 0;
-  display: flex;
-  align-items: center;
-  gap: 28px;
-  padding: 0 var(--hcw-x);
-  background: #ffffff;
-  color: var(--hcw-bg);
+  overflow: hidden;
+  background: var(--hcw-s2);
 }
-.hcw-band b {
+.hcw-band-fill {
+  position: absolute;
+  inset: 0;
+}
+.hcw-band-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 34px;
+  padding: 0 var(--hcw-x) 10px;
+}
+.hcw-bid {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+}
+.hcw-num {
+  display: inline-flex;
+  align-items: flex-end;
   font-weight: 900;
-  font-size: 40px;
-  letter-spacing: 0.08em;
+  line-height: 0.74;
+  letter-spacing: -0.02em;
+  padding-top: 0.04em;
+  white-space: nowrap;
+  transform-origin: 0% 60%;
+}
+.hcw-num-plus {
+  display: inline-block;
+  width: 0.56em;
+  text-align: left;
+}
+.hcw-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+.hcw-side-label {
+  color: inherit;
+  opacity: 0.72;
+}
+.hcw-unit {
+  font-weight: 800;
+  font-size: 48px;
+  line-height: 0.8;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
   white-space: nowrap;
 }
-.hcw-band span {
+.hcw-timer {
+  display: block;
   font-family: var(--hcw-mono);
   font-weight: 700;
-  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
+  transform-origin: 0% 60%;
 }
-
-/* -------------------------------------------------------------- full-time stats (summary) */
-.hcw-sum {
+.hcw-timer-box {
+  display: block;
+}
+.hcw-timer[data-warn] .hcw-timer-box {
+  padding: 0.06em 0.14em;
+  background: #ffffff;
+  color: var(--hcw-bad);
+}
+.hcw-leader {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  min-height: 108px;
+}
+.hcw-leader-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.hcw-leader-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 700;
+  color: inherit;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.hcw-timebar {
   position: absolute;
   left: 0;
   right: 0;
-  top: 352px;
-  bottom: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  bottom: 0;
+  height: 12px;
 }
-.hcw-sum[data-roomy='1'] {
-  gap: 40px;
+.hcw-timebar-in {
+  height: 100%;
+  background: currentColor;
+  opacity: 0.85;
+  transform-origin: 0 50%;
 }
-/* totals on the white band (full bleed, figures inside the safe sides) */
-.hcw-sum-band {
-  display: grid;
-  column-gap: 0;
-  padding: 16px var(--hcw-x) 14px;
-  background: #ffffff;
-  color: var(--hcw-bg);
-  flex: none;
-}
-.hcw-sum-total {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 14px;
-}
-.hcw-sum-total:first-child {
-  padding-left: 0;
-}
-.hcw-sum-total + .hcw-sum-total {
-  border-left: 2px solid #d9d6cf;
-}
-.hcw-sum-total-n {
+.hcw-blank {
   font-weight: 900;
-  white-space: nowrap;
-  letter-spacing: -0.01em;
-  width: 100%;
-}
-.hcw-sum-total-l {
-  font-family: var(--hcw-mono);
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: 0.08em;
+  font-size: 130px;
+  line-height: 0.8;
   text-transform: uppercase;
-  color: #5e5b55;
-  white-space: nowrap;
-}
-.hcw-sum[data-roomy='1'] .hcw-sum-band {
-  padding: 28px var(--hcw-x) 24px;
-}
-.hcw-sum[data-roomy='1'] .hcw-sum-total-l {
-  font-size: 24px;
+  letter-spacing: 0.01em;
+  color: var(--hcw-muted);
 }
 
-/* headline stats: dark tiles hemmed with the club's scarf stripes */
-.hcw-sum-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  flex: none;
-}
-.hcw-sum-grid[data-cols='1'] {
-  grid-template-columns: minmax(0, 1fr);
-}
-.hcw-sum-grid[data-cols='2'] {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 20px;
-}
-.hcw-sum-tile {
+/* ------------------------------------------------------------------ bid rows (the stream) */
+.hcw-rows {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 32px 20px 14px;
-  background:
-    linear-gradient(180deg, var(--team) 0 12px, #ffffff 12px 15px, var(--team-2) 15px 20px, transparent 20px),
-    var(--hcw-surface);
-}
-.hcw-sum-tile-l {
-  font-family: var(--hcw-mono);
-  font-weight: 700;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--hcw-muted);
-  white-space: nowrap;
-}
-.hcw-sum-tile-n {
-  font-weight: 900;
-  white-space: nowrap;
-  width: 100%;
-}
-.hcw-sum-tile-d {
-  font-weight: 500;
-  font-size: 23px;
-  line-height: 1.2;
-  color: #e4e1da;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
   overflow: hidden;
-  min-height: 2.4em;
 }
-.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile {
-  padding: 46px 28px 28px;
-  gap: 16px;
-  background:
-    linear-gradient(180deg, var(--team) 0 16px, #ffffff 16px 20px, var(--team-2) 20px 27px, transparent 27px),
-    var(--hcw-surface);
+.hcw-rows-label {
+  display: block;
+  height: 54px;
 }
-.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile-l {
-  font-size: 26px;
-}
-.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile-d {
-  font-size: 30px;
-}
-
-/* the table as thin scarves */
-.hcw-sum-table {
+.hcw-row {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0 36px;
-  flex: none;
-}
-.hcw-sum-row {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) 80px var(--amt-w, 96px) minmax(0, 250px);
   align-items: center;
-  column-gap: 16px;
-  padding: 0 52px 0 50px;
-}
-.hcw-sum-row > :first-child {
-  justify-self: center;
-}
-.hcw-sum-th {
-  padding-bottom: 4px;
-  font-family: var(--hcw-mono);
+  gap: 20px;
   font-weight: 700;
-  font-size: 20px;
   line-height: 1;
-  letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--hcw-muted);
 }
-.hcw-sum-th > :nth-child(3),
-.hcw-sum-th > :nth-child(4) {
-  text-align: right;
+.hcw-row[data-top] {
+  color: #ffffff;
 }
-.hcw-sum-scarf {
-  color: var(--team-ink);
-  background:
-    linear-gradient(
-      90deg,
-      var(--team-2) 0 12px,
-      #ffffff 12px 17px,
-      var(--team-2) 17px 27px,
-      transparent 27px calc(100% - 27px),
-      var(--team-2) calc(100% - 27px) calc(100% - 17px),
-      #ffffff calc(100% - 17px) calc(100% - 12px),
-      var(--team-2) calc(100% - 12px)
-    ),
-    var(--team);
-}
-.hcw-sum-club,
-.hcw-sum-top {
-  line-height: 1.1;
+.hcw-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  min-width: 0;
 }
-.hcw-sum-club {
-  font-weight: 900;
-  font-size: 25px;
-  text-transform: uppercase;
-}
-.hcw-sum-top {
-  font-weight: 600;
-  font-size: 23px;
-}
-.hcw-sum-n,
-.hcw-sum-amt {
+.hcw-row-amt {
+  flex: none;
   font-family: var(--hcw-mono);
-  white-space: nowrap;
-  text-align: right;
-}
-.hcw-sum-n {
-  font-weight: 500;
-  font-size: 22px;
-  opacity: 0.85;
-}
-.hcw-sum-amt {
   font-weight: 700;
-  font-size: 25px;
-}
-.hcw-sum[data-roomy='1'] .hcw-sum-club {
-  font-size: 32px;
-}
-.hcw-sum[data-roomy='1'] .hcw-sum-top {
-  font-size: 28px;
-}
-.hcw-sum[data-roomy='1'] .hcw-sum-amt {
-  font-size: 30px;
-}
-.hcw-sum-more {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin: 0 36px;
-  font-size: 24px;
-}
-.hcw-sum-chant {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 var(--hcw-x);
+  font-variant-numeric: tabular-nums;
 }
 
-/* -------------------------------------------------------------- motion
-   Entrance only. The theme's 12-step LED chase (clip-path in steps) and hard cuts; nothing
-   runs when data-still="1" (PNG export). */
-.hcw[data-still='0'] .hcw-a-chase {
-  animation: hcw-chase 360ms steps(12, end) both;
-  animation-delay: var(--d, 0ms);
+/* ------------------------------------------------------------------ purse ribbon cells */
+.hcw-purses {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  padding: 0 var(--hcw-x);
+  background: var(--hcw-surface);
 }
-.hcw[data-still='0'] .hcw-a-up {
-  animation: hcw-up 360ms cubic-bezier(0.25, 1, 0.35, 1) both;
-  animation-delay: var(--d, 0ms);
+.hcw-purse {
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 14px;
+  border-left: 1px solid var(--hcw-line);
+  color: #ffffff;
+  text-align: center;
+}
+.hcw-purse:first-child {
+  border-left: 0;
+}
+.hcw-purse-tok {
+  width: 100%;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: center;
+}
+.hcw-clubs .hcw-purse,
+.hcw-sum-grid .hcw-purse {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-purse-crest {
+  flex-direction: row;
+}
+
+/* ------------------------------------------------------------------ the sold ceremony */
+.hcw-field {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.hcw-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 24px;
+}
+.hcw-sold-photo {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  background: var(--hcw-bg);
+}
+.hcw-sold-name {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  bottom: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #ffffff;
+}
+.hcw-sold-team {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.hcw-sold-label {
+  font-weight: 700;
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.hcw-sold-club {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+}
+.hcw-sold-teamname {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.hcw-price {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 var(--hcw-x);
+  background: #ffffff;
+  color: var(--hcw-bg);
+}
+.hcw-price-num {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.hcw-price-unit {
+  font-weight: 800;
+  font-size: 52px;
+  line-height: 0.8;
+  letter-spacing: 0.02em;
+  padding-bottom: 6px;
+}
+.hcw-price-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+  text-align: right;
+}
+.hcw-price-side .hcw-label {
+  color: var(--hcw-bg);
+  opacity: 0.7;
+}
+.hcw-price-side-num {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 56px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ rivalry */
+.hcw-derby-club {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+.hcw-tag {
+  position: absolute;
+  z-index: 3;
+  right: var(--hcw-x);
+  transform: translateY(-50%);
+  padding: 0.4em 0.7em;
+  background: var(--hcw-bad);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ squads table */
+.hcw-table {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.hcw-trow {
+  display: grid;
+  align-items: center;
+  column-gap: 22px;
+  padding: 0 var(--hcw-x);
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+.hcw-trow + .hcw-trow:not([data-lead]) {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-trow[data-lead] + .hcw-trow {
+  border-top: 0;
+}
+.hcw-th {
+  height: 50px;
+  align-items: start;
+}
+.hcw-th .hcw-label:nth-child(3),
+.hcw-th .hcw-label:nth-child(4) {
+  text-align: right;
+}
+.hcw-trow-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-trow[data-lead] .hcw-trow-name {
+  font-weight: 800;
+}
+.hcw-trow-n,
+.hcw-trow-amt {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hcw-trow-n {
+  opacity: 0.72;
+}
+
+/* ------------------------------------------------------------------ outro share line */
+.hcw-share {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-share-url {
+  width: 100%;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ summary */
+.hcw-sum {
+  position: absolute;
+  inset: 0;
+}
+.hcw-sum-stats {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.hcw-sum-stat {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 0 var(--hcw-x);
+  color: #ffffff;
+}
+.hcw-sum-stat + .hcw-sum-stat:not([data-lead]) {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-sum-stat[data-lead] + .hcw-sum-stat {
+  border-top: 0;
+}
+.hcw-sum-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hcw-sum-l {
+  font-size: 21px;
+}
+.hcw-sum-stat[data-lead] .hcw-sum-l {
+  color: inherit;
+  opacity: 0.75;
+}
+.hcw-sum-d {
+  font-weight: 700;
+  font-size: 30px;
+  line-height: 1.05;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-sum-v {
+  flex: none;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 38px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-l {
+  font-size: 25px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-d {
+  font-size: 32px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-v {
+  font-size: 50px;
+}
+.hcw-sum-gl {
+  position: absolute;
+  left: var(--hcw-x);
+  font-size: 21px;
+}
+.hcw-sum-sq {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 0 18px;
+  text-align: left;
+}
+.hcw-sum-sq:nth-child(odd) {
+  border-left: 0;
+}
+.hcw-sum-sq:nth-child(odd):first-child,
+.hcw-sum-grid .hcw-sum-sq:nth-child(odd) {
+  padding-left: 0;
+}
+.hcw-sum-sq-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-sum-sq-tok {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.hcw-sum-sq-n {
+  font-family: var(--hcw-mono);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 1;
+  opacity: 0.72;
+}
+.hcw-sum-more .hcw-label {
+  font-size: 20px;
+  white-space: normal;
+}
+
+/* ==========================================================================
+   Entrances: the stage's own beats. Never when data-still="1" (PNG export).
+   chase = the 12-step LED reveal; cut = appears on its beat, no travel; settle = the photo
+   landing from 1.06; pop = the bid number arriving at 1.16; rise = the sold field growing out
+   of the hero band; crest = the roundel landing; drop = the newest bid row sliding in from above (inside the clipped stream).
+   ========================================================================== */
+.hcw[data-still='0'] .hcw-a-chase {
+  animation: hcw-chase 360ms steps(12, end) var(--d, 0ms) both;
 }
 .hcw[data-still='0'] .hcw-a-cut {
-  animation: hcw-cut 1ms steps(1, end) both;
-  animation-delay: var(--d, 0ms);
+  animation: hcw-cut 1ms steps(1, end) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-settle {
+  animation: hcw-settle 300ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-pop {
+  animation: hcw-pop 220ms var(--ease-snap) var(--d, 0ms) both;
 }
 .hcw[data-still='0'] .hcw-a-rise {
-  animation: hcw-rise 320ms cubic-bezier(0.25, 1, 0.35, 1) both;
-  transform-origin: 50% 100%;
-  animation-delay: var(--d, 0ms);
+  animation: hcw-rise 320ms var(--ease-snap) var(--d, 0ms) both;
 }
-/* stand cards flip up row by row (top row first), like a card display being raised */
-.hcw[data-still='0'] .hcw-card-row {
-  animation: hcw-cards 160ms steps(3, end) both;
-  transform-box: fill-box;
-  transform-origin: 50% 100%;
-  animation-delay: var(--d, 0ms);
+.hcw[data-still='0'] .hcw-a-crest {
+  animation: hcw-crest 200ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-drop {
+  animation: hcw-drop 180ms var(--ease-snap) var(--d, 0ms) both;
 }
 @keyframes hcw-chase {
   from {
@@ -660,16 +758,6 @@
   }
   to {
     clip-path: inset(0 0 0 0);
-  }
-}
-@keyframes hcw-up {
-  from {
-    opacity: 0;
-    transform: translateY(40px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
   }
 }
 @keyframes hcw-cut {
@@ -680,20 +768,58 @@
     opacity: 1;
   }
 }
-@keyframes hcw-rise {
+@keyframes hcw-settle {
   from {
-    transform: scaleY(0);
+    transform: scale(1.06);
   }
   to {
-    transform: none;
+    transform: scale(1);
   }
 }
-@keyframes hcw-cards {
+@keyframes hcw-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+  1% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hcw-rise {
   from {
-    transform: scaleY(0);
+    clip-path: inset(52.6% 0 25.5% 0);
   }
   to {
-    transform: none;
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes hcw-crest {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  1% {
+    opacity: 1;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hcw-drop {
+  from {
+    opacity: 1;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 @media (prefers-reduced-motion: reduce) {

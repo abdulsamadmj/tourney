@@ -1,319 +1,191 @@
 import React, { useState } from 'react';
-import { monogram, readableInk, relativeLuminance, teamFill } from '@/features/auction/live/teamIdentity';
 import { teamColor } from '@/features/auction/wrapped/parts';
 import { fmtTkn, type WrappedPlayer, type WrappedTeam } from '@/features/auction/wrapped/contract';
+import { monogram } from '@/features/auction/live';
+import { Digits, Roundel, fillOf as stageFill, inkOn, splitName } from '../shared';
 
 /* ==========================================================================
-   Home Colours Wrapped bits: team paint on graphite, the roundel, the stand's card display
-   (a mosaic of cards spelling the stat), the scarf, bunting and the full-bleed photo.
+   Home Colours Wrapped bits. The slides are stills of the Home Colours stage, so they draw
+   with the stage's own pieces: its Roundel crest (monogram only: logos go bare), its fixed-slot Digits
+   for the hero number, its fill / ink maths for team colour. What the stage builds with
+   container units is rebuilt here in fixed 1080 x 1920 pixels (see DESIGN.md).
    ========================================================================== */
 
-export const HC_BG = '#181716';
-export const HC_S2 = '#32312F';
+export { inkOn, splitName };
 
-/** Flat team fill on graphite (secondary when the primary sits too close to the ground). */
+export const HC_BG = '#181716';
+export const HC_SURFACE = '#222220';
+export const HC_S2 = '#32312F';
+export const HC_LINE = '#484642';
+export const HC_MUTED = '#A3A099';
+
+type StageTeam = { name: string; primary_color: string; secondary_color: string; logo_url: string | null };
+
+/** WrappedTeam as the stage's team shape (colours fall back to a stable one per name). */
+export function stageTeam(team: WrappedTeam): StageTeam {
+  return { name: team.name, primary_color: teamColor(team), secondary_color: team.secondary ?? '', logo_url: team.logoUrl };
+}
+
+/** The flat colour the board turns for this club (the stage's fill rule), graphite surface without one. */
 export function fillOf(team: WrappedTeam | null | undefined): string {
   if (!team) return HC_S2;
-  const primary = teamColor(team);
-  return teamFill({ primary_color: primary, secondary_color: team.secondary ?? '' }, HC_BG) || primary;
+  return stageFill(stageTeam(team)) ?? teamColor(team);
 }
 
-const contrast = (a: number, b: number) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-
-/** Ink on a team fill: white only when it reaches 3.7:1 (all text on fills is large and heavy), else graphite. */
-export function inkOn(hex: string): string {
-  const l = relativeLuminance(hex);
-  const white = contrast(1, l);
-  const dark = contrast(relativeLuminance(HC_BG), l);
-  const base = readableInk(hex, HC_BG);
-  if (base === '#FFFFFF' && white < 3.7 && dark > white) return HC_BG;
-  if (base === HC_BG && white >= 3.7 && white >= dark * 0.78) return '#FFFFFF';
-  return base;
+/** Band paint: background + ink, as the stage's hero band does it. */
+export function bandOf(team: WrappedTeam | null | undefined): { bg: string; ink: string } {
+  const bg = fillOf(team);
+  return { bg, ink: team ? inkOn(bg) : '#FFFFFF' };
 }
 
-/** The team's scarf paint: fill, second colour (white when it would match), ink. */
-export function paint(team: WrappedTeam | null | undefined): {
-  fill: string;
-  second: string;
-  ink: string;
-  style: React.CSSProperties;
-} {
+/** The club's second colour for the ceremony's top stripe (primary when the fill already is the secondary). */
+export function stripeOf(team: WrappedTeam | null | undefined): string {
+  if (!team) return HC_LINE;
   const fill = fillOf(team);
-  const raw = team?.secondary && team.secondary.toLowerCase() !== fill.toLowerCase() ? team.secondary : team ? teamColor(team) : '#FFFFFF';
-  const second = raw.toLowerCase() === fill.toLowerCase() ? '#FFFFFF' : raw;
-  const ink = inkOn(fill);
-  return {
-    fill,
-    second,
-    ink,
-    style: {
-      '--team': fill,
-      '--team-2': second,
-      '--team-ink': ink,
-    } as React.CSSProperties,
-  };
+  const sec = team.secondary && team.secondary.toLowerCase() !== fill.toLowerCase() ? team.secondary : teamColor(team);
+  return sec.toLowerCase() === fill.toLowerCase() ? '#FFFFFF' : sec;
 }
 
 /** "1,250" (the number part of fmtTkn, same grouping). */
 export const num = (n: number) => fmtTkn(n).replace(/\s*TKN$/, '');
 
-export function splitName(full: string | null | undefined): {
-  first: string;
-  last: string;
-} {
-  const parts = (full ?? '').trim().split(/\s+/).filter(Boolean);
-  if (parts.length <= 1) return { first: '', last: parts[0] ?? '' };
-  return { first: parts[0], last: parts.slice(1).join(' ') };
+/** The stage timer's face: 142 -> "02:22", 16 -> "00:16", 3725 -> "1:02:05". */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const p = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${p(m)}:${p(s % 60)}` : `${p(m)}:${p(s % 60)}`;
 }
 
+/** Entrance delay for the CSS entrance classes. */
 export const d = (ms: number) => ({ ['--d' as string]: `${ms}ms` }) as React.CSSProperties;
 
-/* --------------------------------------------------------------- crests */
+/* --------------------------------------------------------------- crest */
 
-/** Roundel: team disc, second-colour inner ring, monogram in 900. `ring` adds a white outer ring. */
-export const Roundel: React.FC<{
-  team: WrappedTeam | null | undefined;
-  size: number;
-  ring?: boolean;
-}> = ({ team, size, ring }) => {
-  const p = paint(team);
-  const mono = team ? monogram(team.name) : '–';
-  return (
-    <svg viewBox="0 0 100 100" width={size} height={size} className="hcw-roundel" aria-hidden>
-      {ring && <circle cx="50" cy="50" r="50" fill="#FFFFFF" />}
-      <circle cx="50" cy="50" r={ring ? 45 : 50} fill={p.fill} />
-      <circle cx="50" cy="50" r={ring ? 40 : 44.5} fill="none" stroke={p.second} strokeWidth="3.4" />
-      <text
-        x="50"
-        y="50"
-        dy="0.35em"
-        textAnchor="middle"
-        fill={team ? p.ink : '#A3A099'}
-        fontFamily="Outfit, ui-sans-serif, system-ui, sans-serif"
-        fontWeight={900}
-        fontSize={mono.length > 2 ? 30 : 38}
-      >
-        {mono}
-      </text>
-    </svg>
-  );
-};
-
-/** Club badge: the uploaded logo on a white disc, else the roundel. */
-export const Badge: React.FC<{
-  team: WrappedTeam | null | undefined;
-  size: number;
-  ring?: boolean;
-}> = ({ team, size, ring }) => {
+/**
+ * A club's mark at a fixed box size. Owner rule: an uploaded logo is shown as it is, never inside
+ * a circle, ring, plate or border, only capped at the box's width and height (natural aspect,
+ * never cropped). Without a logo (or when it fails to load) it is the stage's monogram Roundel.
+ */
+export const Crest: React.FC<{ team: WrappedTeam | null; size: number; ring?: boolean; className?: string; style?: React.CSSProperties }> = ({
+  team,
+  size,
+  ring,
+  className = '',
+  style,
+}) => {
   const [broken, setBroken] = useState(false);
-  if (team?.logoUrl && !broken) {
+  const logo = team?.logoUrl?.trim();
+  if (team && logo && logo !== 'null' && !broken) {
     return (
-      <span className="hcw-badge" style={{ width: size, height: size }} aria-hidden>
-        <img src={team.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
+      <span className={`hcw-crest hcw-logo ${className}`} style={{ width: size, height: size, ...style }} data-logo="">
+        <img src={logo} alt="" draggable={false} onError={() => setBroken(true)} style={{ maxWidth: size, maxHeight: size }} />
       </span>
     );
   }
-  return <Roundel team={team} size={size} ring={ring} />;
+  const st = team ? { ...stageTeam(team), logo_url: null } : null;
+  return (
+    <span className={`hcw-crest ${className}`} style={{ width: size, height: size, ...style }}>
+      <Roundel team={st} ring={ring} style={{ width: size, height: size }} />
+    </span>
+  );
 };
 
-/** Tournament mark: its logo on a white disc, else a white roundel with its monogram. */
-export const TournamentBadge: React.FC<{
-  name: string;
-  logoUrl: string | null;
-  size: number;
-}> = ({ name, logoUrl, size }) => {
+/** Tournament mark: its logo as it is (capped, uncropped), else a white roundel with its monogram. */
+export const TournamentCrest: React.FC<{ name: string; logoUrl: string | null; size: number }> = ({ name, logoUrl, size }) => {
   const [broken, setBroken] = useState(false);
   if (logoUrl && !broken) {
     return (
-      <span className="hcw-badge" style={{ width: size, height: size }} aria-hidden>
-        <img src={logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
+      <span className="hcw-crest hcw-logo" style={{ width: size, height: size }} data-logo="">
+        <img src={logoUrl} alt="" draggable={false} onError={() => setBroken(true)} style={{ maxWidth: size, maxHeight: size }} />
       </span>
     );
   }
   const mono = monogram(name);
   return (
-    <svg viewBox="0 0 100 100" width={size} height={size} className="hcw-roundel" aria-hidden>
-      <circle cx="50" cy="50" r="50" fill="#FFFFFF" />
-      <circle cx="50" cy="50" r="43" fill="none" stroke={HC_BG} strokeWidth="2.6" />
-      <text x="50" y="50" dy="0.35em" textAnchor="middle" fill={HC_BG} fontFamily="Outfit, ui-sans-serif, system-ui, sans-serif" fontWeight={900} fontSize={36}>
-        {mono}
-      </text>
-    </svg>
+    <span className="hcw-crest" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true">
+        <circle cx="50" cy="50" r="50" fill="#FFFFFF" />
+        <circle cx="50" cy="50" r="44" fill={HC_BG} />
+        <circle cx="50" cy="50" r="40.5" fill="none" stroke="#FFFFFF" strokeWidth="3.4" />
+        <text x="50" y="51" dominantBaseline="central" textAnchor="middle" fontFamily="Outfit, ui-sans-serif, system-ui, sans-serif" fontWeight={900} fontSize={mono.length > 1 ? 34 : 44} fill="#FFFFFF" letterSpacing="-0.5">
+          {mono}
+        </text>
+      </svg>
+    </span>
   );
 };
 
 /* --------------------------------------------------------------- photo */
 
-export const Photo: React.FC<{ player: WrappedPlayer; height: number }> = ({ player, height }) => {
+/**
+ * The stage's portrait: right-aligned 900:1100 block, settling from 1.06, graded into the graphite
+ * on the left, top and bottom. `dim` is the unsold state (the stage greys the photo with a filter;
+ * slides may not use filters, so it is dimmed under graphite instead).
+ */
+export const Photo: React.FC<{ player: WrappedPlayer; top: number; height: number; dim?: boolean; full?: boolean; delay?: number }> = ({
+  player,
+  top,
+  height,
+  dim,
+  full,
+  delay = 0,
+}) => {
   const [broken, setBroken] = useState(false);
+  const has = !!player.photoUrl && !broken;
   return (
-    <div className="hcw-photo hcw-a-cut" style={{ height, ...d(0) }}>
-      {player.photoUrl && !broken ? (
-        <img src={player.photoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      ) : (
-        <span className="hcw-photo-none" style={{ fontSize: Math.round(height * 0.42) }}>
-          {monogram(player.name)}
-        </span>
-      )}
-      <span className="hcw-grade" />
+    <div className="hcw-photo" data-full={full ? '' : undefined} style={{ top, height, width: full ? 1080 : Math.round((height * 900) / 1100) }}>
+      <div className="hcw-photo-move hcw-a-settle" style={d(delay)}>
+        {has ? (
+          <img src={player.photoUrl!} alt="" draggable={false} onError={() => setBroken(true)} />
+        ) : (
+          <span className="hcw-photo-none" style={{ fontSize: Math.round(height * 0.5) }}>
+            {(player.name || '?').charAt(0)}
+          </span>
+        )}
+      </div>
+      {dim && <span className="hcw-photo-dim" />}
+      <span className="hcw-photo-fade" />
     </div>
   );
 };
 
-/* --------------------------------------------------------------- the stand */
+/* --------------------------------------------------------------- numbers */
 
-/** 5x7 card-display glyphs (1 = card raised in colour). Unknown characters are skipped. */
-const GLYPHS: Record<string, string[]> = {
-  '0': ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-  '1': ['00100', '01100', '00100', '00100', '00100', '00100', '01110'],
-  '2': ['01110', '10001', '00001', '00010', '00100', '01000', '11111'],
-  '3': ['11110', '00001', '00001', '01110', '00001', '00001', '11110'],
-  '4': ['00010', '00110', '01010', '10010', '11111', '00010', '00010'],
-  '5': ['11111', '10000', '11110', '00001', '00001', '10001', '01110'],
-  '6': ['00110', '01000', '10000', '11110', '10001', '10001', '01110'],
-  '7': ['11111', '00001', '00010', '00100', '01000', '01000', '01000'],
-  '8': ['01110', '10001', '10001', '01110', '10001', '10001', '01110'],
-  '9': ['01110', '10001', '10001', '01111', '00001', '00010', '01100'],
-  '+': ['00000', '00100', '00100', '11111', '00100', '00100', '00000'],
-  ':': ['0', '0', '1', '0', '1', '0', '0'],
-  ',': ['0', '0', '0', '0', '0', '1', '1'],
-  '.': ['0', '0', '0', '0', '0', '0', '1'],
-  s: ['00000', '00000', '01111', '10000', '01110', '00001', '11110'],
-  m: ['00000', '00000', '11010', '10101', '10101', '10101', '10101'],
-  h: ['10000', '10000', '10110', '11001', '10001', '10001', '10001'],
-  ' ': ['00', '00', '00', '00', '00', '00', '00'],
-};
-
-/** The bitmap for `text`: 7 rows, glyphs separated by one empty column; `glyphOf[col]` is the glyph index (-1 in gaps). */
-export function standBitmap(text: string): {
-  rows: boolean[][];
-  glyphOf: number[];
-} {
-  const glyphs = text
-    .split('')
-    .map(c => GLYPHS[c])
-    .filter(Boolean) as string[][];
-  const rows: boolean[][] = Array.from({ length: 7 }, () => []);
-  const glyphOf: number[] = [];
-  glyphs.forEach((g, gi) => {
-    if (gi > 0) {
-      for (let r = 0; r < 7; r++) rows[r].push(false);
-      glyphOf.push(-1);
-    }
-    for (let c = 0; c < g[0].length; c++) {
-      for (let r = 0; r < 7; r++) rows[r].push(g[r][c] === '1');
-      glyphOf.push(gi);
-    }
-  });
-  return { rows, glyphOf };
-}
-
-/** Deterministic 0..1 noise per card (seat shade). */
-const noise = (r: number, c: number) => {
-  const x = Math.sin(r * 127.1 + c * 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
-const OFF = ['#262523', '#2A2927', '#2E2D2A'];
+/** Width of a Digits string in em (digit slot 0.6em, separator slot 0.28em). */
+export const digitsEm = (s: string) => [...s].reduce((a, c) => a + (/\d/.test(c) ? 0.6 : 0.28), 0);
 
 /**
- * The stand holding up the number: a full-width block of cards, the stat spelled in raised cards
- * (team colour), every other card a dark seat. `colorAt(col, cols, glyph)` paints raised cards.
+ * The hero number as the stage sets it: Outfit 900 in fixed digit slots, 0.74 line height, sized
+ * to `max` px or less so it fits `budget` px of width. A leading "+" is set at its own width.
  */
-export const Stand: React.FC<{
-  text: string;
-  colorAt: (col: number, cols: number, glyph: number) => string;
-  top: number;
-  maxHeight: number;
-  maxCell?: number;
-  delay?: number;
-}> = ({ text, colorAt, top, maxHeight, maxCell = 44, delay = 0 }) => {
-  const { rows: bm, glyphOf } = standBitmap(text);
-  const gw = bm[0]?.length ?? 0;
-  const ROWS = 9;
-  const W = 1080;
-  const cell = Math.max(12, Math.floor(Math.min(maxCell, (W - 24) / (gw + 2), maxHeight / ROWS)));
-  const cols = Math.floor(W / cell);
-  const off = Math.floor((cols - gw) / 2);
-  const gap = Math.max(3, Math.round(cell * 0.14));
-  const size = cell - gap;
-  const rows: React.ReactNode[] = [];
-  for (let r = 0; r < ROWS; r++) {
-    const cards: React.ReactNode[] = [];
-    for (let c = 0; c < cols; c++) {
-      const gr = r - 1;
-      const gc = c - off;
-      const on = gr >= 0 && gr < 7 && gc >= 0 && gc < gw && bm[gr][gc];
-      const fill = on ? colorAt(gc, gw, glyphOf[gc]) : OFF[Math.floor(noise(r, c) * OFF.length)];
-      cards.push(<rect key={c} x={c * cell + gap / 2} y={r * cell + gap / 2} width={size} height={size} fill={fill} />);
-    }
-    rows.push(
-      <g key={r} className="hcw-card-row" style={d(delay + r * 45)}>
-        {cards}
-      </g>
-    );
-  }
+export const BigNum: React.FC<{ value: string; max: number; budget: number; className?: string; style?: React.CSSProperties }> = ({
+  value,
+  max,
+  budget,
+  className = '',
+  style,
+}) => {
+  const plus = value.startsWith('+');
+  const body = plus ? value.slice(1) : value;
+  const em = digitsEm(body) + (plus ? 0.56 : 0);
+  const fs = Math.floor(Math.min(max, budget / Math.max(0.6, em)));
   return (
-    <div className="hcw-stand" style={{ top, height: ROWS * cell }} aria-label={text} role="img">
-      <svg width={cols * cell} height={ROWS * cell} viewBox={`0 0 ${cols * cell} ${ROWS * cell}`}>
-        {rows}
-      </svg>
-    </div>
+    <span className={`hcw-num ${className}`} style={{ fontSize: fs, ...style }} aria-label={value}>
+      {plus && (
+        <span className="hcw-num-plus" aria-hidden="true">
+          +
+        </span>
+      )}
+      <Digits value={body} />
+    </span>
   );
 };
 
-/** Height the stand will take for `text` (to place what follows). */
-export function standHeight(text: string, maxHeight: number, maxCell = 44): number {
-  const gw = standBitmap(text).rows[0]?.length ?? 0;
-  const cell = Math.max(12, Math.floor(Math.min(maxCell, (1080 - 24) / (gw + 2), maxHeight / 9)));
-  return cell * 9;
+/** Font size for a hero number before rendering (to place what sits beside it). */
+export function bigNumSize(value: string, max: number, budget: number): number {
+  const plus = value.startsWith('+');
+  const em = digitsEm(plus ? value.slice(1) : value) + (plus ? 0.56 : 0);
+  return Math.floor(Math.min(max, budget / Math.max(0.6, em)));
 }
-
-/* --------------------------------------------------------------- scarf */
-
-export const Scarf: React.FC<{
-  team: WrappedTeam | null;
-  top: number;
-  height: number;
-  delay?: number;
-  children?: React.ReactNode;
-}> = ({ team, top, height, delay = 0, children }) => {
-  const p = paint(team);
-  return (
-    <div className="hcw-scarf hcw-a-chase" style={{ top, height, ...p.style, ...d(delay) }}>
-      <span className="hcw-fringe hcw-fringe-l" />
-      <span className="hcw-fringe hcw-fringe-r" />
-      <div className="hcw-scarf-body">{children}</div>
-    </div>
-  );
-};
-
-/* --------------------------------------------------------------- bunting */
-
-/** A string of pennants in the clubs' colours, sagging across the slide. */
-export const Bunting: React.FC<{
-  colors: string[];
-  top: number;
-  flip?: boolean;
-  delay?: number;
-}> = ({ colors, top, flip, delay = 0 }) => {
-  const W = 1080;
-  const n = 12;
-  const y0 = 24;
-  const sag = 70;
-  const yAt = (x: number) => y0 + sag * 4 * (x / W) * (1 - x / W);
-  const w = W / n;
-  const pal = colors.length ? colors : ['#FFFFFF'];
-  return (
-    <div className="hcw-bunting hcw-a-chase" style={{ top, transform: flip ? 'scaleY(-1)' : undefined, ...d(delay) }} aria-hidden>
-      <svg viewBox={`0 0 ${W} 200`} preserveAspectRatio="none">
-        <path d={`M-10 ${yAt(0) - 4} Q ${W / 2} ${y0 + sag * 2} ${W + 10} ${yAt(W) - 4}`} stroke="#A3A099" strokeWidth="3" fill="none" />
-        {Array.from({ length: n }, (_, i) => {
-          const x1 = i * w + 6;
-          const x2 = (i + 1) * w - 6;
-          const xm = (x1 + x2) / 2;
-          return <path key={i} d={`M${x1} ${yAt(x1)}L${x2} ${yAt(x2)}L${xm} ${yAt(xm) + 104}Z`} fill={pal[i % pal.length]} />;
-        })}
-      </svg>
-    </div>
-  );
-};
