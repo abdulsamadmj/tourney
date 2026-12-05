@@ -1,22 +1,21 @@
 import React, { useState } from 'react';
 import type { WrappedPlayer, WrappedTeam } from '../../../wrapped/contract';
+import { WrappedLogo } from '../../../wrapped/parts';
 import { Shield, fillOf, inkOn } from '../shared';
 import { splitName, teamColours } from './format';
 
-/** Team badge: the uploaded logo on a white plate, else the theme's split shield. */
-export const Badge: React.FC<{ team: WrappedTeam | null | undefined; size: number; className?: string; style?: React.CSSProperties }> = ({
-  team,
-  size,
-  className = '',
-  style,
-}) => {
+/** Team badge: the uploaded logo as it is (no plate), else the theme's split shield. */
+export const Badge: React.FC<{
+  team: WrappedTeam | null | undefined;
+  size: number;
+  className?: string;
+  style?: React.CSSProperties;
+  /** Max width of a logo as a multiple of `size` (WrappedLogo default 1.6). */
+  wide?: number;
+}> = ({ team, size, className = '', style, wide }) => {
   const [broken, setBroken] = useState(false);
   if (team?.logoUrl && !broken) {
-    return (
-      <span className={`ddw-logo ${className}`} style={{ width: size, height: size, padding: Math.round(size * 0.07), ...style }}>
-        <img src={team.logoUrl} alt="" draggable={false} referrerPolicy="no-referrer" onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} wide={wide} className={`ddw-logo ${className}`} style={style} onError={() => setBroken(true)} />;
   }
   return (
     <span className={`ddw-shield ${className}`} style={{ width: size, height: size * 1.18, ...style }}>

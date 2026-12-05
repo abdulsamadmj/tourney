@@ -1,7 +1,7 @@
 import React, { useId } from 'react';
 import type { Team } from '@/types/database.types';
-import { markBadgeFailed, monogram, useResolvedBadge } from '../../../live';
-import { badgeAttrs } from '../../../console/TeamBadge';
+import { monogram, useResolvedBadge } from '../../../live';
+import { SvgLogo, badgeAttrs } from '../../../console/TeamBadge';
 import { KL_INK, fillOf, inkOn } from '../shared';
 
 type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
@@ -62,10 +62,9 @@ export const Shirt: React.FC<{
       <path d={STITCH} stroke={ink} strokeOpacity="0.35" strokeWidth="1.1" strokeDasharray="3 2.4" fill="none" className="klr-stitch" />
       {face === 'front' ? (
         team && badge.kind === 'logo' ? (
-          // The club badge on the chest: a small neutral patch with the secondary edge.
-          <g transform="translate(116 42)" {...badgeAttrs(badge)}>
-            <rect width="30" height="30" fill="var(--badge-plate)" stroke={second} strokeWidth="2" />
-            <image href={badge.src} x="3.5" y="3.5" width="23" height="23" preserveAspectRatio="xMidYMid meet" onError={() => markBadgeFailed(badge.src)} />
+          // The club badge printed straight on the chest, bare (no patch or edge).
+          <g {...badgeAttrs(badge)}>
+            <SvgLogo badge={badge} box={[112, 40, 38, 32]} />
           </g>
         ) : team ? (
           <g transform="translate(118 44)">

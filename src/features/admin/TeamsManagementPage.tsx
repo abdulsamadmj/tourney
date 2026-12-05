@@ -11,6 +11,31 @@ import { FileSpreadsheet } from 'lucide-react';
 import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
 import { ImageUploadField } from '@/components/ui/ImageUploadField';
 import type { UploadProgressFn } from '@/lib/media/upload';
+import { useResolvedBadge } from '@/features/auction/live/teamBadge';
+import { BadgeImage, badgeAttrs } from '@/features/auction/console/TeamBadge';
+
+/**
+ * The team's logo as it is (no frame: max 40px high, natural aspect ratio, a wordmark up to 64px
+ * wide), else its initial on a square edged in the team colour (also when the logo fails to load).
+ */
+const TeamLogoCell: React.FC<{ team: Team }> = ({ team }) => {
+  const badge = useResolvedBadge(team);
+  if (badge.kind === 'logo') {
+    return (
+      <span className="h-10 flex items-center justify-center flex-shrink-0" style={{ width: badge.aspect > 1.3 ? 64 : 40 }} {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
+  return (
+    <div
+      className="w-10 h-10 rounded-card-sm bg-surface-2 border-2 overflow-hidden flex items-center justify-center text-base font-black font-display text-ink flex-shrink-0"
+      style={{ borderColor: team.primary_color }}
+    >
+      {team.name.charAt(0)}
+    </div>
+  );
+};
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
@@ -282,16 +307,7 @@ export const TeamsManagementPage: React.FC = () => {
                   >
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-10 h-10 rounded-card-sm bg-surface-2 border-2 overflow-hidden flex items-center justify-center text-base font-black font-display text-ink flex-shrink-0"
-                          style={{ borderColor: team.primary_color }}
-                        >
-                          {team.logo_url ? (
-                            <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
-                          ) : (
-                            team.name.charAt(0)
-                          )}
-                        </div>
+                        <TeamLogoCell team={team} />
                         <span className="font-display font-bold text-ink tracking-tight truncate">{team.name}</span>
                       </div>
                     </td>

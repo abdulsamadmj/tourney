@@ -143,8 +143,7 @@ export function classify(w: number, h: number): PwBox {
 
 /**
  * Rounded-square crest chip (2px radius), team primary, monogram in Saira 800. With a club badge:
- * the same chip as a plate (light for dark artwork, carbon for white artwork) holding the badge,
- * ringed in the team colour (`currentColor`, so the tall-row ring rule follows it).
+ * the logo alone, bare, in the chip's box (no plate or ring; a wordmark gets a wider slot).
  */
 export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: string; style?: React.CSSProperties }> = ({
   team,
@@ -155,11 +154,10 @@ export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: str
   const bg = fillOf(team);
   const edge = team && bg !== team.primary_color ? team.primary_color : undefined;
   if (team && badge.kind === 'logo') {
-    // The caller's ring (for a chip on a team-colour flood) gives way to the team-colour ring:
-    // the plate itself already stands off any flood.
+    // No ring or fill from the caller either: the logo sits straight on whatever is behind it.
     const { boxShadow: _ring, background: _bg, ...rest } = style ?? {};
     return (
-      <span className={`pw-chip pw-chip--badge ${className}`} style={{ ...rest, color: bg }} aria-hidden="true" {...badgeAttrs(badge)}>
+      <span className={`pw-chip pw-chip--badge ${className}`} style={rest} aria-hidden="true" {...badgeAttrs(badge)}>
         <BadgeImage badge={badge} />
       </span>
     );

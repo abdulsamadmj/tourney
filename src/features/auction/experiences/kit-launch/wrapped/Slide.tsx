@@ -5,6 +5,7 @@ import { Shirt, Hanger } from '../rounds/Shirt';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
 import { fmtNum, summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import { pad2 } from '../shared';
+import { WrappedLogo } from '@/features/auction/wrapped/parts';
 import { Badge, FitLine, Flash, Photo, asTeam, fit, splitName, teamFill, teamInk } from './parts';
 import './wrapped.css';
 
@@ -133,11 +134,7 @@ function body(p: WrappedSlideProps): React.ReactNode {
                 </div>
               ))}
             </div>
-            {s.tournament.logoUrl && (
-              <span className="klw-cover-logo">
-                <img src={s.tournament.logoUrl} alt="" draggable={false} />
-              </span>
-            )}
+            {s.tournament.logoUrl && <WrappedLogo src={s.tournament.logoUrl} size={140} wide={1.8} align="start" className="klw-cover-logo" />}
             <div className="klw-cover-name klw-in klw-in-punch" style={d(620)}>
               <FitLine max={fit(name, 936, 170)} min={Math.min(48, fit(name, 936, 170))}>
                 {name}

@@ -289,20 +289,7 @@
   display: block;
   flex: none;
 }
-.hcw-badge {
-  display: grid;
-  place-items: center;
-  flex: none;
-  border-radius: 50%;
-  background: #ffffff;
-  overflow: hidden;
-}
-.hcw-badge img {
-  width: 74%;
-  height: 74%;
-  object-fit: contain;
-  display: block;
-}
+/* .hcw-logo: an uploaded logo as it is (WrappedLogo: no white disc) */
 
 /* -------------------------------------------------------------- the table (squads as scarves) */
 .hcw-table {

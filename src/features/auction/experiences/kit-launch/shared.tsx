@@ -127,7 +127,8 @@ export function bidChain(events: AuctionEvent[], playerId: string | null): { las
 
 /**
  * Crest: a square block of the team's fill with the monogram in 800, and a thin secondary bar
- * along its bottom. Size it with the `--s` custom property (any length).
+ * along its bottom. Size it with the `--s` custom property (any length). With an uploaded club
+ * logo: the logo alone in that square (a wordmark gets a wider slot), no block behind it.
  */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
@@ -144,19 +145,10 @@ export const Crest: React.FC<{
   const bar = onFill ? null : team?.secondary_color && team.secondary_color !== fill ? team.secondary_color : null;
   const badge = useResolvedBadge(team);
   if (team && badge.kind === 'logo') {
-    // Club badge: the block becomes a neutral plate framed in the team colour (the secondary when
-    // the crest sits on its own team fill), the secondary bar kept along the bottom.
-    const frame = onFill ? alt : primary;
-    const under = onFill ? null : bar ?? (team.secondary_color !== frame ? team.secondary_color : null);
+    // Club badge: the logo alone, bare, in the block's square (no plate, frame or bar).
     return (
-      <span
-        className={`kl-crest ${className}`}
-        style={{ ...(size ? { ['--s' as string]: size } : null), ['--kl-crest-frame' as string]: frame, ...style }}
-        aria-hidden="true"
-        {...badgeAttrs(badge)}
-      >
+      <span className={`kl-crest ${className}`} style={{ ...(size ? { ['--s' as string]: size } : null), ...style }} aria-hidden="true" {...badgeAttrs(badge)}>
         <BadgeImage badge={badge} />
-        {under && <i className="kl-crest-bar" style={{ background: under }} />}
       </span>
     );
   }

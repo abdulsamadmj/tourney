@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { monogram, readableInk, relativeLuminance, teamFill } from '@/features/auction/live/teamIdentity';
-import { teamColor } from '@/features/auction/wrapped/parts';
+import { WrappedLogo, teamColor } from '@/features/auction/wrapped/parts';
 import { fmtTkn, type WrappedPlayer, type WrappedTeam } from '@/features/auction/wrapped/contract';
 
 /* ==========================================================================
@@ -99,7 +99,7 @@ export const Roundel: React.FC<{
   );
 };
 
-/** Club badge: the uploaded logo on a white disc, else the roundel. */
+/** Club badge: the uploaded logo as it is (no disc), else the roundel. */
 export const Badge: React.FC<{
   team: WrappedTeam | null | undefined;
   size: number;
@@ -107,16 +107,12 @@ export const Badge: React.FC<{
 }> = ({ team, size, ring }) => {
   const [broken, setBroken] = useState(false);
   if (team?.logoUrl && !broken) {
-    return (
-      <span className="hcw-badge" style={{ width: size, height: size }} aria-hidden>
-        <img src={team.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} className="hcw-logo" onError={() => setBroken(true)} />;
   }
   return <Roundel team={team} size={size} ring={ring} />;
 };
 
-/** Tournament mark: its logo on a white disc, else a white roundel with its monogram. */
+/** Tournament mark: its logo as it is (no disc), else a white roundel with its monogram. */
 export const TournamentBadge: React.FC<{
   name: string;
   logoUrl: string | null;
@@ -124,11 +120,7 @@ export const TournamentBadge: React.FC<{
 }> = ({ name, logoUrl, size }) => {
   const [broken, setBroken] = useState(false);
   if (logoUrl && !broken) {
-    return (
-      <span className="hcw-badge" style={{ width: size, height: size }} aria-hidden>
-        <img src={logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={logoUrl} size={size} className="hcw-logo" onError={() => setBroken(true)} />;
   }
   const mono = monogram(name);
   return (

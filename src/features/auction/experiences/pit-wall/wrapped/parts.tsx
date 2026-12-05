@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { WrappedPlayer, WrappedTeam } from '../../../wrapped/contract';
+import { WrappedLogo } from '../../../wrapped/parts';
 import { PW_BG, PW_INK, PW_MUTED, SECTOR, type Sector, fitMono, monogram, teamPaint } from './timing';
 
 /** The story's content width (1080 - 2 x 72 safe inset). */
@@ -37,17 +38,20 @@ export const Roll: React.FC<{ text: string; still: boolean; delay?: number; clas
   );
 };
 
-/** Team chip: the uploaded badge on a white tile, else the monogram on the team fill. */
-export const Chip: React.FC<{ team: WrappedTeam | null; size: number; style?: React.CSSProperties }> = ({ team, size, style }) => {
+/** Team chip: the uploaded badge as it is (no tile, ring or shadow), else the monogram on the team fill. */
+export const Chip: React.FC<{
+  team: WrappedTeam | null;
+  size: number;
+  style?: React.CSSProperties;
+  /** Max width of a logo as a multiple of `size` (WrappedLogo default 1.6). */
+  wide?: number;
+}> = ({ team, size, style, wide }) => {
   const [broken, setBroken] = useState(false);
   const paint = teamPaint(team);
   const logo = team?.logoUrl && !broken ? team.logoUrl : null;
   if (logo) {
-    return (
-      <span className="pww-chip" style={{ width: size, height: size, background: '#FFFFFF', ...style }} aria-hidden="true">
-        <img src={logo} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    const { boxShadow: _ring, background: _bg, ...rest } = style ?? {};
+    return <WrappedLogo src={logo} size={size} wide={wide} className="pww-logo" style={rest} onError={() => setBroken(true)} />;
   }
   return (
     <span

@@ -66,7 +66,7 @@ export function useViewport(): { w: number; h: number } {
   return vp;
 }
 
-/** Crest for the show: the club badge on a plate ringed in team colours, else the monogram plate. */
+/** Crest for the show: the club badge bare in the crest's box, else the monogram plate in team colours. */
 export const ShowCrest: React.FC<{ team: Team; paint: TeamPaint; className?: string; monogram: string }> = ({ team, paint, className = '', monogram }) => {
   const badge = useResolvedBadge(team);
   return (

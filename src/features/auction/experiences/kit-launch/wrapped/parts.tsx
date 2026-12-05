@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { WrappedPlayer, WrappedTeam } from '@/features/auction/wrapped/contract';
+import { WrappedLogo } from '@/features/auction/wrapped/parts';
 import { Crest, fillOf, inkOn, splitName } from '../shared';
 
 /** Studio dye lots for clubs with no colours set (stable per club id). */
@@ -95,15 +96,11 @@ export const Photo: React.FC<{ player: WrappedPlayer; team: WrappedTeam | null; 
   );
 };
 
-/** The club's uploaded badge on a white square, or the theme's square crest block. */
+/** The club's uploaded badge as it is (no square or frame), or the theme's square crest block. */
 export const Badge: React.FC<{ team: WrappedTeam; size: number; className?: string }> = ({ team, size, className = '' }) => {
   const [broken, setBroken] = useState(false);
   if (team.logoUrl && !broken) {
-    return (
-      <span className={`klw-badge klw-badge-img ${className}`} style={{ width: size, height: size }}>
-        <img src={team.logoUrl} alt={team.name} draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} alt={team.name} className={`klw-badge klw-logo ${className}`} onError={() => setBroken(true)} />;
   }
   return <Crest team={asTeam(team)} size={`${size}px`} className={`klw-badge ${className}`} />;
 };

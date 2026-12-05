@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { Team } from '@/types/database.types';
-import { markBadgeFailed, monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
-import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
 export const DD_BG = '#0A0E1F';
@@ -111,14 +111,11 @@ export const Plate: React.FC<{
   </span>
 );
 
-/** Badge plate colours (match --badge-plate-light / --badge-plate-dark): dark plate for white artwork. */
-export const plateFor = (tone: string) => (tone === 'light' ? 'var(--badge-plate-dark, #16181d)' : 'var(--badge-plate-light, #f6f5f1)');
-
 /**
  * Shield crest: split diagonally at 7 degrees, primary above, secondary below,
  * monogram in 900 italic. Primary that vanishes on the ground keeps a 4px edge.
- * With an uploaded club badge: the same shield, a neutral plate inside a team-colour rim, the
- * badge contained in it (falls back to the monogram shield if it fails to load).
+ * With an uploaded club badge: only the logo, bare, in the shield's box (no shield drawn; falls
+ * back to the monogram shield if it fails to load).
  */
 export const Shield: React.FC<{
   team: TeamLike | null | undefined;
@@ -136,27 +133,7 @@ export const Shield: React.FC<{
   const path = 'M6 4 H94 V60 C94 88 74 106 50 116 C26 106 6 88 6 60 Z';
   const badge = useResolvedBadge(team);
   if (team && badge.kind === 'logo') {
-    return (
-      <svg viewBox="-4 -4 108 128" className={className} style={style} aria-hidden="true" {...badgeAttrs(badge)}>
-        <defs>
-          <clipPath id={`s${id}`}>
-            <path d={path} />
-          </clipPath>
-        </defs>
-        <g clipPath={`url(#s${id})`}>
-          <rect x="0" y="0" width="100" height="120" style={{ fill: plateFor(badge.tone) }} />
-          <path d={path} fill="none" stroke={primary} strokeWidth="14" />
-          <polygon points="0,100 100,88 100,120 0,120" fill={secondary} />
-        </g>
-        <image
-          href={badge.src}
-          {...(badge.aspect > 1.3 ? { x: 13, y: 24, width: 74, height: 50 } : { x: 17, y: 14, width: 66, height: 70 })}
-          preserveAspectRatio="xMidYMid meet"
-          onError={() => markBadgeFailed(badge.src)}
-        />
-        {keyline && <path d={path} fill="none" stroke="var(--plate)" strokeWidth="5" strokeLinejoin="round" />}
-      </svg>
-    );
+    return <SvgLogoSlot badge={badge} viewBox={[-4, -4, 108, 128]} className={className} style={style} />;
   }
   return (
     <svg viewBox="-4 -4 108 128" className={className} style={style} aria-hidden="true">
@@ -189,13 +166,13 @@ export const Shield: React.FC<{
   );
 };
 
-/** Small sheared colour chip with the team monogram (stream straps). */
+/** Small sheared colour chip with the team monogram (stream straps); the bare logo, level, when uploaded. */
 export const Chip: React.FC<{ team: TeamLike | null | undefined }> = ({ team }) => {
   const bg = fillOf(team);
   const badge = useResolvedBadge(team);
   if (team && badge.kind === 'logo') {
     return (
-      <span className="dd-chip" style={{ ['--dd-chip-team' as string]: bg }} {...badgeAttrs(badge)}>
+      <span className="dd-chip" {...badgeAttrs(badge)}>
         <BadgeImage badge={badge} />
       </span>
     );

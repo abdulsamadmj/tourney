@@ -4,7 +4,9 @@
  * from `?theme`. `still=1` turns animation off (what the PNG export renders). The root gets
  * `data-wrapped-ready` once fonts and images have loaded, so screenshot scripts can wait for it:
  *   await page.waitForSelector('[data-wrapped-ready]')
- * Optional `&data=minimal` uses a sparse sample (most stats null) to check fallbacks, and
+ * Optional `&data=minimal` uses a sparse sample (most stats null) to check fallbacks,
+ * `&data=badges` gives clubs and the tournament the demo badges (public/samples/badges: wide
+ * wordmark, tall white-on-transparent, square shield, opaque square) to check logos, and
  * `&skin=shared` forces the shared skin in any theme (to compare against a theme's own).
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -30,12 +32,28 @@ const MINIMAL: WrappedStats = {
   squads: SAMPLE_WRAPPED.squads.slice(0, 1).map(s => ({ ...s, spent: 50, signings: 1 })),
 };
 
+/** Demo badge per sample club (by id); the rest keep the sample's own (mostly none). */
+const BADGES: Record<string, string> = {
+  'sample-tournament': '/samples/badges/golden-hawks.svg',
+  't-kochi': '/samples/badges/red-titans.svg',
+  't-trivandrum': '/samples/badges/blue-thunder.svg',
+  't-malabar': '/samples/badges/neon-strikers.svg',
+  't-palakkad': '/samples/badges/golden-hawks.svg',
+  't-thrissur': '/samples/badges/red-titans.svg',
+  't-alleppey': '/samples/badges/blue-thunder.svg',
+  't-calicut': '/samples/badges/blue-thunder.svg',
+};
+const WITH_BADGES: WrappedStats = JSON.parse(JSON.stringify(SAMPLE_WRAPPED), (_k, v) =>
+  v && typeof v === 'object' && typeof v.id === 'string' && v.id in BADGES && 'logoUrl' in v ? { ...v, logoUrl: BADGES[v.id] } : v
+);
+
 export const WrappedDevPreview: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
   const raw = params.get('slide') as WrappedSlideKind | null;
   const kind: WrappedSlideKind = raw && WRAPPED_SLIDES.includes(raw) ? raw : 'intro';
   const still = params.get('still') === '1';
-  const stats = params.get('data') === 'minimal' ? MINIMAL : SAMPLE_WRAPPED;
+  const data = params.get('data');
+  const stats = data === 'minimal' ? MINIMAL : data === 'badges' ? WITH_BADGES : SAMPLE_WRAPPED;
   const themed = useWrappedSkin();
   const { Slide } = params.get('skin') === 'shared' ? sharedWrappedSkin : themed;
   const shown = slidesFor(stats);

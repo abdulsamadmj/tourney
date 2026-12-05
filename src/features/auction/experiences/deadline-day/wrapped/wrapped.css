@@ -131,8 +131,7 @@
 .ddw-pp-stamp { position: absolute; right: -6px; bottom: 24px; z-index: 3; }
 
 /* crest (logo plate / shield) */
-.ddw-logo { display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--plate); box-shadow: 8px 8px 0 rgb(3 5 14 / 0.5); }
-.ddw-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* .ddw-logo: the uploaded logo as it is (WrappedLogo: no plate, no shadow box) */
 .ddw-shield { display: inline-block; flex: none; }
 .ddw-shield svg { width: 100%; height: 100%; display: block; overflow: visible; }
 
@@ -213,7 +212,6 @@
 .ddw-row-plate .ddw-in { width: 100%; gap: 0.18em; }
 .ddw-row-rank { font-size: 0.26em; width: 2.2em; color: var(--muted); }
 .ddw-row[data-top] .ddw-row-rank { color: var(--accent-ink); }
-.ddw-row-badge.ddw-logo { box-shadow: none; }
 .ddw-row-name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; padding: 0.06em 0 0 0.12em; line-height: 1; }
 .ddw-row-in { font-size: 0.48em; line-height: 1; padding-top: 0.06em; width: 1.9em; text-align: right; }
 .ddw-row-in small { font-size: 0.5em; margin-left: 0.12em; opacity: 0.7; }
@@ -251,7 +249,6 @@
 .ddw-sum-tr .ddw-in { width: 100%; gap: 14px; }
 .ddw-sum-rank { width: 34px; font-size: 20px; color: var(--muted); flex: none; }
 .ddw-sum-tr.ddw-plate--volt .ddw-sum-rank { color: var(--accent-ink); }
-.ddw-sum-badge.ddw-logo { box-shadow: none; }
 .ddw-sum-club { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; line-height: 1; padding-top: 0.06em; }
 .ddw-sum-in { width: 56px; flex: none; text-align: right; font-size: 32px; line-height: 1; padding-top: 0.06em; }
 .ddw-sum-spent { width: 92px; margin-right: 12px; flex: none; text-align: right; font-size: 24px; }

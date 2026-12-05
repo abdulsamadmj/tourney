@@ -15,7 +15,7 @@ interface Props {
   onUploaded?: (summary: string) => void;
   onError?: (message: string) => void;
   previewAlt: string;
-  /** Default: a photo is cropped from the top, a logo is contained. */
+  /** Default: a photo is cropped from the top, a logo is shown bare (natural aspect, never cropped). */
   previewClassName?: string;
   testId?: string;
 }
@@ -77,9 +77,12 @@ export const ImageUploadField: React.FC<Props> = ({ kind, value, onChange, uploa
 
   return (
     <div className="flex items-center gap-4 p-3 rounded-card-sm bg-surface-2 border border-line" data-testid={testId}>
-      <div className="w-14 h-14 rounded-card-sm bg-surface border border-line overflow-hidden flex items-center justify-center flex-shrink-0">
+      {/* A logo previews as it is (no frame, natural aspect ratio inside the 56px box); a photo is cropped. */}
+      <div
+        className={`w-14 h-14 flex items-center justify-center flex-shrink-0 ${kind === 'logo' && value ? '' : 'rounded-card-sm bg-surface border border-line overflow-hidden'}`}
+      >
         {value ? (
-          <img src={value} alt={previewAlt} className={previewClassName ?? (kind === 'logo' ? 'w-full h-full object-contain p-1' : 'w-full h-full object-cover object-top')} />
+          <img src={value} alt={previewAlt} className={previewClassName ?? (kind === 'logo' ? 'block w-auto h-auto max-w-full max-h-full object-contain' : 'w-full h-full object-cover object-top')} />
         ) : (
           <ImageIcon className="w-6 h-6 text-muted" />
         )}

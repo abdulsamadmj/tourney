@@ -106,8 +106,7 @@
   box-shadow: 0 0 0 0.04em var(--sticker), 0.05em 0.05em 0 0.04em var(--ink);
   overflow: hidden;
 }
-.mpw-crest--logo { background: var(--sticker); }
-.mpw-crest--logo img { width: 72%; height: 72%; object-fit: contain; display: block; }
+/* .mpw-logo: an uploaded logo as it is (WrappedLogo: no sticker, ring or shadow) */
 .mpw-crest-mono { font-weight: 900; font-stretch: 125%; letter-spacing: -0.04em; line-height: 1; }
 
 /* the vermilion figure box */

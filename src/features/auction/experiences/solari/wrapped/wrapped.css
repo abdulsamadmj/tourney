@@ -270,12 +270,7 @@
   font-weight: 700;
   line-height: 1;
 }
-.sfw-crest img {
-  width: 82%;
-  height: 82%;
-  object-fit: contain;
-  display: block;
-}
+/* .sfw-logo: an uploaded logo as it is (WrappedLogo: no flap tile) */
 .sfw-crest-seam {
   position: absolute;
   left: 0;

@@ -162,7 +162,7 @@ const badgeImages = new Map<string, HTMLImageElement>();
  * an image without CORS headers could not be uploaded to WebGL, so such a badge stays a monogram
  * on the 3D paddle (the 2D crests still show it).
  */
-function badgeImage(team: TeamLike, onReady?: () => void): { img: HTMLImageElement; light: boolean } | null {
+function badgeImage(team: TeamLike, onReady?: () => void): { img: HTMLImageElement } | null {
   const b = resolveBadge(team);
   if (b.kind !== 'logo' || typeof Image === 'undefined') return null;
   let img = badgeImages.get(b.src);
@@ -173,7 +173,7 @@ function badgeImage(team: TeamLike, onReady?: () => void): { img: HTMLImageEleme
     img.src = b.src;
     badgeImages.set(b.src, img);
   }
-  if (img.complete && img.naturalWidth > 0) return { img, light: b.tone === 'light' };
+  if (img.complete && img.naturalWidth > 0) return { img };
   if (onReady && !img.complete) img.addEventListener('load', onReady, { once: true });
   return null;
 }
@@ -235,7 +235,8 @@ export function paddleHandleGeometry(): THREE.LatheGeometry {
 
 /**
  * Bid paddle face (256px): the club crest printed on the round head: team primary disc with a
- * secondary ring and the monogram in readable ink. Blank (ivory) when no club.
+ * secondary ring and the monogram in readable ink; with an uploaded logo, the logo alone printed
+ * on the team-colour face. Blank (ivory) when no club.
  */
 export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null, onBadgeReady?: () => void) {
   const g = c.getContext('2d')!;
@@ -250,20 +251,17 @@ export function drawPaddleFace(c: HTMLCanvasElement, team: TeamLike | null, onBa
   const secondary = team.secondary_color || primary;
   const badge = badgeImage(team, onBadgeReady);
   if (badge) {
-    // Club badge printed on an ivory (or walnut, for white artwork) disc in a team-colour rim.
+    // Club logo printed straight on the paddle's team-colour face: no disc, ring or plate behind
+    // it (owner rule: a logo is never enclosed). Contained, natural aspect ratio, never cropped.
     g.fillStyle = primary;
     g.fillRect(0, 0, S, S);
-    g.fillStyle = badge.light ? '#1B1410' : '#F5EFE2';
-    g.beginPath();
-    g.arc(S / 2, S / 2, S * 0.4, 0, Math.PI * 2);
-    g.fill();
-    const box = S * 0.54;
+    const box = S * 0.66;
     const { naturalWidth: w, naturalHeight: h } = badge.img;
     const k = Math.min(box / w, box / h);
     try {
       g.drawImage(badge.img, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
     } catch {
-      /* undecodable: plate only */
+      /* undecodable: the bare face */
     }
     return;
   }

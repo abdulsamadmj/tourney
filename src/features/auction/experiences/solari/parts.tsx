@@ -28,12 +28,12 @@ export function shortName(full: string | null | undefined): string {
   return parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(' ')}` : parts[0] ?? '';
 }
 
-/** Team crest: the club badge on a flap plate, else the monogram on the team's colour; a seam across the middle like a flap. */
+/** Team crest: the bare club logo, else the monogram on the team's colour with a seam across the middle like a flap. */
 export function Crest({ team, className, style }: { team: Team; className?: string; style?: React.CSSProperties }) {
   const badge = useTeamBadge(team);
   const fill = fillOf(team);
   const edge = fill !== team.primary_color ? team.primary_color : undefined;
-  return <CrestTile label={monogram(team.name)} fill={fill} ink={teamInk(team)} edge={edge} badge={badge} stripe={team.primary_color || fill} className={className} style={style} />;
+  return <CrestTile label={monogram(team.name)} fill={fill} ink={teamInk(team)} edge={edge} badge={badge} className={className} style={style} />;
 }
 
 /** Full-colour headshot, cover, eyes in the upper third. Cross-fades between players. */

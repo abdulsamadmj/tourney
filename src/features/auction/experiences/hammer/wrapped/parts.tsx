@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { WrappedPlayer, WrappedTeam } from '@/features/auction/wrapped/contract';
+import { WrappedLogo } from '@/features/auction/wrapped/parts';
 import { Crest, fillOf, inkOn, splitName } from '../shared';
 
 /** Club colours the saleroom hands out when a club has none set (stable per club id). */
@@ -98,15 +99,11 @@ export const Photo: React.FC<{ player: WrappedPlayer; team: WrappedTeam | null; 
   );
 };
 
-/** The club's uploaded badge on an ivory roundel, or the theme's shield crest. */
+/** The club's uploaded badge as it is (no roundel or plate), or the theme's shield crest. */
 export const Badge: React.FC<{ team: WrappedTeam; size: number; className?: string; style?: React.CSSProperties }> = ({ team, size, className = '', style }) => {
   const [broken, setBroken] = useState(false);
   if (team.logoUrl && !broken) {
-    return (
-      <span className={`hmw-badge hmw-badge-img ${className}`} style={{ width: size, height: size, ...style }}>
-        <img src={team.logoUrl} alt={team.name} draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} alt={team.name} className={`hmw-badge hmw-logo ${className}`} style={style} onError={() => setBroken(true)} />;
   }
   return (
     <span className={`hmw-badge ${className}`} style={{ width: size, height: size * 1.19, ...style }}>
