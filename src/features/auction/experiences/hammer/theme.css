@@ -405,13 +405,18 @@ html[data-theme="hammer"] body {
   padding-bottom: 0.35em;
 }
 .hm-passed {
-  font-family: var(--hm-font-serif);
-  font-style: italic;
-  font-weight: 600;
-  font-size: calc(var(--hm-fs-bid) * 0.55);
-  line-height: 1.3;
-  padding: 0 0.3em;
+  /* "NOT SOLD": the bid numerals' condensed display face (not the italic serif), stamped in oxblood. */
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: calc(var(--hm-fs-bid) * 0.62);
+  line-height: 0.85;
+  padding: 0.08em 0.3em 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #8E2A1E;
+  white-space: nowrap;
 }
+.hm-passed-cmp { font-size: 30px; padding: 0; }
 .hm-leader {
   margin-top: 2vh;
   display: inline-flex;

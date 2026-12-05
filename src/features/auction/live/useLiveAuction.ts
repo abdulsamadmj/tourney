@@ -149,7 +149,9 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
       teamsById,
       auctionPlayers,
       bids,
-      currentBids: currentId ? bids.filter(b => b.player_id === currentId) : [],
+      // This lot's bids only: a player back in the ring (unsold, then back to auction; or a sale
+      // undone) keeps the bids of the earlier lot in history, and those must not show as live bids.
+      currentBids: currentId ? currentLotBids(bids, currentId, auction?.bid_count ?? 0) : [],
       currentAuctionPlayer,
       currentPlayer: currentId ? auction?.current_player ?? currentAuctionPlayer?.player ?? null : null,
       currentBidderTeam: auction?.current_bidder_team_id
@@ -173,6 +175,7 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
       tournament: snapshot?.tournament ?? null,
       settings: snapshot?.settings ?? null,
       auction,
+      openingSeconds: rawAuction?.timer_seconds ?? null,
       ...derived,
       events,
       lastEvent: events.length ? events[events.length - 1] : null,
@@ -181,6 +184,23 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
       timerEndsAt,
       refresh,
     }),
-    [snapshot, error, auction, derived, events, timeLeft, timerFraction, timerEndsAt, refresh]
+    [snapshot, error, auction, rawAuction, derived, events, timeLeft, timerFraction, timerEndsAt, refresh]
   );
+}
+
+/**
+ * The bids of the lot in the ring: the newest `bidCount` bids on that player (auctions.bid_count is
+ * reset to 0 at every nomination and counts this lot's bids), in the original order.
+ */
+export function currentLotBids<B extends { id: string; player_id: string; created_at: string }>(bids: B[], playerId: string, bidCount: number): B[] {
+  if (bidCount <= 0) return [];
+  const mine = bids.filter(b => b.player_id === playerId);
+  if (mine.length <= bidCount) return mine;
+  const keep = new Set(
+    [...mine]
+      .sort((a, b) => (b.created_at < a.created_at ? -1 : b.created_at > a.created_at ? 1 : 0))
+      .slice(0, bidCount)
+      .map(b => b.id),
+  );
+  return mine.filter(b => keep.has(b.id));
 }

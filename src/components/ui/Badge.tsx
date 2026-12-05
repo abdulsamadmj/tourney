@@ -63,7 +63,7 @@ const AUCTION_STATUS: Record<AuctionPlayerStatus, { label: string; tone: TagTone
   in_ring: { label: 'In ring', tone: 'accent' },
   sold: { label: 'Sold', tone: 'good' },
   unsold: { label: 'Unsold', tone: 'bad' },
-  passed: { label: 'Passed', tone: 'warn' },
+  passed: { label: 'Not sold', tone: 'warn' },
 };
 
 export const AuctionStatusBadge: React.FC<{ status: AuctionPlayerStatus }> = ({ status }) => {
