@@ -60,8 +60,9 @@ export const PlayersManagementPage: React.FC = () => {
   const [rating, setRating] = useState<number>(80);
   const [notes, setNotes] = useState('');
   const [regStatus, setRegStatus] = useState<RegistrationStatus>('auction_pool');
-  /** Squad for a pre-registered player ('' = no team). */
+  /** Squad ('' = no team). For an auction pool player, choosing one takes them out of the auction. */
   const [teamId, setTeamId] = useState('');
+  const [maxSquad, setMaxSquad] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
@@ -69,8 +70,9 @@ export const PlayersManagementPage: React.FC = () => {
   const loadPlayers = async (quiet = false) => {
     try {
       if (!quiet) setLoading(true);
-      const { tournament } = await dataService.getTournament();
+      const { tournament, settings } = await dataService.getTournament();
       setTournamentId(tournament.id);
+      setMaxSquad(settings?.max_squad_size ?? 0);
       const [playersData, teamsData] = await Promise.all([
         dataService.getPlayers(tournament.id),
         dataService.getTeams(tournament.id),
@@ -127,6 +129,14 @@ export const PlayersManagementPage: React.FC = () => {
   };
 
   const jerseyValue = () => (playerNumber.trim() === '' ? null : Number(playerNumber));
+  /**
+   * Status and team to save: an auction pool player given a team is assigned to it directly (taken
+   * out of the auction, pre-registered), the same as the console's Assign to team, free.
+   */
+  const placement = (): { registration_status: RegistrationStatus; team_id: string | null } =>
+    teamId && regStatus !== 'withdrawn'
+      ? { registration_status: 'pre_registered', team_id: teamId }
+      : { registration_status: regStatus, team_id: null };
   /** The team that bought the player being edited at auction, if any. */
   const soldTo =
     isEditModalOpen && selectedPlayer && memberMap[selectedPlayer.id]?.assignment_type === 'auction_acquired'
@@ -178,10 +188,9 @@ export const PlayersManagementPage: React.FC = () => {
         rating,
         stats: {},
         notes: notes || null,
-        registration_status: regStatus,
-        team_id: regStatus === 'pre_registered' && teamId ? teamId : null,
+        ...placement(),
       });
-      success('Player Registered', `${fullName} added to ${regStatus.replace('_', ' ')}.`);
+      success('Player Registered', `${fullName} added to ${teamId ? teams.find(t => t.id === teamId)?.name ?? 'the team' : regStatus.replace('_', ' ')}.`);
       setIsAddModalOpen(false);
       loadPlayers();
     } catch (err: any) {
@@ -205,9 +214,8 @@ export const PlayersManagementPage: React.FC = () => {
         rating,
         stats: {},
         notes: notes || null,
-        registration_status: regStatus,
         // A player bought at auction keeps the team the sale gave them.
-        ...(soldTo ? {} : { team_id: regStatus === 'pre_registered' && teamId ? teamId : null }),
+        ...(soldTo ? { registration_status: regStatus } : placement()),
       });
       success('Player Updated', 'Profile updated successfully.');
       setIsEditModalOpen(false);
@@ -594,17 +602,32 @@ export const PlayersManagementPage: React.FC = () => {
                     </Button>
                   )}
                 </div>
-              ) : regStatus === 'pre_registered' ? (
-                <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
-                  <option value="">No team yet</option>
-                  {teams.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} ({(t.members || []).length} players)
-                    </option>
-                  ))}
-                </select>
+              ) : regStatus !== 'withdrawn' ? (
+                <>
+                  <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
+                    <option value="">{regStatus === 'auction_pool' ? 'No team (stays in the auction)' : 'No team yet'}</option>
+                    {teams.map((t) => {
+                      const n = (t.members || []).length;
+                      const current = t.id === (selectedPlayer && isEditModalOpen ? playerTeamMap[selectedPlayer.id]?.id : undefined);
+                      const full = !current && maxSquad > 0 && n >= maxSquad;
+                      return (
+                        <option key={t.id} value={t.id} disabled={full}>
+                          {t.name} ({maxSquad > 0 ? `${n}/${maxSquad}` : `${n} players`}{full ? ', full' : ''})
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {regStatus === 'auction_pool' && teamId && (
+                    <p className="text-xs text-muted pt-1" data-testid="player-team-note">Takes the player out of the auction</p>
+                  )}
+                  {isEditModalOpen && selectedPlayer && (memberMap[selectedPlayer.id]?.acquisition_price ?? 0) > 0 && (
+                    <p className="text-xs text-muted pt-1">
+                      Placed for {memberMap[selectedPlayer.id].acquisition_price} TKN: No team refunds it; another team pays it instead.
+                    </p>
+                  )}
+                </>
               ) : (
-                <p className="text-xs text-muted py-2">Auction pool players join a team when they are sold.</p>
+                <p className="text-xs text-muted py-2">Withdrawn players are not on a team.</p>
               )}
             </Field>
 

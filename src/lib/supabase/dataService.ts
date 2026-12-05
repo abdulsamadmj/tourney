@@ -919,6 +919,32 @@ interface LocalPlacement {
   pool: boolean;
 }
 
+/** Tokens a team has left in the offline store (allocated - spent; 0 without a wallet). */
+function localPurseLeft(s: LocalSlice, teamId: string): number {
+  const w = s.wallets[teamId];
+  return w ? w.allocated_tokens - w.spent_tokens : 0;
+}
+
+/** Charge (amount > 0, an 'adjustment') or refund (amount < 0, a 'refund') a team's purse in the offline store. */
+function localPurseChange(s: LocalSlice, teamId: string, playerId: string, amount: number, description: string): void {
+  const now = new Date().toISOString();
+  const w = s.wallets[teamId];
+  if (w) {
+    w.spent_tokens = Math.max(0, w.spent_tokens + amount);
+    w.updated_at = now;
+  }
+  s.transactions.push({
+    id: rowId('tx'),
+    tournament_id: s.tournament.id,
+    team_id: teamId,
+    transaction_type: amount > 0 ? 'adjustment' : 'refund',
+    amount: Math.abs(amount),
+    reference_id: playerId,
+    description,
+    created_at: now,
+  });
+}
+
 /**
  * Offline-store twin of the Worker's placementPlan (worker/routes/tournaments.ts): squad moves
  * for pre-registered players and the auction catalogue following the registration status.
@@ -944,8 +970,11 @@ function placeLocally(
   }
   let target = teamId;
   if (player.registration_status === 'auction_pool' && before.member && !sold) target = null;
+  // What the admin charged for this placement (assignPlayer): refunded, or moved with the player.
+  const charged = !sold && before.member ? Math.max(0, before.member.acquisition_price ?? 0) : 0;
   if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
     if (target === null) {
+      if (charged > 0 && before.member) localPurseChange(s, before.member.team_id, player.id, -charged, `${player.full_name} taken off the team: placement refunded`);
       s.teamMembers = s.teamMembers.filter(m => m.player_id !== player.id || m.assignment_type === 'auction_acquired');
     } else {
       const team = s.teams.find(t => t.id === target);
@@ -953,6 +982,12 @@ function placeLocally(
       const n = s.teamMembers.filter(m => m.team_id === target).length;
       const cap = s.settings?.max_squad_size;
       if (cap && n + 1 > cap) throw new Error(`${team.name} already has ${n} players (max_squad_size is ${cap}).`);
+      if (charged > 0 && before.member) {
+        const purse = localPurseLeft(s, team.id);
+        if (purse < charged) throw new Error(`${team.name} has ${purse} TKN left; this placement was charged ${charged}. Set No team first (refunds it), then assign again.`);
+        localPurseChange(s, before.member.team_id, player.id, -charged, `${player.full_name} moved to another team: placement refunded`);
+        localPurseChange(s, team.id, player.id, charged, `Assigned by the admin: ${player.full_name} (moved from another team)`);
+      }
       const at = new Date().toISOString();
       if (before.member) {
         s.teamMembers = s.teamMembers.map(m => (m.player_id === player.id ? { ...m, team_id: team.id, team, assigned_at: at } : m));
@@ -1944,6 +1979,60 @@ const legacyDataService = {
     ap.auctioned_at = now;
     localStore.saveToStorage(s);
     return { refunded: price, team_id: teamId };
+  },
+
+  /**
+   * Put a player on a team directly, without an auction (AuctionRoom assign_player): from the pool
+   * (upcoming / unsold / passed) or a registered player in no team and not in the catalogue. The
+   * player leaves the auction and becomes pre-registered; `price` (default 0) is charged to the purse.
+   */
+  async assignPlayer(tournamentId: string, playerId: string, teamId: string, price = 0): Promise<{ player_id: string; team_id: string; price: number }> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('assign players to teams');
+    if (!Number.isInteger(price) || price < 0) throw new LocalDemoError(400, 'bad_request', 'price must be a whole number of tokens, 0 or more');
+    const s = localStore.slice(tournamentId);
+    const phase = demoPhase(s);
+    if (phase !== 'auction' && phase !== 'done') {
+      throw new LocalDemoError(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.');
+    }
+    const idx = s.players.findIndex(p => p.id === playerId);
+    if (idx === -1) throw new LocalDemoError(404, 'player_not_found', 'Player does not belong to this tournament.');
+    const team = s.teams.find(t => t.id === teamId);
+    if (!team) throw new LocalDemoError(404, 'team_not_found', 'Team does not belong to this tournament.');
+    const row = s.auctionPlayers.find(ap => ap.player_id === playerId);
+    if (row?.status === 'in_ring' || s.auction.current_player_id === playerId) {
+      throw new LocalDemoError(409, 'player_locked', 'This player is in the ring. Sell or mark them unsold first.');
+    }
+    if (row?.status === 'sold') throw new LocalDemoError(409, 'player_locked', 'This player has been sold. Use Undo sale first.');
+    if (s.teamMembers.some(m => m.player_id === playerId)) {
+      throw new LocalDemoError(409, 'already_on_team', 'This player is already on a team. Change it on the Players page.');
+    }
+    const max = s.settings.max_squad_size || 10;
+    if (s.teamMembers.filter(m => m.team_id === teamId).length >= max) {
+      throw new LocalDemoError(409, 'squad_full', `${team.name} is full (max ${max} players).`);
+    }
+    const left = localPurseLeft(s, teamId);
+    if (price > left) throw new LocalDemoError(409, 'insufficient_tokens', `${team.name} has ${left} TKN left; the price is ${price}.`);
+
+    const now = new Date().toISOString();
+    const player: Player = { ...s.players[idx], registration_status: 'pre_registered', updated_at: now };
+    s.players[idx] = player;
+    s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
+    s.teamMembers.push({
+      id: rowId('tm'),
+      tournament_id: tournamentId,
+      team_id: teamId,
+      player_id: playerId,
+      assignment_type: 'pre_registered',
+      acquisition_price: price,
+      jersey_number: player.player_number,
+      assigned_at: now,
+      player,
+      team,
+    });
+    if (price > 0) localPurseChange(s, teamId, playerId, price, `Assigned by the admin: ${player.full_name}`);
+    localStore.saveToStorage(s);
+    return { player_id: playerId, team_id: teamId, price };
   },
 
   /** Start the squad reveal (default order: fair random). */

@@ -84,6 +84,12 @@ export type AuctionCommand =
   | { op: 'remove_player'; playerId: string }
   /** Reverse a sale (auction or randomiser): the player leaves the team, the price is refunded, the player is unsold again. */
   | { op: 'undo_sale'; playerId: string }
+  /**
+   * The admin puts a player on a team directly, no auction: from the pool (upcoming / unsold /
+   * passed) or a registered player in no team and not in the catalogue. `price` (>= 0) is charged
+   * to the team's purse.
+   */
+  | { op: 'assign_player'; playerId: string; teamId: string; price: number }
   | { op: 'reveal_start'; order?: string[] }
   | { op: 'reveal_goto'; index: number }
   | { op: 'reveal_end' };
@@ -283,6 +289,9 @@ export class AuctionRoom extends DurableObject<Env> {
           break;
         case 'undo_sale':
           result = await this.undoSale(tournamentId, actor, cmd.playerId);
+          break;
+        case 'assign_player':
+          result = await this.assignPlayer(tournamentId, actor, cmd);
           break;
         case 'reveal_start':
           result = await this.revealStart(tournamentId, actor, cmd.order);
@@ -878,6 +887,111 @@ export class AuctionRoom extends DurableObject<Env> {
     const res = await db.batch(statements);
     if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player changed while this was processed. Try again.') };
     return { ok: true, data: { success: true, player_id: playerId, team_id: teamId, refunded: price, status: 'unsold' } };
+  }
+
+  /**
+   * assign_player: the admin puts a player on a team directly, without an auction. Allowed for a
+   * catalogue player who is upcoming, unsold or passed (not in the ring, not sold: Undo sale first),
+   * and for a registered player in no team and not in the catalogue. Live auction or after the
+   * reveal only, like undo_sale. One batch: the catalogue row goes (the player is out of the
+   * auction), a 'pre_registered' squad row with acquisition_price = price, the player becomes
+   * pre-registered, and a price above zero is charged to the purse ('adjustment', "Assigned by the
+   * admin"). Every write is guarded on the same conditions, so a concurrent change (the Players
+   * page writes outside this queue) leaves nothing half done. Undo: Players page, team "No team"
+   * (worker/routes/tournaments.ts placementPlan refunds the price).
+   */
+  private async assignPlayer(
+    tournamentId: string,
+    actor: Actor,
+    cmd: { playerId: string; teamId: string; price: number },
+  ): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can assign players to teams.') };
+    const { playerId, teamId } = cmd;
+    const price = Math.max(0, Math.floor(cmd.price || 0));
+    const db = this.env.DB;
+    const [auctionRes, playerRes, teamRes, rowRes, memberRes, walletRes, squadRes, settingsRes] = await db.batch([
+      db.prepare('SELECT id, phase, current_player_id FROM auctions WHERE tournament_id = ?').bind(tournamentId),
+      db.prepare('SELECT full_name FROM players WHERE id = ? AND tournament_id = ?').bind(playerId, tournamentId),
+      db.prepare('SELECT name FROM teams WHERE id = ? AND tournament_id = ?').bind(teamId, tournamentId),
+      db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+      db.prepare('SELECT team_id FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+      db.prepare('SELECT allocated_tokens, spent_tokens FROM team_wallets WHERE team_id = ? AND tournament_id = ?').bind(teamId, tournamentId),
+      db.prepare('SELECT COUNT(*) AS n FROM team_members WHERE team_id = ?').bind(teamId),
+      db.prepare('SELECT max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
+    ]);
+    const auction = first<{ id: string; phase: string | null; current_player_id: string | null }>(auctionRes);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const phase = auction.phase ?? 'auction';
+    if (phase !== 'auction' && phase !== 'done') {
+      return { ok: false, error: err(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.') };
+    }
+    const player = first<{ full_name: string }>(playerRes);
+    if (!player) return { ok: false, error: err(404, 'player_not_found', 'Player does not belong to this tournament.') };
+    const team = first<{ name: string }>(teamRes);
+    if (!team) return { ok: false, error: err(404, 'team_not_found', 'Team does not belong to this tournament.') };
+    const row = first<{ status: string }>(rowRes);
+    if (row?.status === 'in_ring' || auction.current_player_id === playerId) {
+      return { ok: false, error: err(409, 'player_locked', 'This player is in the ring. Sell or mark them unsold first.') };
+    }
+    if (row?.status === 'sold') return { ok: false, error: err(409, 'player_locked', 'This player has been sold. Use Undo sale first.') };
+    if (row && !(REMOVABLE_STATUSES as readonly string[]).includes(row.status)) {
+      return { ok: false, error: err(409, 'player_locked', 'This player cannot be assigned right now.') };
+    }
+    if (first<{ team_id: string }>(memberRes)) {
+      return { ok: false, error: err(409, 'already_on_team', 'This player is already on a team. Change it on the Players page.') };
+    }
+    const max = first<{ max_squad_size: number }>(settingsRes)?.max_squad_size || 10;
+    const members = first<{ n: number }>(squadRes)?.n ?? 0;
+    if (members >= max) return { ok: false, error: err(409, 'squad_full', `${team.name} is full (max ${max} players).`) };
+    const wallet = first<WalletState>(walletRes);
+    const left = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 0;
+    if (price > left) return { ok: false, error: err(409, 'insufficient_tokens', `${team.name} has ${left} TKN left; the price is ${price}.`) };
+
+    const now = new Date().toISOString();
+    const memberId = crypto.randomUUID();
+    // Applies only while the player is free, the squad has room and the purse covers the price.
+    const statements: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, jersey_number, assigned_at)
+           SELECT ?1, ?2, ?3, p.id, 'pre_registered', ?4, p.player_number, ?5 FROM players p
+            WHERE p.id = ?6 AND p.tournament_id = ?2
+              AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.tournament_id = ?2 AND m.player_id = ?6)
+              AND NOT EXISTS (SELECT 1 FROM auction_players a WHERE a.tournament_id = ?2 AND a.player_id = ?6 AND a.status NOT IN ('upcoming', 'unsold', 'passed'))
+              AND NOT EXISTS (SELECT 1 FROM auctions WHERE tournament_id = ?2 AND current_player_id = ?6)
+              AND (SELECT COUNT(*) FROM team_members m WHERE m.team_id = ?3) < ?7
+              AND (?4 = 0 OR COALESCE((SELECT allocated_tokens - spent_tokens FROM team_wallets WHERE team_id = ?3), 0) >= ?4)`,
+        )
+        .bind(memberId, tournamentId, teamId, price, now, playerId, max),
+      db
+        .prepare(
+          `DELETE FROM auction_players WHERE tournament_id = ? AND player_id = ? AND status IN ('upcoming', 'unsold', 'passed')
+              AND EXISTS (SELECT 1 FROM team_members WHERE id = ?)`,
+        )
+        .bind(tournamentId, playerId, memberId),
+      db
+        .prepare(`UPDATE players SET registration_status = 'pre_registered', updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM team_members WHERE id = ?)`)
+        .bind(now, playerId, memberId),
+    ];
+    if (price > 0) {
+      statements.push(
+        db
+          .prepare(
+            `UPDATE team_wallets SET spent_tokens = spent_tokens + ?, updated_at = ?
+              WHERE team_id = ? AND tournament_id = ? AND EXISTS (SELECT 1 FROM team_members WHERE id = ?)`,
+          )
+          .bind(price, now, teamId, tournamentId, memberId),
+        db
+          .prepare(
+            `INSERT INTO token_transactions (id, tournament_id, team_id, transaction_type, amount, reference_id, description, created_at)
+             SELECT ?, ?, ?, 'adjustment', ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM team_members WHERE id = ?)`,
+          )
+          .bind(crypto.randomUUID(), tournamentId, teamId, price, playerId, `Assigned by the admin: ${player.full_name}`, now, memberId),
+      );
+    }
+    const res = await db.batch(statements);
+    if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player or team changed while this was processed. Try again.') };
+    return { ok: true, data: { success: true, player_id: playerId, team_id: teamId, price } };
   }
 
   /** reveal_start: the squad reveal, one team at a time (default order: fair random). */

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer, Player, Team } from '@/types/database.types';
-import { AudioLines, Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, X } from 'lucide-react';
+import { AudioLines, Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, UserPlus, X } from 'lucide-react';
 import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
@@ -21,7 +21,18 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
-import { RemovePlayerDialog, UndoSaleDialog, RoundsBar, RoundsPanel, StartRevealDialog, StartRoundDialog, type RoundsActions } from './console/AdminRounds';
+import {
+  AddToTeamDialog,
+  AssignPlayerDialog,
+  RemovePlayerDialog,
+  UndoSaleDialog,
+  RoundsBar,
+  RoundsPanel,
+  StartRevealDialog,
+  StartRoundDialog,
+  type AssignCandidate,
+  type RoundsActions,
+} from './console/AdminRounds';
 import { revealStartBlocker, roundStartBlocker, teamsWithOpenSlots } from './console/rounds';
 import { usePlayerLookup } from './console/useRounds';
 
@@ -255,6 +266,45 @@ export const AdminAuctionController: React.FC = () => {
     );
   };
 
+  // ASSIGN: the admin puts a player on a team directly, no auction (pool / unsold rows, or a team row).
+  const canAssign = phase === 'auction' || phase === 'done';
+  const [assignTarget, setAssignTarget] = useState<Player | null>(null);
+  const [addToTeam, setAddToTeam] = useState<Team | null>(null);
+  const assign = (p: Player, teamId: string, price: number, close: () => void) =>
+    void run('Could not assign the player', () => dataService.assignPlayer(tid, p.id, teamId, price), () => {
+      close();
+      success('Assigned', `${p.full_name} joins ${teamName(teamId)}${price > 0 ? ` for ${price} TKN` : ''}. They are out of the auction.`);
+    });
+  const handleAssign = (teamId: string, price: number) => assignTarget && assign(assignTarget, teamId, price, () => setAssignTarget(null));
+  const handleAddToTeam = (playerId: string, price: number) => {
+    const c = assignCandidates.find(x => x.player.id === playerId);
+    if (c && addToTeam) assign(c.player, addToTeam.id, price, () => setAddToTeam(null));
+  };
+  // Registered players in no team and not in the auction, loaded when "Add player to <team>" opens.
+  const [freePlayers, setFreePlayers] = useState<Player[]>([]);
+  useEffect(() => {
+    if (!addToTeam || !tid) return;
+    let cancelled = false;
+    dataService
+      .getPlayers(tid)
+      .then(all => !cancelled && setFreePlayers(all))
+      .catch(() => !cancelled && setFreePlayers([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [addToTeam, tid]);
+  const assignCandidates = useMemo<AssignCandidate[]>(() => {
+    const out: AssignCandidate[] = [];
+    for (const ap of live.upcoming) if (ap.player) out.push({ player: ap.player, from: 'pool' });
+    for (const ap of live.unsold) if (ap.player) out.push({ player: ap.player, from: ap.status === 'passed' ? 'passed' : 'unsold' });
+    const inCatalogue = new Set(live.auctionPlayers.map(ap => ap.player_id));
+    const onTeam = new Set(live.teams.flatMap(t => (t.members ?? []).map(m => m.player_id)));
+    for (const p of freePlayers) {
+      if (!inCatalogue.has(p.id) && !onTeam.has(p.id) && p.registration_status !== 'withdrawn') out.push({ player: p, from: 'registered' });
+    }
+    return out.sort((a, b) => a.player.full_name.localeCompare(b.player.full_name));
+  }, [live.upcoming, live.unsold, live.auctionPlayers, live.teams, freePlayers]);
+
   // ACTION: Finish the auction session
   const handleFinish = async () => {
     if (!auction || actionLoading) return;
@@ -436,6 +486,24 @@ export const AdminAuctionController: React.FC = () => {
         onRemove={setRemoveTarget}
         canUndo={phase === 'auction' || phase === 'done'}
         onUndo={setUndoTarget}
+        canAssign={canAssign}
+        onAssign={setAssignTarget}
+      />
+      <AssignPlayerDialog
+        player={assignTarget}
+        teams={live.teams}
+        maxSquad={maxSquad}
+        busy={actionLoading}
+        onCancel={() => setAssignTarget(null)}
+        onConfirm={handleAssign}
+      />
+      <AddToTeamDialog
+        team={addToTeam ? live.teamsById[addToTeam.id] ?? addToTeam : null}
+        candidates={assignCandidates}
+        maxSquad={maxSquad}
+        busy={actionLoading}
+        onCancel={() => setAddToTeam(null)}
+        onConfirm={handleAddToTeam}
       />
       <StartRoundDialog
         open={confirmRound}
@@ -497,7 +565,7 @@ export const AdminAuctionController: React.FC = () => {
         />
       )}
 
-      <TeamsColumn live={live} auction={auction} rules={rules} />
+      <TeamsColumn live={live} auction={auction} rules={rules} canAssign={canAssign} onAddPlayer={setAddToTeam} />
 
       <section className="tf-panel col-span-2 flex min-h-0 min-w-0 flex-col overflow-hidden">
         <header className="tf-panel-head !min-h-0 !py-2">
@@ -553,7 +621,10 @@ const QueueColumn: React.FC<{
   /** Undo sale is allowed (live auction, or after the reveal). */
   canUndo: boolean;
   onUndo: (row: AuctionPlayer) => void;
-}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise, roundBlocker, inAuction, unsoldFirst, onRemove, canUndo, onUndo }) => {
+  /** Assign to team is allowed (live auction, or after the reveal). */
+  canAssign: boolean;
+  onAssign: (player: Player) => void;
+}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise, roundBlocker, inAuction, unsoldFirst, onRemove, canUndo, onUndo, canAssign, onAssign }) => {
   const [q, setQ] = useState('');
   const match = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -592,6 +663,20 @@ const QueueColumn: React.FC<{
     </button>
   );
 
+  const assignButton = (ap: AuctionPlayer) => (
+    <button
+      type="button"
+      className="inline-flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-[3px] text-muted opacity-60 transition-colors hover:bg-surface hover:text-ink hover:opacity-100 focus-visible:opacity-100 disabled:cursor-not-allowed disabled:opacity-25"
+      disabled={busy || !ap.player || !canAssign}
+      onClick={() => ap.player && onAssign(ap.player)}
+      title={canAssign ? `Assign ${ap.player?.full_name ?? 'player'} to a team, without an auction` : 'End the randomiser round or the squad reveal first'}
+      aria-label={`Assign ${ap.player?.full_name ?? 'player'} to a team`}
+      data-testid="assign-player"
+    >
+      <UserPlus className="h-3.5 w-3.5" />
+    </button>
+  );
+
   const poolSection = (
     <>
       {unsoldRows.length > 0 && (
@@ -615,6 +700,7 @@ const QueueColumn: React.FC<{
           >
             Nominate
           </button>
+          {assignButton(ap)}
           {removeButton(ap)}
         </li>
       ))}
@@ -632,6 +718,7 @@ const QueueColumn: React.FC<{
               {ap.player?.position} · <span className="text-bad">{ap.status === 'passed' ? 'passed' : 'unsold'}</span>
             </p>
           </div>
+          {assignButton(ap)}
           {removeButton(ap)}
         </li>
       ))}
@@ -1151,7 +1238,14 @@ const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ ope
   );
 };
 
-const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: BidRules }> = ({ live, auction, rules }) => {
+const TeamsColumn: React.FC<{
+  live: LiveAuctionState;
+  auction: Auction;
+  rules: BidRules;
+  /** Add player to a team is allowed (live auction, or after the reveal). */
+  canAssign: boolean;
+  onAddPlayer: (team: Team) => void;
+}> = ({ live, auction, rules, canAssign, onAddPlayer }) => {
   const hasLeader = Boolean(auction.current_bidder_team_id);
   const minNext = minNextBid(auction.current_bid, hasLeader, rules);
   const inRing = Boolean(auction.current_player_id);
@@ -1210,10 +1304,17 @@ const TeamsColumn: React.FC<{ live: LiveAuctionState; auction: Auction; rules: B
             return (
               <tr key={team.id} className={leads ? 'bg-surface-2' : ''} aria-current={leads ? 'true' : undefined} data-leader={leads ? 'true' : undefined}>
                 <td>
-                  <span className="flex min-w-0 items-center gap-2" title={leads ? `${team.name} (leading)` : team.name}>
+                  <button
+                    type="button"
+                    className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-[3px] text-left hover:underline disabled:cursor-default disabled:no-underline"
+                    title={canAssign ? `Add a player to ${team.name}, without an auction${leads ? ' (leading)' : ''}` : leads ? `${team.name} (leading)` : team.name}
+                    disabled={!canAssign}
+                    onClick={() => onAddPlayer(team)}
+                    data-testid="team-add-player"
+                  >
                     <TeamCrest team={team} size={22} />
                     <span className={`truncate text-[12.5px] leading-tight ${leads ? 'font-bold' : 'font-semibold'}`}>{team.name}</span>
-                  </span>
+                  </button>
                 </td>
                 <td className="text-right font-mono tabular-nums">{tkn(left)}</td>
                 <td className="text-right font-mono tabular-nums text-muted">

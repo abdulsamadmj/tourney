@@ -369,18 +369,22 @@ function teamIdOf(body: Record<string, unknown>): string | null | undefined {
 
 interface Placement {
   status: string;
-  member: { team_id: string; assignment_type: string } | null;
+  /** Player name, for ledger descriptions. */
+  name?: string;
+  member: { team_id: string; assignment_type: string; acquisition_price?: number | null } | null;
   pool: { status: string } | null;
 }
 
 async function placementOf(db: D1Database, tournamentId: string, playerId: string): Promise<Placement> {
   const [p, m, a] = await db.batch([
-    db.prepare('SELECT registration_status AS status FROM players WHERE id = ?').bind(playerId),
-    db.prepare('SELECT team_id, assignment_type FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+    db.prepare('SELECT registration_status AS status, full_name FROM players WHERE id = ?').bind(playerId),
+    db.prepare('SELECT team_id, assignment_type, acquisition_price FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
     db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
   ]);
+  const player = p.results[0] as { status?: string; full_name?: string } | undefined;
   return {
-    status: String((p.results[0] as { status?: string } | undefined)?.status ?? 'auction_pool'),
+    status: String(player?.status ?? 'auction_pool'),
+    name: player?.full_name,
     member: (m.results[0] as Placement['member']) ?? null,
     pool: (a.results[0] as Placement['pool']) ?? null,
   };
@@ -391,6 +395,11 @@ async function placementOf(db: D1Database, tournamentId: string, playerId: strin
  * apply it: joining, moving or leaving a team (pre-registered only), and entering or leaving
  * the auction catalogue when the registration status changes. Auction sales are never undone
  * here; that is the undo_sale auction command (AuctionRoom).
+ *
+ * A placement the admin charged to the purse (AuctionRoom assign_player with a price: a
+ * 'pre_registered' row with acquisition_price > 0) is refunded when the player leaves the team (a
+ * 'refund' transaction); a move to another team takes the charge along (refund to the old team,
+ * 'adjustment' on the new one, refused when the new team's purse cannot cover it).
  */
 async function placementPlan(
   db: D1Database,
@@ -415,20 +424,29 @@ async function placementPlan(
   let target: string | null | undefined = next.teamId;
   if (next.status === 'auction_pool' && before.member && !sold) target = null;
 
+  // What the admin charged for this placement (assign_player), refunded or moved with the player.
+  const charged = !sold && before.member ? Math.max(0, before.member.acquisition_price ?? 0) : 0;
+  const who = before.name ?? 'player';
   if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
+    if (charged > 0 && before.member) out.push(...purseChange(db, tournamentId, before.member.team_id, playerId, -charged, target === null ? `${who} taken off the team: placement refunded` : `${who} moved to another team: placement refunded`));
     if (target === null) {
       out.push(db.prepare("DELETE FROM team_members WHERE tournament_id = ? AND player_id = ? AND assignment_type <> 'auction_acquired'").bind(tournamentId, playerId));
     } else {
       const row = await db
         .prepare(
           `SELECT t.name, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS n,
-                  (SELECT max_squad_size FROM tournament_settings WHERE tournament_id = t.tournament_id) AS cap
+                  (SELECT max_squad_size FROM tournament_settings WHERE tournament_id = t.tournament_id) AS cap,
+                  (SELECT allocated_tokens - spent_tokens FROM team_wallets w WHERE w.team_id = t.id) AS purse
              FROM teams t WHERE t.id = ? AND t.tournament_id = ?`,
         )
         .bind(target, tournamentId)
-        .first<{ name: string; n: number; cap: number | null }>();
+        .first<{ name: string; n: number; cap: number | null; purse: number | null }>();
       if (!row) throw badRequest('That team is not in this tournament.');
       if (row.cap && row.n + 1 > row.cap) throw conflict(`${row.name} already has ${row.n} players (max_squad_size is ${row.cap}).`);
+      if (charged > 0) {
+        if ((row.purse ?? 0) < charged) throw conflict(`${row.name} has ${row.purse ?? 0} TKN left; this placement was charged ${charged}. Set No team first (refunds it), then assign again.`);
+        out.push(...purseChange(db, tournamentId, target, playerId, charged, `Assigned by the admin: ${who} (moved from another team)`));
+      }
       if (before.member) {
         out.push(
           db.prepare('UPDATE team_members SET team_id = ?, assigned_at = ? WHERE tournament_id = ? AND player_id = ?').bind(target, nowIso(), tournamentId, playerId),
@@ -466,6 +484,25 @@ async function placementPlan(
     );
   }
   return out;
+}
+
+/**
+ * Purse statements for an admin placement: `amount` > 0 charges the team (an 'adjustment'),
+ * < 0 gives it back (a 'refund'). spent_tokens never goes below zero.
+ */
+function purseChange(db: D1Database, tournamentId: string, teamId: string, playerId: string, amount: number, description: string): D1PreparedStatement[] {
+  const now = nowIso();
+  return [
+    db
+      .prepare('UPDATE team_wallets SET spent_tokens = MAX(0, spent_tokens + ?), updated_at = ? WHERE team_id = ? AND tournament_id = ?')
+      .bind(amount, now, teamId, tournamentId),
+    db
+      .prepare(
+        `INSERT INTO token_transactions (id, tournament_id, team_id, transaction_type, amount, reference_id, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(crypto.randomUUID(), tournamentId, teamId, amount > 0 ? 'adjustment' : 'refund', Math.abs(amount), playerId, description, now),
+  ];
 }
 
 /**

@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Dices, Package, Shuffle, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Dices, Package, Shuffle, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import type { AuctionPhase, Player, RandomiserRoundState, SquadRevealState, Team } from '@/types/database.types';
-import { memberCount, type LiveAuctionState } from '../live';
+import { memberCount, walletLeft, type LiveAuctionState } from '../live';
 import { ConsoleButton, HoldButton, useHold } from './HoldButton';
 import { TeamCrest } from './TeamCrest';
-import { clock } from './format';
+import { clock, tkn } from './format';
 import { currentTurnTeam } from '../rounds/contract';
 import { moveItem, openSlotsOf, revealLabel, revealTeamId, teamsWithOpenSlots } from './rounds';
 
@@ -580,3 +580,212 @@ export const UndoSaleDialog: React.FC<{
     </div>
   </Modal>
 );
+
+/* ---- assign to a team (no auction) ------------------------------------------------------ */
+
+/** Text of the optional price field -> tokens (0 when empty), or null when it is not a whole number >= 0. */
+export function parsePrice(text: string): number | null {
+  const raw = text.trim();
+  if (raw === '') return 0;
+  if (!/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+const PriceField: React.FC<{ value: string; onChange: (v: string) => void; problem: string | null }> = ({ value, onChange, problem }) => (
+  <label className="block">
+    <span className="font-mono text-[10px] uppercase tracking-widest text-muted">Charge to purse (optional)</span>
+    <input
+      type="number"
+      min="0"
+      step="10"
+      inputMode="numeric"
+      value={value}
+      onChange={e => onChange(e.target.value)}
+      placeholder="0"
+      className="tf-input mt-1 w-full font-mono tabular-nums"
+      aria-invalid={problem ? true : undefined}
+      data-testid="assign-price"
+    />
+    <span className={`mt-1 block text-xs ${problem ? 'text-bad' : 'text-muted'}`}>{problem ?? 'Free unless you enter a price. It comes off the team’s purse.'}</span>
+  </label>
+);
+
+/** Why `team` cannot take one more player for `price` (null = it can). */
+function teamBlocker(team: Team, maxSquad: number, price: number | null): string | null {
+  if (memberCount(team) >= maxSquad) return `${team.name} is full (max ${maxSquad} players).`;
+  if (price != null && price > walletLeft(team)) return `${team.name} has only ${tkn(walletLeft(team))} TKN left.`;
+  return null;
+}
+
+/**
+ * "Assign to team": put a pool or unsold player on a team directly, no auction. Pick a team (slots
+ * used / max and purse left; full teams disabled), an optional price, then Assign.
+ */
+export const AssignPlayerDialog: React.FC<{
+  player: Player | null;
+  teams: Team[];
+  maxSquad: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (teamId: string, price: number) => void;
+}> = ({ player, teams, maxSquad, busy, onCancel, onConfirm }) => {
+  const [teamId, setTeamId] = useState('');
+  const [priceText, setPriceText] = useState('');
+  useEffect(() => {
+    if (player) {
+      setTeamId('');
+      setPriceText('');
+    }
+  }, [player?.id]);
+  const price = parsePrice(priceText);
+  const team = teams.find(t => t.id === teamId) ?? null;
+  const problem = price == null ? 'Enter a whole number of tokens, 0 or more.' : team ? teamBlocker(team, maxSquad, price) : null;
+  return (
+    <Modal isOpen={!!player} onClose={onCancel} title="Assign to team" maxWidth="md">
+      <div className="space-y-3 text-sm">
+        <p>
+          Put <strong>{player?.full_name ?? 'this player'}</strong> on a team directly, without an auction. It takes the player out of the auction.
+        </p>
+        <ul className="max-h-64 overflow-y-auto rounded-card-sm border border-line" role="radiogroup" aria-label="Team">
+          {teams.map(t => {
+            const full = memberCount(t) >= maxSquad;
+            const picked = t.id === teamId;
+            return (
+              <li key={t.id} className="border-b border-line last:border-b-0">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={picked}
+                  disabled={full}
+                  onClick={() => setTeamId(t.id)}
+                  className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[13px] hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40 ${
+                    picked ? 'bg-surface-2 font-bold outline-2 -outline-offset-2 outline-ink' : ''
+                  }`}
+                  data-testid="assign-team-option"
+                >
+                  <TeamCrest team={t} size={20} />
+                  <span className="min-w-0 flex-1 truncate">{t.name}</span>
+                  <span className="font-mono text-xs text-muted tabular-nums">
+                    {full ? 'full' : `${memberCount(t)}/${maxSquad}`} · {tkn(walletLeft(t))} TKN left
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {teams.length === 0 && <li className="px-2.5 py-2 text-muted">No teams yet.</li>}
+        </ul>
+        <PriceField value={priceText} onChange={setPriceText} problem={problem} />
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => team && price != null && onConfirm(team.id, price)}
+            isLoading={busy}
+            disabled={!team || price == null || problem != null}
+            data-testid="assign-confirm"
+          >
+            <UserPlus className="w-4 h-4" />
+            Assign
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
+
+/** A player the admin can place on a team: from the pool or unsold, or registered with no team and not in the auction. */
+export interface AssignCandidate {
+  player: Player;
+  /** Where they are now: 'pool', 'unsold', 'passed' or 'registered'. */
+  from: string;
+}
+
+/** "Add player to <team>": search the free players, pick one, optional price, Assign. */
+export const AddToTeamDialog: React.FC<{
+  team: Team | null;
+  candidates: AssignCandidate[];
+  maxSquad: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: (playerId: string, price: number) => void;
+}> = ({ team, candidates, maxSquad, busy, onCancel, onConfirm }) => {
+  const [q, setQ] = useState('');
+  const [playerId, setPlayerId] = useState('');
+  const [priceText, setPriceText] = useState('');
+  useEffect(() => {
+    if (team) {
+      setQ('');
+      setPlayerId('');
+      setPriceText('');
+    }
+  }, [team?.id]);
+  const needle = q.trim().toLowerCase();
+  const shown = candidates.filter(
+    c => !needle || c.player.full_name.toLowerCase().includes(needle) || c.player.nickname?.toLowerCase().includes(needle) || c.player.position.toLowerCase() === needle,
+  );
+  const price = parsePrice(priceText);
+  const blocker = team ? teamBlocker(team, maxSquad, price) : null;
+  const problem = price == null ? 'Enter a whole number of tokens, 0 or more.' : blocker;
+  const picked = candidates.find(c => c.player.id === playerId) ?? null;
+  return (
+    <Modal isOpen={!!team} onClose={onCancel} title={`Add player to ${team?.name ?? 'team'}`} maxWidth="md">
+      <div className="space-y-3 text-sm">
+        <p className="font-mono text-xs text-muted tabular-nums">
+          {memberCount(team)}/{maxSquad} players · {tkn(walletLeft(team))} TKN left · the player leaves the auction
+        </p>
+        <input
+          type="search"
+          value={q}
+          onChange={e => setQ(e.target.value)}
+          placeholder="Search players"
+          className="tf-input w-full !py-1.5 text-[13px]"
+          aria-label="Search players"
+          data-testid="add-to-team-search"
+          autoFocus
+        />
+        <ul className="max-h-64 overflow-y-auto rounded-card-sm border border-line" role="radiogroup" aria-label="Player">
+          {shown.map(c => {
+            const on = c.player.id === playerId;
+            return (
+              <li key={c.player.id} className="border-b border-line last:border-b-0">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setPlayerId(c.player.id)}
+                  className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[13px] hover:bg-surface-2 ${on ? 'bg-surface-2 font-bold outline-2 -outline-offset-2 outline-ink' : ''}`}
+                  data-testid="add-to-team-option"
+                >
+                  <span className="min-w-0 flex-1 truncate">{c.player.full_name}</span>
+                  <span className="font-mono text-[10.5px] text-muted">
+                    {c.player.position} · {c.from}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {shown.length === 0 && <li className="px-2.5 py-2 text-muted">{candidates.length ? 'No player matches.' : 'No free players: everyone is on a team or in the ring.'}</li>}
+        </ul>
+        <PriceField value={priceText} onChange={setPriceText} problem={problem} />
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => picked && price != null && onConfirm(picked.player.id, price)}
+            isLoading={busy}
+            disabled={!picked || price == null || problem != null}
+            data-testid="add-to-team-confirm"
+          >
+            <UserPlus className="w-4 h-4" />
+            Assign
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
