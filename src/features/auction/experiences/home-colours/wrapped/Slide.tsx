@@ -1,7 +1,7 @@
 import './wrapped.css';
 import React from 'react';
 import { FitText } from '@/features/auction/wrapped/parts';
-import { fmtDuration, fmtMinutes } from '@/features/auction/wrapped/slides';
+import { fmtDuration, fmtMinutes, summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import type { WrappedPlayer, WrappedSlideKind, WrappedSlideProps, WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
 import { Badge, Bunting, Photo, Scarf, Stand, TournamentBadge, d, fillOf, num, paint, splitName, standHeight } from './bits';
 
@@ -27,6 +27,7 @@ const KICKER: Record<WrappedSlideKind, string> = {
   longestLot: 'The long one',
   squads: 'The table',
   outro: 'Final whistle',
+  summary: 'Full-time stats',
 };
 
 /** Every club's fill, for the multi-club stand and the bunting. */
@@ -386,6 +387,93 @@ const Outro: React.FC<{ stats: WrappedStats; shareUrl: string }> = ({ stats, sha
   );
 };
 
+/* ---------------------------------------------------------------- summary */
+
+/**
+ * Full-time stats: the whole night on one board. The totals on the white band, every headline
+ * stat as a dark tile hemmed with its club's scarf stripes, then the table as a stack of thin
+ * scarves (with each club's top buy) and one chant line in whatever room is left.
+ */
+const Summary: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  // bunting in every club's colours (from the stats' clubs when no squad signed anyone)
+  const cellFills = [...new Set(cells.flatMap(c => (c.team ? [fillOf(c.team)] : [])))];
+  const pal = stats.squads.length || !cellFills.length ? clubColours(stats) : cellFills;
+  const roomy = cells.length <= 4;
+  // table lines that fit under the tiles (3 rows of 3, 2 rows of 3, 2 rows of 2, 1 row of 2)
+  const maxLines = cells.length > 6 ? 8 : cells.length > 4 ? 11 : cells.length > 2 ? 5 : 10;
+  const { rows, more } = summarySquads(stats, maxLines);
+  const lines = rows.length + (more > 0 ? 1 : 0);
+  const rowH = lines <= 4 && cells.length <= 2 ? 80 : lines <= 8 ? 44 : 42;
+  // the spent column fits the longest figure (mono, ~0.62em a glyph) so big numbers never collide
+  const amtW = Math.max(96, Math.ceil(Math.max(3, ...rows.map(r => num(r.spent).length)) * (roomy ? 30 : 25) * 0.62) + 10);
+  return (
+    <>
+      <div className="hcw-sum" data-roomy={roomy ? '1' : '0'}>
+        <div className="hcw-sum-band hcw-a-chase" style={{ gridTemplateColumns: `repeat(${totals.length}, minmax(0, 1fr))`, ...d(120) }}>
+          {totals.map(t => (
+            <div key={t.key} className="hcw-sum-total">
+              <FitText className="hcw-sum-total-n" max={roomy ? 64 : 52} min={24} lines={1} lineHeight={1.05}>
+                {t.value}
+              </FitText>
+              <span className="hcw-sum-total-l">{t.label}</span>
+            </div>
+          ))}
+        </div>
+        {cells.length > 0 && (
+          <div className="hcw-sum-grid hcw-pad" data-cols={cells.length === 1 ? 1 : roomy ? 2 : 3}>
+            {cells.map((c, i) => (
+              <div key={c.key} className="hcw-sum-tile hcw-a-up" style={{ ...paint(c.team).style, ...d(240 + i * 45) }}>
+                <span className="hcw-sum-tile-l">{c.label}</span>
+                <FitText className="hcw-sum-tile-n" max={roomy ? 96 : 58} min={28} lines={1} lineHeight={1.05}>
+                  {c.value}
+                </FitText>
+                <span className="hcw-sum-tile-d">{c.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {rows.length > 0 && (
+          <div className="hcw-sum-table" style={{ ['--amt-w' as string]: `${amtW}px` } as React.CSSProperties}>
+            <div className="hcw-sum-row hcw-sum-th hcw-a-cut" style={d(240 + cells.length * 45)}>
+              <span />
+              <span>Club</span>
+              <span>Signed</span>
+              <span>Spent</span>
+              <span>Top buy</span>
+            </div>
+            {rows.map((r, i) => (
+              <div
+                key={r.team.id}
+                className="hcw-sum-row hcw-sum-scarf hcw-a-chase"
+                style={{ height: rowH, ...paint(r.team).style, ...d(300 + cells.length * 45 + i * 60) }}
+              >
+                <Badge team={r.team} size={Math.round(rowH * 0.72)} ring />
+                <span className="hcw-sum-club">{r.team.name}</span>
+                <span className="hcw-sum-n">×{num(r.signings)}</span>
+                <span className="hcw-sum-amt">{num(r.spent)}</span>
+                <span className="hcw-sum-top">{r.topBuy ? r.topBuy.player.name : '–'}</span>
+              </div>
+            ))}
+            {more > 0 && (
+              <p className="hcw-sum-more hcw-label hcw-a-cut" style={{ height: rowH, ...d(300 + cells.length * 45 + rows.length * 60) }}>
+                + {more} more {more === 1 ? 'club' : 'clubs'}
+              </p>
+            )}
+          </div>
+        )}
+        <div className="hcw-sum-chant hcw-a-up" style={d(900)}>
+          <FitText as="p" className="hcw-chant" max={roomy ? 130 : 64} min={40} lines={1} lineHeight={1} style={{ textAlign: 'center' }}>
+            What a night!
+          </FitText>
+        </div>
+      </div>
+      <Bunting colors={pal} top={1690} delay={900} />
+    </>
+  );
+};
+
 /* ---------------------------------------------------------------- slide */
 
 function body(kind: WrappedSlideKind, s: WrappedStats, shareUrl: string): React.ReactNode {
@@ -398,6 +486,8 @@ function body(kind: WrappedSlideKind, s: WrappedStats, shareUrl: string): React.
       return s.squads.length ? <Table stats={s} /> : <Blank kind={kind} />;
     case 'rivalry':
       return s.rivalry ? <Derby r={s.rivalry} /> : <Blank kind={kind} />;
+    case 'summary':
+      return <Summary stats={s} />;
     case 'topSigning': {
       const x = s.topSigning;
       if (!x) return <Blank kind={kind} />;

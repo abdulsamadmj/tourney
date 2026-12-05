@@ -3,7 +3,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { WRAPPED_SLIDES, type WrappedStats } from '../../../../wrapped/contract';
 import { SAMPLE_WRAPPED } from '../../../../wrapped/sample';
-import { slidesFor } from '../../../../wrapped/slides';
+import { slidesFor, summaryCells } from '../../../../wrapped/slides';
 import { pressWrapped } from '..';
 import { dateline, durationHero, durationWords, fitPx, percent, printColours, shortName, twoLines } from '../format';
 
@@ -84,6 +84,59 @@ describe('matchday-press wrapped skin', () => {
   it('uses the logo when a team has one, the monogram sticker otherwise', () => {
     expect(render(SAMPLE_WRAPPED, 'topSigning', true)).toContain('mpw-crest--logo'); // Calicut has a badge
     expect(render(SAMPLE_WRAPPED, 'mostActive', true)).toContain('mpw-crest-mono');
+  });
+
+  describe('summary (stat sheet)', () => {
+    const many: WrappedStats = {
+      ...SAMPLE_WRAPPED,
+      squads: Array.from({ length: 16 }, (_, i) => ({
+        team: { id: `m${i}`, name: `Club ${i}`, logoUrl: null, primary: null, secondary: null },
+        signings: 1 + (i % 3),
+        spent: 2000 - i * 10,
+        topBuy: null,
+      })),
+    };
+    const bare: WrappedStats = {
+      ...SAMPLE_WRAPPED,
+      totals: { playersSold: 1, randomised: 0, unsold: 0, bids: 0, spent: 50, durationMin: null, averagePrice: null },
+      topSigning: null,
+      mostCompetitive: null,
+      biggestSpender: null,
+      mostActive: null,
+      rivalry: null,
+      bargain: null,
+      biggestJump: null,
+      longestLot: null,
+      quickestSale: null,
+      squads: SAMPLE_WRAPPED.squads.slice(0, 1),
+    };
+
+    it('shows all nine headline labels and values for the full sample', () => {
+      const html = render(SAMPLE_WRAPPED, 'summary', true);
+      const cells = summaryCells(SAMPLE_WRAPPED);
+      expect(cells).toHaveLength(9);
+      for (const c of cells) {
+        expect(html.toLowerCase()).toContain(c.label.toLowerCase());
+        // value is split into number + unit; the number must appear as given
+        expect(html).toContain(c.value.split(' ')[0]);
+      }
+      expect(html).toContain('6,920');
+    });
+
+    it('caps the squads table with a "+N more" line when there are many clubs', () => {
+      const html = render(many, 'summary', true);
+      const shown = html.split('mpw-res-tr"').length - 1;
+      expect(shown).toBeGreaterThan(2);
+      expect(shown).toBeLessThan(16);
+      expect(html).toContain(`${16 - shown} more clubs`);
+    });
+
+    it('renders sparse stats without undefined / NaN', () => {
+      for (const stats of [bare, SPARSE]) {
+        const html = render(stats, 'summary', true);
+        expect(html).not.toMatch(/undefined|NaN/);
+      }
+    });
   });
 });
 

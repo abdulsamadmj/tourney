@@ -142,6 +142,9 @@ route('POST', '/api/tournaments/:id/auction/:op', auction.command);
 route('GET', '/api/realtime/:id', auction.realtime);
 // Auction Wrapped stats (src/lib/auction/wrapped.ts), same visibility as the auction reads
 route('GET', '/api/tournaments/:id/wrapped', wrapped.wrapped);
+// Auction Wrapped music: the admin's own track (src/lib/tournament/wrappedSettings.ts)
+route('POST', '/api/tournaments/:id/wrapped/music', wrapped.uploadMusic);
+route('GET', '/api/tournaments/:id/wrapped/music/:file', wrapped.serveMusic, { file: '[0-9a-f]{40}\\.(?:mp3|ogg|m4a|wav)' });
 // Auction replay timeline (src/lib/auction/replay.ts), same visibility as the auction reads
 route('GET', '/api/tournaments/:id/replay', replay.replay);
 

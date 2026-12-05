@@ -32,6 +32,8 @@ import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tour
 import { extraSettingsPatch } from '../../src/lib/tournament/theme';
 import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/tournament/soundboard';
 import { storedSoundsProblem } from './soundboard';
+import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '../../src/lib/tournament/wrappedSettings';
+import { storedTrackProblem } from './wrapped';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
 
@@ -193,6 +195,9 @@ const EXTRA_SETTINGS_MAX_CHARS = 16_000;
  * `soundboard` (a SoundboardConfig, src/lib/soundboard/types.ts), top level or inside
  * `extra_settings`, is validated strictly (parseSoundboardConfig, and every pad's sound must be
  * stored for this tournament) and stored, normalised, as `extra_settings.soundboard`; null removes it.
+ *
+ * `extra_settings.wrapped` (Auction Wrapped: `{ music: 'builtin' | 'off' | { url } }`) is validated
+ * by parseWrappedSettings (an uploaded track must be stored for this tournament).
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -214,6 +219,14 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
     const missing = await storedSoundsProblem(c.env, p.id, board.value);
     if (missing) throw new HttpError(400, missing, 'invalid_soundboard');
     extra.patch[SOUNDBOARD_SETTINGS_KEY] = board.value;
+  }
+  if (extra && WRAPPED_SETTINGS_KEY in extra.patch && extra.patch[WRAPPED_SETTINGS_KEY] !== null) {
+    const w = parseWrappedSettings(extra.patch[WRAPPED_SETTINGS_KEY], p.id);
+    if (!w.ok) throw new HttpError(400, w.error, 'invalid_wrapped');
+    const missing = await storedTrackProblem(c.env, p.id, w.value);
+    if (missing) throw new HttpError(400, missing, 'invalid_wrapped');
+    // Replaced whole (not merged): music switches between a string and an object.
+    extra.patch[WRAPPED_SETTINGS_KEY] = w.value;
   }
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
   if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {

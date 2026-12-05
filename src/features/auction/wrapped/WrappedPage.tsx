@@ -5,16 +5,28 @@
  * pause (Space toggles), about 5 s per slide. Each slide is the theme's skin (useWrappedSkin) in
  * a 1080x1920 box scaled to fit the screen, on black. "Save image" exports the current slide as a
  * 1080x1920 PNG (export.ts; phones get the share sheet so it goes straight to Instagram), "Save
- * all" every slide, "Copy link" the page URL. `?theme=<id>` previews another theme, `?skin=shared`
- * the shared skin.
+ * all" every slide, "Copy link" the page URL, "All stats" jumps to the stat sheet (the last slide,
+ * also opened directly with `?slide=summary`; any slide kind works).
+ *
+ * Theme: always the tournament's theme chosen by its admins (stored server side), for every viewer,
+ * signed in or not, on screen and in the PNG export. Only the tournament's admins may preview
+ * another theme with `?theme=<id>` (or the shared skin with `?skin=shared`); for anyone else both
+ * are ignored (resolveWrappedThemeId, useBlockThemePreview).
+ *
+ * Music (music/): the theme's built-in Web Audio loop or the admin's uploaded track
+ * (extra_settings.wrapped), started by the first tap ("Tap to start"), mute remembered per viewer.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Download, History, Images, Link2, Loader2, Pause, Play, Share2, X } from 'lucide-react';
+import { Check, Download, History, Images, LayoutGrid, Link2, Loader2, Pause, Play, Settings2, Share2, Volume2, VolumeX, X } from 'lucide-react';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import { STORY_H, STORY_W, type WrappedSlideKind, type WrappedStats } from './contract';
+import { useBlockThemePreview, useTheme } from '@/theme/ThemeProvider';
+import { canPickTournamentTheme } from '@/theme/resolveTheme';
+import { wrappedSettingsOf, type WrappedMusic } from '@/lib/tournament/wrappedSettings';
+import { useWrappedMusic } from './music/useWrappedMusic';
+import { STORY_H, STORY_W, WRAPPED_SLIDES, type WrappedSlideKind, type WrappedStats } from './contract';
 import { exportName, hasStory, slidesFor } from './slides';
 import { useWrappedSkin } from './useWrappedSkin';
 import { sharedWrappedSkin } from './SharedSkin';
@@ -66,8 +78,12 @@ function useFitScale(): number {
 }
 
 export const WrappedPage: React.FC = () => {
-  const { tournament, path } = useTournament();
+  const { tournament, path, settings, isManager, viewer } = useTournament();
+  // Non-admins always get the stored theme: a `?theme=` in a shared link is ignored for them
+  // (the same rule as resolveWrappedThemeId).
+  useBlockThemePreview(!canPickTournamentTheme(viewer.role));
   const load = useStats(tournament.id);
+  const music = wrappedSettingsOf(settings).music;
   const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}${path('/wrapped')}` : path('/wrapped');
 
   useEffect(() => {
@@ -111,19 +127,49 @@ export const WrappedPage: React.FC = () => {
       </div>
     );
   }
-  return <StoryViewer stats={load.stats} shareUrl={shareUrl} homePath={path('/')} replayPath={path('/replay')} />;
+  return (
+    <StoryViewer
+      stats={load.stats}
+      shareUrl={shareUrl}
+      homePath={path('/')}
+      replayPath={path('/replay')}
+      music={music}
+      settingsPath={isManager ? path('/admin/settings') : null}
+      allowSkinPreview={isManager}
+    />
+  );
 };
 
-const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: string; replayPath: string }> = ({ stats, shareUrl, homePath, replayPath }) => {
+/** `?slide=<kind>` of the page URL, when it is a slide kind. */
+function slideFromUrl(): WrappedSlideKind | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('slide');
+  return raw && (WRAPPED_SLIDES as readonly string[]).includes(raw) ? (raw as WrappedSlideKind) : null;
+}
+
+const StoryViewer: React.FC<{
+  stats: WrappedStats;
+  shareUrl: string;
+  homePath: string;
+  /** The auction replay page (offered at the end of a finished auction's story). */
+  replayPath: string;
+  music: WrappedMusic;
+  /** Admins: link to the Wrapped settings (music). */
+  settingsPath: string | null;
+  allowSkinPreview: boolean;
+}> = ({ stats, shareUrl, homePath, replayPath, music: musicSetting, settingsPath, allowSkinPreview }) => {
   const themed = useWrappedSkin();
-  // `?skin=shared` shows the shared skin in any theme (to compare with a theme's own)
-  const { Slide } = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('skin') === 'shared' ? sharedWrappedSkin : themed;
+  const { themeId } = useTheme();
+  // `?skin=shared` (admins) shows the shared skin in the tournament's theme (to compare with the theme's own)
+  const { Slide } =
+    allowSkinPreview && typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('skin') === 'shared' ? sharedWrappedSkin : themed;
   const toast = useToast();
   const slides = useMemo(() => slidesFor(stats), [stats]);
   const count = slides.length;
   const scale = useFitScale();
+  const [linked] = useState(slideFromUrl);
 
-  const [index, setIndex] = useState(0);
+  const [index, setIndex] = useState(() => Math.max(0, linked ? slides.indexOf(linked) : 0));
   const [paused, setPaused] = useState(false);
   const [held, setHeld] = useState(false);
   const [busy, setBusy] = useState<null | 'one' | 'all'>(null);
@@ -134,9 +180,27 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
   const barRef = useRef<HTMLDivElement | null>(null);
 
   const kind = slides[index];
-  const duration = kind === 'squads' ? LONG_SLIDE_MS : SLIDE_MS;
-  const stopped = paused || held || busy !== null || hidden || readyShare !== null;
+  const duration = kind === 'squads' || kind === 'summary' ? LONG_SLIDE_MS : SLIDE_MS;
   const atEnd = index === count - 1;
+
+  // Music: a "Tap to start" gate on a normal open (a direct ?slide= link opens straight away, the
+  // sound button starts the music there). A viewer who muted it before skips the gate.
+  const music = useWrappedMusic(musicSetting, themeId, !paused && !hidden);
+  const [gate, setGate] = useState(() => music.enabled && !linked && !music.muted);
+  const [run, setRun] = useState(0);
+  const stopped = gate || paused || held || busy !== null || hidden || readyShare !== null;
+  const startStory = () => {
+    setGate(false);
+    music.start();
+    progressRef.current = 0;
+    setRun(r => r + 1); // replay the first slide's entrance
+  };
+  const lastIndex = useRef(index);
+  useEffect(() => {
+    if (lastIndex.current !== index) music.hit();
+    lastIndex.current = index;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index]);
 
   const go = useCallback(
     (d: number) => {
@@ -183,6 +247,11 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (gate && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        startStory();
+        return;
+      }
       if (e.key === 'ArrowRight') go(1);
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === ' ') {
@@ -192,7 +261,8 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
     };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [go]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [go, gate]);
 
   // tap left/right, press-and-hold pauses
   const press = useRef<{ t: number; x: number; timer: number } | null>(null);
@@ -314,7 +384,7 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
       <div className="wr-stage" style={{ height: `calc(100dvh - ${BAR_H}px)` }}>
         <div className="wr-story" style={{ width: boxW, height: boxH }}>
           <div className="wr-story-inner" style={{ transform: `scale(${scale})` }}>
-            <Slide key={`${kind}-${index}`} kind={kind} stats={stats} index={index} count={count} still={false} shareUrl={shareUrl} />
+            <Slide key={`${kind}-${index}-${run}`} kind={kind} stats={stats} index={index} count={count} still={false} shareUrl={shareUrl} />
           </div>
 
           <div className="wr-progress" aria-hidden>
@@ -330,6 +400,23 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
           </div>
           <div className="wr-topbar">
             {stats.finished === false && <span className="wr-live">Live · so far</span>}
+            {music.enabled && !gate && (
+              <button
+                type="button"
+                className="wr-icon"
+                onClick={music.toggleMute}
+                aria-label={!music.started || music.muted ? 'Sound on' : 'Mute'}
+                aria-pressed={music.started && !music.muted}
+                data-action="sound"
+              >
+                {!music.started || music.muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
+              </button>
+            )}
+            {settingsPath && (
+              <Link to={settingsPath} className="wr-icon" aria-label="Wrapped settings" title="Wrapped settings (admins)">
+                <Settings2 size={18} />
+              </Link>
+            )}
             <button type="button" className="wr-icon" onClick={() => setPaused(p => !p)} aria-label={paused ? 'Play' : 'Pause'}>
               {paused ? <Play size={18} /> : <Pause size={18} />}
             </button>
@@ -350,6 +437,15 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
           <span className="sr-only" aria-live="polite">
             Slide {index + 1} of {count}
           </span>
+          {gate && (
+            <button type="button" className="wr-gate" onClick={startStory} data-action="tap-to-start" autoFocus>
+              <span className="wr-gate-disc">
+                <Volume2 size={34} />
+              </span>
+              <span className="wr-gate-title">Tap to start</span>
+              <span className="wr-gate-sub">with sound</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -362,13 +458,19 @@ const StoryViewer: React.FC<{ stats: WrappedStats; shareUrl: string; homePath: s
           {busy === 'all' ? <Loader2 size={18} className="animate-spin" /> : <Images size={18} />}
           <span>Save all</span>
         </button>
-        <button type="button" className="wr-btn" onClick={copyLink} data-action="copy-link">
+        {slides.includes('summary') && kind !== 'summary' && (
+          <button type="button" className="wr-btn wr-btn-compact" onClick={() => go(count - 1 - index)} data-action="all-stats" aria-label="All stats">
+            <LayoutGrid size={18} />
+            <span>All stats</span>
+          </button>
+        )}
+        <button type="button" className="wr-btn wr-btn-compact" onClick={copyLink} data-action="copy-link" aria-label={copied ? 'Copied' : 'Copy link'}>
           {copied ? <Check size={18} /> : <Link2 size={18} />}
           <span>{copied ? 'Copied' : 'Copy link'}</span>
         </button>
-        {/* The outro: the whole auction, played back on the big screen */}
-        {stats.finished && index === count - 1 && (
-          <Link to={replayPath} className="wr-btn" data-action="replay">
+        {/* The end of the story (outro and the stat sheet): the whole auction, played back */}
+        {stats.finished && (kind === 'outro' || kind === 'summary' || index === count - 1) && (
+          <Link to={replayPath} className="wr-btn wr-btn-compact" data-action="replay" aria-label="Replay">
             <History size={18} />
             <span>Replay</span>
           </Link>

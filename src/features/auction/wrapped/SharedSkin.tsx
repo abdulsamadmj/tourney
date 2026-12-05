@@ -38,7 +38,7 @@ import {
   type WrappedTeam,
 } from './contract';
 import { FitText, Photo, TeamBadge, TournamentMark, useTeamFill } from './parts';
-import { fmtDuration, fmtMinutes, fmtNum } from './slides';
+import { fmtDuration, fmtMinutes, fmtNum, summaryCells, summarySquads, summaryTotals } from './slides';
 import './wrapped.css';
 
 const KICKERS: Record<WrappedSlideProps['kind'], string> = {
@@ -53,6 +53,7 @@ const KICKERS: Record<WrappedSlideProps['kind'], string> = {
   longestLot: 'The marathon',
   squads: "Every club's haul",
   outro: "That's a wrap",
+  summary: 'All the stats',
 };
 
 const shortDate = (iso: string | null) => {
@@ -535,6 +536,61 @@ function Outro(p: WrappedSlideProps) {
   );
 }
 
+/** The stat sheet: every stat at once (totals strip, a 3-column grid of the headline stats, squads table). */
+function Summary(p: WrappedSlideProps) {
+  const fill = useTeamFill();
+  const totals = summaryTotals(p.stats);
+  const cells = summaryCells(p.stats);
+  const { rows, more } = summarySquads(p.stats, cells.length > 6 ? 8 : 11);
+  const rowH = rows.length + (more ? 1 : 0) <= 5 ? 54 : 42;
+  return (
+    <Frame props={p}>
+      <In d={60} className="wr-sum-totals">
+        {totals.map(t => (
+          <div key={t.key} className="wr-sum-total">
+            <span className="wr-sum-total-n">{t.value}</span>
+            <span className="wr-sum-total-l">{t.label}</span>
+          </div>
+        ))}
+      </In>
+      {cells.length > 0 && (
+        <div className="wr-sum-grid" data-cols={cells.length <= 4 ? 2 : 3}>
+          {cells.map((c, i) => (
+            <In key={c.key} d={100 + i * 40} className="wr-sum-cell" style={{ ['--wr-row' as string]: fill(c.team) ?? 'var(--accent)' }}>
+              <span className="wr-sum-cell-l">{c.label}</span>
+              <FitText max={60} min={30} lines={1} lineHeight={1} className="wr-sum-cell-n">
+                {c.value}
+              </FitText>
+              <span className="wr-sum-cell-d">{c.detail}</span>
+            </In>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <In d={480} className="wr-sum-table">
+          <div className="wr-sum-tr wr-sum-th">
+            <span />
+            <span>Club</span>
+            <span className="wr-sum-num">Signed</span>
+            <span className="wr-sum-num">Spent</span>
+            <span>Top buy</span>
+          </div>
+          {rows.map(r => (
+            <div key={r.team.id} className="wr-sum-tr" style={{ height: rowH }}>
+              <TeamBadge team={r.team} size={rowH - 14} />
+              <span className="wr-sum-club">{r.team.name}</span>
+              <span className="wr-sum-num">{fmtNum(r.signings)}</span>
+              <span className="wr-sum-num wr-sum-spent">{fmtNum(r.spent)}</span>
+              <span className="wr-sum-top">{r.topBuy ? r.topBuy.player.name : '–'}</span>
+            </div>
+          ))}
+          {more > 0 && <div className="wr-sum-more">+{more} more {more === 1 ? 'club' : 'clubs'}</div>}
+        </In>
+      )}
+    </Frame>
+  );
+}
+
 const SLIDES: Record<WrappedSlideProps['kind'], (p: WrappedSlideProps) => React.ReactElement> = {
   intro: Intro,
   topSigning: TopSigning,
@@ -547,13 +603,14 @@ const SLIDES: Record<WrappedSlideProps['kind'], (p: WrappedSlideProps) => React.
   longestLot: LongestLot,
   squads: Squads,
   outro: Outro,
+  summary: Summary,
 };
 
 /** Renders one slide; a slide whose stat is missing renders the intro instead of crashing. */
 export const SharedSlide: React.FC<WrappedSlideProps> = props => {
   const S = SLIDES[props.kind];
   const ok = (k: WrappedSlideProps['kind'], st: WrappedStats) =>
-    k === 'intro' || k === 'outro' || k === 'squads' || (k === 'longestLot' ? !!(st.longestLot || st.quickestSale) : st[k] !== null);
+    k === 'intro' || k === 'outro' || k === 'squads' || k === 'summary' || (k === 'longestLot' ? !!(st.longestLot || st.quickestSale) : st[k] !== null);
   return ok(props.kind, props.stats) ? <S {...props} /> : <Intro {...props} />;
 };
 

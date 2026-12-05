@@ -321,3 +321,28 @@
   .sfw-fall, .sfw-rise { animation: none; display: none; }
   .sfw-slat[data-anim], .sfw-sweep[data-anim], .sfw-in { animation: none; }
 }
+
+/* ---------------------------------------------------------------- summary: the full timetable */
+.sfw-sum-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #F2EBDD;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sfw-sum-top {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sfw-sum-blank .sfw-row { opacity: 0.55; }

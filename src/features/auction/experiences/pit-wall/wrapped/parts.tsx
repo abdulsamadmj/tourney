@@ -152,3 +152,17 @@ export const HeroCell: React.FC<{
     </Cell>
   );
 };
+
+/** Chequered flag strip (inline SVG, export-safe). */
+export const Chequer: React.FC<{ w: number; h: number; sq: number }> = ({ w, h, sq }) => {
+  const cols = Math.ceil(w / sq);
+  const rows = Math.ceil(h / sq);
+  const cells: React.ReactNode[] = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if ((r + c) % 2 === 0) cells.push(<rect key={`${r}-${c}`} x={c * sq} y={r * sq} width={sq} height={sq} fill={PW_INK} />);
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block' }} aria-hidden="true">
+      <rect width={w} height={h} fill={PW_BG} />
+      {cells}
+    </svg>
+  );
+};

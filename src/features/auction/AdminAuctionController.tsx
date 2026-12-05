@@ -1,13 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer, Player, Team } from '@/types/database.types';
-import { AudioLines, Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, UserPlus, X } from 'lucide-react';
+import { Dices, Link2, RotateCcw, UserPlus, X } from 'lucide-react';
 import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
-import { QrCode } from '@/lib/qr/QrCodeSvg';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { Modal } from '@/components/ui/Modal';
 import { BACKEND } from '@/lib/backend';
 import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
@@ -21,7 +18,8 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
-import { ReplayButton, WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
+import { auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
+import { ConsoleTopbarActions, consoleWrappedState } from './console/ConsoleTopbarActions';
 import {
   AddToTeamDialog,
   AssignPlayerDialog,
@@ -451,7 +449,7 @@ export const AdminAuctionController: React.FC = () => {
   if (live.loading || !auction) {
     return (
       <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3">
-        <SoundboardTopbarLink />
+        <ConsoleTopbarActions />
         {live.loading && <div className="h-9 w-9 animate-spin rounded-full border-4 border-line border-t-accent" />}
         <p className="font-mono text-xs uppercase tracking-widest text-muted">
           {live.loading ? 'Connecting auction floor' : 'No auction session for this tournament'}
@@ -466,7 +464,7 @@ export const AdminAuctionController: React.FC = () => {
         grid-cols-[minmax(0,24fr)_minmax(0,46fr)_minmax(0,30fr)] grid-rows-[minmax(0,1fr)_auto]"
       data-screen="admin-console"
     >
-      <SoundboardTopbarLink />
+      <ConsoleTopbarActions wrapped={consoleWrappedState(hasRealSale(live.auctionPlayers), auctionFinished(auction))} />
       <QueueColumn
         live={live}
         onDraw={() => void handleNominateRandom()}
@@ -1155,91 +1153,6 @@ const CaptainLinkDialog: React.FC<{ team: Team | null; onClose: () => void }> = 
   );
 };
 
-/**
- * The public auction page for the venue's big screen (no sign-in): copy, share, open, or scan
- * the QR code from the screen's computer.
- */
-/**
- * Soundboard button for the admin top bar (RailLayout's header): rendered from the auction console
- * through a portal, so only this page shows it. Opens the soundboard console in a new tab.
- */
-const SoundboardTopbarLink: React.FC = () => {
-  const path = useTournamentPath();
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    const header = document.querySelector<HTMLElement>('header.tf-topbar');
-    if (!header) return;
-    const el = document.createElement('div');
-    el.className = 'flex shrink-0 items-center';
-    el.dataset.slot = 'soundboard';
-    header.appendChild(el);
-    setSlot(el);
-    return () => {
-      el.remove();
-      setSlot(null);
-    };
-  }, []);
-  if (!slot) return null;
-  return createPortal(
-    <a
-      href={path('/admin/soundboard')}
-      target="_blank"
-      rel="noopener"
-      title="Soundboard"
-      aria-label="Soundboard"
-      data-testid="soundboard-link"
-      className="tf-btn tf-btn-quiet tf-btn-sm !px-2"
-    >
-      <AudioLines />
-    </a>,
-    slot,
-  );
-};
-
-const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
-  const { success, error } = useToast();
-  const path = useTournamentPath();
-  const url = typeof window === 'undefined' ? path('/auction') : `${window.location.origin}${path('/auction')}`;
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const copy = () =>
-    navigator.clipboard
-      .writeText(url)
-      .then(() => success('Link copied', 'Open it on the big-screen computer.'))
-      .catch(() => error('Copy failed', 'Select the link and copy it by hand.'));
-  return (
-    <Modal isOpen={open} onClose={onClose} title="Big screen link" maxWidth="lg">
-      <div className="flex flex-col sm:flex-row gap-4 items-start" data-testid="big-screen-link">
-        <div className="shrink-0 rounded-card-sm overflow-hidden border border-line">
-          <QrCode value={url} size={176} title="Big screen link QR code" />
-        </div>
-        <div className="min-w-0 flex-1 space-y-2">
-          <input readOnly value={url} onFocus={e => e.currentTarget.select()} className="tf-input w-full font-mono text-xs" aria-label="Big screen link" data-testid="big-screen-url" />
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" onClick={copy}>
-              <Copy className="w-4 h-4" />
-              Copy
-            </Button>
-            {canShare && (
-              <Button size="sm" variant="secondary" onClick={() => navigator.share({ title: 'Live auction', url }).catch(() => {})}>
-                <Share2 className="w-4 h-4" />
-                Share
-              </Button>
-            )}
-            <a href={url} target="_blank" rel="noopener" className="tf-btn tf-btn-quiet tf-btn-sm inline-flex items-center gap-1.5">
-              <ExternalLink className="w-4 h-4" />
-              Open
-            </a>
-          </div>
-          <p className="text-xs text-muted">
-            The public auction page: no sign-in, safe to show anyone. Open it on the big-screen computer and make it full screen
-            (F11, or Ctrl+Cmd+F on a Mac). Click the page once so the narrator and sounds can play.
-          </p>
-        </div>
-      </div>
-    </Modal>
-  );
-};
-
 const TeamsColumn: React.FC<{
   live: LiveAuctionState;
   auction: Auction;
@@ -1252,9 +1165,6 @@ const TeamsColumn: React.FC<{
   const minNext = minNextBid(auction.current_bid, hasLeader, rules);
   const inRing = Boolean(auction.current_player_id);
   const [shareFor, setShareFor] = useState<Team | null>(null);
-  const [bigScreen, setBigScreen] = useState(false);
-  const path = useTournamentPath();
-  const wrapped = auctionFinished(auction) && hasRealSale(live.auctionPlayers);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Teams">
       <header className="tf-panel-head">
@@ -1263,34 +1173,8 @@ const TeamsColumn: React.FC<{
           <span className="font-mono normal-case tracking-normal" title="Max = tokens left minus the minimum price of the slots still needed to reach the minimum squad">
             squad {rules.minSquad}–{rules.maxSquad}
           </span>
-          <button
-            type="button"
-            onClick={() => setBigScreen(true)}
-            title="Link to the public auction page for the big screen"
-            data-testid="big-screen-button"
-            className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px]"
-          >
-            <MonitorPlay className="w-3.5 h-3.5" />
-            Big screen
-          </button>
-          {wrapped && (
-            <WrappedButton
-              to={path('/wrapped')}
-              newTab
-              label="Wrapped"
-              className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
-            />
-          )}
-          {wrapped && (
-            <ReplayButton
-              to={path('/replay')}
-              newTab
-              className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
-            />
-          )}
         </span>
       </header>
-      <BigScreenDialog open={bigScreen} onClose={() => setBigScreen(false)} />
       <table className="tf-table table-fixed text-[13px] [&_td]:!py-1.5 [&_td]:!px-2 [&_th]:!py-1.5 [&_th]:!px-2">
         <colgroup>
           <col />

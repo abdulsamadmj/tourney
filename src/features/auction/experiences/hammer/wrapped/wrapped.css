@@ -223,7 +223,8 @@
 /* ---------------------------------------------------------------- catalogue cards */
 .hmw-card,
 .hmw-cover,
-.hmw-page {
+.hmw-page,
+.hmw-sheet {
   position: absolute;
   z-index: 5;
   color: var(--hmw-plate-ink);
@@ -582,6 +583,220 @@
   font-style: italic;
   font-weight: 600;
   font-size: 42px;
+  color: #5A4D3B;
+}
+
+/* ---------------------------------------------------------------- sale report (summary) */
+/* The box is the safe area under the header; the sheet sits centred in it (full height with
+   nine notes and eight buyers, shorter and centred when the night was quiet). */
+.hmw-sheet-box {
+  position: absolute;
+  z-index: 5;
+  left: 72px;
+  right: 72px;
+  top: 356px;
+  height: 1280px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.hmw-sheet {
+  position: relative;
+  max-height: 100%;
+  padding: 34px 40px 26px;
+  display: flex;
+  flex-direction: column;
+}
+.hmw-sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+}
+.hmw-sheet-title {
+  flex: none;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 58px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hmw-sheet-sub {
+  min-width: 0;
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-sheet .hmw-rule { margin: 18px 0 0; }
+
+/* the takings: one ruled strip, a hairline between the figures */
+.hmw-sheet-totals {
+  display: flex;
+  border-bottom: 1px solid rgba(20, 16, 10, 0.55);
+}
+.hmw-sheet-total {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 0 16px 18px;
+  border-left: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-sheet-total:first-child { padding-left: 0; border-left: 0; }
+.hmw-sheet-total-n {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 58px;
+  line-height: 0.95;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hmw-sheet-total:first-child .hmw-sheet-total-n { color: var(--hmw-brass-deep); }
+.hmw-sheet-total-l {
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+  white-space: nowrap;
+}
+.hmw-sheet-totals[data-n='5'] .hmw-sheet-total-n { font-size: 52px; }
+.hmw-sheet[data-cols='2'] .hmw-sheet-total-n { font-size: 72px; }
+.hmw-sheet[data-cols='2'] .hmw-sheet-totals[data-n='5'] .hmw-sheet-total-n { font-size: 60px; }
+
+/* the lot notes: a ruled grid, no boxes (the catalogue's columns) */
+.hmw-notes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 0;
+}
+.hmw-notes[data-cols='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hmw-note {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 18px 18px 18px;
+  border-bottom: 1px dashed rgba(20, 16, 10, 0.3);
+  border-left: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-notes[data-cols='3'] .hmw-note:nth-child(3n + 1),
+.hmw-notes[data-cols='2'] .hmw-note:nth-child(2n + 1) { border-left: 0; padding-left: 0; }
+.hmw-notes[data-cols='3'] .hmw-note:nth-child(3n),
+.hmw-notes[data-cols='2'] .hmw-note:nth-child(2n) { padding-right: 0; }
+.hmw-note-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.hmw-note-l {
+  min-width: 0;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 26px;
+  line-height: 1.05;
+  color: #5A2A12;
+  white-space: nowrap;
+}
+.hmw-note-i {
+  flex: none;
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  color: var(--hmw-brass-deep);
+}
+.hmw-note-n {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.hmw-note-d {
+  font-family: var(--hmw-body);
+  font-weight: 500;
+  font-size: 23px;
+  line-height: 1.22;
+  color: #3B3226;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.hmw-notes[data-cols='2'] .hmw-note { gap: 12px; padding-top: 28px; padding-bottom: 28px; }
+.hmw-notes[data-cols='2'] .hmw-note-l { font-size: 36px; }
+.hmw-notes[data-cols='2'] .hmw-note-d { font-size: 28px; }
+
+/* results by buyer: a ruled index */
+.hmw-index { margin-top: 22px; display: flex; flex-direction: column; }
+.hmw-ix {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 64px 84px 250px;
+  align-items: center;
+  column-gap: 16px;
+  height: 44px;
+  border-bottom: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-ix .hmw-badge { justify-self: center; }
+.hmw-ix-th {
+  height: 36px;
+  border-bottom: 2px solid var(--hmw-plate-ink);
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hmw-brass-deep);
+}
+.hmw-ix-club {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 30px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-ix-num { text-align: right; font-family: var(--hmw-display); font-weight: 700; font-size: 28px; font-variant-numeric: tabular-nums; }
+.hmw-ix-th > span:last-child { padding-left: 10px; }
+.hmw-ix-th .hmw-ix-num { font-family: var(--hmw-mono); font-size: 20px; font-weight: 700; }
+.hmw-ix-spent { font-weight: 800; color: var(--hmw-brass-deep); }
+.hmw-ix-top {
+  font-family: var(--hmw-body);
+  font-weight: 500;
+  font-size: 24px;
+  padding-left: 10px;
+  color: #3B3226;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-ix-more {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 30px;
   color: #5A4D3B;
 }
 

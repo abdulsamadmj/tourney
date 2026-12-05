@@ -400,6 +400,233 @@
   min-width: 0;
 }
 
+/* -------------------------------------------------------------- full-time stats (summary) */
+.hcw-sum {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 352px;
+  bottom: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.hcw-sum[data-roomy='1'] {
+  gap: 40px;
+}
+/* totals on the white band (full bleed, figures inside the safe sides) */
+.hcw-sum-band {
+  display: grid;
+  column-gap: 0;
+  padding: 16px var(--hcw-x) 14px;
+  background: #ffffff;
+  color: var(--hcw-bg);
+  flex: none;
+}
+.hcw-sum-total {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 14px;
+}
+.hcw-sum-total:first-child {
+  padding-left: 0;
+}
+.hcw-sum-total + .hcw-sum-total {
+  border-left: 2px solid #d9d6cf;
+}
+.hcw-sum-total-n {
+  font-weight: 900;
+  white-space: nowrap;
+  letter-spacing: -0.01em;
+  width: 100%;
+}
+.hcw-sum-total-l {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #5e5b55;
+  white-space: nowrap;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-band {
+  padding: 28px var(--hcw-x) 24px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-total-l {
+  font-size: 24px;
+}
+
+/* headline stats: dark tiles hemmed with the club's scarf stripes */
+.hcw-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  flex: none;
+}
+.hcw-sum-grid[data-cols='1'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.hcw-sum-grid[data-cols='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+.hcw-sum-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 32px 20px 14px;
+  background:
+    linear-gradient(180deg, var(--team) 0 12px, #ffffff 12px 15px, var(--team-2) 15px 20px, transparent 20px),
+    var(--hcw-surface);
+}
+.hcw-sum-tile-l {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--hcw-muted);
+  white-space: nowrap;
+}
+.hcw-sum-tile-n {
+  font-weight: 900;
+  white-space: nowrap;
+  width: 100%;
+}
+.hcw-sum-tile-d {
+  font-weight: 500;
+  font-size: 23px;
+  line-height: 1.2;
+  color: #e4e1da;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 2.4em;
+}
+.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile {
+  padding: 46px 28px 28px;
+  gap: 16px;
+  background:
+    linear-gradient(180deg, var(--team) 0 16px, #ffffff 16px 20px, var(--team-2) 20px 27px, transparent 27px),
+    var(--hcw-surface);
+}
+.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile-l {
+  font-size: 26px;
+}
+.hcw-sum-grid:not([data-cols='3']) .hcw-sum-tile-d {
+  font-size: 30px;
+}
+
+/* the table as thin scarves */
+.hcw-sum-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 36px;
+  flex: none;
+}
+.hcw-sum-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 80px var(--amt-w, 96px) minmax(0, 250px);
+  align-items: center;
+  column-gap: 16px;
+  padding: 0 52px 0 50px;
+}
+.hcw-sum-row > :first-child {
+  justify-self: center;
+}
+.hcw-sum-th {
+  padding-bottom: 4px;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hcw-muted);
+}
+.hcw-sum-th > :nth-child(3),
+.hcw-sum-th > :nth-child(4) {
+  text-align: right;
+}
+.hcw-sum-scarf {
+  color: var(--team-ink);
+  background:
+    linear-gradient(
+      90deg,
+      var(--team-2) 0 12px,
+      #ffffff 12px 17px,
+      var(--team-2) 17px 27px,
+      transparent 27px calc(100% - 27px),
+      var(--team-2) calc(100% - 27px) calc(100% - 17px),
+      #ffffff calc(100% - 17px) calc(100% - 12px),
+      var(--team-2) calc(100% - 12px)
+    ),
+    var(--team);
+}
+.hcw-sum-club,
+.hcw-sum-top {
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.hcw-sum-club {
+  font-weight: 900;
+  font-size: 25px;
+  text-transform: uppercase;
+}
+.hcw-sum-top {
+  font-weight: 600;
+  font-size: 23px;
+}
+.hcw-sum-n,
+.hcw-sum-amt {
+  font-family: var(--hcw-mono);
+  white-space: nowrap;
+  text-align: right;
+}
+.hcw-sum-n {
+  font-weight: 500;
+  font-size: 22px;
+  opacity: 0.85;
+}
+.hcw-sum-amt {
+  font-weight: 700;
+  font-size: 25px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-club {
+  font-size: 32px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-top {
+  font-size: 28px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-amt {
+  font-size: 30px;
+}
+.hcw-sum-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 36px;
+  font-size: 24px;
+}
+.hcw-sum-chant {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--hcw-x);
+}
+
 /* -------------------------------------------------------------- motion
    Entrance only. The theme's 12-step LED chase (clip-path in steps) and hard cuts; nothing
    runs when data-still="1" (PNG export). */

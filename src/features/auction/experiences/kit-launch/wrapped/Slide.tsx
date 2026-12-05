@@ -3,6 +3,7 @@ import { STORY_H, STORY_W, fmtTkn } from '@/features/auction/wrapped/contract';
 import type { WrappedPlayer, WrappedSkin, WrappedSlideProps, WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
 import { Shirt, Hanger } from '../rounds/Shirt';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
+import { fmtNum, summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import { pad2 } from '../shared';
 import { Badge, FitLine, Flash, Photo, asTeam, fit, splitName, teamFill, teamInk } from './parts';
 import './wrapped.css';
@@ -280,6 +281,8 @@ function body(p: WrappedSlideProps): React.ReactNode {
     }
     case 'squads':
       return <Collection stats={s} />;
+    case 'summary':
+      return <RunningOrder stats={s} />;
     case 'outro':
       return (
         <>
@@ -345,6 +348,79 @@ const Collection: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
         )}
       </div>
     </>
+  );
+};
+
+/**
+ * The running order: the whole show on one sheet. The totals are printed in white on an
+ * ultramarine band run edge to edge (the set), the nine looks are white cards with a strip dyed in
+ * the club's colour, the number in ultramarine and the who under it, and the clubs hang on a rail
+ * under them (a small shirt per club, signings, spend, top buy). With four looks or fewer the cards
+ * go two-up with bigger numbers, and the stack sits centred on the cyc.
+ */
+const RunningOrder: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  const cols = cells.length <= 4 ? 2 : 3;
+  const gridRows = Math.ceil(cells.length / cols);
+  const tall = Array.from({ length: gridRows }, (_, r) => cells.slice(r * cols, r * cols + cols)).filter(row => row.some(c => c.detail.length > (cols === 2 ? 52 : 44))).length;
+  const { rows, more } = summarySquads(stats, ([15, 12, 10, 8][gridRows] ?? 8) - tall);
+  return (
+    <div className="klw-sum">
+      <div className="klw-sum-band klw-in klw-in-shutter" style={d(80)}>
+        <div className="klw-sum-title">The full running order</div>
+        <div className="klw-sum-totals" data-n={totals.length}>
+          {totals.map(t => (
+            <div key={t.key} className="klw-sum-total">
+              <span className="klw-sum-total-n">{t.value}</span>
+              <span className="klw-sum-total-l">{t.label}</span>
+            </div>
+          ))}
+        </div>
+        <Flash x={968} y={52} size={104} className="klw-in klw-in-pop" style={d(520)} />
+      </div>
+      {cells.length > 0 && (
+        <div className="klw-sum-grid" data-cols={cols}>
+          {cells.map((c, i) => (
+            <div key={c.key} className="klw-sum-cell klw-in klw-in-rise" style={{ ...d(240 + i * 50), ['--dye' as string]: teamFill(c.team) }}>
+              <span className="klw-sum-cell-l">
+                <span>{c.label}</span>
+                <small>{pad2(i + 1)}</small>
+              </span>
+              <FitLine max={cols === 2 ? 112 : 66} min={34} className="klw-sum-cell-n">
+                {c.value}
+              </FitLine>
+              <span className="klw-sum-cell-d">{c.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="klw-sum-rail klw-in klw-in-fade" style={d(720)}>
+          <div className="klw-sum-tr klw-sum-th">
+            <span />
+            <span>Club</span>
+            <span className="klw-sum-num">Signed</span>
+            <span className="klw-sum-num">Spent</span>
+            <span>Top buy</span>
+          </div>
+          {rows.map((r, i) => (
+            <div key={r.team.id || i} className="klw-sum-tr">
+              <Shirt team={asTeam(r.team)} face="front" className="klw-sum-shirt" />
+              <span className="klw-sum-club">{r.team.name || 'Club'}</span>
+              <span className="klw-sum-num">{fmtNum(r.signings)}</span>
+              <span className="klw-sum-num klw-sum-spent">{fmtNum(r.spent)}</span>
+              <span className="klw-sum-top">{r.topBuy ? r.topBuy.player.name || 'Unnamed' : '–'}</span>
+            </div>
+          ))}
+          {more > 0 && (
+            <div className="klw-sum-more">
+              +{more} more {more === 1 ? 'club' : 'clubs'}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 };
 

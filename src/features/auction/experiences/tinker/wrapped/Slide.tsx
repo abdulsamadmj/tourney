@@ -2,9 +2,9 @@ import './wrapped.css';
 import React from 'react';
 import { monogram } from '@/features/auction/live/teamIdentity';
 import { FitText } from '@/features/auction/wrapped/parts';
-import { fmtDuration, fmtMinutes } from '@/features/auction/wrapped/slides';
+import { fmtDuration, fmtMinutes, summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import type { WrappedPlayer, WrappedSlideKind, WrappedSlideProps, WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
-import { BadgeCard, Crest, HungPhoto, Paper, d, num, posShort } from './bits';
+import { BadgeCard, Crest, HungPhoto, Paper, d, fillOf, num, posShort } from './bits';
 
 /* ==========================================================================
    Tinker Wrapped: each slide is a sheet from the workshop's drawing set. The player (or the club
@@ -30,6 +30,7 @@ const SHEET: Record<WrappedSlideKind, string> = {
   longestLot: 'longest lot',
   squads: 'parts list',
   outro: 'that’s a wrap',
+  summary: 'spec sheet',
 };
 
 /** Font size so `chars` mono-800 glyphs (plus the unit) fit the sheet width. */
@@ -416,6 +417,91 @@ const Rivalry: React.FC<{ r: NonNullable<WrappedStats['rivalry']> }> = ({ r }) =
   </>
 );
 
+/* ---------------------------------------------------------------- summary */
+
+/**
+ * The spec sheet: every stat on one drawing. The totals in a ruled title-block strip, the
+ * headline stats as numbered part callouts (ink box, hard shadow in the club's colour), then a
+ * compact parts list with each club's top buy. Fewer stats: two columns and bigger figures.
+ */
+const Summary: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  const roomy = cells.length <= 4;
+  // lines of the parts list that fit under the callouts (3 rows of 3, 2 rows of 3, 2 rows of 2, 1 row of 2)
+  const maxLines = cells.length > 6 ? 8 : cells.length > 4 ? 11 : cells.length > 2 ? 5 : 10;
+  const { rows, more } = summarySquads(stats, maxLines);
+  const lines = rows.length + (more > 0 ? 1 : 0);
+  const rowH = lines <= 4 ? 64 : lines <= 8 ? 48 : 44;
+  const top = rows.reduce((m, r) => Math.max(m, r.spent), 0);
+  // the spent column fits the longest figure (mono 26px, ~0.62em a glyph) so big numbers never collide
+  const amtW = Math.max(100, Math.ceil(Math.max(3, ...rows.map(r => num(r.spent).length)) * 26 * 0.62) + 10);
+  return (
+    <div className="tkw-sum" data-roomy={roomy ? '1' : '0'}>
+      <h2 className="tkw-kicker tkw-sum-kicker tkw-a-up" style={d(90)}>
+        The full spec
+      </h2>
+      <div className="tkw-sum-totals tkw-a-fade" style={{ gridTemplateColumns: `repeat(${totals.length}, minmax(0, 1fr))`, ...d(180) }}>
+        {totals.map((t, i) => (
+          <div key={t.key} className="tkw-sum-total">
+            <FitText className="tkw-sum-total-n" max={roomy ? 52 : 44} min={22} lines={1} lineHeight={1}>
+              {i === 0 ? <span className="tkw-sum-hl">{t.value}</span> : t.value}
+            </FitText>
+            <span className="tkw-sum-total-l">{t.label}</span>
+          </div>
+        ))}
+      </div>
+      {cells.length > 0 && (
+        <div className="tkw-sum-grid" data-cols={cells.length === 1 ? 1 : roomy ? 2 : 3}>
+          {cells.map((c, i) => (
+            <div key={c.key} className="tkw-sum-cell tkw-a-up" style={{ ['--team' as string]: fillOf(c.team), ...d(270 + i * 45) } as React.CSSProperties}>
+              <span className="tkw-sum-cell-l">
+                <span className="tkw-sum-ball">{i + 1}</span>
+                {c.label}
+              </span>
+              <FitText className="tkw-sum-cell-n" max={roomy ? 84 : 52} min={28} lines={1} lineHeight={1}>
+                {c.value}
+              </FitText>
+              <span className="tkw-sum-cell-d">{c.detail}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="tkw-sum-bom tkw-a-fade" style={{ ['--amt-w' as string]: `${amtW}px`, ...d(270 + cells.length * 45) } as React.CSSProperties}>
+          <div className="tkw-sum-tr tkw-sum-th">
+            <span>no.</span>
+            <span>club</span>
+            <span className="tkw-sum-r">signed</span>
+            <span className="tkw-sum-r">spent</span>
+            <span>top buy</span>
+          </div>
+          {rows.map((r, i) => (
+            <div key={r.team.id} className="tkw-sum-tr" style={{ height: rowH }}>
+              <span className="tkw-sum-no">{pad2(i + 1)}</span>
+              <span className="tkw-sum-club">
+                <Crest team={r.team} size={rowH - 18} />
+                <span className="tkw-sum-name">{r.team.name}</span>
+              </span>
+              <span className="tkw-sum-r tkw-sum-qty">×{num(r.signings)}</span>
+              <span className="tkw-sum-r tkw-sum-amt">{r.spent === top && top > 0 ? <b>{num(r.spent)}</b> : num(r.spent)}</span>
+              <span className="tkw-sum-top">{r.topBuy ? r.topBuy.player.name : '–'}</span>
+            </div>
+          ))}
+          {more > 0 && (
+            <div className="tkw-sum-tr tkw-sum-more" style={{ height: rowH }}>
+              <span />
+              <span>
+                + {more} more {more === 1 ? 'club' : 'clubs'}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ---------------------------------------------------------------- slide */
 
 function body(kind: WrappedSlideKind, s: WrappedStats, shareUrl: string): React.ReactNode {
@@ -485,6 +571,8 @@ function body(kind: WrappedSlideKind, s: WrappedStats, shareUrl: string): React.
     }
     case 'rivalry':
       return s.rivalry ? <Rivalry r={s.rivalry} /> : <Blank kicker="The rivalry" />;
+    case 'summary':
+      return <Summary stats={s} />;
     case 'bargain': {
       const x = s.bargain;
       if (!x) return <Blank kicker="Bargain" />;

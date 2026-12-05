@@ -2,6 +2,7 @@ import React from 'react';
 import type { WrappedPlayer, WrappedSlideProps, WrappedStats, WrappedTeam } from '../../../wrapped/contract';
 import { Crest, PressPhoto, Stamp } from './parts';
 import { dateline, durationHero, durationWords, fitPx, num, percent, plural, shortName, twoLines } from './format';
+import { summaryCells, summarySquads, summaryTotals } from '../../../wrapped/slides';
 import './wrapped.css';
 
 /**
@@ -382,6 +383,16 @@ function storyFor({ kind, stats, shareUrl }: WrappedSlideProps): Story {
     }
     case 'squads':
       return { kicker: "every club's haul", headline: ['THE BACK PAGE'], hlMax: 160, body: <Table stats={stats} /> };
+    case 'summary': {
+      // A thin edition (few stats, few clubs) gets the big two-line headline; a full one needs the room.
+      const thin = summaryCells(stats).length <= 4 && summarySquads(stats, 99).rows.length <= 4;
+      return {
+        kicker: 'the full results page',
+        headline: thin ? ['BY THE', 'NUMBERS'] : ['BY THE NUMBERS'],
+        hlMax: thin ? 150 : 96,
+        body: <Results stats={stats} tall={!thin} />,
+      };
+    }
     case 'outro': {
       const url = shareUrl.replace(/^https?:\/\//, '');
       return {
@@ -438,6 +449,88 @@ const Table: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
         </div>
       ))}
       {more > 0 && <div className="mpw-table-more mpw-mono">and {plural(more, 'more club')}</div>}
+    </div>
+  );
+};
+
+/** "480 TKN" -> ["480", "TKN"]; "+130" / "2:22" stay whole (the unit is set small, the number as given). */
+const splitUnit = (v: string): [string, string | null] => {
+  const m = /^(.*\S)\s+([A-Za-z]+)$/.exec(v);
+  return m ? [m[1], m[2]] : [v, null];
+};
+
+/**
+ * The results page (summary): every number of the night, typeset like the paper's stats page. The
+ * totals print in the vermilion band, the nine headline stats as column briefs between ink rules
+ * (serif kicker, the figure, a serif line of who), then the back-page table in agate size. The
+ * table gets the lines the briefs leave (summarySquads counts its "and N more" line).
+ */
+const Results: React.FC<{ stats: WrappedStats; tall: boolean }> = ({ stats, tall }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  const roomy = cells.length <= 4;
+  const cols = roomy ? 2 : 3;
+  const cellH = roomy ? 210 : 156; // roomy briefs size to their content (~210 with two-line details)
+  const gridRows = Math.ceil(cells.length / cols);
+  const gridH = gridRows ? gridRows * cellH + 3 : 0;
+  // the body is 935px under a one-line headline, ~750 under two: band 96 + gaps 18 + briefs +
+  // table head 34 + lines at a 36px pitch
+  const body = tall ? 935 : 750;
+  const budget = body - 96 - 18 - (gridH ? gridH + 18 : 0) - 34;
+  const { rows, more } = summarySquads(stats, Math.max(2, Math.min(14, Math.floor(budget / 36))));
+  const cellW = 936 / cols - 44;
+  const totW = 936 / Math.max(1, totals.length) - 40;
+  return (
+    <div className="mpw-res" data-roomy={roomy ? '' : undefined}>
+      <div className="mpw-res-band mpw-a-print" style={d(220)}>
+        {totals.map(t => (
+          <div key={t.key} className="mpw-res-total">
+            <b style={{ fontSize: fitPx(t.value, 58, totW, 0.56, 30) }}>{t.value}</b>
+            <span className="mpw-mono">{t.label}</span>
+          </div>
+        ))}
+      </div>
+      {cells.length > 0 && (
+        <div className="mpw-res-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {cells.map((c, i) => {
+            const [n, unit] = splitUnit(c.value);
+            return (
+              <div key={c.key} className="mpw-res-cell mpw-a-print" style={{ ...d(300 + i * 50), height: roomy ? undefined : cellH }}>
+                <span className="mpw-res-l mpw-serif">{c.label.toLowerCase()}</span>
+                <span className="mpw-res-n" style={{ fontSize: fitPx(c.value, roomy ? 96 : 56, cellW, 0.56, 36) }}>
+                  {n}
+                  {unit && <small className="mpw-mono">{unit}</small>}
+                </span>
+                <span className="mpw-res-d mpw-serif">{c.detail}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="mpw-res-table mpw-a-print" style={d(760)}>
+          <div className="mpw-res-tr mpw-res-th mpw-mono">
+            <span>Pos</span>
+            <span>Club</span>
+            <span className="mpw-res-r">Signed</span>
+            <span className="mpw-res-r">Spent</span>
+            <span>Top buy</span>
+          </div>
+          {rows.map((r, i) => (
+            <div key={r.team.id + i} className="mpw-res-tr" data-top={i === 0 ? '' : undefined}>
+              <span className="mpw-res-pos">{i + 1}</span>
+              <span className="mpw-res-club">
+                <Crest team={r.team} size={26} />
+                <b style={{ fontSize: fitPx(r.team.name, 24, 340, 0.84, 20) }}>{r.team.name}</b>
+              </span>
+              <span className="mpw-res-r mpw-res-signed">{num(r.signings)}</span>
+              <span className="mpw-res-r mpw-res-spent mpw-mono">{num(r.spent)}</span>
+              <span className="mpw-res-buy mpw-serif">{r.topBuy ? r.topBuy.player.name : '–'}</span>
+            </div>
+          ))}
+          {more > 0 && <div className="mpw-res-more mpw-mono">and {plural(more, 'more club')}</div>}
+        </div>
+      )}
     </div>
   );
 };

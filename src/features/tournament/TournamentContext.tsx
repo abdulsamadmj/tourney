@@ -42,6 +42,13 @@ export interface TournamentContextValue {
 
 const TournamentContext = createContext<TournamentContextValue | null>(null);
 
+/**
+ * The last stored theme seen per slug in this tab (memory only, never device storage). While a
+ * tournament (re)loads, e.g. coming back from the dashboard or switching between tournaments, its
+ * screens keep its theme instead of flashing the default one.
+ */
+const lastThemeBySlug = new Map<string, string | null>();
+
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'ready'; slug: string; bundle: TournamentBundle }
@@ -115,7 +122,10 @@ export const TournamentProvider: React.FC = () => {
 
   const ready = state.kind === 'ready' && state.slug === slug ? state.bundle : null;
   // Every page of the tournament renders the theme its admins chose (stored server side).
-  useTournamentThemeSync(ready ? tournamentThemeOf(ready.settings) : null);
+  const storedTheme = ready ? tournamentThemeOf(ready.settings) : null;
+  if (ready) lastThemeBySlug.set(slug, storedTheme);
+  useTournamentThemeSync(ready ? storedTheme : (lastThemeBySlug.get(slug) ?? null));
+  const location = useLocation();
   const value = useMemo<TournamentContextValue | null>(() => {
     if (!ready) return null;
     const role = ready.viewer.role;
@@ -138,6 +148,10 @@ export const TournamentProvider: React.FC = () => {
     return <TournamentErrorView message={state.message} onRetry={load} />;
   }
   if (!value) {
+    // Full-screen story pages paint black while loading (not the default theme's shell).
+    if (/\/wrapped\/?$/.test(location.pathname)) {
+      return <div className="fixed inset-0 bg-black" aria-busy="true" aria-label="Loading tournament" />;
+    }
     return (
       <div className="tf-shell min-h-dvh flex items-center justify-center p-4">
         <Loader label="Loading tournament" />

@@ -4,6 +4,8 @@ import { WRAPPED_SLIDES, type WrappedSlideKind, type WrappedStats } from '../../
 import { pitWallWrapped } from '../index';
 import { LOCAL_SAMPLE, edgy, sparse } from '../../../solari/wrapped/__tests__/localSample';
 import { SAMPLE_WRAPPED } from '../../../../wrapped/sample';
+import { summaryCells } from '../../../../wrapped/slides';
+import { splitValue } from '../summary';
 
 const render = (kind: WrappedSlideKind, stats: WrappedStats, still: boolean) =>
   renderToStaticMarkup(<pitWallWrapped.Slide kind={kind} stats={stats} index={0} count={9} still={still} shareUrl="https://tourney.example/t/ssl-2026/wrapped" />);
@@ -53,5 +55,35 @@ describe('Pit Wall Wrapped skin', () => {
 
   it('lights all five start lights on the intro', () => {
     expect(render('intro', LOCAL_SAMPLE, true).match(/class="pww-bulb" data-on=""/g)?.length).toBe(10);
+  });
+
+  it('summary: shows all nine records with their numbers on the race report', () => {
+    const html = render('summary', LOCAL_SAMPLE, true);
+    const cells = summaryCells(LOCAL_SAMPLE);
+    expect(cells).toHaveLength(9);
+    for (const c of cells) {
+      const [value, unit] = splitValue(c.value);
+      expect((unit ? `${value} ${unit}` : value).toLowerCase()).toBe(c.value.toLowerCase()); // the number is kept as given
+      expect(html).toContain(`>${c.label}<`);
+      expect(html).toContain(`aria-label="${value}"`);
+    }
+    expect(html).toContain('Race report');
+    expect(html.match(/pww-trow/g)?.length).toBe(LOCAL_SAMPLE.squads.length);
+    for (const data of [LOCAL_SAMPLE, SAMPLE_WRAPPED, edgy(), sparse()]) expect(render('summary', data, true)).not.toMatch(/undefined|NaN/);
+  });
+
+  it('summary: caps the classification with a "+N more teams" line', () => {
+    const html = render('summary', edgy(), true);
+    const shown = html.match(/pww-trow/g)?.length ?? 0;
+    const more = Number(/\+(\d+) more teams/.exec(html)?.[1]);
+    expect(shown).toBeGreaterThan(3);
+    expect(shown + more).toBe(16);
+  });
+
+  it('summary: a sparse auction renders without crashing', () => {
+    const html = render('summary', sparse(), true);
+    expect(html).toContain('No classified finishers');
+    expect(html).not.toContain('pww-sum-grid');
+    expect(() => render('summary', sparse(), false)).not.toThrow();
   });
 });

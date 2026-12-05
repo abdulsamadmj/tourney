@@ -3,6 +3,7 @@ import type { WrappedPlayer, WrappedSlideProps, WrappedStats, WrappedTeam } from
 import { SF_AMBER, SF_BG, SF_INK, SF_MUTED, boardClub, boardDuration, boardSurname, boardText, boardTime, firstNames, fitTiles, num, pct, teamPaint, tilesEm, two } from './board';
 import { BoardRow, useBoardClock } from './flaps';
 import { Badge, BoardHead, COL_W, Label, SlatPhoto, Status } from './parts';
+import { SummaryBoard } from './summary';
 import './wrapped.css';
 
 /* =============================================================================
@@ -351,6 +352,8 @@ function body(props: WrappedSlideProps, t: number): React.ReactNode {
       return <SquadsBoard stats={stats} t={t} still={still} />;
     case 'outro':
       return <OutroBoard stats={stats} t={t} still={still} shareUrl={props.shareUrl} />;
+    case 'summary':
+      return <SummaryBoard stats={stats} t={t} />;
     default:
       return null;
   }

@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { canPickTournamentTheme, previewThemeFromSearch, resolveThemeId } from '../theme/resolveTheme';
+import { canPickTournamentTheme, previewThemeFromSearch, resolveThemeId, resolveWrappedThemeId } from '../theme/resolveTheme';
 import {
   applyMergePatch,
   extraSettingsPatch,
@@ -161,5 +161,48 @@ describe('offline demo store: the theme lives in the demo tournament settings', 
     setLegacySessionAccount(ADMIN);
     expect(await errorOf(dataService.updateTournamentSettings(DEFAULT_TOURNAMENT_ID, { theme: 'vapourwave' }))).toMatchObject({ status: 400 });
     expect(tournamentThemeOf((await dataService.getTournament(slug)).settings)).toBeNull();
+  });
+});
+
+describe('Auction Wrapped page: always the tournament theme; ?theme= previews for its admins only', () => {
+  const anonymous = { search: '?theme=solari', role: null, tournament: 'deadline-day' };
+
+  it('an anonymous viewer gets the stored theme, whatever the shared link says', () => {
+    expect(resolveWrappedThemeId(anonymous, isKnown, 'baseline')).toBe('deadline-day');
+    expect(resolveWrappedThemeId({ ...anonymous, search: '' }, isKnown, 'baseline')).toBe('deadline-day');
+    for (const role of ['captain', 'viewer', undefined, '']) {
+      expect(resolveWrappedThemeId({ ...anonymous, role }, isKnown, 'baseline'), String(role)).toBe('deadline-day');
+    }
+  });
+
+  it("the tournament's owner and co-admins can preview another theme", () => {
+    expect(resolveWrappedThemeId({ ...anonymous, role: 'owner' }, isKnown, 'baseline')).toBe('solari');
+    expect(resolveWrappedThemeId({ ...anonymous, role: 'admin' }, isKnown, 'baseline')).toBe('solari');
+    expect(resolveWrappedThemeId({ ...anonymous, role: 'admin', search: '?theme=nope' }, isKnown, 'baseline')).toBe('deadline-day');
+  });
+
+  it('no stored theme: the default (never a preview for non-admins)', () => {
+    expect(resolveWrappedThemeId({ ...anonymous, tournament: null }, isKnown, 'baseline')).toBe('baseline');
+  });
+
+  it('offline demo: a signed-out viewer of the tournament reads the stored theme from its settings', async () => {
+    resetActiveSlugForTests();
+    setLegacySessionAccount({ userId: '00000000-0000-0000-0000-000000000099', role: 'admin' });
+    dataService.resetDemoData();
+    try {
+      await dataService.updateTournamentSettings(DEFAULT_TOURNAMENT_ID, { theme: 'solari' });
+      setLegacySessionAccount(null);
+      const bundle = await dataService.getTournament(INITIAL_TOURNAMENT.slug);
+      expect(bundle.viewer.role).toBeNull();
+      const id = resolveWrappedThemeId(
+        { search: '?theme=hammer', role: bundle.viewer.role, tournament: tournamentThemeOf(bundle.settings) },
+        id => (TOURNAMENT_THEME_IDS as readonly string[]).includes(id),
+        'deadline-day',
+      );
+      expect(id).toBe('solari');
+    } finally {
+      resetActiveSlugForTests();
+      setLegacySessionAccount(null);
+    }
   });
 });
