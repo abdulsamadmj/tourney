@@ -9,6 +9,7 @@ import type { Auction, Bid, Player, Team } from '@/types/database.types';
 import { SoundToggle, claimOnce, playSfx, resolveSfxPack, useSfxState, type SfxPack } from '@/lib/sfx';
 import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
 import { haptic } from '@/lib/haptics';
+import { FullscreenToggle, useImmersive } from '@/lib/immersive';
 import {
   AuctionOverlayHost,
   useAuctionIntensity,
@@ -50,6 +51,8 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   // Intensity (reads the bidding; drives the narrator and the theme hook). One per page.
   const intensity = useAuctionIntensity(live);
   useAnnouncer(live, experience, { context: 'console', intensity });
+  // Full screen on the captain's first tap, screen kept awake.
+  useImmersive();
 
   // Demo only (dev demo or public demo build): ?team=<slug|id|monogram> lets several devices bid as different clubs.
   const demoTeamParam =
@@ -470,6 +473,7 @@ const TeamStrip: React.FC<{
       </div>
       <NarratorToggle size={28} className="shrink-0" />
       <SoundToggle size={28} className="shrink-0" />
+      <FullscreenToggle size={28} className="shrink-0" />
     </div>
   );
 };

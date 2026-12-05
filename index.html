@@ -7,14 +7,18 @@
     <title>Tourney | Football Tournaments & Live Player Auction</title>
     <meta name="description" content="Tourney is a configurable football tournament and live player auction platform: run the auction, fixtures, live scoring and standings in one place." />
     <meta name="theme-color" content="#0e1a14" />
+    <!-- Added to the home screen, the app runs chrome-less (iPhone has no page full screen). -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <!-- Google Fonts for Sports aesthetic -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700;800&family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <script>
-      // Apply the persisted / requested theme before first paint (ThemeProvider validates it afterwards).
+      // Apply a ?theme= preview before first paint (the tournament's own theme comes from the server; ThemeProvider validates).
       try {
-        var t = new URLSearchParams(location.search).get('theme') || localStorage.getItem('tinker_theme');
+        var t = new URLSearchParams(location.search).get('theme');
         if (t) document.documentElement.dataset.theme = t;
       } catch (e) {}
     </script>
