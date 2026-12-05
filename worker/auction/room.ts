@@ -13,6 +13,8 @@
  *    every command, sells (or marks unsold) when the bid clock runs out and draws the next player
  *    a few seconds after each result, through the same queue as everyone else's commands. It runs
  *    with no screen open. Timing rules: src/lib/auction/clock.ts.
+ * 6. Soundboard presses (worker/routes/soundboard.ts): sfx() sends one `sfx` message to the auction
+ *    sockets (no snapshot), at most SFX_MAX_PER_WINDOW per SFX_WINDOW_MS per tournament.
  * 5. Phases (auctions.phase / phase_state, docs/design/ROUNDS_AND_REVEAL.md): the live auction,
  *    the turn-by-turn randomiser round ("open pack"), the squad reveal, done. Auction commands only
  *    run in 'auction'; automation is inert elsewhere. Pure turn rules: src/lib/auction/rounds.ts.
@@ -36,6 +38,7 @@ import {
   type SquadCounts,
 } from '../../src/lib/auction/rounds';
 import type { AuctionPhase, AuctionPhaseState, SquadRevealState } from '../../src/types/database.types';
+import type { SfxMessage } from '../../src/lib/soundboard/types';
 import {
   checkBid,
   checkNominate,
@@ -54,6 +57,11 @@ import {
 
 export type Topic = 'auction' | 'matches';
 export const TOPICS: readonly Topic[] = ['auction', 'matches'];
+
+/** Soundboard presses broadcast per tournament: at most SFX_MAX_PER_WINDOW in any SFX_WINDOW_MS. */
+export const SFX_MAX_PER_WINDOW = 3;
+export const SFX_WINDOW_MS = 1000;
+export type SfxResult = { limited: false; sent: number } | { limited: true; retryAfterMs: number };
 
 export type AuctionCommand =
   | { op: 'bid'; playerId: string; teamId: string; amount: number }
@@ -109,6 +117,8 @@ export class AuctionRoom extends DurableObject<Env> {
   private sentSeq = 0;
   /** The tournament id saved for alarm() (which gets no arguments); written once per instance. */
   private storedTournamentId: string | null = null;
+  /** Times (ms) of the soundboard presses broadcast in the last SFX_WINDOW_MS. */
+  private sfxTimes: number[] = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -178,6 +188,32 @@ export class AuctionRoom extends DurableObject<Env> {
     // WebSocket messages are capped at 1 MiB; a huge tournament falls back to notify + refetch.
     if (JSON.stringify(snapshot).length > MAX_SNAPSHOT_CHARS) return this.broadcast('auction', reason);
     return this.broadcast('auction', reason, { epoch: this.epoch, seq, snapshot });
+  }
+
+  /**
+   * A soundboard press: sends `msg` as is (type 'sfx') to every socket on the auction topic, with
+   * no snapshot refresh. Rate limited in memory (a hibernated or restarted object starts afresh):
+   * over SFX_MAX_PER_WINDOW presses in SFX_WINDOW_MS answers `limited` and sends nothing.
+   * `sent` is how many sockets it reached.
+   */
+  async sfx(_tournamentId: string, msg: SfxMessage): Promise<SfxResult> {
+    const now = Date.now();
+    this.sfxTimes = this.sfxTimes.filter(t => now - t < SFX_WINDOW_MS);
+    if (this.sfxTimes.length >= SFX_MAX_PER_WINDOW) {
+      return { limited: true, retryAfterMs: Math.max(1, SFX_WINDOW_MS - (now - this.sfxTimes[0])) };
+    }
+    this.sfxTimes.push(now);
+    const payload = JSON.stringify({ ...msg, type: 'sfx', topic: 'auction' } satisfies SfxMessage);
+    let sent = 0;
+    for (const ws of this.ctx.getWebSockets('auction')) {
+      try {
+        ws.send(payload);
+        sent++;
+      } catch {
+        // socket is closing; the runtime cleans it up
+      }
+    }
+    return { limited: false, sent };
   }
 
   /** Run one auction command, strictly one at a time per tournament. */

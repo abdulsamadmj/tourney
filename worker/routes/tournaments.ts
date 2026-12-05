@@ -29,6 +29,8 @@ import { HttpError, ID_RE, badRequest, conflict, forbidden, id, int, json, notFo
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
 import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tournament/limits';
 import { extraSettingsPatch } from '../../src/lib/tournament/theme';
+import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/tournament/soundboard';
+import { storedSoundsProblem } from './soundboard';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
@@ -156,8 +158,13 @@ const SETTINGS_WRITABLE = [
   'points_win', 'points_draw', 'points_loss', 'tie_breaker_rules',
 ] as const;
 
-/** Upper bound for the stored extra_settings JSON (same as any JSON column, worker/schema.ts MAX_TEXT). */
-const EXTRA_SETTINGS_MAX_CHARS = 4_000;
+/**
+ * Upper bounds for the stored extra_settings JSON: everything but the soundboard stays within the
+ * limit of any JSON column (worker/schema.ts MAX_TEXT); the soundboard (up to 24 pads, about 10 K
+ * characters at most) gets room of its own.
+ */
+const EXTRA_SETTINGS_OTHER_MAX_CHARS = 4_000;
+const EXTRA_SETTINGS_MAX_CHARS = 16_000;
 
 /**
  * PATCH /api/tournaments/:id/settings (owner or co-admin; platform admins count as owner).
@@ -170,6 +177,10 @@ const EXTRA_SETTINGS_MAX_CHARS = 4_000;
  * merge patch, null removes a key) rather than replacing it, so a settings save that does not
  * mention the theme never resets it. Screens of the tournament get it live through the 'settings'
  * notification (the pushed snapshot carries the settings).
+ *
+ * `soundboard` (a SoundboardConfig, src/lib/soundboard/types.ts), top level or inside
+ * `extra_settings`, is validated strictly (parseSoundboardConfig, and every pad's sound must be
+ * stored for this tournament) and stored, normalised, as `extra_settings.soundboard`; null removes it.
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -178,10 +189,20 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
   delete body.timer_seconds;
   const reset = int(body, 'bid_reset_seconds', { min: BID_RESET_SECONDS_MIN, max: BID_RESET_SECONDS_MAX });
   delete body.bid_reset_seconds;
-  const extra = extraSettingsPatch(body);
+  const soundboardRaw = body[SOUNDBOARD_SETTINGS_KEY];
+  delete body[SOUNDBOARD_SETTINGS_KEY];
+  let extra = extraSettingsPatch(body);
   delete body.theme;
   delete body.extra_settings;
   if (extra && 'error' in extra) throw badRequest(extra.error);
+  if (soundboardRaw !== undefined) extra = { patch: { ...(extra?.patch ?? {}), [SOUNDBOARD_SETTINGS_KEY]: soundboardRaw } };
+  if (extra && SOUNDBOARD_SETTINGS_KEY in extra.patch && extra.patch[SOUNDBOARD_SETTINGS_KEY] !== null) {
+    const board = parseSoundboardConfig(extra.patch[SOUNDBOARD_SETTINGS_KEY], p.id);
+    if (!board.ok) throw new HttpError(400, board.error, 'invalid_soundboard');
+    const missing = await storedSoundsProblem(c.env, p.id, board.value);
+    if (missing) throw new HttpError(400, missing, 'invalid_soundboard');
+    extra.patch[SOUNDBOARD_SETTINGS_KEY] = board.value;
+  }
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
   if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
     throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
@@ -191,10 +212,12 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
     // One statement, so two admins changing different keys at once cannot undo each other.
     const merged = await db
       .prepare(
-        `UPDATE tournament_settings SET extra_settings = json_patch(extra_settings, ?)
-         WHERE tournament_id = ? AND length(json_patch(extra_settings, ?)) <= ? RETURNING tournament_id`,
+        `UPDATE tournament_settings SET extra_settings = json_patch(extra_settings, ?1)
+         WHERE tournament_id = ?2 AND length(json_patch(extra_settings, ?1)) <= ?3
+           AND length(json_remove(json_patch(extra_settings, ?1), '$.${SOUNDBOARD_SETTINGS_KEY}')) <= ?4
+         RETURNING tournament_id`,
       )
-      .bind(JSON.stringify(extra.patch), p.id, JSON.stringify(extra.patch), EXTRA_SETTINGS_MAX_CHARS)
+      .bind(JSON.stringify(extra.patch), p.id, EXTRA_SETTINGS_MAX_CHARS, EXTRA_SETTINGS_OTHER_MAX_CHARS)
       .first();
     if (!merged) {
       const exists = await db.prepare('SELECT 1 FROM tournament_settings WHERE tournament_id = ?').bind(p.id).first();

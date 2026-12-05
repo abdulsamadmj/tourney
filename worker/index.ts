@@ -18,6 +18,7 @@ import * as members from './routes/members';
 import * as narration from './routes/narration';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
+import * as soundboard from './routes/soundboard';
 import * as storage from './routes/storage';
 import * as tenants from './routes/tenants';
 import * as t from './routes/tournaments';
@@ -145,6 +146,14 @@ route('PATCH', '/api/admin/narration/:tournamentId/manifest', narration.patchMan
 route('PUT', '/api/admin/narration/:tournamentId/clips/:file', narration.putClip, CLIP_FILE);
 route('GET', '/api/tournaments/:id/narration', narration.publicManifest);
 route('GET', '/api/tournaments/:id/narration/clips/:file', narration.publicClip, CLIP_FILE);
+
+// Soundboard (src/lib/soundboard/types.ts): myinstants search for organisers, owner / co-admin
+// writes and presses, sounds served with the tournament's visibility.
+route('GET', '/api/soundboard/search', soundboard.search);
+route('POST', '/api/tournaments/:id/soundboard/import', soundboard.importSound);
+route('POST', '/api/tournaments/:id/soundboard/sounds', soundboard.upload);
+route('GET', '/api/tournaments/:id/soundboard/sounds/:file', soundboard.serveSound, { file: '[0-9a-f]{40}\\.(?:mp3|ogg|wav)' });
+route('POST', '/api/tournaments/:id/soundboard/play', soundboard.play);
 
 // Fixtures and matches
 route('GET', '/api/tournaments/:id/matches', matches.matches);

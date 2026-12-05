@@ -82,6 +82,9 @@ import type { CsvRecord } from '@/lib/import/csv';
 import { checkPlayers, checkTeams } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
+import { parseSfxMessage } from '@/lib/cloudflare/realtime';
+import type { SfxMessage, SoundSearchHit, SoundSearchResult, SoundboardConfig } from '@/lib/soundboard/types';
+import { normalizeSoundboard, padVolume, soundboardOf, soundboardProblem } from '@/features/soundboard/config';
 
 // ============================================================================
 // LOCAL DEMO STORE (docs/design/MULTI_TENANT.md section 5)
@@ -654,6 +657,142 @@ function demoAssignFree(s: LocalSlice, tournamentId: string, playerId: string, t
     team,
   });
 }
+// ============================================================================
+// SOUNDBOARD (offline demo store; the Worker side is worker/routes/soundboard.ts)
+// ============================================================================
+/**
+ * Demo stand-ins for the myinstants search: free (CC0) clips already shipped in public/assets/sfx,
+ * so "import" just keeps the URL and every tab can play it (same origin, no network).
+ */
+export const DEMO_SOUNDS: readonly (SoundSearchHit & { tags: string })[] = [
+  { title: 'Air horn', slug: 'demo-air-horn', url: '/assets/sfx/home-colours/horn.mp3', tags: 'meme horn airhorn stadium' },
+  { title: 'Crowd roar', slug: 'demo-crowd-roar', url: '/assets/sfx/deadline-day/roar.mp3', tags: 'meme crowd roar goal' },
+  { title: 'Big cheer', slug: 'demo-big-cheer', url: '/assets/sfx/hammer/cheer.mp3', tags: 'meme cheer crowd win' },
+  { title: 'Victory fanfare', slug: 'demo-fanfare', url: '/assets/sfx/hammer/fanfare.mp3', tags: 'meme fanfare trumpet win' },
+  { title: 'Gavel bang', slug: 'demo-gavel', url: '/assets/sfx/hammer/gavel.mp3', tags: 'meme gavel sold hammer' },
+  { title: 'Drum hit', slug: 'demo-drum', url: '/assets/sfx/home-colours/drum.mp3', tags: 'meme drum ba dum tss' },
+  { title: 'Dramatic sting', slug: 'demo-sting', url: '/assets/sfx/deadline-day/sting.mp3', tags: 'meme dramatic sting suspense' },
+  { title: 'Applause', slug: 'demo-applause', url: '/assets/sfx/solari/applause.mp3', tags: 'meme applause clap' },
+  { title: 'Party popper', slug: 'demo-popper', url: '/assets/sfx/tinker/popper.mp3', tags: 'meme party popper pop' },
+  { title: 'Whoosh fly-by', slug: 'demo-flyby', url: '/assets/sfx/pit-wall/flyby.mp3', tags: 'meme whoosh flyby fast' },
+  { title: 'Bass drop', slug: 'demo-bass-drop', url: '/assets/sfx/kit-launch/bass.mp3', tags: 'meme bass drop' },
+  { title: 'Riser', slug: 'demo-riser', url: '/assets/sfx/kit-launch/riser.mp3', tags: 'meme riser build up' },
+  { title: 'Chime', slug: 'demo-chime', url: '/assets/sfx/solari/chime.mp3', tags: 'meme chime ding' },
+  { title: 'Rubber stamp', slug: 'demo-stamp', url: '/assets/sfx/matchday-press/stamp.mp3', tags: 'meme stamp approved' },
+];
+const DEMO_SOUND_PAGE = 8;
+/** Uploads are kept in the demo store as data URLs, so they are capped well below the live 1 MB. */
+export const DEMO_UPLOAD_MAX_BYTES = 256_000;
+/** Same-origin tabs hear soundboard presses on this BroadcastChannel (the demo "AuctionRoom"). */
+export const DEMO_SFX_CHANNEL = 'tinker-soundboard';
+
+/** A pad URL the demo accepts: a shipped clip or a data URL from an upload. */
+export function isDemoSoundUrl(url: string): boolean {
+  return /^\/assets\/sfx\/[a-z0-9-]+\/[a-z0-9_-]+\.(mp3|ogg|wav)$/.test(url) || /^data:audio\/(mpeg|ogg|wav);base64,/.test(url);
+}
+
+function requireDemoOrganiser(what: string): void {
+  if (isSupabaseConfigured()) throw new NotSupported('The soundboard needs the Cloudflare backend or the offline demo.');
+  if (!demoTournamentRole()) throw new LocalDemoError(403, 'forbidden', `Only the tournament admins can ${what}.`);
+}
+
+function blobToDataUrl(blob: Blob, type: string): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result).replace(/^data:[^;,]*/, `data:${type}`));
+      r.onerror = () => reject(new LocalDemoError(400, 'bad_request', 'Could not read that file.'));
+      r.readAsDataURL(blob);
+    });
+  }
+  return blob.arrayBuffer().then(buf => {
+    let bin = '';
+    new Uint8Array(buf).forEach(b => (bin += String.fromCharCode(b)));
+    return `data:${type};base64,${btoa(bin)}`;
+  });
+}
+
+/** The offline demo's soundboard API (same shapes and checks as the Worker's). */
+export const demoSoundboard = {
+  /** Built-in sample list filtered by every word of `q` ("meme" / empty: all of them). */
+  search(q: string, page = 1): SoundSearchResult {
+    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = DEMO_SOUNDS.filter(s => words.every(w => `${s.title} ${s.tags}`.toLowerCase().includes(w)));
+    const p = Math.max(1, Math.floor(page) || 1);
+    const results = all.slice((p - 1) * DEMO_SOUND_PAGE, p * DEMO_SOUND_PAGE).map(({ title, url, slug }) => ({ title, url, slug }));
+    return { results, page: p, hasMore: all.length > p * DEMO_SOUND_PAGE };
+  },
+
+  /** "Import" a sample: the demo keeps its URL. */
+  importSound(tournamentId: string, url: string): { url: string; bytes: number } {
+    requireDemoOrganiser('add sounds');
+    localStore.slice(tournamentId);
+    const hit = DEMO_SOUNDS.find(s => s.url === url);
+    if (!hit) throw new LocalDemoError(400, 'bad_request', 'The offline demo can only add its sample sounds.');
+    return { url: hit.url, bytes: 0 };
+  },
+
+  /** Keep an uploaded clip as a data URL (mp3 / ogg / wav, at most DEMO_UPLOAD_MAX_BYTES). */
+  async uploadSound(tournamentId: string, file: Blob, type: string): Promise<{ url: string; bytes: number }> {
+    requireDemoOrganiser('upload sounds');
+    localStore.slice(tournamentId);
+    if (!['audio/mpeg', 'audio/ogg', 'audio/wav'].includes(type)) throw new LocalDemoError(415, 'unsupported_media_type', 'Upload an mp3, ogg or wav file.');
+    if (file.size === 0) throw new LocalDemoError(400, 'bad_request', 'That file is empty.');
+    if (file.size > DEMO_UPLOAD_MAX_BYTES) {
+      throw new LocalDemoError(413, 'too_large', `The offline demo keeps uploads up to ${Math.round(DEMO_UPLOAD_MAX_BYTES / 1000)} KB (the live server takes up to 1 MB).`);
+    }
+    return { url: await blobToDataUrl(file, type), bytes: file.size };
+  },
+
+  /** Save the board into the demo tournament's settings (extra_settings.soundboard). */
+  save(tournamentId: string, config: SoundboardConfig): TournamentSettings {
+    requireDemoOrganiser('change the soundboard');
+    const problem = soundboardProblem(config, isDemoSoundUrl);
+    if (problem) throw new LocalDemoError(400, 'bad_request', problem);
+    const s = localStore.slice(tournamentId);
+    const extra = s.settings.extra_settings && typeof s.settings.extra_settings === 'object' ? s.settings.extra_settings : {};
+    s.settings = { ...s.settings, extra_settings: { ...extra, soundboard: normalizeSoundboard(config) }, updated_at: new Date().toISOString() };
+    localStore.saveToStorage(s);
+    return s.settings;
+  },
+
+  /** A pad press: unless the target is 'console', every other tab of this tournament hears it. */
+  play(tournamentId: string, padId: string, now = new Date()): { ok: true; broadcast: boolean; sent: number } {
+    requireDemoOrganiser('play the soundboard');
+    const s = localStore.slice(tournamentId);
+    const board = soundboardOf(s.settings);
+    const pad = board.pads.find(p => p.id === padId);
+    if (!pad) throw new LocalDemoError(404, 'not_found', 'That pad is not on the saved soundboard. Save first.');
+    if (board.target === 'console') return { ok: true, broadcast: false, sent: 0 };
+    const msg: SfxMessage = { type: 'sfx', topic: 'auction', url: pad.url, volume: padVolume(board, pad), padId: pad.id, label: pad.label, at: now.toISOString() };
+    let sent = 0;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel(DEMO_SFX_CHANNEL);
+        ch.postMessage({ tournamentId: s.tournament.id, msg });
+        ch.close();
+        sent = 1;
+      }
+    } catch {
+      // no BroadcastChannel (old browser, Node): nothing to deliver
+    }
+    return { ok: true, broadcast: true, sent };
+  },
+};
+
+/** Demo soundboard presses for a tournament, from other tabs (the demo's realtime "sfx" frames). */
+export function subscribeDemoSfx(tournamentId: string, onSfx: (msg: SfxMessage) => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const ch = new BroadcastChannel(DEMO_SFX_CHANNEL);
+  ch.onmessage = (ev: MessageEvent) => {
+    const data = ev.data as { tournamentId?: unknown; msg?: unknown } | null;
+    if (!data || data.tournamentId !== tournamentId) return;
+    const msg = parseSfxMessage(data.msg);
+    if (msg) onSfx(msg);
+  };
+  return () => ch.close();
+}
+
 // ============================================================================
 // DATA SERVICE IMPLEMENTATION (Supabase when configured, else the offline demo store)
 // ============================================================================

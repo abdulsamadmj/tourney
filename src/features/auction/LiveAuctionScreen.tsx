@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
@@ -19,6 +19,7 @@ import {
 } from './live';
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
+import { useSoundboardSfx } from './useSoundboardSfx';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -76,6 +77,8 @@ export const LiveAuctionScreen: React.FC = () => {
   // Intensity (reads the bidding; drives the narrator and the theme hook). One per page.
   const intensity = useAuctionIntensity(live);
   useAnnouncer(live, experience, { context: 'screen', intensity });
+  // Soundboard presses from the admin's soundboard console (every theme).
+  useSoundboardSfx(useOptionalTournament()?.tournament.id);
   const chrome = useChromeActive();
   // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
   // (packs / reveals mark themselves busy).

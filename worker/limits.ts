@@ -57,6 +57,8 @@ export const RATE_BUCKETS = {
   memberInvite: 'member_invite',
   oauthStart: 'oauth_start',
   narrationClip: 'narration_clip',
+  soundStore: 'sound_store',
+  soundSearch: 'sound_search',
 } as const;
 
 /** POST /api/auth/google/start with intent `continue`: per IP per hour. */
@@ -120,6 +122,29 @@ export const narrationClipRateRule = (tournamentId: string): RateRule => ({
   max: NARRATION_CLIPS_PER_TOURNAMENT_DAY,
   windowSec: DAY,
   message: 'Too many new commentary clips today for this tournament. Try again tomorrow.',
+});
+
+/** Soundboard (worker/routes/soundboard.ts): new sounds stored per tournament per day (imports + uploads). */
+export const SOUNDS_STORED_PER_TOURNAMENT_DAY = 100;
+/** Most stored sound files per tournament (a board has at most 24 pads; the rest is spare). */
+export const MAX_SOUNDS_PER_TOURNAMENT = 200;
+/** myinstants searches per organiser per hour (cached answers count too). */
+export const SOUND_SEARCHES_PER_USER_HOUR = 300;
+
+export const soundStoreRateRule = (tournamentId: string): RateRule => ({
+  bucket: RATE_BUCKETS.soundStore,
+  key: tournamentId,
+  max: SOUNDS_STORED_PER_TOURNAMENT_DAY,
+  windowSec: DAY,
+  message: 'Too many new sounds today for this tournament. Try again tomorrow.',
+});
+
+export const soundSearchRateRule = (userId: string): RateRule => ({
+  bucket: RATE_BUCKETS.soundSearch,
+  key: userId,
+  max: SOUND_SEARCHES_PER_USER_HOUR,
+  windowSec: HOUR,
+  message: 'Too many sound searches. Try again in a while.',
 });
 
 export interface RateRule {

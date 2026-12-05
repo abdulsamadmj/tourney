@@ -61,6 +61,7 @@ import { AdminAuctionController } from '@/features/auction/AdminAuctionControlle
 import { AdminFixturesPage } from '@/features/fixtures/AdminFixturesPage';
 import { AdminMatchScorerPage } from '@/features/matches/AdminMatchScorerPage';
 import { CaptainProvisioningPage } from '@/features/admin/CaptainProvisioningPage';
+import { SoundboardConsole } from '@/features/soundboard/SoundboardConsole';
 
 // Captain Pages
 import { CaptainOverview } from '@/features/captain/CaptainOverview';
@@ -150,6 +151,16 @@ export const App: React.FC = () => {
                   <Route path="teams" element={<PublicTeamsPage />} />
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
                 </Route>
+
+                {/* Soundboard console: organisers only, full screen in its own tab (no admin rail) */}
+                <Route
+                  path="admin/soundboard"
+                  element={
+                    <RequireTournamentRole need="manager">
+                      <SoundboardConsole />
+                    </RequireTournamentRole>
+                  }
+                />
 
                 {/* Organisers of this tournament (owner or co-admin) */}
                 <Route
