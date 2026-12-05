@@ -148,6 +148,12 @@ export interface Player {
   stats: PlayerStats;
   notes: string | null;
   registration_status: RegistrationStatus;
+  /**
+   * Normalised `+<country><number>` (src/lib/phone.ts), or null. Private: the Worker sends it only to
+   * the tournament's owner, co-admins and platform admins, and to the captain of the player's team
+   * (their own squad); everywhere else the key is absent.
+   */
+  phone?: string | null;
   created_at: string;
   updated_at: string;
 }

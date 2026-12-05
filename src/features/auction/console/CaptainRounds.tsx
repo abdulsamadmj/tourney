@@ -9,6 +9,8 @@ import { useRoundsVisuals } from '@/features/auction/rounds';
 import { memberCount, useStageSize, type LiveAuctionState } from '../live';
 import { PlayerPhoto } from './PlayerPhoto';
 import { TeamCrest, useTeamPaint } from './TeamCrest';
+import { WhatsAppButton } from '@/components/ui/WhatsAppButton';
+import { useSquadPhones } from '@/features/captain/useSquadPhones';
 import {
   acquisitionLabel,
   captainRoundMode,
@@ -461,6 +463,9 @@ export const CaptainFinalSquad: React.FC<{
 }> = ({ live, myTeam, maxSquad, strip, lookup }) => {
   const members = useMemo(() => sortSquad(withPlayers(myTeam.members, lookup)), [myTeam.members, lookup]);
   const randomIds = useMemo(() => new Set(live.randomised.map(ap => ap.player_id)), [live.randomised]);
+  // WhatsApp buttons: the live snapshot carries no phones, so they come from the players list (own squad only).
+  const squadIds = useMemo(() => members.map(m => m.player_id), [members]);
+  const phones = useSquadPhones(myTeam.tournament_id, squadIds);
   const spent = members.reduce((s, m) => s + (m.assignment_type === 'auction_acquired' ? m.acquisition_price : 0), 0);
   return (
     <div
@@ -485,6 +490,7 @@ export const CaptainFinalSquad: React.FC<{
                 <p className="font-mono text-[10.5px] text-muted">{m.player?.position ?? ''}</p>
               </div>
               <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted">{acquisitionLabel(m, randomIds)}</span>
+              <WhatsAppButton phone={phones[m.player_id]} name={m.player?.full_name ?? 'player'} />
             </li>
           ))}
           {members.length === 0 && <li className="px-3 py-4 font-mono text-xs text-muted">No players yet</li>}

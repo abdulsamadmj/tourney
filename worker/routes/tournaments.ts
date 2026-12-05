@@ -7,6 +7,7 @@ import {
   viewError,
   notify,
   ownerTournament,
+  phoneScope,
   requireRowRole,
   requireTournamentRole,
   requireUser,
@@ -32,6 +33,7 @@ import { extraSettingsPatch } from '../../src/lib/tournament/theme';
 import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/tournament/soundboard';
 import { storedSoundsProblem } from './soundboard';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
+import { normalizePhone } from '../../src/lib/phone';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
 
@@ -41,8 +43,18 @@ function encodeOrThrow(table: TableName, body: Record<string, unknown>, allowed:
   return values;
 }
 
-/** UPDATE `table` SET <values>, updated_at WHERE id = ?; returns the decoded row. */
-async function updateRow<T>(db: D1Database, table: TableName, where: { col: string; val: string }, values: Record<string, unknown>, touch = true): Promise<T> {
+/**
+ * UPDATE `table` SET <values>, updated_at WHERE id = ?; returns the decoded row (private columns
+ * only with `keepPrivate`: the caller has checked the viewer may see them).
+ */
+async function updateRow<T>(
+  db: D1Database,
+  table: TableName,
+  where: { col: string; val: string },
+  values: Record<string, unknown>,
+  touch = true,
+  keepPrivate = false,
+): Promise<T> {
   const sets = Object.keys(values).map(k => `${k} = ?`);
   if (touch) sets.push('updated_at = ?');
   const binds = [...Object.values(values), ...(touch ? [nowIso()] : [])];
@@ -50,16 +62,16 @@ async function updateRow<T>(db: D1Database, table: TableName, where: { col: stri
     ? await db.prepare(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${where.col} = ? RETURNING *`).bind(...binds, where.val).first<Record<string, unknown>>()
     : await db.prepare(`SELECT * FROM ${table} WHERE ${where.col} = ?`).bind(where.val).first<Record<string, unknown>>();
   if (!row) throw notFound();
-  return decodeRow<T>(table, row);
+  return decodeRow<T>(table, row, { keepPrivate });
 }
 
-async function insertRow<T>(db: D1Database, table: TableName, values: Record<string, unknown>): Promise<T> {
+async function insertRow<T>(db: D1Database, table: TableName, values: Record<string, unknown>, keepPrivate = false): Promise<T> {
   const cols = Object.keys(values);
   const row = await db
     .prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING *`)
     .bind(...Object.values(values))
     .first<Record<string, unknown>>();
-  return decodeRow<T>(table, row!);
+  return decodeRow<T>(table, row!, { keepPrivate });
 }
 
 export const slugify = (name: string) =>
@@ -244,16 +256,20 @@ export async function standings(c: Ctx, p: Record<string, string>): Promise<Resp
 
 // ---------------------------------------------------------------- teams
 
-/** GET /api/tournaments/:id/teams: teams with wallet and members[].player */
+/**
+ * GET /api/tournaments/:id/teams: teams with wallet and members[].player. members[].player.phone
+ * for the tournament's admins (every team) and a captain (their own team only); see phoneScope.
+ */
 export async function teams(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
-  return json(await listTeams(c.env.DB, { tournamentId: p.id }));
+  return json(await listTeams(c.env.DB, { tournamentId: p.id }, await phoneScope(c, p.id)));
 }
 
-/** GET /api/teams/:id */
+/** GET /api/teams/:id (phones as for the teams list: admins, or this team's captain). */
 export async function team(c: Ctx, p: Record<string, string>): Promise<Response> {
-  await visibleTournament(c, await ownerTournament(c, 'teams', p.id));
-  const [t] = await listTeams(c.env.DB, { teamId: p.id });
+  const tournamentId = await ownerTournament(c, 'teams', p.id);
+  await visibleTournament(c, tournamentId);
+  const [t] = await listTeams(c.env.DB, { teamId: p.id }, await phoneScope(c, tournamentId));
   if (!t) throw notFound('Team not found');
   return json(t);
 }
@@ -349,13 +365,24 @@ export async function deleteTeam(c: Ctx, p: Record<string, string>): Promise<Res
 
 // ---------------------------------------------------------------- players
 
-/** GET /api/tournaments/:id/players (rating desc) */
+/**
+ * GET /api/tournaments/:id/players (rating desc). `phone` for the tournament's admins (every
+ * player) and a captain (their own squad only); nobody else gets it (phoneScope).
+ */
 export async function players(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
-  return json(await listPlayers(c.env.DB, p.id));
+  return json(await listPlayers(c.env.DB, p.id, await phoneScope(c, p.id)));
 }
 
-const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'stats', 'notes', 'registration_status'] as const;
+const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'stats', 'notes', 'registration_status', 'phone'] as const;
+
+/** `phone` of a player body normalised in place (src/lib/phone.ts); 400 when it is not a phone number. */
+function normalizePhoneField(fields: Record<string, unknown>): void {
+  if (!('phone' in fields) || fields.phone === undefined) return;
+  const r = normalizePhone(fields.phone);
+  if (!r.ok) throw badRequest(`phone ${r.error}`, [{ field: 'phone', message: r.error }]);
+  fields.phone = r.value;
+}
 
 /**
  * `team_id` in a player body: undefined = leave the squad alone, null = no team, else a team id.
@@ -516,6 +543,7 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   requireTournamentRole(c, tournamentId, 'admin');
   if (!str(body, 'full_name', { required: true, max: 120 })?.trim()) throw badRequest('full_name is required');
   const { team_id: _team, ...fields } = body;
+  normalizePhoneField(fields);
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   if (!values.position) throw badRequest('position is required');
   const teamId = teamIdOf(body);
@@ -537,14 +565,13 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   const fresh: Placement = { status, member: null, pool: null };
   const plan = await placementPlan(db, tournamentId, playerId, fresh, { status, teamId, jersey: undefined });
   const now = nowIso();
-  const player = await insertRow<Player>(db, 'players', {
-    registration_status: 'auction_pool',
-    ...values,
-    id: playerId,
-    tournament_id: tournamentId,
-    created_at: now,
-    updated_at: now,
-  });
+  // Admin-only route: the answer keeps the phone.
+  const player = await insertRow<Player>(
+    db,
+    'players',
+    { registration_status: 'auction_pool', ...values, id: playerId, tournament_id: tournamentId, created_at: now, updated_at: now },
+    true,
+  );
   if (plan.length) await db.batch(plan);
   notify(c, tournamentId, 'auction', 'player');
   return json(player, 201);
@@ -559,6 +586,7 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
   const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');
   const body = await readJson(c.request);
   const { team_id: _team, ...fields } = body;
+  normalizePhoneField(fields);
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   const db = c.env.DB;
   const before = await placementOf(db, tournamentId, p.id);
@@ -567,7 +595,7 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
     teamId: teamIdOf(body),
     jersey: 'player_number' in values ? (values.player_number as number | null) : undefined,
   });
-  const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values);
+  const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values, true, true);
   if (plan.length) await db.batch(plan);
   notify(c, player.tournament_id, 'auction', 'player');
   if (plan.length) notify(c, player.tournament_id, 'auction', 'team');

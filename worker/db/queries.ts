@@ -18,13 +18,28 @@ import type {
   Tournament,
   TournamentSettings,
 } from '../../src/types/database.types';
-import { decodeRow, type TableName } from '../schema';
+import { decodeRow, stripPrivate, type TableName } from '../schema';
 
 type Row = Record<string, unknown>;
 
 const decodeAll = <T>(table: TableName, rows: Row[]): T[] => rows.map(r => decodeRow<T>(table, r));
 
 const byId = <T extends { id: string }>(list: T[]): Map<string, T> => new Map(list.map(x => [x.id, x]));
+
+/**
+ * Whose phone numbers (players.phone, 0011) a response may carry: every player of the tournament
+ * ('all': owner, co-admins, platform admins), the players on these teams (their captain), or
+ * nobody (null, the default: the public, other captains, the live snapshot). Worked out per
+ * request by worker/context.ts phoneScope.
+ */
+export type PhoneScope = 'all' | { teamIds: readonly string[] } | null;
+
+const phonesFor = (scope: PhoneScope, teamId: string | null | undefined): boolean =>
+  scope === 'all' || (!!scope && !!teamId && scope.teamIds.includes(teamId));
+
+/** Player rows decoded with phone kept only when `scope` is not null (callers strip per team). */
+const decodePlayers = (rows: Row[], scope: PhoneScope): Player[] =>
+  rows.map(r => decodeRow<Player>('players', r, { keepPrivate: scope !== null }));
 
 /** Tournament by id or slug; null when neither is given or nothing matches (never "the first one"). */
 export async function findTournament(db: D1Database, opts: { slug?: string; id?: string }): Promise<Tournament | null> {
@@ -47,8 +62,11 @@ export async function findSettings(db: D1Database, tournamentId: string): Promis
   return row ? decodeRow<TournamentSettings>('tournament_settings', row) : null;
 }
 
-/** Teams with `wallet` (object or null) and `members` (each with `player`). */
-export async function listTeams(db: D1Database, filter: { tournamentId?: string; teamId?: string }): Promise<Team[]> {
+/**
+ * Teams with `wallet` (object or null) and `members` (each with `player`). `member.player.phone`
+ * only for the teams `phones` allows (PhoneScope; none by default).
+ */
+export async function listTeams(db: D1Database, filter: { tournamentId?: string; teamId?: string }, phones: PhoneScope = null): Promise<Team[]> {
   const [col, val] = filter.teamId ? ['id', filter.teamId] : ['tournament_id', filter.tournamentId!];
   const teamWhere = `team_id IN (SELECT id FROM teams WHERE ${col} = ?1)`;
   const [teamsRes, walletsRes, membersRes, playersRes] = await db.batch([
@@ -60,21 +78,31 @@ export async function listTeams(db: D1Database, filter: { tournamentId?: string;
   const teams = decodeAll<Team>('teams', teamsRes.results as Row[]);
   const wallets = decodeAll<TeamWallet>('team_wallets', walletsRes.results as Row[]);
   const members = decodeAll<TeamMember>('team_members', membersRes.results as Row[]);
-  const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
+  const players = byId(decodePlayers(playersRes.results as Row[], phones));
   const walletByTeam = new Map(wallets.map(w => [w.team_id, w]));
-  return teams.map(t => ({
-    ...t,
-    wallet: walletByTeam.get(t.id) ?? undefined,
-    members: members.filter(m => m.team_id === t.id).map(m => ({ ...m, player: players.get(m.player_id) })),
-  }));
+  return teams.map(t => {
+    const keep = phonesFor(phones, t.id);
+    return {
+      ...t,
+      wallet: walletByTeam.get(t.id) ?? undefined,
+      members: members
+        .filter(m => m.team_id === t.id)
+        .map(m => {
+          const player = players.get(m.player_id);
+          return { ...m, player: player && !keep ? stripPrivate('players', player) : player };
+        }),
+    };
+  });
 }
 
-export async function listPlayers(db: D1Database, tournamentId: string): Promise<Player[]> {
-  const { results } = await db
-    .prepare('SELECT * FROM players WHERE tournament_id = ? ORDER BY rating DESC, full_name')
-    .bind(tournamentId)
-    .all<Row>();
-  return decodeAll<Player>('players', results);
+/** Players by rating. `phone` only for the players `phones` allows (PhoneScope; none by default). */
+export async function listPlayers(db: D1Database, tournamentId: string, phones: PhoneScope = null): Promise<Player[]> {
+  const all = db.prepare('SELECT * FROM players WHERE tournament_id = ?1 ORDER BY rating DESC, full_name').bind(tournamentId);
+  if (phones === null || phones === 'all') return decodePlayers((await all.all<Row>()).results, phones);
+  // A captain's scope: which team each player is on.
+  const [playersRes, squadRes] = await db.batch([all, db.prepare('SELECT player_id, team_id FROM team_members WHERE tournament_id = ?1').bind(tournamentId)]);
+  const teamOf = new Map((squadRes.results as { player_id: string; team_id: string }[]).map(r => [r.player_id, r.team_id]));
+  return decodePlayers(playersRes.results as Row[], phones).map(p => (phonesFor(phones, teamOf.get(p.id)) ? p : stripPrivate('players', p)));
 }
 
 export async function getAuction(db: D1Database, tournamentId: string): Promise<Auction | null> {

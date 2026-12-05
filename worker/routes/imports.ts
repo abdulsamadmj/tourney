@@ -222,6 +222,7 @@ export async function players(c: Ctx): Promise<Response> {
       rating: row.rating,
       notes: row.notes,
       registration_status: row.registration_status,
+      phone: row.phone,
       created_at: at,
       updated_at: at,
     });
@@ -251,7 +252,7 @@ export async function players(c: Ctx): Promise<Response> {
     bulkInsert(
       db,
       'players',
-      ['id', 'tournament_id', 'full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'notes', 'registration_status', 'created_at', 'updated_at'],
+      ['id', 'tournament_id', 'full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'notes', 'registration_status', 'phone', 'created_at', 'updated_at'],
       playerRows,
     ),
     bulkInsert(db, 'auction_players', ['id', 'tournament_id', 'player_id', 'order_index', 'status', 'starting_bid'], catalogue),

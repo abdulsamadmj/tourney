@@ -14,7 +14,7 @@ import type { SessionInfo, Actor, TournamentRole } from './auth/session';
 import { HttpError, forbidden, notFound, unauthorized } from './http';
 import type { Topic } from './auction/room';
 import type { Tournament } from '../src/types/database.types';
-import { findTournament } from './db/queries';
+import { findTournament, type PhoneScope } from './db/queries';
 
 export interface Ctx {
   request: Request;
@@ -139,6 +139,22 @@ export async function visibleTournament(c: Ctx, tournamentId: string): Promise<T
   const err = viewError(c, t);
   if (err) throw err;
   return t;
+}
+
+/**
+ * Whose player phone numbers (players.phone, 0011) this session may read in a tournament: every
+ * player for its owner, co-admins and platform admins ('all'); the squads of the teams a captain
+ * of the tournament captains; nobody otherwise (the public, organisers of other tournaments).
+ * Call after the visibility check.
+ */
+export async function phoneScope(c: Ctx, tournamentId: string): Promise<PhoneScope> {
+  const role = tournamentRole(c, tournamentId);
+  if (roleAtLeast(role, 'admin')) return 'all';
+  if (role !== 'captain') return null;
+  const { results } = await c.env.DB.prepare('SELECT id FROM teams WHERE captain_user_id = ? AND tournament_id = ?')
+    .bind(c.session!.actor.userId, tournamentId)
+    .all<{ id: string }>();
+  return results.length ? { teamIds: results.map(r => r.id) } : null;
 }
 
 /**

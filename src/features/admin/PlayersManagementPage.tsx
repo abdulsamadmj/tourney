@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { PositionBadge } from '@/components/ui/Badge';
-import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid } from 'lucide-react';
+import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid, Phone } from 'lucide-react';
+import { formatPhone, normalizePhone } from '@/lib/phone';
 import { motion, useReducedMotion } from 'motion/react';
 import { FileSpreadsheet, Images } from 'lucide-react';
 import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
@@ -59,6 +60,8 @@ export const PlayersManagementPage: React.FC = () => {
   const [playerNumber, setPlayerNumber] = useState('');
   const [rating, setRating] = useState<number>(80);
   const [notes, setNotes] = useState('');
+  /** As typed; normalised (+91 default) by normalizePhone on save, and again by the Worker. */
+  const [phone, setPhone] = useState('');
   const [regStatus, setRegStatus] = useState<RegistrationStatus>('auction_pool');
   /** Squad ('' = no team). For an auction pool player, choosing one takes them out of the auction. */
   const [teamId, setTeamId] = useState('');
@@ -109,6 +112,7 @@ export const PlayersManagementPage: React.FC = () => {
     setPlayerNumber('');
     setRating(80);
     setNotes('');
+    setPhone('');
     setRegStatus('auction_pool');
     setTeamId('');
     setIsAddModalOpen(true);
@@ -123,12 +127,20 @@ export const PlayersManagementPage: React.FC = () => {
     setPlayerNumber(p.player_number == null ? '' : String(p.player_number));
     setRating(p.rating || 80);
     setNotes(p.notes || '');
+    setPhone(formatPhone(p.phone));
     setRegStatus(p.registration_status);
     setTeamId(playerTeamMap[p.id]?.id ?? '');
     setIsEditModalOpen(true);
   };
 
   const jerseyValue = () => (playerNumber.trim() === '' ? null : Number(playerNumber));
+  /** The phone to save (null = none), or undefined after telling the admin it is not a number. */
+  const phoneValue = (): string | null | undefined => {
+    const r = normalizePhone(phone);
+    if (r.ok) return r.value;
+    error('Check the phone number', `Phone ${r.error}.`);
+    return undefined;
+  };
   /**
    * Status and team to save: an auction pool player given a team is assigned to it directly (taken
    * out of the auction, pre-registered), the same as the console's Assign to team, free.
@@ -175,6 +187,8 @@ export const PlayersManagementPage: React.FC = () => {
 
   const handleCreatePlayer = async (e: React.FormEvent) => {
     e.preventDefault();
+    const phoneToSave = phoneValue();
+    if (phoneToSave === undefined) return;
     try {
       setIsSubmitting(true);
       const { tournament } = await dataService.getTournament();
@@ -188,6 +202,7 @@ export const PlayersManagementPage: React.FC = () => {
         rating,
         stats: {},
         notes: notes || null,
+        phone: phoneToSave,
         ...placement(),
       });
       success('Player Registered', `${fullName} added to ${teamId ? teams.find(t => t.id === teamId)?.name ?? 'the team' : regStatus.replace('_', ' ')}.`);
@@ -203,6 +218,8 @@ export const PlayersManagementPage: React.FC = () => {
   const handleUpdatePlayer = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPlayer) return;
+    const phoneToSave = phoneValue();
+    if (phoneToSave === undefined) return;
     try {
       setIsSubmitting(true);
       await dataService.updatePlayer(selectedPlayer.id, {
@@ -214,6 +231,7 @@ export const PlayersManagementPage: React.FC = () => {
         rating,
         stats: {},
         notes: notes || null,
+        phone: phoneToSave,
         // A player bought at auction keeps the team the sale gave them.
         ...(soldTo ? { registration_status: regStatus } : placement()),
       });
@@ -382,6 +400,7 @@ export const PlayersManagementPage: React.FC = () => {
                   <th className="px-3 py-2.5 font-semibold text-right">Rating</th>
                   <th className="px-3 py-2.5 font-semibold">Pool</th>
                   <th className="px-3 py-2.5 font-semibold">Team</th>
+                  <th className="px-3 py-2.5 font-semibold">Phone</th>
                   <th className="px-4 py-2.5 font-semibold text-right">
                     <span className="sr-only">Actions</span>
                   </th>
@@ -432,6 +451,16 @@ export const PlayersManagementPage: React.FC = () => {
                           </span>
                         ) : (
                           <span className="text-muted text-xs">Unassigned</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 whitespace-nowrap" data-testid="player-phone-cell">
+                        {player.phone ? (
+                          <span className="inline-flex items-center gap-1.5 font-mono text-xs tabular-nums text-ink">
+                            <Phone className="w-3 h-3 text-muted" aria-hidden="true" />
+                            {formatPhone(player.phone)}
+                          </span>
+                        ) : (
+                          <span className="text-muted text-xs">-</span>
                         )}
                       </td>
                       <td className="px-4 py-2">
@@ -654,6 +683,20 @@ export const PlayersManagementPage: React.FC = () => {
                 onChange={(e) => setRating(parseInt(e.target.value) || 80)}
                 className="tf-input w-full font-mono tabular-nums font-bold"
               />
+            </Field>
+
+            <Field label="Phone (WhatsApp)" className="sm:col-span-2">
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="off"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+91 98765 43210"
+                className="tf-input w-full font-mono tabular-nums"
+                data-testid="player-phone"
+              />
+              <p className="text-xs text-muted pt-1">Optional. Only admins and the captain of the player's team see it.</p>
             </Field>
 
             <div className="sm:col-span-2">

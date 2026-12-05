@@ -84,6 +84,7 @@ import { BACKEND } from '@/lib/backend';
 import { fairPick } from '@/lib/fairRandom';
 import type { CsvRecord } from '@/lib/import/csv';
 import { checkPlayers, checkTeams } from '@/lib/import/rules';
+import { normalizePhone } from '@/lib/phone';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
 import { parseSfxMessage } from '@/lib/cloudflare/realtime';
@@ -911,6 +912,21 @@ async function uploadLegacyImage(bucket: 'player-photos' | 'team-logos', kind: I
   return supabase.storage.from(bucket).getPublicUrl(filePath).data.publicUrl;
 }
 
+/**
+ * `phone` of a player write normalised like the Worker does (src/lib/phone.ts); throws on a bad
+ * number. The legacy Supabase project has no phone column, so it is dropped there.
+ */
+function localPhone<T extends { phone?: string | null }>(data: T): T {
+  if (!('phone' in data) || data.phone === undefined) return data;
+  if (isSupabaseConfigured()) {
+    const { phone: _phone, ...rest } = data;
+    return rest as T;
+  }
+  const r = normalizePhone(data.phone);
+  if (!r.ok) throw new Error(`Phone ${r.error}`);
+  return { ...data, phone: r.value };
+}
+
 /** createPlayer / updatePlayer input: `team_id` puts a pre-registered player in a squad (null = none). */
 export type PlayerInput = Omit<Player, 'id' | 'created_at' | 'updated_at'> & { team_id?: string | null };
 export type PlayerUpdate = Partial<Player> & { team_id?: string | null };
@@ -1452,7 +1468,8 @@ const legacyDataService = {
   },
 
   async createPlayer(input: PlayerInput): Promise<Player> {
-    const { team_id: teamId, ...playerData } = input;
+    const { team_id: teamId, ...rawData } = input;
+    const playerData = localPhone(rawData);
     const s = localStore.slice(playerData.tournament_id);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -1499,7 +1516,8 @@ const legacyDataService = {
   },
 
   async updatePlayer(playerId: string, input: PlayerUpdate): Promise<Player> {
-    const { team_id: teamId, ...updates } = input;
+    const { team_id: teamId, ...rawUpdates } = input;
+    const updates = localPhone(rawUpdates);
     const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -2773,6 +2791,7 @@ const legacyDataService = {
         stats: { pace: 70, shooting: 70, passing: 70, defense: 70, physical: 70 },
         notes: row.notes,
         registration_status: row.registration_status,
+        phone: row.phone,
         created_at: now,
         updated_at: now,
       };

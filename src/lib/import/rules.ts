@@ -5,6 +5,7 @@
  * docs/cloudflare/BULK_IMPORT.md; keep the two in step.
  */
 import type { CsvRecord } from './csv';
+import { normalizePhone } from '../phone';
 
 export const MAX_IMPORT_ROWS = 500;
 export const POSITIONS = ['GK', 'DEF', 'MID', 'FWD', 'ALL_ROUNDER'] as const;
@@ -19,7 +20,7 @@ export const TEAM_COLUMNS = {
 
 export const PLAYER_COLUMNS = {
   required: ['full_name', 'position'],
-  optional: ['nickname', 'player_number', 'rating', 'registration_status', 'team', 'photo_url', 'notes', 'starting_bid'],
+  optional: ['nickname', 'player_number', 'rating', 'registration_status', 'team', 'photo_url', 'notes', 'starting_bid', 'phone'],
 } as const;
 
 export interface RowIssue {
@@ -61,6 +62,8 @@ export interface PlayerImportRow {
   notes: string | null;
   /** Auction pool only; null means the tournament's min_starting_bid. */
   starting_bid: number | null;
+  /** Normalised (src/lib/phone.ts: +<country><number>), or null. Private: admins and the player's captain only. */
+  phone: string | null;
 }
 
 export const slugify = (name: string) =>
@@ -263,6 +266,8 @@ export function checkPlayers(headers: string[], records: CsvRecord[], ctx: Playe
     if (startingBid !== null && status !== 'auction_pool') {
       errors.push({ line, field: 'starting_bid', message: 'starting_bid is only for auction_pool players' });
     }
+    const phone = normalizePhone(v.phone ?? '');
+    if (!phone.ok) errors.push({ line, field: 'phone', message: `phone ${phone.error}` });
 
     if (teamId && playerNumber !== null) {
       const used = numbersByTeam.get(teamId) ?? new Set<number>();
@@ -286,6 +291,7 @@ export function checkPlayers(headers: string[], records: CsvRecord[], ctx: Playe
         photo_url: photo,
         notes,
         starting_bid: status === 'auction_pool' ? startingBid : null,
+        phone: phone.ok ? phone.value : null,
       });
     }
   }

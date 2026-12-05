@@ -1,7 +1,7 @@
 # Deploying to Cloudflare
 
-Three runbooks in one page (plus the small additive rollouts, newest first: **Part I** auction
-phases `0010`, **Part H** auction automation `0009`):
+Three runbooks in one page (plus the small additive rollouts, newest first: **Part J** player
+phone `0011`, **Part I** auction phases `0010`, **Part H** auction automation `0009`):
 
 - **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
   passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
@@ -67,6 +67,43 @@ put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"
 ```
 
 A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part J: player phone numbers (0011)
+
+`0011_player_phone.sql` is additive (one nullable column, no default, no backfill), so it is safe
+to apply **before** pushing, and the Worker live now keeps working against it (it never reads the
+column). Apply it before the deploy: the new Worker reads and writes `players.phone` on every
+player create / update / import (`no such column: phone` until 0011 has run).
+
+| column | meaning |
+|---|---|
+| `players.phone` (NULL) | the player's phone (WhatsApp) number, stored as `+<country code><number>`, 8-15 digits (`+919876543210`). Normalised by the Worker (`src/lib/phone.ts`; 10 digits without a code get `+91`, `DEFAULT_COUNTRY_CODE`); a CHECK refuses anything else |
+
+**Private.** Only the tournament's owner, co-admins and platform admins (every player), and the
+captain of the player's team (their own squad, with a WhatsApp button) get `phone` back
+(`worker/context.ts` `phoneScope`). `decodeRow` drops it from every other answer
+(`worker/schema.ts` `PRIVATE_COLUMNS`): the public pages, the big screen, the live auction
+snapshot and its realtime pushes, other captains, Wrapped. Duplicating a tournament copies the
+numbers into the owner's copy.
+
+```bash
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"          # 0010_auction_phases.sql
+d1file migrations/0011_player_phone.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0011_player_phone.sql')"
+d1 "SELECT COUNT(*) AS n, COUNT(phone) AS with_phone FROM players"    # n = all players, with_phone 0
+d1 "SELECT sql FROM sqlite_master WHERE name = 'players'"             # ends with: phone TEXT CHECK (...)
+```
+
+Smoke check after the deploy: Admin → Players → edit a pre-registered player, Phone `98765 43210`,
+save; the list shows `+91 98765 43210`. Signed out, `GET /api/tournaments/<id>/players` has no
+`phone` key; that team's captain sees the WhatsApp button on **My Squad**.
+
+Rollback: the previous Worker ignores the column; nothing to undo. To wipe the numbers:
+`d1 "UPDATE players SET phone = NULL"`. Removing the column altogether (only with the previous
+Worker live, which never reads it): `d1 "ALTER TABLE players DROP COLUMN phone"` and
+`d1 "DELETE FROM d1_migrations WHERE name = '0011_player_phone.sql'"`.
 
 ---
 

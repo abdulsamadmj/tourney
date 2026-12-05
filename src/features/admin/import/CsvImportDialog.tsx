@@ -4,6 +4,7 @@ import { Modal } from '@/components/ui/Modal';
 import { Button, buttonClass } from '@/components/ui/Button';
 import { dataService } from '@/lib/supabase/dataService';
 import { parseCsvRecords, type CsvRecord } from '@/lib/import/csv';
+import { DEFAULT_COUNTRY_CODE } from '@/lib/phone';
 import { PLAYER_COLUMNS, TEAM_COLUMNS, checkPlayers, checkTeams, type RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { downloadInviteLinks } from '@/lib/import/download';
@@ -32,13 +33,14 @@ const RULES: Record<ImportKind, string[]> = {
     'registration_status: auction_pool (default) or pre_registered.',
     'team (name or short code) only for pre_registered; starting_bid only for auction_pool.',
     'rating 40–99 (default 75); auction order follows the file.',
+    `phone: optional; spaces and dashes are fine, 10 digits without a country code get +${DEFAULT_COUNTRY_CODE}. Only admins and the player's captain see it.`,
   ],
 };
 
 /** Columns shown in the preview table. */
 const PREVIEW: Record<ImportKind, string[]> = {
   teams: ['name', 'short_code', 'primary_color', 'secondary_color', 'captain_name', 'captain_email'],
-  players: ['full_name', 'position', 'registration_status', 'team', 'player_number', 'rating', 'starting_bid'],
+  players: ['full_name', 'position', 'registration_status', 'team', 'player_number', 'rating', 'starting_bid', 'phone'],
 };
 
 interface Props {
