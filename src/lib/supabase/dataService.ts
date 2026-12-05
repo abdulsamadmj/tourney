@@ -401,6 +401,7 @@ function sliceSummary(s: LocalSlice, role: TournamentRole): TournamentSummary {
     team_count: s.teams.length,
     player_count: s.players.length,
     auction_status: s.auction?.status ?? null,
+    sold_count: s.auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').length,
     created_at: t.created_at,
   };
 }

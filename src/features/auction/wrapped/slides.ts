@@ -25,12 +25,14 @@ export function hasStory(stats: WrappedStats | null | undefined): boolean {
   return !!stats && stats.totals.playersSold > 0;
 }
 
-/** 142 -> "2:22", 45 -> "45s". */
+/** 142 -> "2:22", 45 -> "45s", 3725 -> "1:02:05". */
 export function fmtDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  return `${m}:${String(s % 60).padStart(2, '0')}`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`;
 }
 
 /** 94 -> "1h 34m", 40 -> "40 min". */

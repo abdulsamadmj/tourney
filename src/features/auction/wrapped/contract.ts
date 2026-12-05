@@ -54,7 +54,10 @@ export interface WrappedStats {
   topSigning: { player: WrappedPlayer; team: WrappedTeam; price: number; bids: number } | null;
   /** The lot with the most bids. */
   mostCompetitive: { player: WrappedPlayer; team: WrappedTeam | null; bids: number; clubs: number; startPrice: number | null; price: number | null } | null;
-  /** Club that spent the most. */
+  /**
+   * Club that spent the most. `purse`: its token allocation (null if unknown). `share`: its spend as
+   * a fraction 0..1 of everything spent (0.16 = 16%), rounded to 2 decimals; null when nothing was spent.
+   */
   biggestSpender: { team: WrappedTeam; spent: number; signings: number; purse: number | null; share: number | null } | null;
   /** Club that placed the most bids. */
   mostActive: { team: WrappedTeam; bids: number; lotsBidOn: number } | null;

@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildWrapped, toMs, type WrappedInput } from '@/lib/auction/wrapped';
 import { SAMPLE_WRAPPED } from '@/features/auction/wrapped/sample';
-import { slidesFor } from '@/features/auction/wrapped/slides';
+import { fmtDuration, fmtMinutes, slidesFor } from '@/features/auction/wrapped/slides';
 import { WRAPPED_SLIDES } from '@/features/auction/wrapped/contract';
 import fixture from './fixtures/wrapped-spacebar-cup.json';
 
@@ -194,6 +194,11 @@ describe('buildWrapped: edge cases', () => {
 });
 
 describe('sample and slides', () => {
+  it('formats durations', () => {
+    expect([fmtDuration(45), fmtDuration(142), fmtDuration(3725)]).toEqual(['45s', '2:22', '1:02:05']);
+    expect([fmtMinutes(40), fmtMinutes(94)]).toEqual(['40 min', '1h 34m']);
+  });
+
   it('the sample is internally consistent and shows every slide', () => {
     const s = SAMPLE_WRAPPED;
     expect(s.squads.reduce((n, q) => n + q.spent, 0)).toBe(s.totals.spent);

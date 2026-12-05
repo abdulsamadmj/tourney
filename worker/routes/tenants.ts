@@ -145,7 +145,8 @@ export async function list(c: Ctx, _p: Params): Promise<Response> {
       `SELECT m.tournament_id, t.slug, t.name, m.role, t.status, t.tournament_date, t.logo_url, t.is_public, t.created_at,
               (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
               (SELECT COUNT(*) FROM players WHERE tournament_id = t.id) AS player_count,
-              (SELECT status FROM auctions WHERE tournament_id = t.id) AS auction_status
+              (SELECT status FROM auctions WHERE tournament_id = t.id) AS auction_status,
+              (SELECT COUNT(*) FROM auction_players WHERE tournament_id = t.id AND status = 'sold' AND allocation IS NULL) AS sold_count
          FROM tournament_members m JOIN tournaments t ON t.id = m.tournament_id
         WHERE m.user_id = ?
         ORDER BY m.role = 'owner' DESC, t.created_at DESC, t.id`,

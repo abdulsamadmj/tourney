@@ -7,7 +7,8 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { Player, Team } from '@/types/database.types';
 import { PlayerPhoto } from '../console/PlayerPhoto';
 import { TeamCrest } from '../console/TeamCrest';
-import { monogram } from '../live/teamIdentity';
+import { monogram, teamFill } from '../live/teamIdentity';
+import { useThemeInk } from '../console/useThemeInk';
 import type { WrappedPlayer, WrappedStats, WrappedTeam } from './contract';
 
 /** Stable colour for a team without colours (by name), so crests and bars never go blank. */
@@ -18,6 +19,15 @@ export function teamColor(team: WrappedTeam | null | undefined): string {
   let h = 0;
   for (const ch of team.name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return FALLBACK[h % FALLBACK.length];
+}
+
+/**
+ * Team colour that stands out on the theme ground (the secondary colour when the primary is too
+ * close to the background, as TeamCrest does). For stripes, bars and glows.
+ */
+export function useTeamFill(): (team: WrappedTeam | null | undefined) => string | null {
+  const { bg } = useThemeInk();
+  return team => (team ? teamFill(crestTeam(team), bg) : null);
 }
 
 /** WrappedTeam as the TeamCrest props. */
@@ -100,7 +110,9 @@ export const FitText: React.FC<{
       let fs = max;
       el.style.fontSize = `${fs}px`;
       for (let i = 0; i < 40 && fs > min; i++) {
-        const tooTall = el.scrollHeight > Math.ceil(fs * lineHeight * lines) + 2;
+        // glyphs of tall / condensed faces (Anton, Outfit) overflow a tight line box: allow ~a third
+        // of an em, still far less than one extra line
+        const tooTall = el.scrollHeight > Math.ceil(fs * (lineHeight * lines + 0.35)) + 2;
         const tooWide = el.scrollWidth > el.clientWidth + 1;
         if (!tooTall && !tooWide) break;
         fs = Math.max(min, Math.floor(fs * 0.94));

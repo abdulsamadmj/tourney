@@ -37,7 +37,7 @@ import {
   type WrappedStats,
   type WrappedTeam,
 } from './contract';
-import { FitText, Photo, TeamBadge, TournamentMark, teamColor } from './parts';
+import { FitText, Photo, TeamBadge, TournamentMark, useTeamFill } from './parts';
 import { fmtDuration, fmtMinutes, fmtNum } from './slides';
 import './wrapped.css';
 
@@ -96,14 +96,17 @@ const TeamLine: React.FC<{ team: WrappedTeam; prefix?: string; extra?: string; s
 
 function Frame({
   props,
-  accent,
+  team,
   children,
 }: {
   props: WrappedSlideProps;
-  accent?: string | null;
+  /** The slide's club: its colour tints the stripe and glow (else the theme accent). */
+  team?: WrappedTeam | null;
   children: React.ReactNode;
 }) {
   const { stats, index, count, kind, still } = props;
+  const fill = useTeamFill();
+  const accent = fill(team);
   return (
     <div
       className="wr-root"
@@ -183,7 +186,7 @@ function Intro(p: WrappedSlideProps) {
 function TopSigning(p: WrappedSlideProps) {
   const s = p.stats.topSigning!;
   return (
-    <Frame props={p} accent={teamColor(s.team)}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The most expensive signing
       </In>
@@ -208,7 +211,7 @@ function TopSigning(p: WrappedSlideProps) {
 function MostCompetitive(p: WrappedSlideProps) {
   const s = p.stats.mostCompetitive!;
   return (
-    <Frame props={p} accent={s.team ? teamColor(s.team) : null}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The lot with the most bids
       </In>
@@ -248,7 +251,7 @@ function BiggestSpender(p: WrappedSlideProps) {
   const s = p.stats.biggestSpender!;
   const ofPurse = s.purse ? Math.min(1, s.spent / s.purse) : null;
   return (
-    <Frame props={p} accent={teamColor(s.team)}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The club that spent the most
       </In>
@@ -282,7 +285,7 @@ function BiggestSpender(p: WrappedSlideProps) {
 function MostActive(p: WrappedSlideProps) {
   const s = p.stats.mostActive!;
   return (
-    <Frame props={p} accent={teamColor(s.team)}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The club that bid the most
       </In>
@@ -343,7 +346,7 @@ function Rivalry(p: WrappedSlideProps) {
 function Bargain(p: WrappedSlideProps) {
   const s = p.stats.bargain!;
   return (
-    <Frame props={p} accent={teamColor(s.team)}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The cheapest signing
       </In>
@@ -368,7 +371,7 @@ function Bargain(p: WrappedSlideProps) {
 function BiggestJump(p: WrappedSlideProps) {
   const s = p.stats.biggestJump!;
   return (
-    <Frame props={p} accent={teamColor(s.team)}>
+    <Frame props={p} team={s.team}>
       <In d={60} className="wr-sub">
         The biggest raise in one bid
       </In>
@@ -399,7 +402,7 @@ function LongestLot(p: WrappedSlideProps) {
   const l = p.stats.longestLot;
   const q = p.stats.quickestSale;
   return (
-    <Frame props={p} accent={l?.team ? teamColor(l.team) : null}>
+    <Frame props={p} team={l?.team}>
       {l && (
         <>
           <In d={60} className="wr-sub">
@@ -448,6 +451,7 @@ function LongestLot(p: WrappedSlideProps) {
 }
 
 function Squads(p: WrappedSlideProps) {
+  const fill = useTeamFill();
   const rows = p.stats.squads.slice(0, 12);
   const max = Math.max(1, ...rows.map(r => r.spent));
   const rowH = Math.min(140, Math.floor(960 / Math.max(rows.length, 1)));
@@ -459,7 +463,7 @@ function Squads(p: WrappedSlideProps) {
       </In>
       <div className="wr-squads">
         {rows.map((r, i) => (
-          <In key={r.team.id} d={100 + i * 50} className="wr-squad" style={{ height: rowH, ['--wr-row' as string]: teamColor(r.team) }}>
+          <In key={r.team.id} d={100 + i * 50} className="wr-squad" style={{ height: rowH, ['--wr-row' as string]: fill(r.team) }}>
             <TeamBadge team={r.team} size={badge} />
             <div className="wr-squad-main">
               <div className="wr-squad-top">
