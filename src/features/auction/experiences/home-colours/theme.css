@@ -932,3 +932,8 @@ html[data-theme="home-colours"] body {
   --fs-timer: min(13cqh, 6cqw);
   --fs-unit: max(11px, 3.6cqh);
 }
+
+/* Safe areas (notch / home indicator; non-zero once the page opts into viewport-fit=cover). */
+.hc-stage[data-layout="port"] .hc-purses { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.hc-stage[data-layout="port"] .hc-head { top: env(safe-area-inset-top, 0px); }
+.hc-stage[data-layout="land"][data-short] { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
