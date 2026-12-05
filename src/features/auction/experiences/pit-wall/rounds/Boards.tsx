@@ -6,7 +6,7 @@ import { currentTurnTeam } from '../../../rounds/contract';
 import { pickKey } from '../../../rounds/picks';
 import { lineOf } from '../../../rounds/formation';
 import { sortMembers } from '../../../rounds/SquadReveal';
-import { POS_SHORT } from '../../../rounds/shared';
+import { POS_SHORT, useViewport } from '../../../rounds/shared';
 import { usePrefersReducedMotion } from '../../../live';
 import { Chip, SNAP, fillOf, glue, inkOn, nameK, pad2, splitName } from '../shared';
 import { slot } from './util';
@@ -196,12 +196,16 @@ export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
   const k = teams.length;
-  const narrow = typeof window !== 'undefined' && window.innerWidth < 700;
-  const cols = narrow ? 1 : k <= 3 ? Math.max(1, k) : k <= 4 ? 2 : k <= 6 ? 3 : k <= 8 ? 4 : 5;
+  const { w: vw, h: vh } = useViewport();
+  // Phone upright: one team per row, scrolling. Phone on its side: every team side by side.
+  const narrow = vw < 700;
+  const short = !narrow && vh < 560 && vw > vh;
+  const cols = narrow ? 1 : short ? Math.max(1, Math.min(k, 6)) : k <= 3 ? Math.max(1, k) : k <= 4 ? 2 : k <= 6 ? 3 : k <= 8 ? 4 : 5;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const rowsOfTeams = Math.max(1, Math.ceil(k / cols));
+  const scroll = narrow || (short && rowsOfTeams > 1);
   return (
-    <motion.div className="pwr-board pwr-fb" data-reduced={reduced ? '' : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="">
+    <motion.div className="pwr-board pwr-fb" data-reduced={reduced ? '' : undefined} data-scroll={scroll ? '' : undefined} data-short={short ? '' : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="">
       <div className="pwr-cell pwr-head" style={{ '--i': 0 } as React.CSSProperties}>
         <div className="pwr-in">
           <span className="pwr-wordmark">Final classification</span>
@@ -215,7 +219,7 @@ export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }
       </div>
       <div
         className="pwr-fb-grid"
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, '--rows': most, '--fb-rh': `calc((100vh - 12vh - ${rowsOfTeams} * 7vh) / ${rowsOfTeams * most + 1})`, overflow: narrow ? 'auto' : undefined } as React.CSSProperties}
+        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, '--rows': most, '--fb-rh': `calc((100vh - 12vh - ${rowsOfTeams} * 7vh) / ${rowsOfTeams * most + 1})` } as React.CSSProperties}
       >
         {teams.map((t, ti) => {
           const fill = fillOf(t);

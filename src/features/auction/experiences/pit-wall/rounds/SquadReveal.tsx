@@ -75,7 +75,13 @@ export const PitWallSquadReveal: React.FC<SquadRevealProps> = ({ team, members, 
   const spotH = phone ? Math.round(vh * 0.25) : 0;
   const pitLabel = lineup.bench.length ? (phone ? 22 : 3.4 * u) : 0;
   const towerAvail = vh - headH - radioH - spotH - (phone ? 30 : 2.2 * u) - (phone ? 26 : 5 * u) - pitLabel;
-  const rowH = Math.max(24, Math.min((phone ? 6.2 : 8.4) * u * (phone ? 1.19 : 1), (towerAvail - n * 2) / Math.max(1, n)));
+  // Phone on its side (stage layout, under 560px tall): no tower heading, and rows sized to fit
+  // the tower exactly (padding, two cell gaps, the pit-lane label) instead of the 24px floor.
+  const short = !phone && vh < 560;
+  const shortAvail = vh - 2 * Math.max(8, 1.1 * u) - headH - radioH - 3 * 2 - 12 - pitLabel;
+  const rowH = short
+    ? Math.max(16, Math.min(8.4 * u, (shortAvail - n * 2) / Math.max(1, n)))
+    : Math.max(24, Math.min((phone ? 6.2 : 8.4) * u * (phone ? 1.19 : 1), (towerAvail - n * 2) / Math.max(1, n)));
 
   const curIdx = m.flying ?? (m.landed > 0 ? m.landed - 1 : null);
   const cur = curIdx != null ? order[curIdx] : undefined;
@@ -238,6 +244,7 @@ export const PitWallSquadReveal: React.FC<SquadRevealProps> = ({ team, members, 
       className="pwr-show pwr-sr"
       data-variant={variant}
       data-phase={m.phase}
+      data-short={short ? '' : undefined}
       data-mine={mine ? '' : undefined}
       data-reduced={reduced ? '' : undefined}
       data-squad-reveal=""

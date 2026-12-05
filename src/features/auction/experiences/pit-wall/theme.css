@@ -146,6 +146,11 @@ html[data-theme="pit-wall"] body {
 .pw-stage[data-layout="tall"][data-mode="idle"][data-kiosk] {
   grid-template-rows: minmax(0, 1fr) 0 var(--tower-h) var(--purse-h);
 }
+/* phones (upright or on their side): keep the cells off notches and home bars */
+.pw-stage[data-layout="tall"],
+.pw-stage[data-short] {
+  padding: max(var(--pad), env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right)) max(var(--pad), env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
+}
 
 /* ==========================================================================
    Atoms
