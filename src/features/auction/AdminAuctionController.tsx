@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Auction, AuctionPlayer, Player, Team } from '@/types/database.types';
-import { Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, X } from 'lucide-react';
+import { AudioLines, Copy, Dices, ExternalLink, Link2, MonitorPlay, RotateCcw, Share2, X } from 'lucide-react';
 import { AUTO_DRAW_GAP_MS, nextAutoAction } from '@/lib/auction/clock';
 import { Button } from '@/components/ui/Button';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
@@ -398,6 +399,7 @@ export const AdminAuctionController: React.FC = () => {
   if (live.loading || !auction) {
     return (
       <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3">
+        <SoundboardTopbarLink />
         {live.loading && <div className="h-9 w-9 animate-spin rounded-full border-4 border-line border-t-accent" />}
         <p className="font-mono text-xs uppercase tracking-widest text-muted">
           {live.loading ? 'Connecting auction floor' : 'No auction session for this tournament'}
@@ -412,6 +414,7 @@ export const AdminAuctionController: React.FC = () => {
         grid-cols-[minmax(0,24fr)_minmax(0,46fr)_minmax(0,30fr)] grid-rows-[minmax(0,1fr)_auto]"
       data-screen="admin-console"
     >
+      <SoundboardTopbarLink />
       <QueueColumn
         live={live}
         onDraw={() => void handleNominateRandom()}
@@ -1067,6 +1070,43 @@ const CaptainLinkDialog: React.FC<{ team: Team | null; onClose: () => void }> = 
  * The public auction page for the venue's big screen (no sign-in): copy, share, open, or scan
  * the QR code from the screen's computer.
  */
+/**
+ * Soundboard button for the admin top bar (RailLayout's header): rendered from the auction console
+ * through a portal, so only this page shows it. Opens the soundboard console in a new tab.
+ */
+const SoundboardTopbarLink: React.FC = () => {
+  const path = useTournamentPath();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const header = document.querySelector<HTMLElement>('header.tf-topbar');
+    if (!header) return;
+    const el = document.createElement('div');
+    el.className = 'flex shrink-0 items-center';
+    el.dataset.slot = 'soundboard';
+    header.appendChild(el);
+    setSlot(el);
+    return () => {
+      el.remove();
+      setSlot(null);
+    };
+  }, []);
+  if (!slot) return null;
+  return createPortal(
+    <a
+      href={path('/admin/soundboard')}
+      target="_blank"
+      rel="noopener"
+      title="Soundboard"
+      aria-label="Soundboard"
+      data-testid="soundboard-link"
+      className="tf-btn tf-btn-quiet tf-btn-sm !px-2"
+    >
+      <AudioLines />
+    </a>,
+    slot,
+  );
+};
+
 const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { success, error } = useToast();
   const path = useTournamentPath();

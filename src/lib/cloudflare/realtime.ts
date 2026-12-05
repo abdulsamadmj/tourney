@@ -7,11 +7,44 @@
  *
  * Reconnects with exponential backoff (1s -> 30s, jittered), sends a heartbeat every
  * 25s, and after a reconnect notifies every subscriber once so missed updates resync.
+ *
+ * Soundboard presses arrive as `{ type: 'sfx' }` frames (src/lib/soundboard/types.ts): they go
+ * to the sfx subscribers only (no topic callback, so no snapshot refetch), and frames older
+ * than SFX_MAX_AGE_MS (replays after a reconnect) are dropped.
  */
 import { wsUrl } from './api';
 import { dropLiveSnapshot, putLiveSnapshot, type LiveSnapshot } from './liveCache';
+import type { SfxMessage } from '@/lib/soundboard/types';
 
 export type Topic = 'auction' | 'matches';
+
+/** Soundboard frames older than this are not played (a reconnect may replay them). */
+export const SFX_MAX_AGE_MS = 5_000;
+
+/**
+ * A valid, fresh soundboard frame, or null. `now` - `at` must be under SFX_MAX_AGE_MS; a frame
+ * stamped up to a minute in the future (server clock ahead) still plays.
+ */
+export function parseSfxMessage(raw: unknown, now = Date.now()): SfxMessage | null {
+  const m = raw as Partial<SfxMessage> | null;
+  if (!m || typeof m !== 'object' || m.type !== 'sfx') return null;
+  if (typeof m.url !== 'string' || !m.url) return null;
+  if (typeof m.at !== 'string') return null;
+  const at = Date.parse(m.at);
+  if (!Number.isFinite(at)) return null;
+  const age = now - at;
+  if (age > SFX_MAX_AGE_MS || age < -60_000) return null;
+  const volume = typeof m.volume === 'number' && Number.isFinite(m.volume) ? Math.min(1, Math.max(0, m.volume)) : 1;
+  return {
+    type: 'sfx',
+    topic: 'auction',
+    url: m.url,
+    volume,
+    padId: typeof m.padId === 'string' ? m.padId : '',
+    label: typeof m.label === 'string' ? m.label : '',
+    at: m.at,
+  };
+}
 
 const HEARTBEAT_MS = 25_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -21,6 +54,7 @@ const COALESCE_MS = 40;
 class TournamentChannel {
   private ws: WebSocket | null = null;
   private listeners = new Map<Topic, Set<() => void>>();
+  private sfxListeners = new Set<(msg: SfxMessage) => void>();
   private attempt = 0;
   private everOpened = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -46,18 +80,36 @@ class TournamentChannel {
     if (!this.ws) this.connect();
     return () => {
       this.listeners.get(topic)?.delete(fn);
-      if (this.listenerCount() === 0 && !this.idleTimer) {
-        // Grace period so route changes don't drop and re-open the socket.
-        this.idleTimer = setTimeout(() => {
-          this.idleTimer = null;
-          if (this.listenerCount() === 0) this.close();
-        }, IDLE_CLOSE_MS);
-      }
+      this.releaseLater();
     };
   }
 
+  /** Soundboard frames (never a topic callback). */
+  subscribeSfx(fn: (msg: SfxMessage) => void): () => void {
+    this.sfxListeners.add(fn);
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (!this.ws) this.connect();
+    return () => {
+      this.sfxListeners.delete(fn);
+      this.releaseLater();
+    };
+  }
+
+  private releaseLater(): void {
+    if (this.listenerCount() === 0 && !this.idleTimer) {
+      // Grace period so route changes don't drop and re-open the socket.
+      this.idleTimer = setTimeout(() => {
+        this.idleTimer = null;
+        if (this.listenerCount() === 0) this.close();
+      }, IDLE_CLOSE_MS);
+    }
+  }
+
   private listenerCount(): number {
-    let n = 0;
+    let n = this.sfxListeners.size;
     this.listeners.forEach(set => (n += set.size));
     return n;
   }
@@ -88,6 +140,11 @@ class TournamentChannel {
       if (typeof ev.data !== 'string' || ev.data === 'pong') return;
       try {
         const msg = JSON.parse(ev.data) as { type?: string; topic?: Topic; epoch?: string; seq?: number; snapshot?: LiveSnapshot };
+        if (msg.type === 'sfx') {
+          const sfx = parseSfxMessage(msg);
+          if (sfx) this.sfxListeners.forEach(fn => fn(sfx));
+          return; // never a topic reload
+        }
         if (msg.type !== 'update' || !msg.topic) return;
         if (msg.topic === 'auction' && msg.snapshot && msg.epoch && typeof msg.seq === 'number') {
           putLiveSnapshot(this.tournamentId, msg.epoch, msg.seq, msg.snapshot);
@@ -157,4 +214,15 @@ export function subscribeTopic(tournamentId: string, topic: Topic, onUpdate: () 
     channels.set(tournamentId, channel);
   }
   return channel.subscribe(topic, onUpdate);
+}
+
+/** Soundboard frames of a tournament (fresh ones only). Returns the unsubscribe function. */
+export function subscribeSfx(tournamentId: string, onSfx: (msg: SfxMessage) => void): () => void {
+  if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return () => {};
+  let channel = channels.get(tournamentId);
+  if (!channel) {
+    channel = new TournamentChannel(tournamentId);
+    channels.set(tournamentId, channel);
+  }
+  return channel.subscribeSfx(onSfx);
 }
