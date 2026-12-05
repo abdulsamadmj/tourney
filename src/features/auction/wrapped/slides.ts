@@ -51,6 +51,13 @@ export function exportName(stats: WrappedStats, kind: WrappedSlideKind, index: n
   return `${base}-wrapped-${String(index + 1).padStart(2, '0')}-${kind}.png`;
 }
 
+/** File name of a slide's video: `spacebar-cup-wrapped-03-top-signing.mp4`. */
+export function videoName(stats: WrappedStats, kind: WrappedSlideKind, index: number, ext: 'mp4' | 'webm' = 'mp4'): string {
+  const base = (stats.tournament.slug || 'tourney').replace(/[^a-z0-9-]+/gi, '-').toLowerCase();
+  const slug = kind.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`);
+  return `${base}-wrapped-${String(index + 1).padStart(2, '0')}-${slug}.${ext}`;
+}
+
 // ---- the stat sheet ('summary' slide) ---------------------------------------------------------
 // Shared, null-safe data for every skin's summary slide, so the numbers and wording match across
 // themes. Skins choose the look; they should not recompute the stats.

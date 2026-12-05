@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useWrappedFrameClock } from '../../../wrapped/frameClock';
 import { SF_FLAP, SF_INK, rowDoneAt, tileAt } from './board';
 
 /* =============================================================================
@@ -10,11 +11,15 @@ import { SF_FLAP, SF_INK, rowDoneAt, tileAt } from './board';
 
 export const STEP_MS = 55;
 
-/** One slide clock in ms since mount, ticking per drum step until `until`; Infinity when still. */
+/**
+ * One slide clock in ms since mount, ticking per drum step until `until`; Infinity when still.
+ * While the video export captures a frame, the export's fixed frame time instead (frameClock.ts).
+ */
 export function useBoardClock(still: boolean, until: number): number {
   const [t, setT] = useState(0);
+  const fixed = useWrappedFrameClock(until);
   useEffect(() => {
-    if (still) return;
+    if (still || fixed !== null) return;
     const t0 = performance.now();
     const id = window.setInterval(() => {
       const now = performance.now() - t0;
@@ -22,8 +27,8 @@ export function useBoardClock(still: boolean, until: number): number {
       if (now > until) window.clearInterval(id);
     }, STEP_MS);
     return () => window.clearInterval(id);
-  }, [still, until]);
-  return still ? Infinity : t;
+  }, [still, until, fixed]);
+  return still ? Infinity : (fixed ?? t);
 }
 
 export interface BoardRowProps {
