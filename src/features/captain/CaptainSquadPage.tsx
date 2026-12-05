@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team } from '@/types/database.types';
 import { PlayerCard } from '@/components/ui/PlayerCard';
 import { AlertCircle } from 'lucide-react';
+import { WhatsAppButton } from '@/components/ui/WhatsAppButton';
+import { useSquadPhones } from './useSquadPhones';
 
 export const CaptainSquadPage: React.FC = () => {
   const { profile } = useAuth();
@@ -33,6 +35,10 @@ export const CaptainSquadPage: React.FC = () => {
     };
     fetchTeam();
   }, [profile]);
+
+  // WhatsApp buttons: phones of this captain's own squad only (see useSquadPhones).
+  const squadIds = useMemo(() => (team?.members ?? []).map(m => m.player_id), [team]);
+  const phones = useSquadPhones(team?.tournament_id, squadIds);
 
   if (loading) {
     return (
@@ -97,13 +103,20 @@ export const CaptainSquadPage: React.FC = () => {
       {/* Squad grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
         {members.map((member) => (
-          <div key={member.id}>
+          <div key={member.id} className="relative">
             {member.player && (
-              <PlayerCard
-                player={member.player}
-                badgeLabel={member.assignment_type.replace('_', ' ')}
-                price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
-              />
+              <>
+                <PlayerCard
+                  player={member.player}
+                  badgeLabel={member.assignment_type.replace('_', ' ')}
+                  price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
+                />
+                <WhatsAppButton
+                  phone={phones[member.player_id] ?? member.player.phone}
+                  name={member.player.full_name}
+                  className="absolute right-2.5 top-2.5 z-10 shadow-sm"
+                />
+              </>
             )}
           </div>
         ))}

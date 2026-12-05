@@ -894,3 +894,7 @@ html[data-theme="hammer"] body {
   [data-theme="hammer"] .tf-live::before,
   .hm-dot[data-on] { animation: none; }
 }
+
+/* ------------------------------------------------------------------ club badges (teams.logo_url)
+   A logo replaces the chip outright: no plate or ring; a wordmark gets a wider slot. */
+.hm-chip[data-badge][data-badge-shape='wide'] { width: 2.4em; }

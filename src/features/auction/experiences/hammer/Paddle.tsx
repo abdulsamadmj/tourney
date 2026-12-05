@@ -1,15 +1,17 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { useAnimate } from 'motion/react';
 import type { Team } from '@/types/database.types';
-import { monogram } from '../../live';
+import { monogram, useResolvedBadge } from '../../live';
+import { SvgLogo, badgeAttrs } from '../../console/TeamBadge';
 import { EASE_IO, fillOf, inkOn } from './shared';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /**
  * A classic auction bidding paddle: a round head in the club's primary colour with its
  * monogram in readable ink, a secondary-colour rim, and a short turned wooden handle.
- * viewBox 60 x 100 (head r 27 at the top, handle below).
+ * viewBox 60 x 100 (head r 27 at the top, handle below). With an uploaded club logo the handle
+ * carries the logo itself, bare, in the head's place (no disc, rim or plate).
  */
 export const PaddleArt: React.FC<{ team: TeamLike | null | undefined; className?: string; style?: React.CSSProperties }> = ({ team, className, style }) => {
   const id = useId().replace(/:/g, '');
@@ -17,22 +19,32 @@ export const PaddleArt: React.FC<{ team: TeamLike | null | undefined; className?
   const rim = team?.secondary_color || 'var(--line)';
   const ink = team ? inkOn(face) : 'var(--muted)';
   const mono = team ? monogram(team.name) : '–';
+  const badge = useResolvedBadge(team);
+  const logo = team && badge.kind === 'logo' ? badge : null;
   return (
-    <svg viewBox="0 0 60 100" className={className} style={style} aria-hidden="true">
-      <defs>
-        <clipPath id={`pd${id}`}>
-          <circle cx="30" cy="29" r="24.5" />
-        </clipPath>
-      </defs>
+    <svg viewBox="0 0 60 100" className={className} style={style} aria-hidden="true" {...(logo ? badgeAttrs(logo) : {})}>
+      {!logo && (
+        <defs>
+          <clipPath id={`pd${id}`}>
+            <circle cx="30" cy="29" r="24.5" />
+          </clipPath>
+        </defs>
+      )}
       {/* handle */}
       <rect x="25.5" y="50" width="9" height="47" rx="4.5" fill="var(--hm-mahogany)" />
       <rect x="27" y="52" width="2.4" height="43" rx="1.2" fill="var(--hm-wood-hi)" />
       <rect x="24.5" y="56" width="11" height="4" rx="2" fill="var(--hm-wood-hi)" />
-      {/* head: rim, face, monogram */}
-      <circle cx="30" cy="29" r="28" fill={rim} />
-      <circle cx="30" cy="29" r="24.5" fill={face} />
-      <rect x="0" y="40" width="60" height="20" fill="rgba(0,0,0,0.12)" clipPath={`url(#pd${id})`} />
-      <text
+      {/* head: rim, face, monogram (or the club logo alone, bare, resting on the handle) */}
+      {logo ? (
+        <SvgLogo badge={logo} box={[1, 0, 58, 51]} align="bottom" />
+      ) : (
+        <>
+          <circle cx="30" cy="29" r="28" fill={rim} />
+          <circle cx="30" cy="29" r="24.5" fill={face} />
+          <rect x="0" y="40" width="60" height="20" fill="rgba(0,0,0,0.12)" clipPath={`url(#pd${id})`} />
+        </>
+      )}
+      {!logo && <text
         x="30"
         y="37.5"
         textAnchor="middle"
@@ -43,7 +55,7 @@ export const PaddleArt: React.FC<{ team: TeamLike | null | undefined; className?
         fill={ink}
       >
         {mono}
-      </text>
+      </text>}
     </svg>
   );
 };

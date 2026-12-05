@@ -77,6 +77,8 @@ class SfxEngine {
   private live = new Set<{ src: AudioScheduledSourceNode; amp: GainNode }>();
   /** ms timestamp of the first unlocking gesture (so the click that unlocked audio on the toggle doesn't also mute). */
   unlockedAt = 0;
+  /** Held (the replay paused): the context is suspended, so sounds in flight stop and carry on from the same sample. */
+  private held = false;
 
   constructor() {
     if (typeof window === 'undefined') return;
@@ -102,7 +104,7 @@ class SfxEngine {
     GESTURES.forEach(g => window.addEventListener(g, onGesture, { capture: true, passive: true }));
     // Some browsers suspend the context when the tab is hidden; resume on return (needs no gesture once unlocked).
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && this.ctx && this.ctx.state !== 'running' && this.unlockedAt) {
+      if (document.visibilityState === 'visible' && this.ctx && this.ctx.state !== 'running' && this.unlockedAt && !this.held) {
         void this.ctx.resume().catch(() => undefined).then(() => this.refresh());
       }
     });
@@ -121,6 +123,7 @@ class SfxEngine {
     try {
       if (!this.ctx) this.build(new Ctor({ latencyHint: 'interactive' }));
       const ctx = this.ctx!;
+      if (this.held && this.unlockedAt) return; // stays suspended until release (hold(false))
       if (!this.unlockedAt) this.unlockedAt = Date.now();
       if (ctx.state !== 'running') {
         // iOS: playing a silent buffer inside the gesture unlocks output.
@@ -136,7 +139,11 @@ class SfxEngine {
         void ctx
           .resume()
           .catch(() => undefined)
-          .then(() => this.refresh());
+          .then(() => {
+            // Unlocked inside a gesture while held: back to suspended until released.
+            if (this.held) void ctx.suspend().catch(() => undefined);
+            this.refresh();
+          });
       }
       this.refresh();
     } catch {
@@ -275,6 +282,26 @@ class SfxEngine {
     this.live.clear();
   }
 
+  /**
+   * Hold (true) or release (false) all sound: the replay pauses. Holding suspends the AudioContext,
+   * so a ceremony's fanfare (and anything scheduled ahead with `at`, the narrator's audio too)
+   * stops mid-sound and resumes from the same sample on release; nothing new plays while held.
+   * Safe before the first gesture (it just remembers).
+   */
+  hold(on: boolean) {
+    if (this.held === on) return;
+    this.held = on;
+    const ctx = this.ctx;
+    if (!ctx || !this.unlockedAt) return this.refresh();
+    if (on) void ctx.suspend().catch(() => undefined).then(() => this.refresh());
+    else void ctx.resume().catch(() => undefined).then(() => this.refresh());
+  }
+
+  /** True while hold(true) is in effect. */
+  isHeld(): boolean {
+    return this.held;
+  }
+
   /** The AudioContext if one exists (for decoding samples); null before the first gesture. */
   context(): AudioContext | null {
     return this.ctx;
@@ -311,7 +338,8 @@ class SfxEngine {
     const next: SfxSnapshot = {
       on: this.pref.on,
       volume: this.pref.volume,
-      unlocked: !!this.ctx && this.ctx.state === 'running',
+      // Held (suspended on purpose) still counts as unlocked: no "tap for sound" hint while paused.
+      unlocked: !!this.ctx && (this.ctx.state === 'running' || (this.held && this.unlockedAt > 0)),
       available: !!audioCtor(),
       forced: this.forced,
     };

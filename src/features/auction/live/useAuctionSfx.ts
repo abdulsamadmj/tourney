@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { claimOnce, playSfx, resolveSfxPack, sfxEngine, type SfxPack } from '@/lib/sfx';
 import type { AuctionEvent, LiveAuctionState } from './types';
 import { OVERLAY_RULES } from './useEventQueue';
+import { stageNow, useStageClock } from './stageClock';
 
 /** Minimum gap between burst sounds (ms). */
 const BURST_THROTTLE_MS = 110;
@@ -25,7 +26,8 @@ export function eventCueKey(ev: AuctionEvent): string {
 /**
  * Calls `onSecond(n)` once per whole second for n = `from`..1 as the clock at `endsAt` runs out
  * (and `onEnd` at zero). Timeouts, not polling; rescheduled when `endsAt` changes; nothing fires
- * while `active` is false.
+ * while `active` is false. Seconds are the stage clock's (./stageClock): the replay's speed, and
+ * nothing fires while it is paused.
  */
 export function useLastSeconds(
   endsAt: number | null,
@@ -36,18 +38,20 @@ export function useLastSeconds(
 ) {
   const cb = useRef({ onSecond, onEnd });
   cb.current = { onSecond, onEnd };
+  const clock = useStageClock();
   useEffect(() => {
-    if (!active || endsAt == null) return;
+    if (!active || endsAt == null || clock.frozenAt != null) return;
+    const rate = clock.rate > 0 ? clock.rate : 1;
     const timers: number[] = [];
-    const now = Date.now();
+    const now = stageNow();
     for (let s = from; s >= 1; s--) {
-      const at = endsAt - s * 1000;
+      const at = endsAt - (s * 1000) / rate;
       if (at < now - 120) continue;
       timers.push(window.setTimeout(() => cb.current.onSecond(s), Math.max(0, at - now)));
     }
     if (endsAt >= now - 120) timers.push(window.setTimeout(() => cb.current.onEnd?.(), Math.max(0, endsAt - now)));
     return () => timers.forEach(t => window.clearTimeout(t));
-  }, [endsAt, active, from]);
+  }, [endsAt, active, from, clock]);
 }
 
 export interface UseAuctionSfxOptions {

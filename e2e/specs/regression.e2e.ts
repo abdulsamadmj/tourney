@@ -83,12 +83,13 @@ describe('legacy URLs and links', () => {
     assert.deepEqual(await admin.getByTestId('tournament-card').evaluateAll((els: Element[]) => els.map(e => e.getAttribute('data-slug'))), [SLUG]);
   });
 
-  it('pre-migration captain invite links still sign in and land on the console', async () => {
+  it('pre-migration captain invite links still sign in and land on their squad (no live auction yet)', async () => {
     for (const [i, c] of ctx.prod.captains.entries()) {
       const page = await newPage(`captain ${i + 1}`, { width: 390, height: 844 });
       const frames = captureFrames(page);
       await page.goto(`${WEB}/invite#${c.token}`);
-      await page.waitForURL(new RegExp(`${T('/captain/auction')}$`), { timeout: 20_000 });
+      // A captain link opens the player list by default (the console while an auction is live).
+      await page.waitForURL(new RegExp(`${T('/captain/squad')}$`), { timeout: 20_000 });
       // The old captain path redirects into the tournament too.
       await page.goto(`${WEB}/captain/auction`);
       await waitFor('/captain/auction -> /t/<slug>/captain/auction', () => pathOf(page) === T('/captain/auction'));
@@ -143,6 +144,7 @@ describe('captain link from the auction console', () => {
 
     const phone = await newPage('shared captain', { width: 390, height: 844 });
     await phone.goto(url);
+    // The auction is live: the link opens the bidding console rather than the squad.
     await phone.waitForURL(new RegExp(`${T('/captain/auction')}$`), { timeout: 20_000 });
     // The captains already bidding are still signed in.
     for (const c of captains) {
@@ -164,6 +166,83 @@ describe('big screen link from the auction console', () => {
     await screen.goto(url);
     await screen.locator('[data-screen="live-auction"]').waitFor();
     assert.equal(pathOf(screen), T('/auction'));
+  });
+});
+
+describe('captain links on the Teams page', () => {
+  it('copy, WhatsApp with the link in the message, the link dialog, and adding a missing phone', async () => {
+    const context = admin.context();
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: WEB });
+    // WhatsApp is not opened for real: a stub page records where the button sent us.
+    await context.route('https://wa.me/**', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>wa stub</title>' }));
+    const page = errors.watch(await context.newPage(), 'admin teams');
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    await page.goto(`${WEB}${T('/admin/teams')}`);
+    // The first captain gets a WhatsApp number (profiles.phone, admin-only); the second has none.
+    const tournamentId = (await pageFetch<{ tournament: { id: string; name: string } }>(page, 'GET', `/api/tournament?slug=${SLUG}`)).body.tournament.id;
+    const list = (await pageFetch<{ id: string; team_name: string | null; phone: string | null }[]>(page, 'GET', `/api/admin/captains?tournament_id=${tournamentId}`)).body;
+    const withTeam = list.filter(c => c.team_name).sort((a, b) => a.team_name!.localeCompare(b.team_name!));
+    assert.ok(withTeam.length >= 2, 'two captained teams');
+    const [first, second] = withTeam;
+    const set = await pageFetch<{ phone: string }>(page, 'PATCH', `/api/admin/captains/${first.id}`, { phone: '98765 43210' });
+    assert.equal(set.body.phone, '+919876543210');
+    await pageFetch(page, 'PATCH', `/api/admin/captains/${second.id}`, { phone: null });
+
+    await page.reload();
+    const row = (team: string) => page.locator(`[data-team="${team}"]`);
+    await row(first.team_name!).getByTestId('teams-captain-link').waitFor();
+    // No phone: WhatsApp is disabled and says where to add one.
+    const noPhone = row(second.team_name!).getByTestId('captain-whatsapp');
+    assert.equal(await noPhone.isDisabled(), true);
+    assert.match(await noPhone.getAttribute('title'), /Add the captain's phone on the Captains page/);
+    await page.screenshot({ path: `${ctx.out}/teams-captain-actions.png` });
+
+    // One-click copy makes (once) and copies a shared link.
+    await row(first.team_name!).getByTestId('teams-copy-link').click();
+    await page.getByText('Link copied').first().waitFor();
+    const copied: string = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /\/invite#[A-Za-z0-9_-]{43}$/);
+
+    // WhatsApp opens the captain's chat with the same link typed into the message.
+    const opened = context.waitForEvent('page');
+    await row(first.team_name!).getByTestId('captain-whatsapp').click();
+    const chat = await opened;
+    await chat.waitForURL(/^https:\/\/wa\.me\//);
+    const wa = new URL(chat.url());
+    assert.equal(wa.origin + wa.pathname, 'https://wa.me/919876543210');
+    const text = wa.searchParams.get('text') ?? '';
+    assert.ok(text.includes(copied), 'the message carries the copied link');
+    assert.match(text, new RegExp(`^Hi .+, here is your captain link for ${ctx.prod.tournamentName}`));
+    await chat.close();
+
+    // The dialog shows the same link with Copy, the QR code and WhatsApp.
+    await row(first.team_name!).getByTestId('teams-captain-link').click();
+    const dialog = page.getByRole('dialog');
+    assert.equal(await dialog.getByTestId('invite-url').inputValue(), copied);
+    await dialog.getByTestId('captain-whatsapp').waitFor();
+    await page.screenshot({ path: `${ctx.out}/teams-captain-dialog.png` });
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+
+    // No phone yet: the dialog offers the field; once saved, WhatsApp is there.
+    await row(second.team_name!).getByTestId('teams-captain-link').click();
+    await dialog.getByTestId('invite-url').waitFor();
+    await dialog.getByTestId('captain-phone-input').fill('+44 7700 900123');
+    await page.screenshot({ path: `${ctx.out}/teams-captain-dialog-no-phone.png` });
+    await dialog.getByTestId('captain-phone-save').click();
+    await dialog.getByTestId('captain-whatsapp').waitFor();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await row(second.team_name!).getByTestId('captain-whatsapp').isDisabled(), false);
+
+    // The Captains page shows and edits the numbers.
+    await page.goto(`${WEB}${T('/admin/captains')}`);
+    await page.getByTestId('captains-table').waitFor();
+    await page.getByText('+91 98765 43210').first().waitFor();
+    await page.getByText('+447700900123').first().waitFor();
+    await page.screenshot({ path: `${ctx.out}/captains-phones.png` });
+    await page.close();
   });
 });
 

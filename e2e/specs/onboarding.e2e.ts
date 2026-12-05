@@ -117,7 +117,7 @@ describe('two organisers, two tournaments, at the same time', () => {
     );
   });
 
-  it('captains open their invite links and land on their own auction console', async () => {
+  it('captains open their invite links, land on their own squad, and open their auction console', async () => {
     await Promise.all(
       (['A', 'B'] as const).map(async key => {
         const s = sides[key];
@@ -126,6 +126,9 @@ describe('two organisers, two tournaments, at the same time', () => {
           const frames = captureFrames(page);
           await timed(`${s.tag}: invite ${i + 1}`, async () => {
             await page.goto(link.url);
+            // No auction is live yet: a captain link opens the player list.
+            await page.waitForURL(new RegExp(`/t/${s.slug}/captain/squad$`), { timeout: 20_000 });
+            await page.goto(`${WEB}/t/${s.slug}/captain/auction`);
             await page.waitForURL(new RegExp(`/t/${s.slug}/captain/auction$`), { timeout: 20_000 });
           });
           if (i < 2) s.captains.push({ page, frames, team: link.team });

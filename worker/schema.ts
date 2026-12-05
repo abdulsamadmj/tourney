@@ -203,6 +203,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     stats: { type: 'json', nullable: true },
     notes: ntext(),
     registration_status: text({ enum: REGISTRATION_STATUS }),
+    // 0011_player_phone.sql: normalised by src/lib/phone.ts; private (PRIVATE_COLUMNS)
+    phone: ntext(),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -375,11 +377,43 @@ export function toIsoTimestamp(value: unknown): string | null {
   return d.toISOString();
 }
 
-/** Decode one D1 row of `table` into the shape the frontend types expect. */
-export function decodeRow<T = Record<string, unknown>>(table: TableName, row: Record<string, unknown>): T {
+/**
+ * Columns that decodeRow leaves out unless asked (`keepPrivate`), so a `SELECT *` that reaches a
+ * response never carries them by accident. players.phone (0011): only the tournament's owner,
+ * co-admins and platform admins, and the captain of the player's team may see it
+ * (worker/context.ts phoneScope, worker/db/queries.ts listPlayers / listTeams). profiles.phone
+ * (a captain's number, for sending them their link on WhatsApp): the tournament's admins
+ * (GET /api/captains, GET /api/admin/captains) and the account itself (its session payload).
+ */
+export const PRIVATE_COLUMNS: Partial<Record<TableName, readonly string[]>> = {
+  players: ['phone'],
+  profiles: ['phone'],
+};
+
+export interface DecodeOptions {
+  /** Keep PRIVATE_COLUMNS (the caller has checked the viewer may see them). */
+  keepPrivate?: boolean;
+}
+
+/** `obj` without the PRIVATE_COLUMNS of `table` (a copy; `obj` itself is not changed). */
+export function stripPrivate<T extends object>(table: TableName, obj: T): T {
+  const hidden = PRIVATE_COLUMNS[table];
+  if (!hidden) return obj;
+  const out = { ...obj } as Record<string, unknown>;
+  for (const col of hidden) delete out[col];
+  return out as T;
+}
+
+/**
+ * Decode one D1 row of `table` into the shape the frontend types expect. PRIVATE_COLUMNS are
+ * dropped unless `opts.keepPrivate`.
+ */
+export function decodeRow<T = Record<string, unknown>>(table: TableName, row: Record<string, unknown>, opts: DecodeOptions = {}): T {
   const cols = TABLES[table];
+  const hidden = opts.keepPrivate ? undefined : PRIVATE_COLUMNS[table];
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
+    if (hidden?.includes(key)) continue;
     const def = cols[key];
     if (!def || value === null || value === undefined) {
       out[key] = value ?? null;

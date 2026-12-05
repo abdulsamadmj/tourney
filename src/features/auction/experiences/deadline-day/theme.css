@@ -428,6 +428,9 @@ html[data-theme="deadline-day"] body {
   transform: skewX(var(--shear));
 }
 .dd-chip > span { transform: skewX(var(--unshear)); padding-top: 0.05em; }
+/* club badge in a chip's place: the logo alone, level (no shear), up to a wordmark's width */
+.dd-chip[data-badge] { width: 1.3em; height: 1.3em; transform: none; }
+.dd-chip[data-badge][data-badge-shape='wide'] { width: 2.1em; }
 
 /* ---------- last lot (previous player's result, under the bids) ---------- */
 .dd-last { display: grid; gap: 0.9vh; min-width: 0; }

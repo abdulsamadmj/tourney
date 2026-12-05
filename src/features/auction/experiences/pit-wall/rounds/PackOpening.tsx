@@ -10,6 +10,7 @@ import { preloadPitSamples } from '../sfx';
 import { playPitPack } from './sfx';
 import { fmtStop, packRadio } from './util';
 import './rounds.css';
+import { stageClearTimeout, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 /**
  * Pit Wall pack opening: the pick as a pit stop (~5.4 s, the shared packPlan beats).
@@ -39,16 +40,16 @@ export const PitWallPackOpening: React.FC<PackOpeningProps> = ({ pick, player, t
     setRoundsBusy(`pw-po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), p.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), p.end - 300));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), p.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), p.end - 300));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`pw-po:${key}`, false);
         doneRef.current?.();
       }, p.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`pw-po:${key}`, false);
     };
   }, [key, reduced]);
@@ -66,10 +67,10 @@ export const PitWallPackOpening: React.FC<PackOpeningProps> = ({ pick, player, t
       el.textContent = landed ? fmtStop(plan.at.land - plan.at.drop) : '0.00';
       return;
     }
-    const t0 = performance.now();
+    const t0 = stagePerfNow();
     let raf = 0;
     const tick = () => {
-      el.textContent = fmtStop(performance.now() - t0);
+      el.textContent = fmtStop(stagePerfNow() - t0);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);

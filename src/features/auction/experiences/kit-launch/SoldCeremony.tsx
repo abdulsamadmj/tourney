@@ -6,6 +6,7 @@ import type { OverlayProps, SoldEvent } from '../types';
 import { walletLeft } from '../../live';
 import { useStageSize } from '../../live/useStageSize';
 import { Crest, EASE, EASE_IN, KL_INK, PUNCH, fillOf, fmt, inkOn, splitName, useAutoDone } from './shared';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 const TOTAL_MS = 4500;
 
@@ -66,7 +67,7 @@ export const KitSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, live
   useEffect(() => {
     if (reduced || compact || !canvasRef.current) return;
     const fire = confetti.create(canvasRef.current, { resize: true, useWorker: false });
-    const t = window.setTimeout(() => {
+    const t = stageTimeout(() => {
       const base = {
         particleCount: 100,
         spread: 62,
@@ -83,7 +84,7 @@ export const KitSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, live
       void fire({ ...base, angle: 240, origin: { x: 0.98, y: -0.02 } });
     }, 2200);
     return () => {
-      window.clearTimeout(t);
+      stageClearTimeout(t);
       fire.reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

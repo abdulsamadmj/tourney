@@ -6,6 +6,7 @@ import type { LiveAuctionState } from '../live/types';
 import { monogram, readableInk, teamFill } from '../live/teamIdentity';
 import { PlayerPhoto } from '../console/PlayerPhoto';
 import { TeamCrest } from '../console/TeamCrest';
+import { BadgeOr, badgeAttrs, useTeamBadge } from '../console/TeamBadge';
 import { useThemeInk } from '../console/useThemeInk';
 import { currentTurnTeam, phaseOf, randomiserState, squadRevealState } from './contract';
 import { sortMembers } from './SquadReveal';
@@ -15,6 +16,7 @@ import { detectNewPicks, pickKey } from './picks';
 import { lineOf } from './formation';
 import { POS_SHORT, splitName } from './shared';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../live/stageClock';
 
 type Member = TeamMember & { player?: Player };
 
@@ -54,6 +56,16 @@ function usePickQueue(loading: boolean, state: RandomiserRoundState | null) {
   return { queue, shift };
 }
 
+/** "Now opening" crest: the club badge bare, else the monogram in team colours. */
+const HeroCrest: React.FC<{ team: Team }> = ({ team }) => {
+  const badge = useTeamBadge(team);
+  return (
+    <span className="rs-hero-crest rd-display" {...badgeAttrs(badge)}>
+      <BadgeOr team={team} fallback={monogram(team.name)} />
+    </span>
+  );
+};
+
 export interface RoundsStageProps {
   live: LiveAuctionState;
   reducedMotion: boolean;
@@ -81,8 +93,8 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
   // A pick whose player / team never loads is dropped (never blocks the queue).
   useEffect(() => {
     if (!head || (headPlayer && headTeam)) return;
-    const t = window.setTimeout(() => shift(head.key), 4000);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => shift(head.key), 4000);
+    return () => stageClearTimeout(t);
   }, [head, headPlayer, headTeam]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (live.loading) return null;
@@ -206,7 +218,7 @@ export const SharedRandomiserBoard: React.FC<BoardProps> = ({ live, state, playe
               >
                 <div className="rs-kicker rd-label">Now opening</div>
                 <div className="rs-hero-row">
-                  <span className="rs-hero-crest rd-display">{turnTeam.logo_url ? <img src={turnTeam.logo_url} alt="" /> : monogram(turnTeam.name)}</span>
+                  <HeroCrest team={turnTeam} />
                   <div className="rs-hero-name rd-display">{turnTeam.name}</div>
                 </div>
                 <div className="rs-hero-sub rd-display">

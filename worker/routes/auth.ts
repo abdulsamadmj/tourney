@@ -167,13 +167,17 @@ const INVITE_ERRORS = {
 } as const;
 
 /**
- * Where a signed-in user lands after an invite link: the captain's tournament auction
- * (`/t/<slug>/captain/auction`), or `/dashboard` for an organiser account. A captain not bound
- * to a tournament gets the old path, which the SPA's LegacyRedirect resolves.
+ * Where a signed-in user lands after an invite link. A captain opens their team's player list
+ * (`/t/<slug>/captain/squad`), except while their tournament's auction is live (status
+ * `active`): then the bidding console (`/t/<slug>/captain/auction`), since the bid clock is
+ * running and a link handed out mid-auction is handed out to bid. An organiser account goes to
+ * `/dashboard`. A captain not bound to a tournament gets the old path, which the SPA's
+ * LegacyRedirect resolves.
  */
-export function inviteLanding(role: string | undefined, tournamentSlug: string | null | undefined): string {
+export function inviteLanding(role: string | undefined, tournamentSlug: string | null | undefined, auctionLive = false): string {
   if (role === 'admin') return '/dashboard';
-  return tournamentSlug ? `/t/${encodeURIComponent(tournamentSlug)}/captain/auction` : '/captain/auction';
+  const page = auctionLive ? '/captain/auction' : '/captain/squad';
+  return tournamentSlug ? `/t/${encodeURIComponent(tournamentSlug)}${page}` : page;
 }
 
 /**
@@ -210,7 +214,8 @@ export async function invite(c: Ctx): Promise<Response> {
     ? await db
         .prepare(
           `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role,
-                  t.slug AS tournament_slug
+                  t.slug AS tournament_slug,
+                  EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = t.id AND a.status = 'active') AS auction_live
              FROM invites i JOIN auth_users u ON u.id = i.user_id JOIN profiles p ON p.id = u.id
              LEFT JOIN tournaments t ON t.id = p.tournament_id
             WHERE i.token_hash = ?`,
@@ -225,6 +230,7 @@ export async function invite(c: Ctx): Promise<Response> {
           disabled: number;
           role: string;
           tournament_slug: string | null;
+          auction_live: number;
         }>()
     : null;
   const state = !row || row.disabled === 1 ? 'invalid' : inviteState(row, Date.now());
@@ -244,7 +250,7 @@ export async function invite(c: Ctx): Promise<Response> {
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
   const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
-  const redirect = inviteLanding(row.role, row.tournament_slug);
+  const redirect = inviteLanding(row.role, row.tournament_slug, row.auction_live === 1);
   if (isForm) {
     cookies.set('location', redirect);
     cookies.set('cache-control', 'no-store');

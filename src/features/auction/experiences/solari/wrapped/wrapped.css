@@ -1,0 +1,343 @@
+/* ==========================================================================
+   SOLARI WRAPPED: the auction as a departures board, one 1080x1920 story
+   slide at a time. Theme rules hold: flaps for the data, amber for the one
+   thing that matters, double hairlines, radius 2px at most, no glow.
+   Export-safe: no filter / mask / blend / 3D, no pseudo-elements; motion is
+   entrance-only and absent when the slide is rendered still.
+   Colours are literal (not theme vars) so a slide renders the same outside
+   [data-theme="solari"], e.g. in the PNG export.
+   ========================================================================== */
+
+.sfw {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background-color: #0C0B09;
+  color: #F2EBDD;
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+.sfw *,
+.sfw *::before,
+.sfw *::after { box-sizing: border-box; }
+
+/* the board housing: a lighter panel behind the safe area, framed by double hairlines */
+.sfw-housing {
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 214px;
+  bottom: 244px;
+  border-top: 1px solid #2B2822;
+  border-bottom: 1px solid #2B2822;
+}
+.sfw-housing-in {
+  position: absolute;
+  inset: 3px 0;
+  border-top: 1px solid #2B2822;
+  border-bottom: 1px solid #2B2822;
+}
+
+/* content column: inside Instagram's safe area */
+.sfw-col {
+  position: absolute;
+  left: 72px;
+  right: 72px;
+  top: 262px;
+  bottom: 296px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------------------------------------------------------------- header strip */
+.sfw-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  height: 64px;
+}
+.sfw-head-l { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.sfw-dbl {
+  flex: none;
+  height: 4px;
+  border-top: 1px solid #2B2822;
+  border-bottom: 1px solid #2B2822;
+}
+
+/* labels: silk-screened, mono for the board furniture, condensed for words */
+.sfw-mono {
+  font-family: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  white-space: nowrap;
+}
+.sfw-silk {
+  font-family: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  white-space: nowrap;
+  color: #8C8472;
+}
+.sfw-cond {
+  font-family: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 0.95;
+}
+.sfw-line {
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 44px;
+  line-height: 1.18;
+  color: #F2EBDD;
+  text-wrap: balance;
+}
+.sfw-sq {
+  display: inline-block;
+  flex: none;
+  width: 0.5em;
+  height: 0.5em;
+  background-color: currentColor;
+}
+
+/* ---------------------------------------------------------------- flaps */
+.sfw-row {
+  display: inline-flex;
+  flex: none;
+  gap: 0.07em;
+  line-height: 1;
+  width: max-content;
+}
+.sfw-tile {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 0.64em;
+  height: 1em;
+  border-radius: 2px;
+  font-family: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+.sfw-h {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  overflow: hidden;
+}
+.sfw-t {
+  top: 0;
+  border-radius: 2px 2px 0 0;
+  transform-origin: 50% 100%;
+  /* the upper flap sits in the housing's shadow */
+  box-shadow: inset 0 0 0 999px rgba(0, 0, 0, 0.08);
+}
+.sfw-b {
+  bottom: 0;
+  border-radius: 0 0 2px 2px;
+  transform-origin: 50% 0%;
+  box-shadow: inset 0 1px 0 rgba(242, 235, 221, 0.07);
+}
+.sfw-g {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 200%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 0.05em;
+  white-space: pre;
+}
+.sfw-t .sfw-g { top: 0; }
+.sfw-b .sfw-g { top: -100%; }
+.sfw-seam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(2px, 0.016em);
+  transform: translateY(-50%);
+  background-color: #000;
+  z-index: 4;
+}
+.sfw-notch {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(6px, 0.05em);
+  transform: translateY(-50%);
+  border-left: max(3px, 0.025em) solid #0C0B09;
+  border-right: max(3px, 0.025em) solid #0C0B09;
+  z-index: 5;
+}
+.sfw-fall,
+.sfw-rise {
+  z-index: 3;
+  animation-duration: 55ms;
+  animation-fill-mode: both;
+  animation-timing-function: linear;
+}
+.sfw-fall { animation-name: sfw-fall; }
+.sfw-rise { animation-name: sfw-rise; }
+@keyframes sfw-fall {
+  0% { transform: scaleY(1); }
+  50%, 100% { transform: scaleY(0); }
+}
+@keyframes sfw-rise {
+  0%, 50% { transform: scaleY(0); }
+  100% { transform: scaleY(1); }
+}
+
+/* ---------------------------------------------------------------- photo on slats */
+.sfw-photo {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  border-radius: 2px;
+  background-color: #1C1A16;
+}
+.sfw-slat {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  transform-origin: 50% 0%;
+}
+.sfw-slat[data-anim] { animation: sfw-slat 260ms cubic-bezier(0.3, 0.2, 0.6, 1) both; }
+@keyframes sfw-slat {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
+}
+.sfw-slat-img { position: absolute; left: 0; right: 0; }
+.sfw-slat-img img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  display: block;
+}
+.sfw-mono-fill {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 700;
+  color: #8C8472;
+  background-color: #1C1A16;
+  letter-spacing: 0.02em;
+}
+.sfw-seams {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.sfw-seams > i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background-color: #000;
+  opacity: 0.85;
+}
+
+/* ---------------------------------------------------------------- crest / badge */
+.sfw-crest {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 2px;
+  font-family: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 700;
+  line-height: 1;
+}
+/* .sfw-logo: an uploaded logo as it is (WrappedLogo: no flap tile) */
+.sfw-crest-seam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: max(2px, 1.2%);
+  transform: translateY(-50%);
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+/* ---------------------------------------------------------------- departures table */
+.sfw-table { display: flex; flex-direction: column; }
+.sfw-tr {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #2B2822;
+}
+.sfw-th {
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 14px;
+}
+
+/* entrance for plain blocks (lines, photos): a short fade, never when still */
+.sfw-in { animation: sfw-in 320ms linear both; }
+@keyframes sfw-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* amber sweep under the hero, once */
+.sfw-sweep {
+  height: 3px;
+  background-color: #FFC20A;
+  transform-origin: 0 50%;
+}
+.sfw-sweep[data-anim] { animation: sfw-sweep 520ms cubic-bezier(0.3, 0, 0.1, 1) both; }
+@keyframes sfw-sweep {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sfw-fall, .sfw-rise { animation: none; display: none; }
+  .sfw-slat[data-anim], .sfw-sweep[data-anim], .sfw-in { animation: none; }
+}
+
+/* ---------------------------------------------------------------- summary: the full timetable */
+.sfw-sum-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #F2EBDD;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.sfw-sum-top {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sfw-sum-blank .sfw-row { opacity: 0.55; }

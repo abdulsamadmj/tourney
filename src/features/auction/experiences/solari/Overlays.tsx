@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { motion } from 'motion/react';
 import type { OverlayProps, UnsoldEvent } from '../types';
 import { FlapRow, ReducedCtx, tilesEm, useBox } from './Flap';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /**
  * UNSOLD: no overlay on the projector; the board itself flips the hero bid to UNSOLD (see Stage).
@@ -9,8 +10,8 @@ import { FlapRow, ReducedCtx, tilesEm, useBox } from './Flap';
  */
 export const SolariUnsoldStamp: React.FC<OverlayProps<UnsoldEvent>> = ({ event, onDone, reducedMotion, compact }) => {
   useEffect(() => {
-    const t = window.setTimeout(onDone, 2200);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, 2200);
+    return () => stageClearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [ref, B] = useBox<HTMLDivElement>();

@@ -25,6 +25,7 @@ import {
 import type { SceneCue, SceneProps } from './scene/Scene';
 import { preloadSamples } from '@/lib/sfx';
 import { HAMMER_SAMPLES } from './sfx';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** The 3D scene: its own chunk (three + fiber + drei), loaded only for this theme. */
 const Scene = lazy(() => import('./scene/Scene'));
@@ -33,16 +34,16 @@ const Scene = lazy(() => import('./scene/Scene'));
    Timing helpers
    -------------------------------------------------------------------------- */
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 4);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 4);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }
@@ -51,13 +52,13 @@ function useUntil(until: number | null): boolean {
 function useTension(endsAt: number | null, active: boolean): boolean {
   const at = endsAt != null && active ? endsAt - 5000 : null;
   const [, bump] = useState(0);
-  const on = at != null && Date.now() >= at;
+  const on = at != null && stageNow() >= at;
   useEffect(() => {
     if (at == null) return;
-    const ms = at - Date.now();
+    const ms = at - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 4);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 4);
+    return () => stageClearTimeout(t);
   }, [at]);
   return on;
 }
@@ -99,7 +100,7 @@ interface Gated {
 function pendingCeremony(live: LiveAuctionState, activeEvent: AuctionEvent | null): AuctionEvent | null {
   if (activeEvent && (activeEvent.type === 'sold' || activeEvent.type === 'unsold')) return activeEvent;
   // Sold beats a bid flash or an intro, so a fresh ceremony wins over those too.
-  const now = Date.now();
+  const now = stageNow();
   for (let i = live.events.length - 1; i >= Math.max(0, live.events.length - 4); i--) {
     const e = live.events[i];
     if ((e.type === 'sold' || e.type === 'unsold') && now - e.at < 300) return e;
@@ -440,7 +441,7 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   const [glKey, setGlKey] = useState(0);
   const retries = useRef(0);
   const retryTimer = useRef(0);
-  useEffect(() => () => window.clearTimeout(retryTimer.current), []);
+  useEffect(() => () => stageClearTimeout(retryTimer.current), []);
   const want3d = !failed && layout !== 'short';
   const ready = want3d && bus.scene === 'ready';
 
@@ -534,9 +535,9 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
     onReady: () => hammerBus.set({ scene: 'ready' }),
     onFail: () => {
       hammerBus.set({ scene: 'loading' });
-      window.clearTimeout(retryTimer.current);
+      stageClearTimeout(retryTimer.current);
       const wait = Math.min(8000, 800 * Math.pow(2, retries.current++));
-      retryTimer.current = window.setTimeout(() => setGlKey(k => k + 1), wait);
+      retryTimer.current = stageTimeout(() => setGlKey(k => k + 1), wait);
     },
   };
   if (bus.scene === 'ready' && retries.current) retries.current = 0;

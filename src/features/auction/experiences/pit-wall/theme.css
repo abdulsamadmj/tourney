@@ -186,6 +186,8 @@ html[data-theme="pit-wall"] body {
   line-height: 1;
   letter-spacing: 0.01em;
 }
+/* club badge in the chip's place: the logo alone (no plate or ring), a wider slot for a wordmark */
+.pw-chip--badge[data-badge-shape='wide'] { width: 2.4em; }
 .pw-tick {
   position: absolute;
   left: 0;

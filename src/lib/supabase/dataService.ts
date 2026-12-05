@@ -50,6 +50,10 @@ import {
   TIMER_SECONDS_MIN,
 } from '@/lib/tournament/limits';
 import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
+import { buildWrapped } from '@/lib/auction/wrapped';
+import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '@/lib/tournament/wrappedSettings';
+import { buildReplayTimeline, type ReplayTimeline } from '@/lib/auction/replay';
+import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import {
   REMOVABLE_STATUSES,
   UNSOLD_STATUSES,
@@ -82,6 +86,7 @@ import { BACKEND } from '@/lib/backend';
 import { fairPick } from '@/lib/fairRandom';
 import type { CsvRecord } from '@/lib/import/csv';
 import { checkPlayers, checkTeams } from '@/lib/import/rules';
+import { normalizePhone } from '@/lib/phone';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
 import { parseSfxMessage } from '@/lib/cloudflare/realtime';
@@ -399,6 +404,7 @@ function sliceSummary(s: LocalSlice, role: TournamentRole): TournamentSummary {
     team_count: s.teams.length,
     player_count: s.players.length,
     auction_status: s.auction?.status ?? null,
+    sold_count: s.auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').length,
     created_at: t.created_at,
   };
 }
@@ -908,6 +914,21 @@ async function uploadLegacyImage(bucket: 'player-photos' | 'team-logos', kind: I
   return supabase.storage.from(bucket).getPublicUrl(filePath).data.publicUrl;
 }
 
+/**
+ * `phone` of a player write normalised like the Worker does (src/lib/phone.ts); throws on a bad
+ * number. The legacy Supabase project has no phone column, so it is dropped there.
+ */
+function localPhone<T extends { phone?: string | null }>(data: T): T {
+  if (!('phone' in data) || data.phone === undefined) return data;
+  if (isSupabaseConfigured()) {
+    const { phone: _phone, ...rest } = data;
+    return rest as T;
+  }
+  const r = normalizePhone(data.phone);
+  if (!r.ok) throw new Error(`Phone ${r.error}`);
+  return { ...data, phone: r.value };
+}
+
 /** createPlayer / updatePlayer input: `team_id` puts a pre-registered player in a squad (null = none). */
 export type PlayerInput = Omit<Player, 'id' | 'created_at' | 'updated_at'> & { team_id?: string | null };
 export type PlayerUpdate = Partial<Player> & { team_id?: string | null };
@@ -917,6 +938,32 @@ interface LocalPlacement {
   member: TeamMember | null;
   /** Already in the auction catalogue (createPlayer adds its own row, so it passes true). */
   pool: boolean;
+}
+
+/** Tokens a team has left in the offline store (allocated - spent; 0 without a wallet). */
+function localPurseLeft(s: LocalSlice, teamId: string): number {
+  const w = s.wallets[teamId];
+  return w ? w.allocated_tokens - w.spent_tokens : 0;
+}
+
+/** Charge (amount > 0, an 'adjustment') or refund (amount < 0, a 'refund') a team's purse in the offline store. */
+function localPurseChange(s: LocalSlice, teamId: string, playerId: string, amount: number, description: string): void {
+  const now = new Date().toISOString();
+  const w = s.wallets[teamId];
+  if (w) {
+    w.spent_tokens = Math.max(0, w.spent_tokens + amount);
+    w.updated_at = now;
+  }
+  s.transactions.push({
+    id: rowId('tx'),
+    tournament_id: s.tournament.id,
+    team_id: teamId,
+    transaction_type: amount > 0 ? 'adjustment' : 'refund',
+    amount: Math.abs(amount),
+    reference_id: playerId,
+    description,
+    created_at: now,
+  });
 }
 
 /**
@@ -944,8 +991,11 @@ function placeLocally(
   }
   let target = teamId;
   if (player.registration_status === 'auction_pool' && before.member && !sold) target = null;
+  // What the admin charged for this placement (assignPlayer): refunded, or moved with the player.
+  const charged = !sold && before.member ? Math.max(0, before.member.acquisition_price ?? 0) : 0;
   if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
     if (target === null) {
+      if (charged > 0 && before.member) localPurseChange(s, before.member.team_id, player.id, -charged, `${player.full_name} taken off the team: placement refunded`);
       s.teamMembers = s.teamMembers.filter(m => m.player_id !== player.id || m.assignment_type === 'auction_acquired');
     } else {
       const team = s.teams.find(t => t.id === target);
@@ -953,6 +1003,12 @@ function placeLocally(
       const n = s.teamMembers.filter(m => m.team_id === target).length;
       const cap = s.settings?.max_squad_size;
       if (cap && n + 1 > cap) throw new Error(`${team.name} already has ${n} players (max_squad_size is ${cap}).`);
+      if (charged > 0 && before.member) {
+        const purse = localPurseLeft(s, team.id);
+        if (purse < charged) throw new Error(`${team.name} has ${purse} TKN left; this placement was charged ${charged}. Set No team first (refunds it), then assign again.`);
+        localPurseChange(s, before.member.team_id, player.id, -charged, `${player.full_name} moved to another team: placement refunded`);
+        localPurseChange(s, team.id, player.id, charged, `Assigned by the admin: ${player.full_name} (moved from another team)`);
+      }
       const at = new Date().toISOString();
       if (before.member) {
         s.teamMembers = s.teamMembers.map(m => (m.player_id === player.id ? { ...m, team_id: team.id, team, assigned_at: at } : m));
@@ -1069,6 +1125,12 @@ const legacyDataService = {
     // Same rules as the Worker: `theme` lives in extra_settings, which is merged, not replaced.
     const extra = extraSettingsPatch({ theme, extra_settings });
     if (extra && 'error' in extra) throw new LocalDemoError(400, 'bad_request', extra.error);
+    if (extra && WRAPPED_SETTINGS_KEY in extra.patch && extra.patch[WRAPPED_SETTINGS_KEY] !== null) {
+      // Same rule as the Worker (the offline demo has no uploaded tracks, so: 'builtin' or 'off').
+      const w = parseWrappedSettings(extra.patch[WRAPPED_SETTINGS_KEY], tournamentId);
+      if (!w.ok) throw new LocalDemoError(400, 'bad_request', w.error);
+      extra.patch[WRAPPED_SETTINGS_KEY] = w.value;
+    }
     if (isSupabaseConfigured()) {
       let updates: Partial<TournamentSettings> = columns;
       if (extra) {
@@ -1414,7 +1476,8 @@ const legacyDataService = {
   },
 
   async createPlayer(input: PlayerInput): Promise<Player> {
-    const { team_id: teamId, ...playerData } = input;
+    const { team_id: teamId, ...rawData } = input;
+    const playerData = localPhone(rawData);
     const s = localStore.slice(playerData.tournament_id);
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -1461,7 +1524,8 @@ const legacyDataService = {
   },
 
   async updatePlayer(playerId: string, input: PlayerUpdate): Promise<Player> {
-    const { team_id: teamId, ...updates } = input;
+    const { team_id: teamId, ...rawUpdates } = input;
+    const updates = localPhone(rawUpdates);
     const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
     if (isSupabaseConfigured()) {
       const { data, error } = await supabase
@@ -1576,6 +1640,95 @@ const legacyDataService = {
       return (data ?? []) as Bid[];
     }
     return s.bids.slice(0, limit);
+  },
+
+  /**
+   * Auction Wrapped stats (contract: src/features/auction/wrapped/contract.ts; engine:
+   * src/lib/auction/wrapped.ts). Demo: computed from the local store; Supabase: from its tables.
+   * The Cloudflare backend asks GET /api/tournaments/:id/wrapped.
+   */
+  async getWrapped(tournamentId: string): Promise<WrappedStats> {
+    if (isSupabaseConfigured()) {
+      const [t, settings, teams, players, aps, auction] = await Promise.all([
+        supabase.from('tournaments').select('*').eq('id', tournamentId).single(),
+        supabase.from('tournament_settings').select('token_budget_per_team').eq('tournament_id', tournamentId).maybeSingle(),
+        supabase.from('teams').select('*, wallet:team_wallets(*)').eq('tournament_id', tournamentId),
+        supabase.from('players').select('id, full_name, photo_url, position').eq('tournament_id', tournamentId),
+        supabase.from('auction_players').select('*').eq('tournament_id', tournamentId).order('order_index'),
+        supabase.from('auctions').select('id, status').eq('tournament_id', tournamentId).maybeSingle(),
+      ]);
+      for (const r of [t, settings, teams, players, aps, auction]) if (r.error) throw r.error;
+      const bids = auction.data
+        ? await supabase.from('bids').select('player_id, team_id, amount, created_at').eq('auction_id', auction.data.id).order('created_at').limit(5000)
+        : { data: [], error: null };
+      if (bids.error) throw bids.error;
+      const stats = buildWrapped({
+        tournament: t.data as Tournament,
+        settings: settings.data,
+        teams: (teams.data ?? []) as Team[],
+        players: (players.data ?? []) as Player[],
+        auctionPlayers: (aps.data ?? []) as AuctionPlayer[],
+        bids: (bids.data ?? []) as Bid[],
+      });
+      return { ...stats, finished: auction.data?.status === 'completed' };
+    }
+    const s = localStore.slice(tournamentId);
+    const stats = buildWrapped({
+      tournament: s.tournament,
+      settings: s.settings,
+      teams: s.teams.map(t => ({ ...t, wallet: s.wallets[t.id] ?? null })),
+      players: s.players,
+      auctionPlayers: s.auctionPlayers,
+      bids: s.bids,
+    });
+    return { ...stats, finished: s.auction.status === 'completed' || s.auction.phase === 'done' };
+  },
+
+  /**
+   * Auction replay timeline (src/lib/auction/replay.ts): every lot, bid and result in order, with
+   * inferred nomination times. Demo: built from the local store; Supabase: from its tables. The
+   * Cloudflare backend asks GET /api/tournaments/:id/replay.
+   */
+  async getReplay(tournamentId: string): Promise<ReplayTimeline> {
+    if (isSupabaseConfigured()) {
+      const [t, teams, players, members, aps, auction] = await Promise.all([
+        supabase.from('tournaments').select('*').eq('id', tournamentId).single(),
+        supabase.from('teams').select('*, wallet:team_wallets(*)').eq('tournament_id', tournamentId),
+        supabase.from('players').select('id, full_name, nickname, photo_url, position, player_number').eq('tournament_id', tournamentId),
+        supabase.from('team_members').select('team_id, player_id, assignment_type, acquisition_price, assigned_at').eq('tournament_id', tournamentId),
+        supabase.from('auction_players').select('*').eq('tournament_id', tournamentId).order('order_index'),
+        supabase.from('auctions').select('*').eq('tournament_id', tournamentId).maybeSingle(),
+      ]);
+      for (const r of [t, teams, players, members, aps, auction]) if (r.error) throw r.error;
+      const bids = auction.data
+        ? await supabase.from('bids').select('player_id, team_id, amount, created_at').eq('auction_id', auction.data.id).order('created_at').limit(5000)
+        : { data: [], error: null };
+      if (bids.error) throw bids.error;
+      const teamRows = (teams.data ?? []) as (Team & { wallet?: TeamWallet | TeamWallet[] | null })[];
+      return buildReplayTimeline({
+        tournament: t.data as Tournament,
+        auction: auction.data as Auction | null,
+        teams: teamRows.map(tm => {
+          const w = Array.isArray(tm.wallet) ? tm.wallet[0] : tm.wallet;
+          return { ...tm, allocated_tokens: w?.allocated_tokens ?? null, spent_tokens: w?.spent_tokens ?? null };
+        }),
+        players: (players.data ?? []) as Player[],
+        members: (members.data ?? []) as TeamMember[],
+        auctionPlayers: (aps.data ?? []) as AuctionPlayer[],
+        bids: (bids.data ?? []) as Bid[],
+      });
+    }
+    const s = localStore.slice(tournamentId);
+    return buildReplayTimeline({
+      tournament: s.tournament,
+      auction: s.auction,
+      teams: s.teams.map(t => ({ ...t, allocated_tokens: s.wallets[t.id]?.allocated_tokens ?? null, spent_tokens: s.wallets[t.id]?.spent_tokens ?? null })),
+      players: s.players,
+      members: s.teamMembers,
+      auctionPlayers: s.auctionPlayers,
+      // The demo keeps bids newest first: the builder sorts by time, ties in input order (oldest first).
+      bids: [...s.bids].reverse(),
+    });
   },
 
   // TRANSACTIONAL BIDDING: place_bid
@@ -1944,6 +2097,60 @@ const legacyDataService = {
     ap.auctioned_at = now;
     localStore.saveToStorage(s);
     return { refunded: price, team_id: teamId };
+  },
+
+  /**
+   * Put a player on a team directly, without an auction (AuctionRoom assign_player): from the pool
+   * (upcoming / unsold / passed) or a registered player in no team and not in the catalogue. The
+   * player leaves the auction and becomes pre-registered; `price` (default 0) is charged to the purse.
+   */
+  async assignPlayer(tournamentId: string, playerId: string, teamId: string, price = 0): Promise<{ player_id: string; team_id: string; price: number }> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('assign players to teams');
+    if (!Number.isInteger(price) || price < 0) throw new LocalDemoError(400, 'bad_request', 'price must be a whole number of tokens, 0 or more');
+    const s = localStore.slice(tournamentId);
+    const phase = demoPhase(s);
+    if (phase !== 'auction' && phase !== 'done') {
+      throw new LocalDemoError(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.');
+    }
+    const idx = s.players.findIndex(p => p.id === playerId);
+    if (idx === -1) throw new LocalDemoError(404, 'player_not_found', 'Player does not belong to this tournament.');
+    const team = s.teams.find(t => t.id === teamId);
+    if (!team) throw new LocalDemoError(404, 'team_not_found', 'Team does not belong to this tournament.');
+    const row = s.auctionPlayers.find(ap => ap.player_id === playerId);
+    if (row?.status === 'in_ring' || s.auction.current_player_id === playerId) {
+      throw new LocalDemoError(409, 'player_locked', 'This player is in the ring. Sell or mark them unsold first.');
+    }
+    if (row?.status === 'sold') throw new LocalDemoError(409, 'player_locked', 'This player has been sold. Use Undo sale first.');
+    if (s.teamMembers.some(m => m.player_id === playerId)) {
+      throw new LocalDemoError(409, 'already_on_team', 'This player is already on a team. Change it on the Players page.');
+    }
+    const max = s.settings.max_squad_size || 10;
+    if (s.teamMembers.filter(m => m.team_id === teamId).length >= max) {
+      throw new LocalDemoError(409, 'squad_full', `${team.name} is full (max ${max} players).`);
+    }
+    const left = localPurseLeft(s, teamId);
+    if (price > left) throw new LocalDemoError(409, 'insufficient_tokens', `${team.name} has ${left} TKN left; the price is ${price}.`);
+
+    const now = new Date().toISOString();
+    const player: Player = { ...s.players[idx], registration_status: 'pre_registered', updated_at: now };
+    s.players[idx] = player;
+    s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
+    s.teamMembers.push({
+      id: rowId('tm'),
+      tournament_id: tournamentId,
+      team_id: teamId,
+      player_id: playerId,
+      assignment_type: 'pre_registered',
+      acquisition_price: price,
+      jersey_number: player.player_number,
+      assigned_at: now,
+      player,
+      team,
+    });
+    if (price > 0) localPurseChange(s, teamId, playerId, price, `Assigned by the admin: ${player.full_name}`);
+    localStore.saveToStorage(s);
+    return { player_id: playerId, team_id: teamId, price };
   },
 
   /** Start the squad reveal (default order: fair random). */
@@ -2639,6 +2846,7 @@ const legacyDataService = {
         stats: { pace: 70, shooting: 70, passing: 70, defense: 70, physical: 70 },
         notes: row.notes,
         registration_status: row.registration_status,
+        phone: row.phone,
         created_at: now,
         updated_at: now,
       };

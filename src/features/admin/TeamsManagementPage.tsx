@@ -1,16 +1,48 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Team, TeamMember, Profile } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
-import { Plus, Edit2, Trash2, Eye, AlertTriangle } from 'lucide-react';
+import { Plus, Edit2, Trash2, Eye, AlertTriangle, Copy, Link2 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { FileSpreadsheet } from 'lucide-react';
 import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
 import { ImageUploadField } from '@/components/ui/ImageUploadField';
 import type { UploadProgressFn } from '@/lib/media/upload';
+import { useResolvedBadge } from '@/features/auction/live/teamBadge';
+import { BadgeImage, badgeAttrs } from '@/features/auction/console/TeamBadge';
+import { BACKEND } from '@/lib/backend';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { CaptainLinkDialog, CaptainWhatsAppButton, copyPendingText, useCaptainLinks, type CaptainContact } from './CaptainLink';
+
+/** Captain sign-in links live on the Worker (invite links); the offline demo and Supabase have none. */
+const CAN_SHARE_LINKS = BACKEND === 'cloudflare';
+
+/**
+ * The team's logo as it is (no frame: max 40px high, natural aspect ratio, a wordmark up to 64px
+ * wide), else its initial on a square edged in the team colour (also when the logo fails to load).
+ */
+const TeamLogoCell: React.FC<{ team: Team }> = ({ team }) => {
+  const badge = useResolvedBadge(team);
+  if (badge.kind === 'logo') {
+    return (
+      <span className="h-10 flex items-center justify-center flex-shrink-0" style={{ width: badge.aspect > 1.3 ? 64 : 40 }} {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
+  return (
+    <div
+      className="w-10 h-10 rounded-card-sm bg-surface-2 border-2 overflow-hidden flex items-center justify-center text-base font-black font-display text-ink flex-shrink-0"
+      style={{ borderColor: team.primary_color }}
+    >
+      {team.name.charAt(0)}
+    </div>
+  );
+};
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
@@ -44,6 +76,11 @@ const ColorField: React.FC<{ label: string; value: string; onChange: (v: string)
 
 export const TeamsManagementPage: React.FC = () => {
   const { success, error } = useToast();
+  const { tournament: currentTournament, path } = useTournament();
+  const captainLinks = useCaptainLinks();
+  /** Team whose captain link dialog is open. */
+  const [linkFor, setLinkFor] = useState<Team | null>(null);
+  const [copying, setCopying] = useState<string | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [captains, setCaptains] = useState<Profile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -197,6 +234,31 @@ export const TeamsManagementPage: React.FC = () => {
     }
   };
 
+  /** One-click copy of the team captain's shared link (made on first use, then remembered). */
+  const handleCopyLink = async (team: Team, captain: Profile | undefined) => {
+    if (!team.captain_user_id || copying) return;
+    setCopying(team.id);
+    const link = captainLinks.get(team.captain_user_id);
+    try {
+      await copyPendingText(link.then(l => l.url));
+      success('Link copied', `Send it to ${captain?.display_name ?? `${team.name}'s captain`} privately.`);
+    } catch (err) {
+      const made = await link.then(() => true, () => false);
+      if (made) {
+        // The clipboard refused (permissions, an old browser): the dialog shows the link to copy by hand.
+        error('Copy failed', 'Copy the link from the dialog instead.');
+        setLinkFor(team);
+      } else {
+        error('Could not make the captain link', (err as Error).message);
+      }
+    } finally {
+      setCopying(null);
+    }
+  };
+
+  const setCaptainPhone = (captainId: string, phone: string | null) =>
+    setCaptains(cs => cs.map(c => (c.id === captainId ? { ...c, phone } : c)));
+
   const handleDeleteTeam = async () => {
     if (!selectedTeam) return;
     try {
@@ -221,8 +283,14 @@ export const TeamsManagementPage: React.FC = () => {
     );
   }
 
-  const captainName = (team: Team) =>
-    team.captain_user_id ? captains.find((c) => c.id === team.captain_user_id)?.display_name || 'Assigned' : null;
+  const captainOf = (team: Team) => (team.captain_user_id ? captains.find((c) => c.id === team.captain_user_id) : undefined);
+  const captainName = (team: Team) => (team.captain_user_id ? captainOf(team)?.display_name || 'Assigned' : null);
+  const contactOf = (team: Team): CaptainContact | null => {
+    if (!team.captain_user_id) return null;
+    const c = captainOf(team);
+    return { id: team.captain_user_id, display_name: c?.display_name || 'Captain', phone: c?.phone ?? null };
+  };
+  const linkCaptain = linkFor ? contactOf(linkFor) : null;
 
   return (
     <div className="space-y-4">
@@ -249,6 +317,15 @@ export const TeamsManagementPage: React.FC = () => {
 
       <CsvImportDialog kind="teams" isOpen={isImportOpen} onClose={() => setIsImportOpen(false)} onImported={() => loadTeams(true)} />
 
+      {CAN_SHARE_LINKS && (
+        <CaptainLinkDialog
+          team={linkFor}
+          onClose={() => setLinkFor(null)}
+          getLink={captainLinks.get}
+          whatsapp={{ captain: linkCaptain, tournamentName: currentTournament.name, onPhoneSaved: setCaptainPhone }}
+        />
+      )}
+
       {/* Teams table */}
       <section className="tf-panel">
         <div className="overflow-x-auto">
@@ -271,6 +348,7 @@ export const TeamsManagementPage: React.FC = () => {
                 const wallet = team.wallet;
                 const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
                 const captain = captainName(team);
+                const contact = contactOf(team);
 
                 return (
                   <motion.tr
@@ -282,16 +360,7 @@ export const TeamsManagementPage: React.FC = () => {
                   >
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className="w-10 h-10 rounded-card-sm bg-surface-2 border-2 overflow-hidden flex items-center justify-center text-base font-black font-display text-ink flex-shrink-0"
-                          style={{ borderColor: team.primary_color }}
-                        >
-                          {team.logo_url ? (
-                            <img src={team.logo_url} alt={team.name} className="w-full h-full object-cover" />
-                          ) : (
-                            team.name.charAt(0)
-                          )}
-                        </div>
+                        <TeamLogoCell team={team} />
                         <span className="font-display font-bold text-ink tracking-tight truncate">{team.name}</span>
                       </div>
                     </td>
@@ -299,7 +368,12 @@ export const TeamsManagementPage: React.FC = () => {
                       {captain ? (
                         <span className="text-ink">{captain}</span>
                       ) : (
-                        <span className="text-muted">Not Assigned</span>
+                        <span className="text-muted" data-testid="team-no-captain">
+                          No captain yet ·{' '}
+                          <Link to={path('/admin/captains')} className="underline underline-offset-2 hover:text-ink">
+                            Add one on Captains
+                          </Link>
+                        </span>
                       )}
                     </td>
                     <td className="px-3 py-2.5">
@@ -320,7 +394,40 @@ export const TeamsManagementPage: React.FC = () => {
                       <span className="text-muted text-xs"> TKN</span>
                     </td>
                     <td className="px-4 py-2.5">
-                      <div className="flex items-center justify-end gap-1">
+                      <div className="flex items-center justify-end gap-1" data-team={team.name}>
+                        {CAN_SHARE_LINKS && contact && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setLinkFor(team)}
+                              className="tf-btn tf-btn-quiet inline-flex items-center gap-1.5 px-2 py-1 text-xs cursor-pointer"
+                              title={`Captain sign-in link for ${team.name}: copy it, show the QR code or send it on WhatsApp`}
+                              data-testid="teams-captain-link"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
+                              Captain link
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyLink(team, captainOf(team))}
+                              disabled={copying === team.id}
+                              className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                              title={`Copy ${contact.display_name}'s captain link`}
+                              aria-label={`Copy captain link for ${team.name}`}
+                              data-testid="teams-copy-link"
+                            >
+                              <Copy className={`w-4 h-4 ${copying === team.id ? 'animate-pulse' : ''}`} />
+                            </button>
+                            <CaptainWhatsAppButton
+                              captain={contact}
+                              getLink={captainLinks.get}
+                              peek={captainLinks.peek}
+                              tournamentName={currentTournament.name}
+                              teamName={team.name}
+                            />
+                            <span className="mx-1 h-5 w-px bg-line" aria-hidden="true" />
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleOpenSquad(team)}

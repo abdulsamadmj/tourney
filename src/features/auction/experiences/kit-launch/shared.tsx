@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent } from '../types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Studio white and ink (token values, used only for luminance maths on team colours). */
 export const KL_BG = '#EFF4F5';
@@ -17,7 +19,7 @@ export const EASE_IN = [0.6, 0, 0.8, 0.2] as const;
 export const SHUT = 'inset(50% 0% 50% 0%)';
 export const OPEN = 'inset(0% 0% 0% 0%)';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on studio white (secondary when the primary would vanish). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -67,21 +69,21 @@ export const fmt = (n: number | null | undefined) => {
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 export function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }
@@ -91,8 +93,8 @@ export function useElapsed(ms: number, key: unknown): boolean {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
-    const t = window.setTimeout(() => setDone(true), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(true), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return done;
 }
@@ -126,7 +128,8 @@ export function bidChain(events: AuctionEvent[], playerId: string | null): { las
 
 /**
  * Crest: a square block of the team's fill with the monogram in 800, and a thin secondary bar
- * along its bottom. Size it with the `--s` custom property (any length).
+ * along its bottom. Size it with the `--s` custom property (any length). With an uploaded club
+ * logo: the logo alone in that square (a wordmark gets a wider slot), no block behind it.
  */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
@@ -141,6 +144,15 @@ export const Crest: React.FC<{
   const fill = onFill ? alt : primary;
   const edge = !onFill && team && fill !== team.primary_color ? team.primary_color : null;
   const bar = onFill ? null : team?.secondary_color && team.secondary_color !== fill ? team.secondary_color : null;
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    // Club badge: the logo alone, bare, in the block's square (no plate, frame or bar).
+    return (
+      <span className={`kl-crest ${className}`} style={{ ...(size ? { ['--s' as string]: size } : null), ...style }} aria-hidden="true" {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
   return (
     <span
       className={`kl-crest ${className}`}

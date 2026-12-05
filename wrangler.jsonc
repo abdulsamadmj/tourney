@@ -9,13 +9,37 @@
   "compatibility_date": "2026-11-29",
   "compatibility_flags": ["nodejs_compat"],
 
-  // Built SPA (npm run build -> dist). Only /api/* and /media/* run the Worker;
-  // every other path is a static asset, with index.html as the SPA fallback.
+  // Built SPA (npm run build -> dist). The Worker runs first for the API, media, the OG images,
+  // robots.txt / sitemap.xml and the page routes (worker/pages.ts puts each page's link-preview
+  // tags into index.html, docs/design/LINK_PREVIEWS.md). Every other path, /assets/* and the
+  // static files (favicon, icons, /og/site/*.png) included, is a static asset with index.html as
+  // the SPA fallback. Negative patterns win over positive ones; order does not matter.
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/media/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/media/*",
+      "/og/*",
+      "!/og/site/*",
+      "/robots.txt",
+      "/sitemap.xml",
+      "/",
+      "/t/*",
+      "/login",
+      "/signup",
+      "/join",
+      "/invite",
+      "/recover",
+      "/dashboard",
+      "/new",
+      "/account",
+      "/platform",
+      "/platform/*",
+      "/privacy",
+      "/terms"
+    ]
   },
 
   "d1_databases": [

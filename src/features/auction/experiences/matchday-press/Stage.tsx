@@ -6,6 +6,7 @@ import { lastLotOf, memberCount, useCountdown, useStageSize, walletLeft, type La
 import { preloadSamples } from '@/lib/sfx';
 import { PRESS_SAMPLES } from './sfx';
 import { Crest, EASE, Fit, Grain, HalftonePhoto, fillOf, inkOn, nameLines, nameStep, pad2, recordAnchor, useFitText } from './shared';
+import { stageClearTimeout, stageNow, stagePerfNow, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    Matchday Press, round 2: the printed programme, cut down to the data.
@@ -27,11 +28,11 @@ const posLabel = (p: string | null | undefined) => (p ? POS[p] ?? p.replace('_',
 /** Re-render once when `ts` (epoch ms) passes; true until then. */
 function useUntil(ts: number | null): boolean {
   const [, force] = useState(0);
-  const on = ts != null && Date.now() < ts;
+  const on = ts != null && stageNow() < ts;
   useEffect(() => {
     if (!on || ts == null) return;
-    const t = window.setTimeout(() => force(n => n + 1), ts - Date.now() + 5);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => force(n => n + 1), ts - stageNow() + 5);
+    return () => stageClearTimeout(t);
   }, [on, ts]);
   return on;
 }
@@ -64,7 +65,7 @@ function useView(live: LiveAuctionState, activeEvent: AuctionEvent | null) {
     ? null
     : activeEvent?.type === 'unsold'
       ? activeEvent.player
-      : last?.type === 'unsold' && Date.now() - last.at < 400
+      : last?.type === 'unsold' && stageNow() - last.at < 400
         ? last.player
         : null;
   const player: Player | null = live.currentPlayer ?? frozen;
@@ -172,7 +173,7 @@ const BidValue: React.FC<{ value: number; reduced: boolean; struck?: boolean; hl
   const prev = useRef({ value, at: 0 });
   let d = 0.3;
   if (prev.current.value !== value) {
-    const now = performance.now();
+    const now = stagePerfNow();
     d = now - prev.current.at < 650 ? 0.03 : 0.3;
     prev.current = { value, at: now };
   }

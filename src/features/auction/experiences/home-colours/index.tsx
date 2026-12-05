@@ -7,6 +7,7 @@ import { HomeUnsoldStamp } from './UnsoldStamp';
 import { HomeNominatedIntro } from './NominatedIntro';
 import { homeColoursSfx } from './sfx';
 import { homeColoursRounds } from './rounds';
+import { homeColoursWrapped } from './wrapped';
 
 /** Home Colours: lead the bidding and the board turns your colour (DIRECTIONS_V2.md section 6). */
 const homeColours: AuctionExperience = {
@@ -26,6 +27,7 @@ const homeColours: AuctionExperience = {
   NominatedIntro: HomeNominatedIntro,
   sfx: homeColoursSfx,
   rounds: homeColoursRounds,
+  wrapped: homeColoursWrapped,
 };
 
 export default homeColours;

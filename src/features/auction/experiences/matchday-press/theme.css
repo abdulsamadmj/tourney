@@ -308,6 +308,9 @@
   letter-spacing: -.02em;
   line-height: 1;
 }
+/* club badge in the sticker's place: the logo alone (no sticker, ring or border), a wider slot
+   for a wordmark */
+.mp-crest[data-badge][data-badge-shape='wide'] { width: calc(var(--s) * 1.6); }
 
 /* Halftone duotone photo ---------------------------------------------------
    Each ink layer: greyscale photo + dot screen (screen blend) thresholded by a

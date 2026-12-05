@@ -3,6 +3,7 @@
  * (rounds/__tests__/picks.test.ts).
  */
 import type { RandomiserPick, RandomiserRoundState } from '@/types/database.types';
+import { stageNow } from '../live/stageClock';
 
 /** Stable identity of a pick: the round's start plus its sequence number (a new round restarts seq). */
 export const pickKey = (state: Pick<RandomiserRoundState, 'started_at'>, pick: Pick<RandomiserPick, 'seq'>): string =>
@@ -23,7 +24,7 @@ export interface PickDetection {
  * everything present is marked seen and nothing is fresh (a reload never replays). Picks older than
  * STALE_PICK_MS are marked seen without animating.
  */
-export function detectNewPicks(seen: ReadonlySet<string> | null, state: RandomiserRoundState | null, now = Date.now()): PickDetection {
+export function detectNewPicks(seen: ReadonlySet<string> | null, state: RandomiserRoundState | null, now = stageNow()): PickDetection {
   const picks = state ? [...state.picks].sort((a, b) => a.seq - b.seq) : [];
   if (seen === null) return { seen: new Set(state ? picks.map(p => pickKey(state, p)) : []), fresh: [] };
   if (!state || !picks.length) return { seen: seen as Set<string>, fresh: [] };

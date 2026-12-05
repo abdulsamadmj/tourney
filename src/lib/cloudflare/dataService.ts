@@ -31,6 +31,8 @@ import type {
   TournamentSummary,
   TournamentViewer,
 } from '@/types/tenancy';
+import type { WrappedStats } from '@/features/auction/wrapped/contract';
+import type { ReplayTimeline } from '@/lib/auction/replay';
 import type { DataService, PlayerUpdate, ProvisionCaptainInput, RandomiseResult, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
@@ -223,6 +225,12 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
       if (snap && limit <= snap.bidLimit) return snap.bids.slice(0, limit);
       return get<Bid[]>(`/api/auctions/${enc(auctionId)}/bids?limit=${limit}`);
     },
+    async getWrapped(tournamentId: string) {
+      return get<WrappedStats>(`/api/tournaments/${enc(tournamentId)}/wrapped`);
+    },
+    async getReplay(tournamentId: string) {
+      return get<ReplayTimeline>(`/api/tournaments/${enc(tournamentId)}/replay`);
+    },
     async placeBid(tournamentId: string, playerId: string, teamId: string, amount: number) {
       return post<{ success: boolean; message?: string }>(`/api/tournaments/${enc(tournamentId)}/auction/bid`, {
         player_id: playerId,
@@ -279,6 +287,14 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async undoSale(tournamentId: string, playerId: string): Promise<{ refunded: number; team_id: string }> {
       return post<{ refunded: number; team_id: string }>(`/api/tournaments/${enc(tournamentId)}/auction/undo_sale`, { player_id: playerId });
+    },
+    /** The admin puts a player on a team directly, no auction (AuctionRoom assign_player). */
+    async assignPlayer(tournamentId: string, playerId: string, teamId: string, price = 0): Promise<{ player_id: string; team_id: string; price: number }> {
+      return post<{ player_id: string; team_id: string; price: number }>(`/api/tournaments/${enc(tournamentId)}/auction/assign_player`, {
+        player_id: playerId,
+        team_id: teamId,
+        price,
+      });
     },
     async startSquadReveal(tournamentId: string, order?: string[]): Promise<SquadRevealState> {
       return (await post<{ state: SquadRevealState }>(`/api/tournaments/${enc(tournamentId)}/auction/reveal_start`, order ? { order } : {})).state;

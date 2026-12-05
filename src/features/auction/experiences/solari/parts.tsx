@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { Player, Team } from '@/types/database.types';
 import { monogram, readableInk, teamFill, useCountdown } from '../../live';
 import { CrestTile, FlapRow } from './Flap';
+import { useTeamBadge } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 export const BG_HEX = '#0C0B09';
 export const AMBER = 'var(--accent)';
@@ -27,11 +29,12 @@ export function shortName(full: string | null | undefined): string {
   return parts.length > 1 ? `${parts[0][0]}. ${parts.slice(1).join(' ')}` : parts[0] ?? '';
 }
 
-/** Team crest: monogram on the team's colour, a seam across the middle like a flap. */
+/** Team crest: the bare club logo, else the monogram on the team's colour with a seam across the middle like a flap. */
 export function Crest({ team, className, style }: { team: Team; className?: string; style?: React.CSSProperties }) {
+  const badge = useTeamBadge(team);
   const fill = fillOf(team);
   const edge = fill !== team.primary_color ? team.primary_color : undefined;
-  return <CrestTile label={monogram(team.name)} fill={fill} ink={teamInk(team)} edge={edge} className={className} style={style} />;
+  return <CrestTile label={monogram(team.name)} fill={fill} ink={teamInk(team)} edge={edge} badge={badge} className={className} style={style} />;
 }
 
 /** Full-colour headshot, cover, eyes in the upper third. Cross-fades between players. */
@@ -90,10 +93,10 @@ export function useHoldUntil(until: number | null) {
   const [, force] = useState(0);
   useEffect(() => {
     if (!until) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => force(x => x + 1), ms + 10);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => force(x => x + 1), ms + 10);
+    return () => stageClearTimeout(t);
   }, [until]);
-  return until != null && Date.now() < until;
+  return until != null && stageNow() < until;
 }

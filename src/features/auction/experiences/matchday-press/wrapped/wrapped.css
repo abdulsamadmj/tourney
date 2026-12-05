@@ -1,0 +1,243 @@
+/* ==========================================================================
+   MATCHDAY PRESS · Auction Wrapped (1080 x 1920 story slides)
+   The late edition: cream stock, ink rules, Archivo wide caps, the Instrument
+   Serif voice, halftone photos, the vermilion figure box and rubber stamps.
+   Tokens live on .mpw so the slide renders the same in or out of the theme.
+   Export-safe: no filter / blend / mask / 3D / canvas; motion is entrance
+   keyframes only, all off under [data-still].
+   ========================================================================== */
+
+.mpw {
+  --bg: #F1EBDD;
+  --surface: #F8F3E8;
+  --surface-2: #E6DECB;
+  --ink: #16130F;
+  --muted: #6F675A;
+  --verm: #F14122;
+  --verm-ink: #A81E08;
+  --petrol: #096071;
+  --sticker: #FFFDF8;
+  --rule: 3px;
+  --font-display: 'Archivo', 'Arial Black', ui-sans-serif, sans-serif;
+  --font-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --serif: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
+
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  box-sizing: border-box;
+  color: var(--ink);
+  font-family: var(--font-display);
+  background-color: var(--bg);
+  /* paper: a soft light falloff and faint laid lines (plain gradients only) */
+  background-image:
+    radial-gradient(ellipse 80% 60% at 40% 35%, rgb(255 253 246 / 0.7), transparent 70%),
+    repeating-linear-gradient(0deg, rgb(22 19 15 / 0.018) 0 1px, transparent 1px 6px);
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+.mpw *, .mpw *::before, .mpw *::after { box-sizing: border-box; }
+
+.mpw-serif { font-family: var(--serif); font-weight: 400; font-style: italic; text-transform: none; letter-spacing: 0; }
+.mpw-mono { font-family: var(--font-mono); font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; }
+.mpw-muted { color: var(--muted); }
+.mpw-verm { color: var(--verm-ink); }
+
+/* a fold crease across the covered top band (decoration only) */
+.mpw-fold { position: absolute; left: 0; right: 0; top: 200px; height: 2px; background: linear-gradient(90deg, transparent, rgb(22 19 15 / 0.12) 20%, rgb(22 19 15 / 0.12) 80%, transparent); }
+
+.mpw-safe {
+  position: absolute;
+  top: 250px;
+  bottom: 280px;
+  left: 72px;
+  right: 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.mpw-safe > * { min-height: 0; min-width: 0; flex: none; }
+
+/* masthead */
+.mpw-mast { display: flex; flex-direction: column; }
+.mpw-mast-top, .mpw-mast-bot { display: flex; justify-content: space-between; gap: 24px; font-size: 22px; white-space: nowrap; padding: 8px 0; }
+.mpw-mast-top { border-bottom: var(--rule) solid var(--ink); }
+.mpw-mast-bot { border-top: 9px double var(--ink); border-bottom: var(--rule) solid var(--ink); }
+.mpw-mast-bot > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.mpw-wordmark { display: flex; align-items: baseline; justify-content: center; gap: 16px; padding: 12px 0 10px; font-weight: 900; font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.03em; line-height: 0.92; font-size: 68px; white-space: nowrap; }
+.mpw-wordmark .mpw-serif { font-size: 0.8em; text-transform: none; }
+
+/* kicker + headline */
+.mpw-headline { display: flex; flex-direction: column; }
+.mpw-kicker { color: var(--verm-ink); font-size: 56px; line-height: 1.05; margin-bottom: 4px; }
+.mpw-hl { display: block; white-space: nowrap; overflow: hidden; font-weight: 900; font-stretch: 100%; text-transform: uppercase; letter-spacing: -0.035em; line-height: 0.9; padding-bottom: 0.02em; }
+
+.mpw-body { flex: 1 1 auto !important; display: flex; flex-direction: column; min-height: 0; }
+.mpw-foot { display: flex; justify-content: space-between; font-size: 22px; padding-top: 10px; border-top: var(--rule) solid var(--ink); }
+
+/* photo + story column */
+.mpw-story { flex: 1; display: grid; grid-template-columns: 520px minmax(0, 1fr); gap: 40px; min-height: 0; }
+.mpw-fig-photo { position: relative; margin: 0; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.mpw-frame { position: relative; flex: 1; min-height: 0; border: var(--rule) solid var(--ink); box-shadow: 14px 14px 0 var(--ink); background: var(--surface); }
+/* the vermilion plate printed out of register */
+.mpw-frame::before { content: ''; position: absolute; inset: -3px; border: 4px solid var(--verm); translate: -9px -9px; z-index: 2; pointer-events: none; }
+.mpw-frame--club { display: flex; align-items: center; justify-content: center; overflow: hidden; background-color: var(--surface); background-image: radial-gradient(circle, rgb(9 96 113 / 0.28) 2.2px, transparent 2.8px); background-size: 12px 12px; }
+.mpw-caption { font-size: 20px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: 0.04em; }
+.mpw-photo-stamp { position: absolute; left: -26px; bottom: 110px; z-index: 4; }
+.mpw-side { display: flex; flex-direction: column; gap: 30px; min-width: 0; padding-top: 4px; }
+
+/* halftone photo */
+.mpw-photo { position: absolute; inset: 0; overflow: hidden; background: #E9E1D0; }
+.mpw-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; display: block; }
+.mpw-photo-wash { position: absolute; inset: 0; background: linear-gradient(180deg, rgb(9 96 113 / 0.06), rgb(9 96 113 / 0.2)); }
+.mpw-photo-screen { position: absolute; inset: 0; background-image: radial-gradient(circle, transparent 1.5px, rgb(241 235 221 / 0.3) 2.4px); background-size: 5px 5px; }
+.mpw-photo--none { background-color: var(--surface); background-image: radial-gradient(circle, rgb(9 96 113 / 0.32) 2.4px, transparent 3px); background-size: 12px 12px; display: flex; align-items: center; justify-content: center; }
+.mpw-photo-initials { font-weight: 900; font-stretch: 125%; font-size: 260px; letter-spacing: -0.04em; color: var(--petrol); line-height: 1; }
+
+/* crest sticker */
+.mpw-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 50%;
+  border: 0.028em solid var(--ink);
+  box-shadow: 0 0 0 0.04em var(--sticker), 0.05em 0.05em 0 0.04em var(--ink);
+  overflow: hidden;
+}
+/* .mpw-logo: an uploaded logo as it is (WrappedLogo: no sticker, ring or shadow) */
+.mpw-crest-mono { font-weight: 900; font-stretch: 125%; letter-spacing: -0.04em; line-height: 1; }
+
+/* the vermilion figure box */
+.mpw-fig { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.mpw-fig-label { font-size: 44px; line-height: 1; color: var(--ink); }
+.mpw-fig-box { display: inline-flex; flex-direction: column; align-items: flex-start; padding: 18px 26px 14px; background: var(--verm); color: var(--sticker); box-shadow: 10px 10px 0 var(--ink); border: var(--rule) solid var(--ink); max-width: 100%; }
+.mpw-fig-box b { font-weight: 900; font-stretch: 80%; letter-spacing: -0.04em; line-height: 0.82; white-space: nowrap; font-variant-numeric: lining-nums; }
+.mpw-fig-box small { font-size: 28px; margin-top: 8px; letter-spacing: 0.16em; }
+
+.mpw-stand { margin: 0; line-height: 1.12; color: var(--ink); }
+
+.mpw-teamline { display: flex; align-items: center; gap: 22px; padding-left: 6px; }
+.mpw-teamline-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mpw-teamline-text .mpw-mono { font-size: 20px; }
+.mpw-teamline-name { font-weight: 900; font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.03em; line-height: 0.95; overflow-wrap: anywhere; }
+
+/* rubber stamp */
+.mpw-stamp {
+  display: inline-flex;
+  transform: rotate(var(--a, -8deg));
+  padding: 0.1em 0.3em 0.06em;
+  border: 0.07em solid var(--verm);
+  outline: 0.03em solid var(--verm);
+  outline-offset: 0.07em;
+  color: var(--verm);
+  background: rgb(241 235 221 / 0.82);
+  font-weight: 900;
+  font-stretch: 125%;
+  text-transform: uppercase;
+  letter-spacing: -0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* intro */
+.mpw-intro { flex: 1; display: flex; flex-direction: column; gap: 30px; justify-content: space-between; }
+.mpw-band { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 14px 24px; background: var(--verm); color: var(--sticker); border: var(--rule) solid var(--ink); font-weight: 900; font-stretch: 125%; text-transform: uppercase; font-size: 40px; letter-spacing: -0.01em; line-height: 1; white-space: nowrap; }
+.mpw-band .mpw-serif { font-size: 44px; }
+.mpw-intro-main { display: flex; align-items: center; justify-content: space-between; gap: 30px; }
+.mpw-intro-fig { display: flex; flex-direction: column; }
+.mpw-intro-fig b { font-weight: 900; font-stretch: 80%; letter-spacing: -0.05em; line-height: 0.8; color: var(--verm); }
+.mpw-intro-fig .mpw-serif { font-size: 64px; line-height: 1; margin-top: 8px; }
+.mpw-intro-side { display: flex; flex-direction: column; align-items: center; gap: 44px; padding-right: 20px; }
+
+/* rivalry */
+.mpw-rv { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 30px; }
+.mpw-rv-crests { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 80px; padding-top: 20px; }
+.mpw-rv-side { display: flex; flex-direction: column; align-items: center; gap: 36px; min-width: 0; }
+.mpw-rv-name { font-weight: 900; font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.03em; line-height: 0.95; text-align: center; }
+.mpw-rv-v { position: absolute; left: 50%; top: 110px; translate: -50% 0; font-size: 160px; line-height: 1; color: var(--verm-ink); }
+.mpw-rv-foot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 40px; align-items: end; border-top: var(--rule) solid var(--ink); padding-top: 24px; }
+
+/* back page table */
+.mpw-table { display: flex; flex-direction: column; }
+.mpw-table[data-few] { flex: 1; justify-content: center; }
+.mpw-tr { display: grid; grid-template-columns: 70px minmax(0, 1fr) 130px 200px; align-items: center; gap: 16px; border-bottom: 1.5px solid var(--ink); }
+.mpw-th { font-size: 20px; padding: 8px 0; border-bottom: var(--rule) solid var(--ink); }
+.mpw-th > span:nth-child(n + 3) { text-align: right; }
+.mpw-tr[data-top] { background: linear-gradient(90deg, rgb(241 65 34 / 0.16), transparent 85%); }
+.mpw-td-pos { font-weight: 900; font-stretch: 125%; font-size: 40px; text-align: center; }
+.mpw-td-club { display: flex; align-items: center; gap: 22px; min-width: 0; }
+.mpw-td-names { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mpw-td-names b { font-weight: 900; font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.03em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mpw-td-names i { font-size: 28px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mpw-td-n { font-weight: 900; font-stretch: 100%; font-size: 48px; text-align: right; }
+.mpw-td-spent { font-size: 36px; text-align: right; font-weight: 500; letter-spacing: 0; }
+.mpw-tr[data-top] .mpw-td-spent { color: var(--verm-ink); }
+.mpw-table-more { padding-top: 14px; font-size: 22px; color: var(--muted); }
+
+/* outro */
+.mpw-outro { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 30px; }
+.mpw-outro-main { display: flex; flex-direction: column; gap: 50px; padding-top: 20px; }
+.mpw-outro-main .mpw-fig-label { font-size: 60px; }
+.mpw-outro-stamp { align-self: flex-end; margin-right: 20px; }
+.mpw-outro-read { display: flex; flex-direction: column; gap: 10px; padding: 26px 0 6px; border-top: 9px double var(--ink); }
+.mpw-outro-read .mpw-serif { font-size: 50px; }
+.mpw-outro-read b { font-family: var(--font-mono); font-weight: 500; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--verm-ink); }
+
+/* results page (summary): vermilion totals band, column briefs between ink rules, agate table */
+.mpw-res { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 18px; min-height: 0; }
+.mpw-res > * { flex: none; }
+.mpw-res-band { display: flex; height: 96px; background: var(--verm); color: var(--sticker); border: var(--rule) solid var(--ink); box-shadow: 8px 8px 0 var(--ink); }
+.mpw-res-total { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 0 18px; }
+.mpw-res-total + .mpw-res-total { border-left: 1.5px solid rgb(255 253 248 / 0.55); }
+.mpw-res-total b { font-weight: 900; font-stretch: 80%; letter-spacing: -0.03em; line-height: 0.85; white-space: nowrap; height: 46px; display: flex; align-items: flex-end; font-variant-numeric: lining-nums; }
+.mpw-res-total .mpw-mono { font-size: 20px; white-space: nowrap; letter-spacing: 0.06em; }
+
+.mpw-res-grid { display: grid; border-top: var(--rule) solid var(--ink); }
+.mpw-res-cell { min-width: 0; display: flex; flex-direction: column; justify-content: flex-start; gap: 4px; padding: 10px 20px 0; border-bottom: 1.5px solid var(--ink); }
+.mpw-res-grid[style*="repeat(3"] .mpw-res-cell:not(:nth-child(3n + 1)),
+.mpw-res-grid[style*="repeat(2"] .mpw-res-cell:nth-child(2n) { border-left: 1.5px solid var(--ink); }
+.mpw-res-grid[style*="repeat(3"] .mpw-res-cell:nth-child(3n + 1),
+.mpw-res-grid[style*="repeat(2"] .mpw-res-cell:nth-child(2n + 1) { padding-left: 0; }
+.mpw-res-l { font-size: 30px; line-height: 1; color: var(--verm-ink); white-space: nowrap; }
+.mpw-res-n { height: 0.9em; display: flex; align-items: flex-end; gap: 0.2em; font-weight: 900; font-stretch: 80%; letter-spacing: -0.035em; line-height: 0.82; white-space: nowrap; font-variant-numeric: lining-nums; }
+.mpw-res-n small { font-size: 20px; letter-spacing: 0.12em; padding-bottom: 0.2em; }
+.mpw-res-d { font-size: 25px; line-height: 1.04; padding-bottom: 2px; color: var(--ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.mpw-res[data-roomy] .mpw-res-cell { gap: 12px; padding-top: 22px; padding-bottom: 24px; }
+.mpw-res[data-roomy] .mpw-res-l { font-size: 40px; }
+.mpw-res[data-roomy] .mpw-res-n small { font-size: 26px; }
+.mpw-res[data-roomy] .mpw-res-d { font-size: 32px; }
+
+.mpw-res-table { display: flex; flex-direction: column; }
+.mpw-res-tr { display: grid; grid-template-columns: 40px minmax(0, 1fr) 96px 92px 230px; align-items: center; gap: 14px; height: 36px; border-bottom: 1px solid rgb(22 19 15 / 0.45); }
+.mpw-res-th { height: 34px; font-size: 20px; border-bottom: var(--rule) solid var(--ink); }
+.mpw-res-th > span:last-child { padding-left: 10px; }
+.mpw-res-tr[data-top] { background: linear-gradient(90deg, rgb(241 65 34 / 0.16), transparent 85%); }
+.mpw-res-r { text-align: right; }
+.mpw-res-pos { font-weight: 900; font-stretch: 125%; font-size: 24px; text-align: center; }
+.mpw-res-club { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.mpw-res-club .mpw-crest { box-shadow: none; }
+.mpw-res-club b { font-weight: 900; font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.02em; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mpw-res-signed { font-weight: 900; font-size: 26px; }
+.mpw-res-spent { font-size: 24px; letter-spacing: 0; }
+.mpw-res-tr[data-top] .mpw-res-spent { color: var(--verm-ink); }
+.mpw-res-buy { font-size: 26px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-left: 10px; }
+.mpw-res-more { padding-top: 10px; font-size: 20px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- motion (entrances only) */
+/* type "prints" top to bottom, the photo drops onto the page, stamps strike, stickers slap */
+.mpw-a-print { animation: mpw-print 260ms linear both; animation-delay: var(--d, 0ms); }
+.mpw-a-rise { animation: mpw-rise 480ms cubic-bezier(0.2, 0.9, 0.25, 1) both; animation-delay: var(--d, 0ms); }
+.mpw-a-stamp { animation: mpw-slap 280ms cubic-bezier(0.55, 0, 0.9, 0.5) both; animation-delay: var(--d, 0ms); }
+.mpw-a-slap { animation: mpw-slap 320ms cubic-bezier(0.55, 0, 0.9, 0.5) both; animation-delay: var(--d, 0ms); }
+.mpw-a-strike { animation: mpw-strike 260ms cubic-bezier(0.55, 0, 0.9, 0.5) both; animation-delay: 760ms; }
+@keyframes mpw-print { from { clip-path: inset(-10% -4% 110% -4%); } to { clip-path: inset(-10% -4% -10% -4%); } }
+@keyframes mpw-rise { from { opacity: 0; translate: 0 50px; rotate: -2deg; } to { opacity: 1; translate: 0 0; rotate: 0deg; } }
+@keyframes mpw-slap { from { opacity: 0; scale: 1.6; } to { opacity: 1; scale: 1; } }
+@keyframes mpw-strike { 0% { opacity: 0; scale: 2.2; } 70% { opacity: 1; scale: 0.94; } 100% { opacity: 1; scale: 1; } }
+
+.mpw[data-still] *, .mpw[data-still] *::before, .mpw[data-still] *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .mpw * { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+}

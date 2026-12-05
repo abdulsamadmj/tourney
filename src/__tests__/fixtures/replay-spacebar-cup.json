@@ -1,0 +1,2589 @@
+{
+ "_meta": {
+  "source": "https://tourney.samadmj4.workers.dev public read-only API (GET only)",
+  "fetchedAt": "2026-12-05",
+  "tournamentId": "db21484e-74c0-46f8-b38a-c2377f580d12",
+  "note": "GET /api/auctions/:id/bids caps at 200 (newest first, no paging), so this fixture holds the newest 200 of the auction's 314 bids (2026-12-05T14:23:01Z onwards): the 18 lots sold before that have no bids here. The catalogue is the state at the end of the auction (43 sold, 1 unsold: Abhijith M R, the last lot, assigned to a team after the auction, which removed his catalogue row; his row comes from fixtures/wrapped-spacebar-cup.json, fetched before). Squad rows are those of players outside the catalogue. Captains, ratings, stats and notes stripped; no phones or emails were present.",
+  "bidsTotalInAuction": 314,
+  "bidsInFixture": 200
+ },
+ "tournament": {
+  "id": "db21484e-74c0-46f8-b38a-c2377f580d12",
+  "name": "SpaceBar Cup",
+  "slug": "spacebar-cup",
+  "logo_url": null
+ },
+ "auction": {
+  "id": "fe42d427-b7f8-4648-aa6d-089b6a655b8a",
+  "status": "completed",
+  "phase": "squad_reveal",
+  "timer_seconds": 20,
+  "bid_reset_seconds": 15,
+  "auto_sell": true,
+  "auto_draw": true,
+  "started_at": "2026-12-05T13:44:18.899Z",
+  "ended_at": "2026-12-05T15:00:15.895Z"
+ },
+ "teams": [
+  {
+   "id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "name": "AJAX Thrikkakara",
+   "slug": "t6",
+   "logo_url": "/media/team-logos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796362526420-da03da37.webp",
+   "primary_color": "#e90c0c",
+   "secondary_color": "#fff7ed",
+   "allocated_tokens": 1000,
+   "spent_tokens": 890
+  },
+  {
+   "id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "name": "FC Barca",
+   "slug": "t9",
+   "logo_url": null,
+   "primary_color": "#0f172a",
+   "secondary_color": "#facc15",
+   "allocated_tokens": 1000,
+   "spent_tokens": 870
+  },
+  {
+   "id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "name": "FC Coma",
+   "slug": "t1",
+   "logo_url": "/media/team-logos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796397775870-541fd5f2.webp",
+   "primary_color": "#dc2626",
+   "secondary_color": "#fef2f2",
+   "allocated_tokens": 1000,
+   "spent_tokens": 440
+  },
+  {
+   "id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "name": "Fc Kaattaadi",
+   "slug": "t8",
+   "logo_url": null,
+   "primary_color": "#db2777",
+   "secondary_color": "#fdf2f8",
+   "allocated_tokens": 1000,
+   "spent_tokens": 780
+  },
+  {
+   "id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "name": "Makane FC",
+   "slug": "t5",
+   "logo_url": "/media/team-logos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796375392196-7a1f3579.webp",
+   "primary_color": "#7c3aed",
+   "secondary_color": "#ede9fe",
+   "allocated_tokens": 1000,
+   "spent_tokens": 810
+  },
+  {
+   "id": "98699499-db21-4ca1-9987-c230635e556b",
+   "name": "Mavericks FC",
+   "slug": "t4",
+   "logo_url": "/media/team-logos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796397753902-2a95aa7b.webp",
+   "primary_color": "#ca8a04",
+   "secondary_color": "#1c1917",
+   "allocated_tokens": 1000,
+   "spent_tokens": 660
+  },
+  {
+   "id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "name": "Switch FC",
+   "slug": "t7",
+   "logo_url": "/media/team-logos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796375354853-49a01f94.webp",
+   "primary_color": "#0891b2",
+   "secondary_color": "#ecfeff",
+   "allocated_tokens": 1000,
+   "spent_tokens": 940
+  },
+  {
+   "id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "name": "Team Jasim",
+   "slug": "t3",
+   "logo_url": null,
+   "primary_color": "#16a34a",
+   "secondary_color": "#dcfce7",
+   "allocated_tokens": 1000,
+   "spent_tokens": 670
+  }
+ ],
+ "players": [
+  {
+   "id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "full_name": "Aaron Saju",
+   "nickname": null,
+   "photo_url": null,
+   "position": "GK",
+   "player_number": null
+  },
+  {
+   "id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "full_name": "Abdul Samad M J",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369104582-381d44f1.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "2d3793b2-e932-469b-9a17-126f8b542124",
+   "full_name": "Abhijith M R",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369104659-f38fe35c.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "48d836aa-2589-4cd3-9fc2-d97d2053ff98",
+   "full_name": "Abhiram T P",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "55ffc09c-f226-4714-9e85-ac8e1d557951",
+   "full_name": "Achuth S Pai",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "4a1fc0fa-c2d5-4206-a8ed-e9d6885586f2",
+   "full_name": "Adbul Khadar",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "44254b86-62b5-4f2c-b15d-23a66334bf0b",
+   "full_name": "Adithyan",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377264288-bdbae694.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "b826bcb1-91d1-4b3f-b51e-825e566d8528",
+   "full_name": "Adithyan SV",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369104637-cc2be905.webp",
+   "position": "GK",
+   "player_number": null
+  },
+  {
+   "id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "full_name": "Adriel Bobby",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796376916604-cfe28327.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "3532faad-e591-4dd0-9148-64afea8e933b",
+   "full_name": "Aibel Abraham",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377261477-74b80533.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "66fc5a76-f30e-4d0d-80b9-6c2c51473581",
+   "full_name": "Aiden",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369105916-ad9514ee.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "88f52b42-c7c2-4e86-97d7-275f5844dde3",
+   "full_name": "Akhil Nasim",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "83a8f9c2-5311-4286-ab46-0d026eeb451f",
+   "full_name": "Akhil Sam",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369107060-dd3447e4.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "308aea1e-3c9c-43ec-90f4-aebac2b96ab3",
+   "full_name": "AlRayyan Arshad",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "7b69adae-e36a-4d20-9806-bcb318678b61",
+   "full_name": "Alan Roy",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796385548886-7973c340.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "0b97cf13-72b4-4f58-90c3-9017a579f79c",
+   "full_name": "Alrik Jervis Biveira",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "full_name": "Amal George Sebastian",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796375066856-b1548609.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "e006427b-4d6e-4eb6-a366-463751d5fd64",
+   "full_name": "Amal Narayan",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377265277-08a9b13e.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "181dd927-94ca-4779-8d4a-0d8a1681c59a",
+   "full_name": "Aman Peter",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377261485-9ce389ae.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "e00501b4-32d1-41d4-9242-f9567588a436",
+   "full_name": "Anzil",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "326ee034-1a12-4bb4-962b-048bc9d54a7e",
+   "full_name": "Arshad T P",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377261424-e6817e66.webp",
+   "position": "GK",
+   "player_number": null
+  },
+  {
+   "id": "7cec532c-964c-411a-953a-4370d65da98e",
+   "full_name": "Arun",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "8b1f9513-ffe6-4240-9d75-4cc0a4b3046c",
+   "full_name": "Arun Baby",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369109055-32b9cd2f.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "f091b6a3-22ae-4515-b378-aca8fcac002b",
+   "full_name": "Aslam K A",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377262952-96bde4db.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "11a1abcc-bcd4-43f8-a108-32f2a46485aa",
+   "full_name": "Aswanth Madhav",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796385548860-54fb81a2.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "f8967499-21fd-45f1-9fba-460629e6db04",
+   "full_name": "Aswin Reji",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796398450275-8fd6aa75.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "4d9c870f-1b8c-415a-95e9-1e7bfeb36e73",
+   "full_name": "Austin",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "373577dd-1f76-4510-b5e3-473230e15782",
+   "full_name": "Ayush K Satheesh",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377265403-10a4f633.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "6a1f748e-53c3-48e5-b9c5-0faa2c2e2479",
+   "full_name": "Clinton Baby Thomas",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "6aeb4c0e-a43c-4588-99a7-9b01a77ffcf4",
+   "full_name": "Devadath",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "full_name": "Fouzan",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "85df8d3e-a121-4b37-a321-dcc1ab96d22d",
+   "full_name": "Francis Jyothis T T",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796385548884-35a6fabf.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "29fae2af-96e3-4bc8-8047-7c91958f41cb",
+   "full_name": "Habeeb",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369111182-b42fbbcf.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "full_name": "Hashim Mohamed T A",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377265399-6b580dba.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "54d7e1df-8abe-4d55-b7d2-0789fd735b1a",
+   "full_name": "Irfan",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "full_name": "Ishal Ahammed",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "871a1405-387c-4b2b-abd9-70bd30b8aa83",
+   "full_name": "Jaimon A A",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "4c2eb80e-0115-46ca-877a-0bbd5814d746",
+   "full_name": "Jasim CM",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377262968-dc13a713.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "5e01b0d9-911a-4fe9-81ac-583991c4121a",
+   "full_name": "Javad",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377263158-5bc554ca.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "7cb4ad42-16c0-4a36-b786-5b2352e523e4",
+   "full_name": "Johan",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369113281-1cf5ea4f.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "485b2df3-edb2-4d64-81cd-df984d297112",
+   "full_name": "John Zubin",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "226e710e-513b-4421-bfb3-63ff414feba3",
+   "full_name": "Kevin Aloysius",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377266404-ba614b5e.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "57a0ad25-dba0-4d45-a515-4c9e4c637003",
+   "full_name": "Kiran",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377264110-1151b36b.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "full_name": "Lais",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "201b175b-7c9d-4a77-8eb7-9271d55d9b94",
+   "full_name": "Lestin Martin",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369113744-0a58118c.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "bf569c25-6995-4e9a-8390-0514ffa3dbfb",
+   "full_name": "Manikandan Karthik S",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "b27ab017-8b69-42d6-ba70-b843b27ceb4b",
+   "full_name": "Melvin",
+   "nickname": null,
+   "photo_url": null,
+   "position": "GK",
+   "player_number": null
+  },
+  {
+   "id": "9834fdcc-28ba-4cc6-87a2-2dd6448be949",
+   "full_name": "Midlaj C",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369114792-d3179240.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "cb956ad7-0159-45f2-8117-c59244df91a3",
+   "full_name": "Mohammed Nawf Abdul Karim",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796376916599-05247d4b.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "e035044c-9b08-42ff-be6d-41c8b020e9fd",
+   "full_name": "Mohammed Shan",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377264105-a47230c0.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "2cffde72-b6f8-4b96-b046-d7a15009fbd3",
+   "full_name": "Muhammad Razal Bin Rafeeq",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "0d6b42ac-353d-4288-863d-db8a0b78d5ea",
+   "full_name": "Muhammed Arshid",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "6d5731c9-1feb-4fe1-9d23-d18c45e195c9",
+   "full_name": "Nathan Jo",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "da457fe5-4c54-422c-94b4-91f9da5a9adf",
+   "full_name": "Neshath",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "full_name": "Rahul Raj K",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369115848-9751736c.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "b54856ac-3a9b-44d6-a6cc-cd46e591bc2f",
+   "full_name": "Ranjith",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "d35267ba-7188-4ded-ba1d-2f8ab5eb36c6",
+   "full_name": "Rizwan",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796377266477-24972682.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "169c3ad9-fd04-4ba1-9385-1526c1adbcc1",
+   "full_name": "Robin Joseph",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "full_name": "Ruebin Vargheese Joseph",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369116441-dbab22ac.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "5266ef58-77d2-4b7e-af40-f76aa87193dc",
+   "full_name": "Ryyan Safar",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369116890-b14e30cc.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "1358d6ce-0c49-461d-bff7-0b13f292838e",
+   "full_name": "Sajin",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "bf588db4-28a6-495b-a43f-6c7f973ff9f3",
+   "full_name": "Salman Faris",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369116942-8f78e14a.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "6120c5bd-3d31-4b27-a283-1d286b41fe21",
+   "full_name": "Sarbas",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "ae638709-4cde-496e-ac45-73965c0cfcbf",
+   "full_name": "Sebin Thomas",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796399889499-d8e703cd.webp",
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "219fa134-a99a-4ca3-bbe0-7edd6e110fc5",
+   "full_name": "Shabas",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "dab1eb03-80ad-44fe-8057-b591480f206a",
+   "full_name": "Shaiz",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369117485-129dbcb8.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "c6209dfe-f768-48a4-afa4-e21acf4de989",
+   "full_name": "Shamil Muneer",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "a4f9f520-9366-4e73-bf7e-4bc171576be0",
+   "full_name": "Shane",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369118021-20f47616.webp",
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "full_name": "Sharon",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "full_name": "Showkath",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "1c57ce77-8d6e-46f8-b38b-4746fedd1b71",
+   "full_name": "Sivaprasad",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "aa9780bf-e135-458f-87b8-b9685f9f4b0b",
+   "full_name": "Suraj Ottathund",
+   "nickname": null,
+   "photo_url": "/media/player-photos/dcaeae5e-0364-44ae-85c4-832ac2f17377/1796369118098-9211b5e6.webp",
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "98f9be25-6d50-4533-81d3-ff3feb44a81c",
+   "full_name": "Suryajith",
+   "nickname": null,
+   "photo_url": null,
+   "position": "DEF",
+   "player_number": null
+  },
+  {
+   "id": "4d015f61-fdbb-4f1d-b6cc-09c18c40ab3e",
+   "full_name": "Tony Joe Daly",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  },
+  {
+   "id": "f1cece3d-7667-489a-ac07-96d5625212f1",
+   "full_name": "Varun",
+   "nickname": null,
+   "photo_url": null,
+   "position": "FWD",
+   "player_number": null
+  },
+  {
+   "id": "c27ca653-5bec-4447-a0df-981d093a789c",
+   "full_name": "Vyshnav",
+   "nickname": null,
+   "photo_url": null,
+   "position": "MID",
+   "player_number": null
+  }
+ ],
+ "members": [
+  {
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "player_id": "9834fdcc-28ba-4cc6-87a2-2dd6448be949",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "player_id": "e035044c-9b08-42ff-be6d-41c8b020e9fd",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "player_id": "bf588db4-28a6-495b-a43f-6c7f973ff9f3",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "player_id": "dab1eb03-80ad-44fe-8057-b591480f206a",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "player_id": "f091b6a3-22ae-4515-b378-aca8fcac002b",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "player_id": "8b1f9513-ffe6-4240-9d75-4cc0a4b3046c",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "player_id": "b27ab017-8b69-42d6-ba70-b843b27ceb4b",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "player_id": "54d7e1df-8abe-4d55-b7d2-0789fd735b1a",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "player_id": "f1cece3d-7667-489a-ac07-96d5625212f1",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "player_id": "c27ca653-5bec-4447-a0df-981d093a789c",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "player_id": "308aea1e-3c9c-43ec-90f4-aebac2b96ab3",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "player_id": "1c57ce77-8d6e-46f8-b38b-4746fedd1b71",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "player_id": "44254b86-62b5-4f2c-b15d-23a66334bf0b",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "player_id": "6aeb4c0e-a43c-4588-99a7-9b01a77ffcf4",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "player_id": "57a0ad25-dba0-4d45-a515-4c9e4c637003",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "player_id": "98f9be25-6d50-4533-81d3-ff3feb44a81c",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "player_id": "aa9780bf-e135-458f-87b8-b9685f9f4b0b",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "player_id": "5266ef58-77d2-4b7e-af40-f76aa87193dc",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "player_id": "b826bcb1-91d1-4b3f-b51e-825e566d8528",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "player_id": "ae638709-4cde-496e-ac45-73965c0cfcbf",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T15:58:23.669Z"
+  },
+  {
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "player_id": "a4f9f520-9366-4e73-bf7e-4bc171576be0",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "player_id": "3532faad-e591-4dd0-9148-64afea8e933b",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "player_id": "4a1fc0fa-c2d5-4206-a8ed-e9d6885586f2",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "player_id": "f8967499-21fd-45f1-9fba-460629e6db04",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T15:50:29.266Z"
+  },
+  {
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "player_id": "55ffc09c-f226-4714-9e85-ac8e1d557951",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "player_id": "29fae2af-96e3-4bc8-8047-7c91958f41cb",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "player_id": "83a8f9c2-5311-4286-ab46-0d026eeb451f",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "player_id": "7cb4ad42-16c0-4a36-b786-5b2352e523e4",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "player_id": "4c2eb80e-0115-46ca-877a-0bbd5814d746",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-04T04:41:30.528Z"
+  },
+  {
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "player_id": "e00501b4-32d1-41d4-9242-f9567588a436",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-05T12:52:44.696Z"
+  },
+  {
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "player_id": "6120c5bd-3d31-4b27-a283-1d286b41fe21",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-05T12:52:52.970Z"
+  },
+  {
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "player_id": "1358d6ce-0c49-461d-bff7-0b13f292838e",
+   "assignment_type": "pre_registered",
+   "acquisition_price": 0,
+   "assigned_at": "2026-12-05T12:52:56.102Z"
+  }
+ ],
+ "auctionPlayers": [
+  {
+   "player_id": "bf569c25-6995-4e9a-8390-0514ffa3dbfb",
+   "order_index": 1,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:12:09.820Z",
+   "allocation": null
+  },
+  {
+   "player_id": "201b175b-7c9d-4a77-8eb7-9271d55d9b94",
+   "order_index": 2,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 70,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:04:11.347Z",
+   "allocation": null
+  },
+  {
+   "player_id": "cb956ad7-0159-45f2-8117-c59244df91a3",
+   "order_index": 3,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:28:30.848Z",
+   "allocation": null
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "order_index": 4,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 130,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:40:20.898Z",
+   "allocation": null
+  },
+  {
+   "player_id": "c6209dfe-f768-48a4-afa4-e21acf4de989",
+   "order_index": 5,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 80,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:09:14.311Z",
+   "allocation": null
+  },
+  {
+   "player_id": "326ee034-1a12-4bb4-962b-048bc9d54a7e",
+   "order_index": 7,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 460,
+   "winning_team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "auctioned_at": "2026-12-05T14:21:41.804Z",
+   "allocation": null
+  },
+  {
+   "player_id": "5e01b0d9-911a-4fe9-81ac-583991c4121a",
+   "order_index": 9,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 70,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:33:01.933Z",
+   "allocation": null
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "order_index": 10,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 160,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:52:12.737Z",
+   "allocation": null
+  },
+  {
+   "player_id": "d35267ba-7188-4ded-ba1d-2f8ab5eb36c6",
+   "order_index": 12,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 150,
+   "winning_team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "auctioned_at": "2026-12-05T14:08:38.969Z",
+   "allocation": null
+  },
+  {
+   "player_id": "2d3793b2-e932-469b-9a17-126f8b542124",
+   "order_index": 13,
+   "status": "unsold",
+   "starting_bid": 50,
+   "final_price": null,
+   "winning_team_id": null,
+   "auctioned_at": "2026-12-05T14:54:05.616Z",
+   "allocation": null
+  },
+  {
+   "player_id": "373577dd-1f76-4510-b5e3-473230e15782",
+   "order_index": 14,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 240,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:18:54.912Z",
+   "allocation": null
+  },
+  {
+   "player_id": "226e710e-513b-4421-bfb3-63ff414feba3",
+   "order_index": 15,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:13:39.175Z",
+   "allocation": null
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "order_index": 16,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 210,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:23:58.651Z",
+   "allocation": null
+  },
+  {
+   "player_id": "48d836aa-2589-4cd3-9fc2-d97d2053ff98",
+   "order_index": 17,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:53:36.620Z",
+   "allocation": null
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "order_index": 18,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 400,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:42:38.002Z",
+   "allocation": null
+  },
+  {
+   "player_id": "7cec532c-964c-411a-953a-4370d65da98e",
+   "order_index": 19,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "auctioned_at": "2026-12-05T14:37:28.256Z",
+   "allocation": null
+  },
+  {
+   "player_id": "6a1f748e-53c3-48e5-b9c5-0faa2c2e2479",
+   "order_index": 20,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:32:19.246Z",
+   "allocation": null
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "order_index": 21,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 190,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:25:03.664Z",
+   "allocation": null
+  },
+  {
+   "player_id": "11a1abcc-bcd4-43f8-a108-32f2a46485aa",
+   "order_index": 22,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 110,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:10:59.944Z",
+   "allocation": null
+  },
+  {
+   "player_id": "7b69adae-e36a-4d20-9806-bcb318678b61",
+   "order_index": 24,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:36:59.563Z",
+   "allocation": null
+  },
+  {
+   "player_id": "da457fe5-4c54-422c-94b4-91f9da5a9adf",
+   "order_index": 25,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:04:39.103Z",
+   "allocation": null
+  },
+  {
+   "player_id": "66fc5a76-f30e-4d0d-80b9-6c2c51473581",
+   "order_index": 26,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:11:27.245Z",
+   "allocation": null
+  },
+  {
+   "player_id": "181dd927-94ca-4779-8d4a-0d8a1681c59a",
+   "order_index": 27,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 60,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T14:06:29.085Z",
+   "allocation": null
+  },
+  {
+   "player_id": "b54856ac-3a9b-44d6-a6cc-cd46e591bc2f",
+   "order_index": 28,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 110,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:02:24.030Z",
+   "allocation": null
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "order_index": 29,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 450,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:39:13.924Z",
+   "allocation": null
+  },
+  {
+   "player_id": "85df8d3e-a121-4b37-a321-dcc1ab96d22d",
+   "order_index": 30,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:19:33.318Z",
+   "allocation": null
+  },
+  {
+   "player_id": "e006427b-4d6e-4eb6-a366-463751d5fd64",
+   "order_index": 31,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 410,
+   "winning_team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "auctioned_at": "2026-12-05T14:15:20.304Z",
+   "allocation": null
+  },
+  {
+   "player_id": "0b97cf13-72b4-4f58-90c3-9017a579f79c",
+   "order_index": 32,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 60,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T14:31:06.183Z",
+   "allocation": null
+  },
+  {
+   "player_id": "4d015f61-fdbb-4f1d-b6cc-09c18c40ab3e",
+   "order_index": 33,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:46:20.459Z",
+   "allocation": null
+  },
+  {
+   "player_id": "219fa134-a99a-4ca3-bbe0-7edd6e110fc5",
+   "order_index": 34,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "auctioned_at": "2026-12-05T14:25:36.800Z",
+   "allocation": null
+  },
+  {
+   "player_id": "4d9c870f-1b8c-415a-95e9-1e7bfeb36e73",
+   "order_index": 35,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 70,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T14:43:21.568Z",
+   "allocation": null
+  },
+  {
+   "player_id": "2cffde72-b6f8-4b96-b046-d7a15009fbd3",
+   "order_index": 36,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 100,
+   "winning_team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "auctioned_at": "2026-12-05T14:03:23.313Z",
+   "allocation": null
+  },
+  {
+   "player_id": "6d5731c9-1feb-4fe1-9d23-d18c45e195c9",
+   "order_index": 37,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:01:07.689Z",
+   "allocation": null
+  },
+  {
+   "player_id": "169c3ad9-fd04-4ba1-9385-1526c1adbcc1",
+   "order_index": 38,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 60,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T13:58:27.893Z",
+   "allocation": null
+  },
+  {
+   "player_id": "88f52b42-c7c2-4e86-97d7-275f5844dde3",
+   "order_index": 39,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "auctioned_at": "2026-12-05T14:51:14.417Z",
+   "allocation": null
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "order_index": 40,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 240,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:28:04.056Z",
+   "allocation": null
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "order_index": 41,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 120,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:47:12.588Z",
+   "allocation": null
+  },
+  {
+   "player_id": "871a1405-387c-4b2b-abd9-70bd30b8aa83",
+   "order_index": 42,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "auctioned_at": "2026-12-05T14:49:52.307Z",
+   "allocation": null
+  },
+  {
+   "player_id": "0d6b42ac-353d-4288-863d-db8a0b78d5ea",
+   "order_index": 43,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "auctioned_at": "2026-12-05T14:05:43.308Z",
+   "allocation": null
+  },
+  {
+   "player_id": "485b2df3-edb2-4d64-81cd-df984d297112",
+   "order_index": 44,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 50,
+   "winning_team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "auctioned_at": "2026-12-05T14:29:02.476Z",
+   "allocation": null
+  },
+  {
+   "player_id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "order_index": 45,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 160,
+   "winning_team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "auctioned_at": "2026-12-05T14:52:50.465Z",
+   "allocation": null
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "order_index": 46,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 410,
+   "winning_team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "auctioned_at": "2026-12-05T14:50:46.347Z",
+   "allocation": null
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "order_index": 47,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 150,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T14:48:11.847Z",
+   "allocation": null
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "order_index": 48,
+   "status": "sold",
+   "starting_bid": 50,
+   "final_price": 540,
+   "winning_team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "auctioned_at": "2026-12-05T14:36:07.905Z",
+   "allocation": null
+  }
+ ],
+ "bids": [
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 80,
+   "created_at": "2026-12-05T14:23:01.491Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 90,
+   "created_at": "2026-12-05T14:23:03.709Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 100,
+   "created_at": "2026-12-05T14:23:07.923Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 110,
+   "created_at": "2026-12-05T14:23:15.322Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 120,
+   "created_at": "2026-12-05T14:23:18.094Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 170,
+   "created_at": "2026-12-05T14:23:23.750Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 180,
+   "created_at": "2026-12-05T14:23:25.735Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 190,
+   "created_at": "2026-12-05T14:23:30.698Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 200,
+   "created_at": "2026-12-05T14:23:32.833Z"
+  },
+  {
+   "player_id": "8f1a4472-36de-4b1e-8b65-301a5fc3ddda",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 210,
+   "created_at": "2026-12-05T14:23:42.815Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 50,
+   "created_at": "2026-12-05T14:24:11.453Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 60,
+   "created_at": "2026-12-05T14:24:14.039Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 70,
+   "created_at": "2026-12-05T14:24:18.066Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 80,
+   "created_at": "2026-12-05T14:24:20.658Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 90,
+   "created_at": "2026-12-05T14:24:24.057Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 100,
+   "created_at": "2026-12-05T14:24:26.931Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 110,
+   "created_at": "2026-12-05T14:24:30.296Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 120,
+   "created_at": "2026-12-05T14:24:34.109Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 130,
+   "created_at": "2026-12-05T14:24:36.030Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 140,
+   "created_at": "2026-12-05T14:24:39.187Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 150,
+   "created_at": "2026-12-05T14:24:40.452Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 160,
+   "created_at": "2026-12-05T14:24:42.811Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 170,
+   "created_at": "2026-12-05T14:24:44.215Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 180,
+   "created_at": "2026-12-05T14:24:46.283Z"
+  },
+  {
+   "player_id": "20ce8c56-db9e-486c-9244-51cd5cb66d57",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 190,
+   "created_at": "2026-12-05T14:24:47.829Z"
+  },
+  {
+   "player_id": "219fa134-a99a-4ca3-bbe0-7edd6e110fc5",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 50,
+   "created_at": "2026-12-05T14:25:20.961Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:25:48.685Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 60,
+   "created_at": "2026-12-05T14:26:01.241Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 70,
+   "created_at": "2026-12-05T14:26:03.721Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 80,
+   "created_at": "2026-12-05T14:26:11.532Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 90,
+   "created_at": "2026-12-05T14:26:13.878Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 100,
+   "created_at": "2026-12-05T14:26:25.236Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 110,
+   "created_at": "2026-12-05T14:26:30.246Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 120,
+   "created_at": "2026-12-05T14:26:38.422Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 130,
+   "created_at": "2026-12-05T14:26:40.646Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 140,
+   "created_at": "2026-12-05T14:26:52.608Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 150,
+   "created_at": "2026-12-05T14:26:55.581Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 160,
+   "created_at": "2026-12-05T14:27:01.812Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 170,
+   "created_at": "2026-12-05T14:27:07.779Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 190,
+   "created_at": "2026-12-05T14:27:15.676Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 200,
+   "created_at": "2026-12-05T14:27:20.382Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 210,
+   "created_at": "2026-12-05T14:27:27.456Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 220,
+   "created_at": "2026-12-05T14:27:35.769Z"
+  },
+  {
+   "player_id": "021b93a2-e475-4b54-b724-9f89b54c623a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 240,
+   "created_at": "2026-12-05T14:27:48.193Z"
+  },
+  {
+   "player_id": "cb956ad7-0159-45f2-8117-c59244df91a3",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:28:15.024Z"
+  },
+  {
+   "player_id": "485b2df3-edb2-4d64-81cd-df984d297112",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 50,
+   "created_at": "2026-12-05T14:28:46.640Z"
+  },
+  {
+   "player_id": "0b97cf13-72b4-4f58-90c3-9017a579f79c",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 60,
+   "created_at": "2026-12-05T14:30:50.351Z"
+  },
+  {
+   "player_id": "6a1f748e-53c3-48e5-b9c5-0faa2c2e2479",
+   "team_id": "be281532-f919-4536-9f7d-d8e0bf3be390",
+   "amount": 50,
+   "created_at": "2026-12-05T14:32:03.398Z"
+  },
+  {
+   "player_id": "5e01b0d9-911a-4fe9-81ac-583991c4121a",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 50,
+   "created_at": "2026-12-05T14:32:35.261Z"
+  },
+  {
+   "player_id": "5e01b0d9-911a-4fe9-81ac-583991c4121a",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 60,
+   "created_at": "2026-12-05T14:32:41.614Z"
+  },
+  {
+   "player_id": "5e01b0d9-911a-4fe9-81ac-583991c4121a",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 70,
+   "created_at": "2026-12-05T14:32:46.105Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 50,
+   "created_at": "2026-12-05T14:33:13.563Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 60,
+   "created_at": "2026-12-05T14:33:27.980Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 70,
+   "created_at": "2026-12-05T14:33:30.562Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 90,
+   "created_at": "2026-12-05T14:33:56.833Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 100,
+   "created_at": "2026-12-05T14:33:58.939Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 120,
+   "created_at": "2026-12-05T14:34:02.372Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 130,
+   "created_at": "2026-12-05T14:34:04.903Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 140,
+   "created_at": "2026-12-05T14:34:07.239Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 150,
+   "created_at": "2026-12-05T14:34:08.674Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 160,
+   "created_at": "2026-12-05T14:34:10.751Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 170,
+   "created_at": "2026-12-05T14:34:12.796Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 180,
+   "created_at": "2026-12-05T14:34:14.673Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 190,
+   "created_at": "2026-12-05T14:34:17.244Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 200,
+   "created_at": "2026-12-05T14:34:22.089Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 210,
+   "created_at": "2026-12-05T14:34:24.324Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 220,
+   "created_at": "2026-12-05T14:34:26.801Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 230,
+   "created_at": "2026-12-05T14:34:28.932Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 240,
+   "created_at": "2026-12-05T14:34:31.184Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 250,
+   "created_at": "2026-12-05T14:34:32.969Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 270,
+   "created_at": "2026-12-05T14:34:37.338Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 280,
+   "created_at": "2026-12-05T14:34:39.122Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 290,
+   "created_at": "2026-12-05T14:34:41.211Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 300,
+   "created_at": "2026-12-05T14:34:42.885Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 310,
+   "created_at": "2026-12-05T14:34:48.923Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 320,
+   "created_at": "2026-12-05T14:34:50.655Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 330,
+   "created_at": "2026-12-05T14:34:52.632Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 340,
+   "created_at": "2026-12-05T14:34:54.581Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 350,
+   "created_at": "2026-12-05T14:34:57.675Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 360,
+   "created_at": "2026-12-05T14:34:59.594Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 380,
+   "created_at": "2026-12-05T14:35:01.821Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 430,
+   "created_at": "2026-12-05T14:35:06.404Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 440,
+   "created_at": "2026-12-05T14:35:08.648Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 490,
+   "created_at": "2026-12-05T14:35:14.644Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 500,
+   "created_at": "2026-12-05T14:35:23.348Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 510,
+   "created_at": "2026-12-05T14:35:28.282Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 520,
+   "created_at": "2026-12-05T14:35:39.104Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 530,
+   "created_at": "2026-12-05T14:35:41.281Z"
+  },
+  {
+   "player_id": "1f2768c3-366c-4ee2-9276-39eb1551ccfe",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 540,
+   "created_at": "2026-12-05T14:35:52.058Z"
+  },
+  {
+   "player_id": "7b69adae-e36a-4d20-9806-bcb318678b61",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 50,
+   "created_at": "2026-12-05T14:36:43.734Z"
+  },
+  {
+   "player_id": "7cec532c-964c-411a-953a-4370d65da98e",
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "amount": 50,
+   "created_at": "2026-12-05T14:37:12.421Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:37:42.436Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 70,
+   "created_at": "2026-12-05T14:37:44.210Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 80,
+   "created_at": "2026-12-05T14:37:46.762Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 90,
+   "created_at": "2026-12-05T14:37:48.659Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 100,
+   "created_at": "2026-12-05T14:37:50.115Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 110,
+   "created_at": "2026-12-05T14:37:51.625Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 120,
+   "created_at": "2026-12-05T14:37:52.622Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 130,
+   "created_at": "2026-12-05T14:37:54.125Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 140,
+   "created_at": "2026-12-05T14:37:56.682Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 150,
+   "created_at": "2026-12-05T14:37:57.913Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 160,
+   "created_at": "2026-12-05T14:38:02.286Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 170,
+   "created_at": "2026-12-05T14:38:03.721Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 180,
+   "created_at": "2026-12-05T14:38:05.636Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 190,
+   "created_at": "2026-12-05T14:38:07.649Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 200,
+   "created_at": "2026-12-05T14:38:09.682Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 210,
+   "created_at": "2026-12-05T14:38:11.503Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 220,
+   "created_at": "2026-12-05T14:38:13.499Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 230,
+   "created_at": "2026-12-05T14:38:15.991Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 240,
+   "created_at": "2026-12-05T14:38:18.083Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 250,
+   "created_at": "2026-12-05T14:38:19.832Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 290,
+   "created_at": "2026-12-05T14:38:20.316Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 300,
+   "created_at": "2026-12-05T14:38:22.164Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 310,
+   "created_at": "2026-12-05T14:38:24.522Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 320,
+   "created_at": "2026-12-05T14:38:26.849Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 330,
+   "created_at": "2026-12-05T14:38:28.913Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 340,
+   "created_at": "2026-12-05T14:38:34.412Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 360,
+   "created_at": "2026-12-05T14:38:36.800Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 380,
+   "created_at": "2026-12-05T14:38:44.152Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 390,
+   "created_at": "2026-12-05T14:38:46.101Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 440,
+   "created_at": "2026-12-05T14:38:54.080Z"
+  },
+  {
+   "player_id": "e0fcbaf9-2c87-4474-94b4-c4cdfeb1cdc4",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 450,
+   "created_at": "2026-12-05T14:38:58.096Z"
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 50,
+   "created_at": "2026-12-05T14:39:35.028Z"
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 60,
+   "created_at": "2026-12-05T14:39:39.409Z"
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 70,
+   "created_at": "2026-12-05T14:39:51.215Z"
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 120,
+   "created_at": "2026-12-05T14:39:57.491Z"
+  },
+  {
+   "player_id": "b9270a26-4c9a-4ab6-b774-e3f17cae4627",
+   "team_id": "004a3a8e-57c1-4374-9e49-06d86cd65f93",
+   "amount": 130,
+   "created_at": "2026-12-05T14:40:05.062Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:41:00.725Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 60,
+   "created_at": "2026-12-05T14:41:02.222Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 70,
+   "created_at": "2026-12-05T14:41:03.184Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 110,
+   "created_at": "2026-12-05T14:41:03.530Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 120,
+   "created_at": "2026-12-05T14:41:05.176Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 130,
+   "created_at": "2026-12-05T14:41:06.007Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 180,
+   "created_at": "2026-12-05T14:41:07.279Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 190,
+   "created_at": "2026-12-05T14:41:09.902Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 200,
+   "created_at": "2026-12-05T14:41:10.218Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 210,
+   "created_at": "2026-12-05T14:41:11.400Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 220,
+   "created_at": "2026-12-05T14:41:13.800Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 230,
+   "created_at": "2026-12-05T14:41:16.468Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 240,
+   "created_at": "2026-12-05T14:41:18.376Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 250,
+   "created_at": "2026-12-05T14:41:20.752Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 260,
+   "created_at": "2026-12-05T14:41:22.770Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 310,
+   "created_at": "2026-12-05T14:41:24.527Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 320,
+   "created_at": "2026-12-05T14:41:27.297Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 330,
+   "created_at": "2026-12-05T14:41:32.605Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 340,
+   "created_at": "2026-12-05T14:41:34.117Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 350,
+   "created_at": "2026-12-05T14:41:46.537Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 360,
+   "created_at": "2026-12-05T14:41:49.317Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 370,
+   "created_at": "2026-12-05T14:42:02.016Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 380,
+   "created_at": "2026-12-05T14:42:05.683Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 390,
+   "created_at": "2026-12-05T14:42:18.776Z"
+  },
+  {
+   "player_id": "333dfbe3-aea0-490d-923a-75af6eb05bd1",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 400,
+   "created_at": "2026-12-05T14:42:22.163Z"
+  },
+  {
+   "player_id": "4d9c870f-1b8c-415a-95e9-1e7bfeb36e73",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 50,
+   "created_at": "2026-12-05T14:42:54.556Z"
+  },
+  {
+   "player_id": "4d9c870f-1b8c-415a-95e9-1e7bfeb36e73",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 60,
+   "created_at": "2026-12-05T14:43:00.818Z"
+  },
+  {
+   "player_id": "4d9c870f-1b8c-415a-95e9-1e7bfeb36e73",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 70,
+   "created_at": "2026-12-05T14:43:05.736Z"
+  },
+  {
+   "player_id": "4d015f61-fdbb-4f1d-b6cc-09c18c40ab3e",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:46:04.624Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 50,
+   "created_at": "2026-12-05T14:46:35.005Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 60,
+   "created_at": "2026-12-05T14:46:35.752Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 70,
+   "created_at": "2026-12-05T14:46:38.604Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 90,
+   "created_at": "2026-12-05T14:46:40.590Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 100,
+   "created_at": "2026-12-05T14:46:42.502Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 110,
+   "created_at": "2026-12-05T14:46:52.238Z"
+  },
+  {
+   "player_id": "b925c77b-2d7d-4bd8-9349-86b88e035a79",
+   "team_id": "fc5f7d34-847d-4467-ab54-b35b9d31708b",
+   "amount": 120,
+   "created_at": "2026-12-05T14:46:56.762Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 90,
+   "created_at": "2026-12-05T14:47:28.404Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 110,
+   "created_at": "2026-12-05T14:47:36.644Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 120,
+   "created_at": "2026-12-05T14:47:50.335Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 130,
+   "created_at": "2026-12-05T14:47:52.645Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "amount": 140,
+   "created_at": "2026-12-05T14:47:54.103Z"
+  },
+  {
+   "player_id": "fd3110ff-e220-48c0-8c5d-814bcc659684",
+   "team_id": "b02ffe23-4320-4054-80cf-daf0bbda8341",
+   "amount": 150,
+   "created_at": "2026-12-05T14:47:56.010Z"
+  },
+  {
+   "player_id": "871a1405-387c-4b2b-abd9-70bd30b8aa83",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 50,
+   "created_at": "2026-12-05T14:49:36.470Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:50:03.652Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 60,
+   "created_at": "2026-12-05T14:50:05.513Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 110,
+   "created_at": "2026-12-05T14:50:07.933Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "98699499-db21-4ca1-9987-c230635e556b",
+   "amount": 120,
+   "created_at": "2026-12-05T14:50:09.017Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 130,
+   "created_at": "2026-12-05T14:50:10.126Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 180,
+   "created_at": "2026-12-05T14:50:13.103Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 230,
+   "created_at": "2026-12-05T14:50:15.924Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 280,
+   "created_at": "2026-12-05T14:50:18.270Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 300,
+   "created_at": "2026-12-05T14:50:21.205Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 350,
+   "created_at": "2026-12-05T14:50:25.252Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 360,
+   "created_at": "2026-12-05T14:50:27.612Z"
+  },
+  {
+   "player_id": "658ddcb4-149d-41d8-94d3-585a40b2a435",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 410,
+   "created_at": "2026-12-05T14:50:30.494Z"
+  },
+  {
+   "player_id": "88f52b42-c7c2-4e86-97d7-275f5844dde3",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 50,
+   "created_at": "2026-12-05T14:50:58.585Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 50,
+   "created_at": "2026-12-05T14:51:28.908Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 60,
+   "created_at": "2026-12-05T14:51:40.961Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 70,
+   "created_at": "2026-12-05T14:51:44.269Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 80,
+   "created_at": "2026-12-05T14:51:45.404Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 90,
+   "created_at": "2026-12-05T14:51:47.348Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 100,
+   "created_at": "2026-12-05T14:51:48.819Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 110,
+   "created_at": "2026-12-05T14:51:50.104Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 120,
+   "created_at": "2026-12-05T14:51:51.546Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 130,
+   "created_at": "2026-12-05T14:51:53.031Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 140,
+   "created_at": "2026-12-05T14:51:54.331Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 150,
+   "created_at": "2026-12-05T14:51:55.729Z"
+  },
+  {
+   "player_id": "55f19bbd-cc61-4735-8b99-ac6e600e0a9c",
+   "team_id": "79715a33-666d-40f7-aeec-145a6b62e135",
+   "amount": 160,
+   "created_at": "2026-12-05T14:51:56.899Z"
+  },
+  {
+   "player_id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 50,
+   "created_at": "2026-12-05T14:52:25.024Z"
+  },
+  {
+   "player_id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 100,
+   "created_at": "2026-12-05T14:52:28.129Z"
+  },
+  {
+   "player_id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 110,
+   "created_at": "2026-12-05T14:52:32.143Z"
+  },
+  {
+   "player_id": "940f9075-73a3-46b5-a750-130e059ca7ad",
+   "team_id": "1ebb84a6-58a7-442c-a468-58ca44d087cb",
+   "amount": 160,
+   "created_at": "2026-12-05T14:52:34.618Z"
+  },
+  {
+   "player_id": "48d836aa-2589-4cd3-9fc2-d97d2053ff98",
+   "team_id": "1bebd59e-9146-48b5-9d6c-1b16a94ca16d",
+   "amount": 50,
+   "created_at": "2026-12-05T14:53:20.778Z"
+  }
+ ]
+}

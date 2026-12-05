@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { motion, useAnimate } from 'motion/react';
 import type { BidEvent, OverlayProps } from '../types';
 import { ANCHOR, Crest, EASE, elOf, fmt, modeFor, rectOf, useAutoDone, useFitWidth } from './shared';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /* ==========================================================================
    Bid sheet (spec 6). A blank --bg sheet wipes in over the bid column (never
@@ -78,7 +79,7 @@ function measure(): Geo {
 
 export const TinkerBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, live, onDone, reducedMotion: reduced, compact, burst = 1 }) => {
   const isBurst = burst >= 3;
-  const [interrupted] = useState(() => Date.now() < sheetDownUntil);
+  const [interrupted] = useState(() => stageNow() < sheetDownUntil);
   const shift = interrupted ? 180 : 0;
   const lift = isBurst ? 1000 : 900 - shift;
   const total = compact ? 1200 : reduced ? lift + 150 : isBurst ? lift + 180 : lift + 360;
@@ -93,7 +94,7 @@ export const TinkerBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, live, 
 
   useLayoutEffect(() => {
     if (compact) return;
-    sheetDownUntil = Date.now() + lift;
+    sheetDownUntil = stageNow() + lift;
     setGeo(measure());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -101,12 +102,12 @@ export const TinkerBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, live, 
   useLayoutEffect(() => {
     if (!geo || compact || !scope.current) return;
     const timers: number[] = [];
-    const at = (ms: number, fn: () => void) => timers.push(window.setTimeout(fn, Math.max(0, ms)));
+    const at = (ms: number, fn: () => void) => timers.push(stageTimeout(fn, Math.max(0, ms)));
 
     if (reduced) {
       animate(scope.current, { opacity: [0, 1] }, { duration: 0.15 });
       at(lift, () => animate(scope.current, { opacity: 0 }, { duration: 0.15 }));
-      return () => timers.forEach(clearTimeout);
+      return () => timers.forEach(stageClearTimeout);
     }
 
     const t = (ms: number) => s(Math.max(0, ms - shift));
@@ -149,7 +150,7 @@ export const TinkerBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, live, 
       );
       at(270, () => animate('.tk-flyer', { opacity: 0 }, { duration: s(90) }));
     });
-    return () => timers.forEach(clearTimeout);
+    return () => timers.forEach(stageClearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geo]);
 

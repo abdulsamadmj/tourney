@@ -35,6 +35,7 @@ import type { TournamentBundle } from '../../src/types/tenancy';
 import { duplicateData, duplicateStatus, type Row } from '../../src/lib/tournament/duplicate';
 import { slugFromName, slugProblem, suggestSlug } from '../../src/lib/tournament/slug';
 import { SOUNDBOARD_SETTINGS_KEY, soundFileOf, soundPath, soundboardOf } from '../../src/lib/tournament/soundboard';
+import { WRAPPED_SETTINGS_KEY } from '../../src/lib/tournament/wrappedSettings';
 import { NO_PASSWORD, placeholderEmail } from '../auth/invite';
 import { requireTournamentRole, requireUser, type Ctx } from '../context';
 import { HttpError, badRequest, json, notFound, readJson } from '../http';
@@ -48,6 +49,7 @@ import {
 } from '../limits';
 import { decodeRow } from '../schema';
 import { slugTaken, takenSlugs } from './tenants';
+import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
 
 const NAME_MAX = 120;
 
@@ -207,12 +209,18 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
 
   // Settings: extra_settings as is, the soundboard with its sounds copied.
   const extra = parseJson(settings.extra_settings);
+  // Link preview images belong to the source tournament (R2 og/<id>/): the copy draws its own.
+  delete extra[OG_SETTINGS_KEY];
   let soundKeys: string[] = [];
   if (extra[SOUNDBOARD_SETTINGS_KEY] !== undefined) {
     const sb = await copySoundboard(c.env.MEDIA, from, to, extra);
     extra[SOUNDBOARD_SETTINGS_KEY] = sb.board;
     soundKeys = sb.keys;
   }
+  // Auction Wrapped: an uploaded track belongs to the source tournament's storage; the copy
+  // starts on the built-in music (the admin can upload again).
+  const w = extra[WRAPPED_SETTINGS_KEY];
+  if (w && typeof w === 'object' && typeof (w as { music?: unknown }).music === 'object') extra[WRAPPED_SETTINGS_KEY] = { music: 'builtin' };
 
   const auction = (rows(2)[0] ?? {}) as { timer_seconds?: number; bid_reset_seconds?: number; auto_sell?: number; auto_draw?: number };
   const stmts = [

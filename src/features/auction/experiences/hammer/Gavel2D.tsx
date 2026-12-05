@@ -1,11 +1,12 @@
 import React, { useEffect, useRef } from 'react';
 import { GavelDirector, T, impactAt, shakeAt, squashAt, tapTime, type GavelClipKind } from './choreo';
+import { stageNow } from '../../live/stageClock';
 
 export interface GavelCue {
   /** Event id (a new id starts a new clip). */
   id: string;
   kind: GavelClipKind;
-  /** Clip start (Date.now() ms). */
+  /** Clip start (stageNow() ms). */
   t0: number;
   /** Fixed time inside the clip (`?hmt=`), or null. */
   frozen?: number | null;
@@ -34,7 +35,7 @@ export const Gavel2D: React.FC<{
 
   const paint = () => {
     const d = dir.current;
-    const now = Date.now();
+    const now = stageNow();
     const a = d.angle(now);
     // Lying on the table at rest (butt down, head tilted onto the block); picked up for the strike.
     const py = 102 - 40 * d.lift(now);
@@ -74,7 +75,7 @@ export const Gavel2D: React.FC<{
   }, [reduced]);
 
   useEffect(() => {
-    const now = Date.now();
+    const now = stageNow();
     dir.current.setTension(tension, now);
     loop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -83,7 +84,7 @@ export const Gavel2D: React.FC<{
   useEffect(() => {
     const prev = cueRef.current;
     cueRef.current = cue;
-    const now = Date.now();
+    const now = stageNow();
     // Bids never move the gavel (the club paddles do); only the sale and the Passed lowering.
     if (cue && cue.id !== prev?.id && (cue.kind === 'sold' || cue.kind === 'unsold')) dir.current.start(cue.kind, now, cue.t0, cue.frozen ?? null);
     else if (!cue && prev && (prev.kind === 'sold' || prev.kind === 'unsold')) dir.current.start('settle', now);

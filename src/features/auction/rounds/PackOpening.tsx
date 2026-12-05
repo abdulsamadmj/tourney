@@ -9,6 +9,7 @@ import { playPackStep } from './sfx';
 import { setRoundsBusy } from './busy';
 import { POS_SHORT, POS_WORD, ShowCrest, paintOf, rand, splitName, useShowInk } from './shared';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../live/stageClock';
 
 const SPARKS = 30;
 
@@ -37,16 +38,16 @@ export const PackOpening: React.FC<PackOpeningProps> = ({ pick, player, team, va
     setRoundsBusy(`po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 380));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 380));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`po:${key}`, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`po:${key}`, false);
     };
   }, [key, reduced]);

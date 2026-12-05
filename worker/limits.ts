@@ -59,6 +59,8 @@ export const RATE_BUCKETS = {
   narrationClip: 'narration_clip',
   soundStore: 'sound_store',
   soundSearch: 'sound_search',
+  wrappedTrack: 'wrapped_track',
+  ogImage: 'og_image',
 } as const;
 
 /** POST /api/auth/google/start with intent `continue`: per IP per hour. */
@@ -135,6 +137,29 @@ export const SOUND_SEARCHES_PER_USER_HOUR = 300;
  * put each, so 12 files are 24 subrequests next to the handful of D1 calls (Workers Free: 50).
  */
 export const MAX_DUPLICATE_SOUND_COPIES = 12;
+
+/** New Auction Wrapped music tracks (up to 8 MB each) stored per tournament per day, and kept per tournament. */
+export const WRAPPED_TRACKS_PER_TOURNAMENT_DAY = 10;
+export const MAX_WRAPPED_TRACKS_PER_TOURNAMENT = 5;
+
+export const wrappedTrackRateRule = (tournamentId: string): RateRule => ({
+  bucket: RATE_BUCKETS.wrappedTrack,
+  key: tournamentId,
+  max: WRAPPED_TRACKS_PER_TOURNAMENT_DAY,
+  windowSec: DAY,
+  message: 'Too many music uploads today for this tournament. Try again tomorrow.',
+});
+
+/** Link preview images (worker/routes/og.ts): new images stored per tournament per hour (4 kinds, redrawn on changes). */
+export const OG_IMAGES_PER_TOURNAMENT_HOUR = 30;
+
+export const ogImageRateRule = (tournamentId: string): RateRule => ({
+  bucket: RATE_BUCKETS.ogImage,
+  key: tournamentId,
+  max: OG_IMAGES_PER_TOURNAMENT_HOUR,
+  windowSec: HOUR,
+  message: 'Too many link preview updates for this tournament. Try again in a while.',
+});
 
 export const soundStoreRateRule = (tournamentId: string): RateRule => ({
   bucket: RATE_BUCKETS.soundStore,

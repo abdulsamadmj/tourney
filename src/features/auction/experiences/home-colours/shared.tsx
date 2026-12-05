@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Team } from '@/types/database.types';
-import { monogram, readableInk, relativeLuminance, teamFill } from '../../live';
+import { markBadgeFailed, markBadgeLoaded, monogram, readableInk, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
 export const HC_BG = '#181716';
@@ -22,7 +24,7 @@ export const T = {
   burst: 600,
 } as const;
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on graphite (secondary when the primary sits within 12% luminance of --bg). */
 export function fillOf(team: TeamLike | null | undefined): string | null {
@@ -96,7 +98,8 @@ export const Digits: React.FC<{ value: string; className?: string }> = ({ value,
 );
 
 /**
- * Roundel crest: team-primary disc, a secondary inner ring, monogram in 900.
+ * Roundel crest: team-primary disc, a secondary inner ring, monogram in 900. With an uploaded club
+ * badge: only the logo, bare, in the roundel's box (monogram roundel again if it fails to load).
  * `ring` adds the white outer ring (required when it sits on its own team colour).
  */
 export const Roundel: React.FC<{
@@ -110,6 +113,11 @@ export const Roundel: React.FC<{
   const edge = team && fill !== team.primary_color ? team.primary_color : null;
   const ink = team ? inkOn(fill) : '#A3A099';
   const mono = team ? monogram(team.name) : '–';
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    // Club badge: the logo alone, bare, in the roundel's box (no disc, rings or plate).
+    return <SvgLogoSlot badge={badge} viewBox={[0, 0, 100, 100]} className={`hc-roundel ${className ?? ''}`} style={style} />;
+  }
   return (
     <svg viewBox="0 0 100 100" className={`hc-roundel ${className ?? ''}`} style={style} aria-hidden="true">
       {ring && <circle cx="50" cy="50" r="50" fill="#FFFFFF" />}
@@ -136,21 +144,21 @@ export const Roundel: React.FC<{
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 export function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }
@@ -160,8 +168,8 @@ export function useElapsed(ms: number, key: unknown): boolean {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
-    const t = window.setTimeout(() => setDone(true), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(true), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return done;
 }
@@ -182,12 +190,12 @@ export function useLagged<V>(value: V, ms: number): V {
       return;
     }
     // Every change lands on its own schedule (a burst must not starve the lagged value).
-    const t = window.setTimeout(() => {
+    const t = stageTimeout(() => {
       timers.current = timers.current.filter(x => x !== t);
       setV(value);
     }, ms);
     timers.current.push(t);
   }, [value, ms]);
-  useEffect(() => () => timers.current.forEach(t => window.clearTimeout(t)), []);
+  useEffect(() => () => timers.current.forEach(t => stageClearTimeout(t)), []);
   return v;
 }

@@ -1,0 +1,525 @@
+/* ==========================================================================
+   Link preview cards (OgCard.tsx), 1200x630. Theme tokens come from the
+   tournament theme's [data-theme] rules (set on .og-card itself). Export-safe:
+   no backdrop-filter, no url(#id) outside the card, images as <img>.
+   Logos are never enclosed: bounded box, natural aspect.
+   ========================================================================== */
+
+.og-card {
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  line-height: 1.1;
+  isolation: isolate;
+}
+.og-card *,
+.og-card *::before,
+.og-card *::after {
+  box-sizing: border-box;
+}
+
+.og-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background:
+    radial-gradient(900px 520px at 88% 8%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+    radial-gradient(700px 480px at -5% 110%, color-mix(in srgb, var(--accent-2) 16%, transparent), transparent 70%),
+    var(--bg);
+}
+.og-deco {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 0;
+  width: 1200px;
+  height: 14px;
+  background: var(--accent);
+}
+
+.og-safe {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+/* ------------------------------------------------------------------ head */
+.og-head {
+  display: flex;
+  align-items: center;
+  gap: 48px;
+  min-height: 0;
+  flex: 1;
+}
+.og-logo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.og-logo-img {
+  display: block;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.og-mono {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  border-radius: var(--radius-sm, 0);
+}
+.og-head-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.og-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  align-self: flex-start;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.og-live-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #ff3b30;
+  box-shadow: 0 0 0 6px rgb(255 59 48 / 0.25);
+}
+.og-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.og-meta {
+  font-size: 32px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ------------------------------------------------------------------ foot */
+.og-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  flex: none;
+  padding-top: 24px;
+}
+.og-foot-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.og-chips {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.og-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 56px;
+  padding: 0 22px;
+  border: 2px solid var(--line);
+  border-radius: var(--radius, 0);
+  font-size: 26px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+}
+.og-chip-strong {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 800;
+  font-size: 30px;
+}
+.og-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.og-brand-dot {
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  border-radius: 3px;
+  transform: rotate(45deg);
+}
+
+.og-teams {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.og-teams-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.og-team.og-mono {
+  border-radius: 50%;
+}
+.og-teams-more {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 34px;
+  color: var(--muted);
+}
+.og-stat-line {
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* ------------------------------------------------------------------ wrapped */
+.og-k-wrapped .og-safe {
+  justify-content: stretch;
+}
+.og-wrapped {
+  display: flex;
+  gap: 48px;
+  height: 100%;
+}
+.og-photo {
+  position: relative;
+  flex: none;
+  width: 340px;
+  height: 100%;
+  overflow: hidden;
+  background: var(--surface-2);
+  border-radius: var(--radius, 0);
+}
+.og-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+  display: block;
+}
+.og-photo-mono {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 150px;
+  color: var(--muted);
+}
+.og-price {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 18px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 46px;
+  line-height: 1;
+  text-align: center;
+}
+.og-wrapped-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.og-wrapped-head {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.og-wrapped-title {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.og-wrapped-title .og-kicker {
+  font-size: 30px;
+}
+.og-name-sm {
+  color: var(--ink);
+}
+.og-top {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  min-height: 0;
+}
+.og-label {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 26px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.og-player {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--ink);
+}
+.og-club {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.og-club span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.og-spender {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 2px solid var(--line);
+  border-radius: var(--radius, 0);
+  white-space: nowrap;
+  min-width: 0;
+}
+.og-spender .og-label {
+  font-size: 22px;
+}
+.og-spender-name {
+  font-size: 30px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.og-spender-amt {
+  margin-left: auto;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 32px;
+  color: var(--accent);
+  flex: none;
+}
+.og-wrapped-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.og-meta-sm {
+  font-size: 24px;
+}
+
+/* ------------------------------------------------------------------ replay */
+.og-replay-head {
+  display: flex;
+  align-items: center;
+  gap: 44px;
+  flex: 1;
+  min-height: 0;
+}
+.og-play {
+  flex: none;
+}
+.og-play-disc {
+  fill: var(--accent);
+}
+.og-play-tri {
+  fill: var(--accent-ink);
+}
+.og-totals {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+  flex-wrap: wrap;
+  font-size: 28px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.og-totals-logo {
+  display: inline-flex;
+  align-items: center;
+}
+.og-total b {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 44px;
+  color: var(--ink);
+}
+
+/* ==================================================================
+   Light per-theme accents
+   ================================================================== */
+
+/* Deadline Day: volt strap, sheared kicker plate */
+.og-card[data-theme='deadline-day'] .og-deco {
+  left: -40px;
+  top: auto;
+  bottom: 0;
+  width: 1280px;
+  height: 18px;
+  transform: skewX(-7deg);
+  background: linear-gradient(90deg, var(--accent) 0 70%, var(--accent-2) 70% 100%);
+}
+.og-card[data-theme='deadline-day'] .og-kicker {
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 8px 18px;
+  transform: skewX(-7deg);
+}
+.og-card[data-theme='deadline-day'] .og-name {
+  text-transform: uppercase;
+}
+
+/* Matchday Press: newsprint rules */
+.og-card[data-theme='matchday-press'] .og-bg {
+  background: var(--bg);
+}
+.og-card[data-theme='matchday-press'] .og-deco {
+  top: 30px;
+  left: 60px;
+  width: 1080px;
+  height: 570px;
+  background: transparent;
+  border-top: 8px solid var(--ink);
+  border-bottom: 3px solid var(--ink);
+}
+.og-card[data-theme='matchday-press'] .og-name {
+  text-transform: uppercase;
+  letter-spacing: -0.02em;
+}
+
+/* Home Colours: two bold stripes */
+.og-card[data-theme='home-colours'] .og-deco {
+  left: auto;
+  right: 0;
+  width: 40px;
+  height: 630px;
+  background: linear-gradient(90deg, var(--accent) 0 50%, var(--accent-2) 50% 100%);
+}
+
+/* Kit Launch: diagonal accent band */
+.og-card[data-theme='kit-launch'] .og-deco {
+  left: 860px;
+  top: -200px;
+  width: 140px;
+  height: 1100px;
+  transform: rotate(18deg);
+  background: var(--accent);
+  opacity: 0.12;
+}
+.og-card[data-theme='kit-launch'] .og-kicker {
+  color: var(--accent);
+}
+
+/* Hammer: gilt frame */
+.og-card[data-theme='hammer'] .og-deco {
+  top: 22px;
+  left: 22px;
+  width: 1156px;
+  height: 586px;
+  background: transparent;
+  border: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow: inset 0 0 0 8px var(--bg), inset 0 0 0 9px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+/* Tinker: thick ink frame, yellow block kicker */
+.og-card[data-theme='tinker'] .og-bg {
+  background: var(--bg);
+}
+.og-card[data-theme='tinker'] .og-deco {
+  inset: 0;
+  width: auto;
+  height: auto;
+  background: transparent;
+  border: 12px solid var(--ink);
+}
+.og-card[data-theme='tinker'] .og-kicker {
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 8px 16px;
+}
+.og-card[data-theme='tinker'] .og-name {
+  text-transform: uppercase;
+  font-weight: 400;
+}
+
+/* Pit Wall: red rail with a yellow tip */
+.og-card[data-theme='pit-wall'] .og-deco {
+  width: 22px;
+  height: 630px;
+  background: linear-gradient(180deg, var(--accent) 0 82%, var(--accent-2) 82% 100%);
+}
+.og-card[data-theme='pit-wall'] .og-name {
+  font-style: italic;
+  text-transform: uppercase;
+}
+
+/* Solari: split-flap kicker */
+.og-card[data-theme='solari'] .og-deco {
+  height: 10px;
+  background: repeating-linear-gradient(90deg, var(--accent) 0 60px, transparent 60px 68px);
+}
+.og-card[data-theme='solari'] .og-kicker {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 28px;
+  letter-spacing: 0.12em;
+  background: var(--surface-2);
+  color: var(--accent);
+  padding: 10px 14px;
+  border-radius: 3px;
+}
+.og-card[data-theme='solari'] .og-name {
+  text-transform: uppercase;
+}

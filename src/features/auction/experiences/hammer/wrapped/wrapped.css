@@ -1,0 +1,826 @@
+/* ==========================================================================
+   Hammer Price: Auction Wrapped (1080 x 1920 story slides, px throughout).
+   The night saleroom: spot from the ceiling, green baize, brass lip,
+   mahogany rostrum front, ivory catalogue cards. Self-contained tokens (the
+   slide may render outside [data-theme="hammer"], e.g. in the PNG export).
+   Export-safe: no filter / backdrop-filter / mask / blend modes / 3D.
+   Safe area: content between y 250 and y 1640.
+   ========================================================================== */
+
+.hmw {
+  --hmw-bg: #0A100D;
+  --hmw-ink: #F5EFE2;
+  --hmw-muted: #96A39B;
+  --hmw-brass: #E8AB3B;
+  --hmw-brass-hi: #F2C766;
+  --hmw-brass-deep: #9C6F1F;
+  --hmw-plate: #F5EFE2;
+  --hmw-plate-ink: #14100A;
+  --hmw-display: 'Barlow Condensed', 'Arial Narrow', ui-sans-serif, system-ui, sans-serif;
+  --hmw-body: 'Barlow', ui-sans-serif, system-ui, sans-serif;
+  --hmw-serif: 'Fraunces', Georgia, 'Times New Roman', serif;
+  --hmw-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* tokens the theme's Crest reads */
+  --font-display: var(--hmw-display);
+  --hm-plate: var(--hmw-plate);
+  --surface-2: #1C2921;
+  --ink: var(--hmw-ink);
+
+  position: relative;
+  overflow: hidden;
+  background: var(--hmw-bg);
+  color: var(--hmw-ink);
+  font-family: var(--hmw-body);
+  line-height: 1;
+  isolation: isolate;
+  box-sizing: border-box;
+  text-rendering: geometricPrecision;
+}
+.hmw *,
+.hmw *::before,
+.hmw *::after { box-sizing: border-box; }
+
+/* ---------------------------------------------------------------- the room */
+.hmw-room,
+.hmw-spot,
+.hmw-baize,
+.hmw-lip,
+.hmw-fascia,
+.hmw-vignette { position: absolute; pointer-events: none; }
+
+.hmw-room {
+  inset: 0;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 120px),
+    linear-gradient(180deg, #0B130F 0, #0A100D 60%, #070B09 100%);
+}
+.hmw-spot {
+  inset: 0;
+  background:
+    radial-gradient(ellipse 36% 58% at 50% -2%, rgba(255, 226, 178, 0.26), rgba(255, 226, 178, 0.08) 55%, transparent 76%),
+    radial-gradient(ellipse 44% 14% at 50% 60%, rgba(255, 226, 178, 0.14), transparent 70%);
+}
+.hmw-baize {
+  left: 0;
+  right: 0;
+  top: 1110px;
+  height: 140px;
+  background:
+    radial-gradient(ellipse 46% 120% at 50% 0%, rgba(255, 226, 178, 0.2), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.07) 0 2px, transparent 2px 5px),
+    linear-gradient(180deg, #123927 0, #1F5A3F 100%);
+  box-shadow: inset 0 10px 18px rgba(0, 0, 0, 0.35);
+}
+.hmw-lip {
+  left: 0;
+  right: 0;
+  top: 1250px;
+  height: 10px;
+  background: linear-gradient(180deg, #F2D08A, #C99236 50%, #9C6F1F);
+}
+.hmw-fascia {
+  left: 0;
+  right: 0;
+  top: 1260px;
+  bottom: 0;
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.45), rgba(0, 0, 0, 0) 22%, rgba(0, 0, 0, 0.4) 100%),
+    repeating-linear-gradient(91deg, rgba(0, 0, 0, 0.16) 0 3px, transparent 3px 13px),
+    repeating-linear-gradient(89deg, rgba(255, 190, 140, 0.05) 0 2px, transparent 2px 23px),
+    linear-gradient(180deg, #3D180E, #22100A);
+}
+.hmw-fascia::before {
+  /* inlaid brass keyline on the rostrum front */
+  content: '';
+  position: absolute;
+  left: 40px;
+  right: 40px;
+  top: 22px;
+  bottom: 40px;
+  border: 2px solid rgba(232, 171, 59, 0.38);
+  box-shadow: inset 0 0 0 6px rgba(0, 0, 0, 0.18), inset 0 0 0 8px rgba(232, 171, 59, 0.16);
+}
+.hmw-vignette {
+  inset: 0;
+  background: radial-gradient(ellipse 80% 70% at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+/* ---------------------------------------------------------------- brass + header */
+.hmw-brass {
+  display: inline-block;
+  background: linear-gradient(180deg, var(--hmw-brass-hi), var(--hmw-brass) 55%, #C98E2A);
+  color: var(--hmw-plate-ink);
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 2px var(--hmw-brass-deep), inset 0 0 0 5px rgba(242, 199, 102, 0.9), inset 0 0 0 6px rgba(156, 111, 31, 0.55), 0 6px 16px rgba(0, 0, 0, 0.45);
+}
+.hmw-head {
+  position: absolute;
+  z-index: 30;
+  left: 72px;
+  right: 72px;
+  top: 250px;
+  height: 84px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+}
+.hmw-lot {
+  font-size: 50px;
+  letter-spacing: 0.02em;
+  padding: 16px 22px 12px;
+}
+.hmw-lot small { font-size: 0.62em; opacity: 0.7; letter-spacing: 0.04em; }
+.hmw-head-r {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+.hmw-head-r b { font-size: 24px; color: var(--hmw-brass); font-weight: 700; }
+.hmw-head-r span {
+  font-size: 22px;
+  color: var(--hmw-muted);
+  max-width: 560px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hmw-kicker {
+  position: absolute;
+  z-index: 10;
+  left: 72px;
+  right: 72px;
+  top: 366px;
+  text-align: center;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 58px;
+  line-height: 1.05;
+  color: #F2D08A;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- hero (on the rostrum) */
+.hmw-hero {
+  position: absolute;
+  z-index: 10;
+  left: 72px;
+  right: 72px;
+  top: 1286px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.hmw-hero-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 20px;
+  height: 224px;
+}
+.hmw-hero-n {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: -0.01em;
+  color: var(--hmw-ink);
+  text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45);
+  font-variant-numeric: tabular-nums;
+}
+.hmw-hero-u {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 60px;
+  letter-spacing: 0.06em;
+  color: var(--hmw-brass);
+  white-space: nowrap;
+}
+.hmw-line {
+  margin-top: 6px;
+  max-width: 900px;
+  text-align: center;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 46px;
+  line-height: 1.16;
+  color: #E9DCC0;
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- catalogue cards */
+.hmw-card,
+.hmw-cover,
+.hmw-page,
+.hmw-sheet {
+  position: absolute;
+  z-index: 5;
+  color: var(--hmw-plate-ink);
+  border-radius: 4px;
+  background:
+    repeating-linear-gradient(0deg, rgba(20, 16, 10, 0.025) 0 1px, transparent 1px 4px),
+    radial-gradient(ellipse at 30% 18%, #FCF8F0, var(--hmw-plate) 58%, #E5DAC3 100%);
+  box-shadow:
+    inset 0 0 0 3px var(--hmw-brass-deep),
+    inset 0 0 0 9px var(--hmw-plate),
+    inset 0 0 0 10px rgba(156, 111, 31, 0.45),
+    0 34px 60px rgba(0, 0, 0, 0.6),
+    0 8px 16px rgba(0, 0, 0, 0.45);
+  transform: rotate(var(--r, 0deg));
+}
+.hmw-card-player {
+  left: 250px;
+  top: 460px;
+  width: 580px;
+  height: 730px;
+  padding: 22px 22px 0;
+  display: flex;
+  flex-direction: column;
+}
+.hmw-card-photo-wrap { position: relative; height: 520px; flex: none; }
+.hmw-photo {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+.hmw-card-photo { position: absolute; inset: 0; border-radius: 2px; box-shadow: inset 0 0 0 2px rgba(20, 16, 10, 0.25); }
+.hmw-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  display: block;
+}
+.hmw-photo-none {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 200px;
+  letter-spacing: -0.02em;
+  opacity: 0.9;
+}
+.hmw-chip {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  font-size: 40px;
+  padding: 10px 14px 6px;
+}
+.hmw-card-tag {
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  background: rgba(20, 16, 10, 0.86);
+  color: var(--hmw-plate);
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 22px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 10px 14px 8px;
+}
+.hmw-name {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  padding: 0 6px 18px;
+  min-width: 0;
+}
+.hmw-name-first {
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 40px;
+  line-height: 1.1;
+  color: #5A4D3B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-name-last {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.9;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.hmw-badge {
+  display: inline-block;
+  flex: none;
+  position: relative;
+}
+/* .hmw-logo: an uploaded logo as it is (WrappedLogo: no roundel, plate or shadow) */
+.hmw-card-badge {
+  position: absolute;
+  right: -58px;
+  bottom: 70px;
+  transform: rotate(6deg);
+}
+.hmw-card-badge svg { overflow: visible; }
+.hmw-card-badge.hmw-logo { transform: none; }
+
+.hmw-card-club {
+  left: 260px;
+  top: 470px;
+  width: 560px;
+  height: 700px;
+  padding: 30px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+.hmw-card-crest { display: grid; place-items: center; }
+.hmw-card-tag-top { top: 22px; right: 22px; }
+.hmw-club-name {
+  align-self: stretch;
+  max-width: 100%;
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.92;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* rivalry: two cards, the brass v. between */
+.hmw-rival-a,
+.hmw-rival-b { width: 400px; height: 560px; gap: 22px; }
+.hmw-rival-a { left: 96px; top: 540px; }
+.hmw-rival-b { left: 584px; top: 556px; }
+.hmw-rival-a .hmw-card-tag-top,
+.hmw-rival-b .hmw-card-tag-top { font-size: 18px; }
+.hmw-versus {
+  position: absolute;
+  z-index: 8;
+  left: 465px;
+  top: 752px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 78px;
+  padding-bottom: 12px;
+  color: var(--hmw-plate-ink);
+  background: radial-gradient(circle at 35% 30%, var(--hmw-brass-hi), var(--hmw-brass) 60%, #B27F26);
+  box-shadow: inset 0 0 0 3px var(--hmw-brass-deep), inset 0 0 0 9px rgba(242, 199, 102, 0.9), inset 0 0 0 10px rgba(156, 111, 31, 0.6), 0 14px 30px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------------------------------------------------------------- cover (intro / outro) */
+.hmw-cover {
+  left: 190px;
+  top: 384px;
+  width: 700px;
+  height: 790px;
+  padding: 56px 50px 50px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.hmw-cover-eyebrow {
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--hmw-brass-deep);
+}
+.hmw-cover-title {
+  margin-top: 22px;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 68px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hmw-rule {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 7px;
+  margin: 30px 0 0;
+  border-top: 2px solid var(--hmw-plate-ink);
+  border-bottom: 1px solid var(--hmw-plate-ink);
+}
+.hmw-cover-gavel { width: 480px; height: 384px; margin-top: 10px; flex: none; }
+.hmw-cover-logo {
+  position: relative;
+  width: 300px;
+  height: 300px;
+  margin: 40px 0 24px;
+  flex: none;
+}
+.hmw-cover-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.hmw-cover-name {
+  align-self: stretch;
+  text-align: center;
+  max-width: 100%;
+  margin-top: auto;
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.92;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.hmw-cover-date {
+  margin-top: 18px;
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  font-size: 24px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+}
+.hmw-cover-meta {
+  margin-top: auto;
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 56px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.hmw-qr {
+  display: block;
+  margin-top: 48px;
+  padding: 10px;
+  background: #fff;
+  box-shadow: inset 0 0 0 2px var(--hmw-brass-deep);
+  line-height: 0;
+}
+.hmw-qr svg { display: block; }
+.hmw-qr-url {
+  margin-top: 10px;
+  max-width: 100%;
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 40px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-cover-outro .hmw-cover-date { margin-top: 26px; }
+
+/* ---------------------------------------------------------------- results page (squads) */
+.hmw-page {
+  left: 72px;
+  top: 360px;
+  width: 936px;
+  max-height: 1270px;
+  padding: 44px 48px 30px;
+  display: flex;
+  flex-direction: column;
+}
+.hmw-page-head { display: flex; flex-direction: column; gap: 12px; }
+.hmw-page-title {
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 72px;
+  line-height: 1;
+}
+.hmw-page-sub {
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-page .hmw-rule { margin: 22px 0 6px; }
+.hmw-page-empty {
+  margin: auto;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-size: 54px;
+  color: #5A4D3B;
+}
+.hmw-row {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex: none;
+  border-bottom: 1px dashed rgba(20, 16, 10, 0.3);
+  min-width: 0;
+}
+.hmw-row-i {
+  width: 52px;
+  flex: none;
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 24px;
+  color: var(--hmw-brass-deep);
+}
+.hmw-row-mid { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.hmw-row-name {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.95;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-row-sub {
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+}
+.hmw-row-spent {
+  flex: none;
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 1;
+  color: var(--hmw-plate-ink);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hmw-row-spent small { margin-left: 8px; font-size: 0.42em; letter-spacing: 0.06em; color: var(--hmw-brass-deep); }
+.hmw-row-more {
+  justify-content: center;
+  border-bottom: 0;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 42px;
+  color: #5A4D3B;
+}
+
+/* ---------------------------------------------------------------- sale report (summary) */
+/* The box is the safe area under the header; the sheet sits centred in it (full height with
+   nine notes and eight buyers, shorter and centred when the night was quiet). */
+.hmw-sheet-box {
+  position: absolute;
+  z-index: 5;
+  left: 72px;
+  right: 72px;
+  top: 356px;
+  height: 1280px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.hmw-sheet {
+  position: relative;
+  max-height: 100%;
+  padding: 34px 40px 26px;
+  display: flex;
+  flex-direction: column;
+}
+.hmw-sheet-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+}
+.hmw-sheet-title {
+  flex: none;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 58px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.hmw-sheet-sub {
+  min-width: 0;
+  font-family: var(--hmw-mono);
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-sheet .hmw-rule { margin: 18px 0 0; }
+
+/* the takings: one ruled strip, a hairline between the figures */
+.hmw-sheet-totals {
+  display: flex;
+  border-bottom: 1px solid rgba(20, 16, 10, 0.55);
+}
+.hmw-sheet-total {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 0 16px 18px;
+  border-left: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-sheet-total:first-child { padding-left: 0; border-left: 0; }
+.hmw-sheet-total-n {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 58px;
+  line-height: 0.95;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.hmw-sheet-total:first-child .hmw-sheet-total-n { color: var(--hmw-brass-deep); }
+.hmw-sheet-total-l {
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5A4D3B;
+  white-space: nowrap;
+}
+.hmw-sheet-totals[data-n='5'] .hmw-sheet-total-n { font-size: 52px; }
+.hmw-sheet[data-cols='2'] .hmw-sheet-total-n { font-size: 72px; }
+.hmw-sheet[data-cols='2'] .hmw-sheet-totals[data-n='5'] .hmw-sheet-total-n { font-size: 60px; }
+
+/* the lot notes: a ruled grid, no boxes (the catalogue's columns) */
+.hmw-notes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 0;
+}
+.hmw-notes[data-cols='2'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hmw-note {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 18px 18px 18px;
+  border-bottom: 1px dashed rgba(20, 16, 10, 0.3);
+  border-left: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-notes[data-cols='3'] .hmw-note:nth-child(3n + 1),
+.hmw-notes[data-cols='2'] .hmw-note:nth-child(2n + 1) { border-left: 0; padding-left: 0; }
+.hmw-notes[data-cols='3'] .hmw-note:nth-child(3n),
+.hmw-notes[data-cols='2'] .hmw-note:nth-child(2n) { padding-right: 0; }
+.hmw-note-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.hmw-note-l {
+  min-width: 0;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 26px;
+  line-height: 1.05;
+  color: #5A2A12;
+  white-space: nowrap;
+}
+.hmw-note-i {
+  flex: none;
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  color: var(--hmw-brass-deep);
+}
+.hmw-note-n {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  line-height: 0.95;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.hmw-note-d {
+  font-family: var(--hmw-body);
+  font-weight: 500;
+  font-size: 23px;
+  line-height: 1.22;
+  color: #3B3226;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.hmw-notes[data-cols='2'] .hmw-note { gap: 12px; padding-top: 28px; padding-bottom: 28px; }
+.hmw-notes[data-cols='2'] .hmw-note-l { font-size: 36px; }
+.hmw-notes[data-cols='2'] .hmw-note-d { font-size: 28px; }
+
+/* results by buyer: a ruled index */
+.hmw-index { margin-top: 22px; display: flex; flex-direction: column; }
+.hmw-ix {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 64px 84px 250px;
+  align-items: center;
+  column-gap: 16px;
+  height: 44px;
+  border-bottom: 1px dashed rgba(20, 16, 10, 0.3);
+}
+.hmw-ix .hmw-badge { justify-self: center; }
+.hmw-ix-th {
+  height: 36px;
+  border-bottom: 2px solid var(--hmw-plate-ink);
+  font-family: var(--hmw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hmw-brass-deep);
+}
+.hmw-ix-club {
+  font-family: var(--hmw-display);
+  font-weight: 800;
+  font-size: 30px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-ix-num { text-align: right; font-family: var(--hmw-display); font-weight: 700; font-size: 28px; font-variant-numeric: tabular-nums; }
+.hmw-ix-th > span:last-child { padding-left: 10px; }
+.hmw-ix-th .hmw-ix-num { font-family: var(--hmw-mono); font-size: 20px; font-weight: 700; }
+.hmw-ix-spent { font-weight: 800; color: var(--hmw-brass-deep); }
+.hmw-ix-top {
+  font-family: var(--hmw-body);
+  font-weight: 500;
+  font-size: 24px;
+  padding-left: 10px;
+  color: #3B3226;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hmw-ix-more {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--hmw-serif);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 30px;
+  color: #5A4D3B;
+}
+
+/* ---------------------------------------------------------------- entrance (live only) */
+.hmw[data-anim] .hmw-in {
+  animation-duration: 560ms;
+  animation-timing-function: cubic-bezier(0.2, 0.9, 0.2, 1);
+  animation-fill-mode: both;
+  animation-delay: var(--d, 0ms);
+}
+.hmw[data-anim] .hmw-in-fade { animation-name: hmw-fade; }
+.hmw[data-anim] .hmw-in-light { animation-name: hmw-light; animation-duration: 900ms; animation-timing-function: steps(1, end), ease-out; }
+.hmw[data-anim] .hmw-in-drop { animation-name: hmw-drop; animation-duration: 640ms; }
+.hmw[data-anim] .hmw-in-stamp { animation-name: hmw-stamp; animation-duration: 420ms; animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45); }
+
+@keyframes hmw-fade {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes hmw-light {
+  0% { opacity: 0; }
+  30% { opacity: 0.4; }
+  36% { opacity: 0.1; }
+  100% { opacity: 1; }
+}
+@keyframes hmw-drop {
+  0% { opacity: 0; transform: translateY(-110px) rotate(calc(var(--r, 0deg) - 6deg)) scale(1.06); }
+  70% { opacity: 1; transform: translateY(8px) rotate(var(--r, 0deg)) scale(1); }
+  100% { opacity: 1; transform: rotate(var(--r, 0deg)); }
+}
+@keyframes hmw-stamp {
+  0% { opacity: 0; transform: scale(1.5); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hmw[data-anim] .hmw-in { animation-name: hmw-fade-only; animation-duration: 240ms; }
+  @keyframes hmw-fade-only { from { opacity: 0; } to { opacity: 1; } }
+}

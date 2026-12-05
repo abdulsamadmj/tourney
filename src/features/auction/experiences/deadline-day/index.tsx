@@ -7,6 +7,7 @@ import { DeadlineUnsoldStamp } from './UnsoldStamp';
 import { DeadlineNominatedIntro } from './NominatedIntro';
 import { deadlineSfx } from './sfx';
 import { deadlineRounds } from './rounds';
+import { deadlineWrapped } from './wrapped';
 
 /** Deadline Day: the default theme. Transfer-deadline broadcast package (DIRECTIONS.md section 4). */
 const deadlineDay: AuctionExperience = {
@@ -29,6 +30,7 @@ const deadlineDay: AuctionExperience = {
   NominatedIntro: DeadlineNominatedIntro,
   sfx: deadlineSfx,
   rounds: deadlineRounds,
+  wrapped: deadlineWrapped,
 };
 
 export default deadlineDay;

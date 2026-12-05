@@ -18,6 +18,7 @@ import {
   useStageSize,
   lotNumberOf,
   memberCount,
+  useBadgePreload,
   useLiveAuction,
   usePrefersReducedMotion,
   walletLeft,
@@ -45,6 +46,7 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const { profile, captainTeam } = useAuth();
   const { success, error } = useToast();
   const live = useLiveAuction();
+  useBadgePreload(live.teams);
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
   // Auctioneer narrator: default OFF in the console (toggle in the team strip).

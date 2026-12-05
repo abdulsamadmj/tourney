@@ -26,10 +26,10 @@ describe('captain share link', () => {
     expect(shared.body.team_name).toBe('Mavericks FC');
     expect(shared.body.url).not.toBe(first.body.url);
 
-    // The new link signs in and lands on the bidding screen; the captain already bidding stays in.
+    // The new link signs in and lands on the player list (no live auction); the captain already signed in stays in.
     const viaShare = await signIn(tokenOf(shared.body.url));
     expect(viaShare.status).toBe(200);
-    expect(viaShare.body.redirect).toContain('/captain/auction');
+    expect(viaShare.body.redirect).toContain('/captain/squad');
     expect(await me(bidding)).toBe(captainId);
     // The first link still works.
     expect((await signIn(tokenOf(first.body.url))).status).toBe(200);

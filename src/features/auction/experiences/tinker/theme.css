@@ -508,6 +508,8 @@
   padding-top: 0.06em;
   user-select: none;
 }
+/* Club badge in the crest square's place: the logo alone (no plate, border or keyline). */
+.tk-crest[data-badge][data-badge-shape='wide'] { width: calc(var(--crest, 32px) * 1.6); }
 
 /* --------------------------------------------------------- player island */
 .tk-player {

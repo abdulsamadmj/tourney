@@ -8,6 +8,7 @@ import { revealBeats, revealElapsed, type RevealPlan } from '@/features/auction/
 import { currentTurnTeam } from '@/features/auction/rounds/contract';
 import { pickKey } from '@/features/auction/rounds/picks';
 import type { RandomiserPick, RandomiserRoundState, Team } from '@/types/database.types';
+import { stageClearTimeout, stageNow, stagePerfNow, stageTimeout } from '../../../live/stageClock';
 
 /** Part card: width / height (4:5 photo plus the name strip). */
 export const PART_ASPECT = 0.74;
@@ -61,17 +62,17 @@ export function partSizes(variant: 'stage' | 'phone', vw: number, vh: number, li
  */
 export function useRevealClock(startedAt: number, plan: RevealPlan): { t: number; mountT: number } {
   const [clock, setClock] = useState(() => {
-    const t = revealElapsed(startedAt, Date.now());
+    const t = revealElapsed(startedAt, stageNow());
     return { t, mountT: t, startedAt };
   });
   useEffect(() => {
-    const t0 = revealElapsed(startedAt, Date.now());
-    const anchor = performance.now() - t0;
+    const t0 = revealElapsed(startedAt, stageNow());
+    const anchor = stagePerfNow() - t0;
     setClock({ t: t0, mountT: t0, startedAt });
     const timers = revealBeats(plan, t0).map(b =>
-      window.setTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (performance.now() - anchor))
+      stageTimeout(() => setClock(c => (c.startedAt === startedAt ? { ...c, t: Math.max(c.t, b) } : c)), b - (stagePerfNow() - anchor))
     );
-    return () => timers.forEach(x => window.clearTimeout(x));
+    return () => timers.forEach(x => stageClearTimeout(x));
   }, [startedAt, plan]);
   return { t: clock.t, mountT: clock.mountT };
 }

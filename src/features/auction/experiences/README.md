@@ -119,8 +119,13 @@ Exactly one overlay is mounted at a time, keyed by event id, inside one `Animate
   or be skipped, **at most 6000ms**, then takes over.
 - **Skip.** Ceremonies and intros are skippable by click/tap, `Esc`, `Space`; the host handles this
   and unmounts you. Don't add your own skip handlers.
-- **`onDone`**: call it when your overlay has finished (usually a `setTimeout` for your reading time).
+- **`onDone`**: call it when your overlay has finished (usually a `stageTimeout` for your reading time).
   Safety net: the host auto-dismisses after 4s (bid), 8s (nominated), 10s (unsold), 15s (sold).
+- **Stage time.** The auction replay pauses the stage. Read time with `stageNow()` / `stagePerfNow()`
+  and schedule with `stageTimeout()` / `stageClearTimeout()` (from `live`, `live/stageClock.ts`), never
+  `Date.now()` / `performance.now()` / `window.setTimeout`: they equal the wall clock on a live screen
+  and stand still while the replay is paused, so your timers and rAF animations hold and carry on.
+  CSS animations (`[data-paused]` on the stage root) and Motion animations are paused for you.
 - `NominatedIntro` is optional; without it, nominate events are ignored by the host.
 - The host layer is `position: fixed; inset: 0; z-index: 60` with `pointer-events: none` for bid flashes
   (so the stage stays clickable). Position your overlay content absolutely inside it.

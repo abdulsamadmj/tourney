@@ -1,8 +1,10 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent } from '../types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeOr, SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
 import { frozenT, startOf } from './bus';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values; used only for luminance maths on team colours). */
 export const HM_BG = '#0A100D';
@@ -13,7 +15,7 @@ export const EASE_SNAP = [0.2, 0.9, 0.2, 1] as const;
 export const EASE_FALL = [0.55, 0, 1, 0.45] as const;
 export const EASE_IO = [0.65, 0, 0.35, 1] as const;
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on this ground (secondary when the primary would vanish into it). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -84,7 +86,7 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
   const frozen = freeze && ev ? frozenFor(ev.id) : null;
   const calc = () => {
     if (!ev) return 0;
-    const t = frozen ?? Date.now() - startOf(ev);
+    const t = frozen ?? stageNow() - startOf(ev);
     let i = 0;
     while (i < marks.length && t >= marks[i]) i++;
     return i;
@@ -95,8 +97,8 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
     setN(calc());
     if (!ev || frozen != null) return;
     const t0 = startOf(ev);
-    const timers = marks.map(m => window.setTimeout(() => setN(calc()), Math.max(0, t0 + m - Date.now()) + 1));
-    return () => timers.forEach(clearTimeout);
+    const timers = marks.map(m => stageTimeout(() => setN(calc()), Math.max(0, t0 + m - stageNow()) + 1));
+    return () => timers.forEach(stageClearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, frozen]);
   return ev ? n : 0;
@@ -106,13 +108,13 @@ export function useMarks(ev: { id: string; at: number; type?: string } | null, m
 export function useDoneAfter(ev: { id: string; at: number }, ms: number, onDone: () => void, freeze = false) {
   useEffect(() => {
     if (freeze && frozenFor(ev.id) != null) return;
-    const left = startOf(ev) + ms - Date.now();
-    const t = window.setTimeout(onDone, Math.max(0, left));
-    return () => window.clearTimeout(t);
+    const left = startOf(ev) + ms - stageNow();
+    const t = stageTimeout(onDone, Math.max(0, left));
+    return () => stageClearTimeout(t);
   }, [ev, ms, onDone, freeze]);
 }
 
-/** Flat shield crest: primary above a diagonal, secondary below, monogram in team ink. */
+/** Flat shield crest: primary above a diagonal, secondary below, monogram in team ink; the bare logo when uploaded. */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
   className?: string;
@@ -128,6 +130,11 @@ export const Crest: React.FC<{
   const edge = team && primary !== team.primary_color ? team.primary_color : null;
   const mono = team ? monogram(team.name) : '–';
   const path = 'M4 4 H96 V58 C96 88 74 106 50 116 C26 106 4 88 4 58 Z';
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    // Club badge: only the logo, bare, in the shield's box (no shield, rim or keyline).
+    return <SvgLogoSlot ref={ref} badge={badge} viewBox={[-3, -3, 106, 126]} className={className} style={style} />;
+  }
   return (
     <svg ref={ref} viewBox="-3 -3 106 126" className={className} style={style} aria-hidden="true">
       <defs>
@@ -156,12 +163,18 @@ export const Crest: React.FC<{
   );
 };
 
-/** Square crest chip with the monogram (bid rows, straps). */
+/** Square crest chip with the monogram (bid rows, straps); the bare club logo in its place when uploaded. */
 export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: string }> = ({ team, className = '' }) => {
   const bg = fillOf(team);
+  const badge = useResolvedBadge(team);
+  const logo = team && badge.kind === 'logo';
   return (
-    <span className={`hm-chip ${className}`} style={{ background: bg, color: inkOn(bg) }}>
-      {team ? monogram(team.name) : '–'}
+    <span
+      className={`hm-chip ${className}`}
+      style={logo ? undefined : { background: bg, color: inkOn(bg) }}
+      {...badgeAttrs(badge)}
+    >
+      <BadgeOr team={team} fallback={team ? monogram(team.name) : '–'} />
     </span>
   );
 };

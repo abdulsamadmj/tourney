@@ -4,6 +4,7 @@ import type { OverlayProps, SoldEvent } from '../types';
 import { walletLeft } from '../../live';
 import { FlapRow, ReducedCtx, Silk, boardName, later, tilesEm, useBox } from './Flap';
 import { AMBER, Crest, Photo, fillOf, teamInk } from './parts';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /**
  * SOLD: the board turns over to one display. Player (photo + name), team (crest + name on tiles
@@ -18,12 +19,12 @@ export const SolariSoldCeremony: React.FC<OverlayProps<SoldEvent>> = ({ event, l
   const [t, setT] = useState(reducedMotion ? T.purse : 0);
 
   useEffect(() => {
-    const d = window.setTimeout(onDone, T.done);
-    if (reducedMotion) return () => window.clearTimeout(d);
+    const d = stageTimeout(onDone, T.done);
+    if (reducedMotion) return () => stageClearTimeout(d);
     const cancels = [T.price, T.name, T.team, T.purse].map(m => later(m, () => setT(m)));
     return () => {
       cancels.forEach(c => c());
-      window.clearTimeout(d);
+      stageClearTimeout(d);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -512,9 +512,10 @@
 .ddr-rb-sub em { font-style: inherit; color: var(--accent); }
 .ddr-rb-done { font-size: 16vh; line-height: 0.84; color: var(--accent); }
 .ddr-rb-next { padding: 0.9vh 1.2vw; }
-.ddr-rb-next .dd-in { gap: 1vw; align-items: baseline; }
+.ddr-rb-next .dd-in { gap: 1vw; align-items: center; }
 .ddr-rb-next .dd-label { font-size: clamp(11px, 1.7vh, 20px); }
 .ddr-rb-next b { font-size: 4.4vh; line-height: 1; }
+.ddr-rb-next .dd-chip { font-size: 4vh; }
 .ddr-rb-order { display: flex; flex-direction: column; min-height: 0; }
 .ddr-rb-order ol { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: 1vh; margin: 0; padding: 0; list-style: none; min-height: 0; }
 .ddr-rb-order li {

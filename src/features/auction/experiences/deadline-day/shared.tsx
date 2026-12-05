@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { Team } from '@/types/database.types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { markBadgeFailed, monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
 export const DD_BG = '#0A0E1F';
@@ -15,7 +17,7 @@ export const EASE_IN = [0.55, 0, 0.75, 0.2] as const;
 /** Overlay, lower third and rail switch together on the bid frame; only the stream trails slightly. */
 export const T_BID = { value: 0, stream: 0.08, leader: 0, clock: 0.08 } as const;
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 /** Flat team fill on this theme's ground (secondary when the primary would vanish). */
 export function fillOf(team: TeamLike | null | undefined): string {
@@ -68,8 +70,8 @@ export const fmt = (n: number | null | undefined) => {
 /** Calls onDone after `ms`. */
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
@@ -78,8 +80,8 @@ export function useElapsed(ms: number, key: unknown): boolean {
   const [done, setDone] = useState(false);
   useEffect(() => {
     setDone(false);
-    const t = window.setTimeout(() => setDone(true), ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => setDone(true), ms);
+    return () => stageClearTimeout(t);
   }, [ms, key]);
   return done;
 }
@@ -113,6 +115,8 @@ export const Plate: React.FC<{
 /**
  * Shield crest: split diagonally at 7 degrees, primary above, secondary below,
  * monogram in 900 italic. Primary that vanishes on the ground keeps a 4px edge.
+ * With an uploaded club badge: only the logo, bare, in the shield's box (no shield drawn; falls
+ * back to the monogram shield if it fails to load).
  */
 export const Shield: React.FC<{
   team: TeamLike | null | undefined;
@@ -128,6 +132,10 @@ export const Shield: React.FC<{
   const edge = team && primary !== team.primary_color ? team.primary_color : null;
   const mono = team ? monogram(team.name) : '–';
   const path = 'M6 4 H94 V60 C94 88 74 106 50 116 C26 106 6 88 6 60 Z';
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    return <SvgLogoSlot badge={badge} viewBox={[-4, -4, 108, 128]} className={className} style={style} />;
+  }
   return (
     <svg viewBox="-4 -4 108 128" className={className} style={style} aria-hidden="true">
       <defs>
@@ -159,9 +167,17 @@ export const Shield: React.FC<{
   );
 };
 
-/** Small sheared colour chip with the team monogram (stream straps). */
+/** Small sheared colour chip with the team monogram (stream straps); the bare logo, level, when uploaded. */
 export const Chip: React.FC<{ team: TeamLike | null | undefined }> = ({ team }) => {
   const bg = fillOf(team);
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    return (
+      <span className="dd-chip" {...badgeAttrs(badge)}>
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
   return (
     <span className="dd-chip" style={{ background: bg, color: inkOn(bg) }}>
       <span>{team ? monogram(team.name) : '–'}</span>

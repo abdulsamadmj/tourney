@@ -11,6 +11,7 @@ import { kitNumber } from './layout';
 import { playTinkerPack } from './sfx';
 import { Sparks } from './bits';
 import './rounds.css';
+import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
 /** Card, box and island geometry (px) for the viewport. */
 function geo(variant: 'stage' | 'phone', vw: number, vh: number) {
@@ -57,16 +58,16 @@ export const TinkerPackOpening: React.FC<PackOpeningProps> = ({ pick, player, te
     setRoundsBusy(`tkr-po:${key}`, true);
     setStep('drop');
     setLeaving(false);
-    const timers = PACK_STEPS.slice(1).map(s => window.setTimeout(() => setStep(s), plan.at[s]));
-    timers.push(window.setTimeout(() => setLeaving(true), plan.end - 380));
+    const timers = PACK_STEPS.slice(1).map(s => stageTimeout(() => setStep(s), plan.at[s]));
+    timers.push(stageTimeout(() => setLeaving(true), plan.end - 380));
     timers.push(
-      window.setTimeout(() => {
+      stageTimeout(() => {
         setRoundsBusy(`tkr-po:${key}`, false);
         doneRef.current?.();
       }, plan.end)
     );
     return () => {
-      timers.forEach(t => window.clearTimeout(t));
+      timers.forEach(t => stageClearTimeout(t));
       setRoundsBusy(`tkr-po:${key}`, false);
     };
   }, [key, reduced]);
@@ -80,7 +81,7 @@ export const TinkerPackOpening: React.FC<PackOpeningProps> = ({ pick, player, te
   useEffect(() => {
     if (!flipped || reduced || !canvasRef.current) return;
     const fire = confetti.create(canvasRef.current, { resize: true, useWorker: false, disableForReducedMotion: true });
-    const t = window.setTimeout(() => {
+    const t = stageTimeout(() => {
       void fire({
         particleCount: phone ? 70 : 130,
         spread: 150,
@@ -94,7 +95,7 @@ export const TinkerPackOpening: React.FC<PackOpeningProps> = ({ pick, player, te
       });
     }, 380);
     return () => {
-      window.clearTimeout(t);
+      stageClearTimeout(t);
       fire.reset();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

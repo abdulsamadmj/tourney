@@ -16,6 +16,8 @@ import { getActiveSlug, setActiveSlug } from '@/lib/tournament/active';
 import { isNotFoundError } from '@/lib/tournament/errors';
 import { tPath } from '@/lib/tournament/paths';
 import { tournamentThemeOf } from '@/lib/tournament/theme';
+import { RouteMeta } from '@/lib/seo/RouteMeta';
+import { seoTournamentFromBundle } from '@/lib/seo/meta';
 import { useTournamentThemeSync } from '@/theme/ThemeProvider';
 import { SettingsSyncContext, sameSettings } from './settingsSync';
 import type { Tournament, TournamentSettings } from '@/types/database.types';
@@ -41,6 +43,13 @@ export interface TournamentContextValue {
 }
 
 const TournamentContext = createContext<TournamentContextValue | null>(null);
+
+/**
+ * The last stored theme seen per slug in this tab (memory only, never device storage). While a
+ * tournament (re)loads, e.g. coming back from the dashboard or switching between tournaments, its
+ * screens keep its theme instead of flashing the default one.
+ */
+const lastThemeBySlug = new Map<string, string | null>();
 
 type LoadState =
   | { kind: 'loading' }
@@ -115,7 +124,10 @@ export const TournamentProvider: React.FC = () => {
 
   const ready = state.kind === 'ready' && state.slug === slug ? state.bundle : null;
   // Every page of the tournament renders the theme its admins chose (stored server side).
-  useTournamentThemeSync(ready ? tournamentThemeOf(ready.settings) : null);
+  const storedTheme = ready ? tournamentThemeOf(ready.settings) : null;
+  if (ready) lastThemeBySlug.set(slug, storedTheme);
+  useTournamentThemeSync(ready ? storedTheme : (lastThemeBySlug.get(slug) ?? null));
+  const location = useLocation();
   const value = useMemo<TournamentContextValue | null>(() => {
     if (!ready) return null;
     const role = ready.viewer.role;
@@ -132,12 +144,31 @@ export const TournamentProvider: React.FC = () => {
     };
   }, [ready, slug, load, syncSettings]);
 
-  if (state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready') {
-    if (state.kind === 'not_found') return <TournamentNotFoundView />;
-    if (state.kind === 'disabled') return <TournamentDisabledView />;
-    return <TournamentErrorView message={state.message} onRetry={load} />;
+  // Title and link-preview tags of this route: the tournament's once loaded, generic when it is
+  // missing or not visible, untouched while loading (the server-rendered ones stay).
+  const seo = useMemo(() => (ready ? seoTournamentFromBundle(ready.tournament, ready.settings) : null), [ready]);
+  const failed = state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready';
+  const routeMeta = <RouteMeta tournament={ready ? seo : failed ? null : undefined} />;
+
+  if (failed) {
+    return (
+      <>
+        {routeMeta}
+        {state.kind === 'not_found' ? (
+          <TournamentNotFoundView />
+        ) : state.kind === 'disabled' ? (
+          <TournamentDisabledView />
+        ) : (
+          <TournamentErrorView message={state.message} onRetry={load} />
+        )}
+      </>
+    );
   }
   if (!value) {
+    // Full-screen story pages paint black while loading (not the default theme's shell).
+    if (/\/wrapped\/?$/.test(location.pathname)) {
+      return <div className="fixed inset-0 bg-black" aria-busy="true" aria-label="Loading tournament" />;
+    }
     return (
       <div className="tf-shell min-h-dvh flex items-center justify-center p-4">
         <Loader label="Loading tournament" />
@@ -146,6 +177,7 @@ export const TournamentProvider: React.FC = () => {
   }
   return (
     <TournamentContext.Provider value={value}>
+      {routeMeta}
       <SettingsSyncContext.Provider value={syncSettings}>
         <React.Fragment key={slug}>
           <Outlet />

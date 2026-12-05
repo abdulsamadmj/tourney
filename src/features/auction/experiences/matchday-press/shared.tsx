@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Player, Team } from '@/types/database.types';
-import { monogram, relativeLuminance, teamFill } from '../../live';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import { stageClearTimeout, stageTimeout } from '../../live/stageClock';
 
 /** Paper + ink hexes (for luminance maths only; styling uses tokens). */
 export const PAPER = '#F1EBDD';
@@ -85,8 +87,8 @@ export function shortName(full: string | undefined | null): string {
 
 export function useAutoDone(onDone: () => void, ms: number) {
   useEffect(() => {
-    const t = window.setTimeout(onDone, ms);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(onDone, ms);
+    return () => stageClearTimeout(t);
   }, [onDone, ms]);
 }
 
@@ -187,21 +189,40 @@ export function readAnchor(name: string, liveOnly = false): AnchorRect | null {
 
 /* ---------------------------------------------------------------------------
    Crest: a round sticker, flat team fill, ink outline, white die-cut border.
+   With an uploaded club badge: the logo alone in the sticker's box, no sticker (monogram again if
+   the image fails).
    --------------------------------------------------------------------------- */
 export const Crest: React.FC<{ team: Team | null | undefined; size?: string; className?: string; style?: React.CSSProperties }> = ({
   team,
   size = '2.4em',
   className = '',
   style,
-}) => (
-  <span
-    className={`mp-crest ${className}`}
-    style={{ ['--s' as string]: size, background: fillOf(team), color: inkOn(team), ...style }}
-    aria-hidden
-  >
-    {team ? monogram(team.name) : '—'}
-  </span>
-);
+}) => {
+  const badge = useResolvedBadge(team);
+  if (team && badge.kind === 'logo') {
+    // The caller's sticker paint (border colour, fill) does not apply to a bare logo.
+    const { borderColor: _b, background: _bg, boxShadow: _sh, ...rest } = style ?? {};
+    return (
+      <span
+        className={`mp-crest ${className}`}
+        style={{ ['--s' as string]: size, ...rest }}
+        aria-hidden
+        {...badgeAttrs(badge)}
+      >
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`mp-crest ${className}`}
+      style={{ ['--s' as string]: size, background: fillOf(team), color: inkOn(team), ...style }}
+      aria-hidden
+    >
+      {team ? monogram(team.name) : '—'}
+    </span>
+  );
+};
 
 /* ---------------------------------------------------------------------------
    Halftone duotone photo. Petrol screen at 15°, plus a lighter vermilion

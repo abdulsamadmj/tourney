@@ -53,8 +53,9 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 
 /**
  * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise
- *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end | undo_sale;
- *   the last eight: docs/design/ROUNDS_AND_REVEAL.md)
+ *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end | undo_sale
+ *   | assign_player; round_start..undo_sale: docs/design/ROUNDS_AND_REVEAL.md; assign_player puts a player on a team
+ *   directly, no auction, see AuctionRoom.assignPlayer)
  * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
  * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
  * AuctionRoom validates and writes, one command at a time.
@@ -116,6 +117,14 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
       break;
     case 'undo_sale':
       cmd = { op: 'undo_sale', playerId: id(body, 'player_id')! };
+      break;
+    case 'assign_player':
+      cmd = {
+        op: 'assign_player',
+        playerId: id(body, 'player_id')!,
+        teamId: id(body, 'team_id')!,
+        price: int(body, 'price', { min: 0, max: 10_000_000 }) ?? 0,
+      };
       break;
     case 'reveal_start':
       cmd = { op: 'reveal_start', order: teamIdList(body.order) };

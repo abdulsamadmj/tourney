@@ -39,3 +39,17 @@ export function previewThemeFromSearch(search: string): string | null {
 export function canPickTournamentTheme(role: string | null | undefined): boolean {
   return role === 'owner' || role === 'admin';
 }
+
+/**
+ * The theme of the Auction Wrapped page (`/t/:slug/wrapped`, and its PNG export): the tournament's
+ * stored theme for every viewer. `?theme=` previews another theme only for the tournament's owner
+ * or co-admins (`role`); for anyone else (signed out, captain, viewer) it is ignored.
+ */
+export function resolveWrappedThemeId(
+  inputs: { search: string; role: string | null | undefined; tournament: string | null },
+  isKnown: (id: string) => boolean,
+  defaultId: string,
+): string {
+  const preview = canPickTournamentTheme(inputs.role) ? previewThemeFromSearch(inputs.search) : null;
+  return resolveThemeId({ preview, tournament: inputs.tournament }, isKnown, defaultId);
+}

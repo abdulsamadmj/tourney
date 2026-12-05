@@ -1,0 +1,258 @@
+/* ==========================================================================
+   PIT WALL WRAPPED: the auction as a race weekend on the timing screens, one
+   1080x1920 story slide at a time. Theme rules hold: carbon cells with small
+   gaps and 4px radius, one signal-red rule, white for the row that leads,
+   tabular mono numbers, roll-up motion with the snap ease and no overshoot.
+   Sector colours (purple / green / yellow) mark what kind of record a slide is.
+   Export-safe: no filter / mask / blend / 3D, no pseudo-elements; motion is
+   entrance-only and absent when the slide is rendered still.
+   Colours are literal so a slide renders the same outside [data-theme].
+   ========================================================================== */
+
+.pww {
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  box-sizing: border-box;
+  background-color: #111213;
+  color: #EEF2F6;
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+.pww *,
+.pww *::before,
+.pww *::after { box-sizing: border-box; }
+
+.pww-col {
+  position: absolute;
+  left: 72px;
+  right: 72px;
+  top: 262px;
+  bottom: 296px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pww-col > * { flex: none; min-width: 0; }
+
+/* ---------------------------------------------------------------- cells */
+.pww-cell {
+  position: relative;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.pww-in {
+  position: relative;
+  height: 100%;
+  background-color: #1A1C1E;
+  border-radius: 4px;
+}
+.pww-in[data-anim] {
+  animation: pww-rollin 340ms cubic-bezier(0.3, 0, 0.1, 1) both;
+  animation-delay: calc(var(--i, 0) * 70ms);
+}
+@keyframes pww-rollin {
+  from { transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+
+/* type */
+.pww-label {
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-weight: 500;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9098A2;
+  white-space: nowrap;
+}
+.pww-mono {
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, monospace;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pww-wide {
+  font-family: 'Saira', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 900;
+  font-stretch: 112%;
+  text-transform: uppercase;
+  line-height: 0.92;
+  letter-spacing: 0.005em;
+}
+.pww-name {
+  font-family: 'Saira', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 800;
+  font-stretch: 100%;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pww-line {
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, sans-serif;
+  font-weight: 500;
+  font-size: 42px;
+  line-height: 1.18;
+  color: #EEF2F6;
+  margin: 0;
+  text-wrap: balance;
+}
+
+/* header strip and the red rule under it */
+.pww-head > .pww-in {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 0 28px;
+}
+.pww-rule { height: 6px; border-radius: 1px; background-color: #FF2D1A; }
+.pww-rule[data-anim] { transform-origin: 0 50%; animation: pww-wipe 480ms cubic-bezier(0.3, 0, 0.1, 1) both; animation-delay: 120ms; }
+@keyframes pww-wipe {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+/* chip / badge */
+.pww-chip {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+  font-family: 'Saira', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 800;
+  line-height: 1;
+}
+/* .pww-logo: an uploaded logo as it is (WrappedLogo: no white tile) */
+
+/* photo */
+.pww-photo { position: absolute; inset: 0; overflow: hidden; background-color: #26282C; }
+.pww-photo img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 20%;
+  display: block;
+}
+.pww-photo-mono {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Saira', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 900;
+  font-stretch: 112%;
+  font-size: 300px;
+  color: #464C53;
+}
+.pww-shade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 46%;
+  background-image: linear-gradient(to bottom, rgba(17, 18, 19, 0) 0%, rgba(17, 18, 19, 0.82) 100%);
+}
+.pww-tick { position: absolute; left: 0; top: 0; bottom: 0; width: 12px; }
+
+/* position plate: white for the leader, carbon otherwise */
+.pww-plate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: 4px;
+  font-family: 'Saira', 'Arial Narrow', ui-sans-serif, sans-serif;
+  font-weight: 900;
+  font-stretch: 110%;
+  line-height: 1;
+}
+
+/* digit roll: each character rolls up into its slot */
+.pww-roll { display: inline-flex; align-items: flex-end; white-space: nowrap; }
+.pww-roll-slot { display: inline-block; overflow: hidden; height: 1em; line-height: 1; }
+.pww-roll-ch { display: inline-block; }
+.pww-roll-ch[data-anim] {
+  animation: pww-up 260ms cubic-bezier(0.3, 0, 0.1, 1) both;
+}
+@keyframes pww-up {
+  from { transform: translateY(105%); }
+  to { transform: translateY(0); }
+}
+
+/* start lights */
+.pww-pod {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 0;
+  border-radius: 4px;
+  background-color: #0A0B0B;
+}
+.pww-bulb { width: 104px; height: 104px; border-radius: 50%; background-color: #26282C; }
+.pww-bulb[data-on] { background-color: #FF2D1A; box-shadow: 0 0 0 6px rgba(255, 45, 26, 0.18), 0 0 48px rgba(255, 45, 26, 0.55); }
+.pww-bulb[data-anim] { animation: pww-light 1ms steps(1, end) both; }
+@keyframes pww-light {
+  from { background-color: #26282C; box-shadow: none; }
+  to { background-color: #FF2D1A; box-shadow: 0 0 0 6px rgba(255, 45, 26, 0.18), 0 0 48px rgba(255, 45, 26, 0.55); }
+}
+
+/* classification tower */
+.pww-trow {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-radius: 4px;
+  background-color: #1A1C1E;
+  position: relative;
+  overflow: hidden;
+  padding-left: 0;
+}
+.pww-trow[data-lead] { background-color: #EEF2F6; color: #111213; }
+
+.pww-fade[data-anim] { animation: pww-fade 300ms linear both; }
+@keyframes pww-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pww-in[data-anim], .pww-roll-ch[data-anim], .pww-rule[data-anim], .pww-fade[data-anim] { animation: pww-fade 150ms linear both; }
+  .pww-bulb[data-anim] { animation: none; }
+}
+
+/* summary: the race report */
+.pww-sum-grid { display: grid; gap: 6px; }
+.pww-sum-detail {
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #EEF2F6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pww-sum-top {
+  flex: none;
+  padding-left: 12px;
+  padding-right: 20px;
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

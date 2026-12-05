@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AuctionEvent, LiveAuctionState } from './types';
 import { IntensityTracker, intensityUrlOverride, lotContextOf, type Cue, type IntensityState } from './intensity';
+import { stageNow } from './stageClock';
 
 export interface AuctionIntensitySnapshot extends IntensityState {
   /** Gap cues (lull, unsold risk, milestone…), newest last, bounded. Handle each `serial` once. */
@@ -29,7 +30,7 @@ export class AuctionIntensityStore {
     this.tracker = tracker;
   }
 
-  sync(live: LiveAuctionState, now = Date.now()) {
+  sync(live: LiveAuctionState, now = stageNow()) {
     if (live.loading) return;
     const ctx = lotContextOf(live);
     if (live.refresh !== this.instance) {

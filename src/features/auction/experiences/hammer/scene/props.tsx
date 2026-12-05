@@ -14,6 +14,7 @@ import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ease, sample } from '../choreo';
 import { BALL_R } from '../rig';
 import { footballMaterial } from './geo';
+import { isStageFrozen, stageNow, subscribeStageTime } from '../../../live/stageClock';
 
 export type PropKind = 'gk' | 'def' | 'mid' | 'fwd' | 'all';
 
@@ -619,9 +620,11 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
     if (st.shown === kind) return;
     st.out = reduced ? null : st.shown;
     st.shown = kind;
-    st.t0 = reduced ? -1e12 : Date.now();
+    st.t0 = reduced ? -1e12 : stageNow();
     invalidate();
   }, [kind, reduced, invalidate]);
+  // The replay resuming: carry on from the held frame.
+  useEffect(() => subscribeStageTime(() => invalidate()), [invalidate]);
 
   useEffect(() => {
     const st = S.current;
@@ -639,7 +642,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
 
   useFrame(() => {
     const st = S.current;
-    const now = Date.now();
+    const now = stageNow();
     const t = now - st.t0;
     let moving = false;
     // Only the ball turns slowly in place; lying things (gloves, pads, boots) stay still.
@@ -675,7 +678,7 @@ export const PositionProps: React.FC<{ kind: PropKind; x: number; reduced: boole
       } else gr.visible = false;
     });
     if (root.current) root.current.position.x = x;
-    if (moving && !document.hidden) invalidate();
+    if (moving && !document.hidden && !isStageFrozen()) invalidate();
   });
 
   return (

@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react';
 import { motion, type HTMLMotionProps } from 'motion/react';
 import type { BidEvent, OverlayProps } from '../types';
 import { EASE_IN, EASE_SNAP, Roundel, T, fillOf, fmt, inkOn, useAutoDone } from './shared';
+import { stageNow } from '../../live/stageClock';
 
 /** Mount time of the last full-stage flash, so an interrupting bid keeps the band up. */
 let lastFlashAt = 0;
@@ -51,7 +52,7 @@ export const HomeBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone, 
   const ref = useRef<HTMLDivElement>(null);
   const [geo, setGeo] = useState<Geo | null>(null);
   const [keepUp] = useState(() => {
-    const now = Date.now();
+    const now = stageNow();
     const up = now - lastFlashAt < T.settle + 200;
     if (!compact && !isBurst) lastFlashAt = now;
     return up;

@@ -1211,3 +1211,7 @@ html[data-theme="kit-launch"] body {
 @media (orientation: portrait) {
   .kl-flash-in { padding-left: 16px; padding-right: 16px; gap: 16px; }
 }
+
+/* ------------------------------------------------------------------ club badges (teams.logo_url)
+   A logo replaces the crest block outright (no plate or frame); a wordmark gets a wider slot. */
+.kl-crest[data-badge][data-badge-shape='wide'] { width: calc(var(--s) * 1.6); }

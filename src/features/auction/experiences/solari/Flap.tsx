@@ -1,4 +1,7 @@
 import React, { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { BadgeImage, badgeAttrs } from '../../console/TeamBadge';
+import type { ResolvedBadge } from '../../live/teamBadge';
+import { stagePerfNow } from '../../live/stageClock';
 
 /* =============================================================================
    Split-flap tiles.
@@ -28,7 +31,7 @@ let jobs: Job[] = [];
 let raf = 0;
 function pump() {
   raf = 0;
-  const now = performance.now();
+  const now = stagePerfNow();
   const due: Job[] = [];
   const keep: Job[] = [];
   for (const j of jobs) {
@@ -41,7 +44,7 @@ function pump() {
 }
 /** Run fn after ms on the shared frame clock. Returns a cancel function. */
 export function later(ms: number, fn: () => void): () => void {
-  const job: Job = { at: performance.now() + ms, fn, dead: false };
+  const job: Job = { at: stagePerfNow() + ms, fn, dead: false };
   jobs.push(job);
   if (!raf) raf = requestAnimationFrame(pump);
   return () => {
@@ -398,15 +401,30 @@ export const FlapRow: React.FC<FlapRowProps> = ({
   );
 };
 
-/** Square crest tile: monogram on team primary, seam across the middle. */
+/**
+ * Square crest tile: monogram on team primary, seam across the middle. With a club badge
+ * (`badge`) the logo alone takes the tile's place: no tile, stripe or seam behind it (a wordmark
+ * gets a wider slot).
+ */
 export const CrestTile: React.FC<{
   label: string;
   fill: string;
   ink: string;
   edge?: string;
+  badge?: ResolvedBadge;
   className?: string;
   style?: React.CSSProperties;
-}> = ({ label, fill, ink, edge, className, style }) => (
+}> = ({ label, fill, ink, edge, badge, className, style }) =>
+  badge?.kind === 'logo' ? (
+    <span
+      className={`sf-badge-tile relative inline-flex items-center justify-center shrink-0 ${className ?? ''}`}
+      style={{ width: '1em', height: '1em', ...style }}
+      aria-hidden="true"
+      {...badgeAttrs(badge)}
+    >
+      <BadgeImage badge={badge} />
+    </span>
+  ) : (
   <span
     className={`relative inline-flex items-center justify-center shrink-0 font-display font-bold leading-none ${className ?? ''}`}
     style={{
@@ -422,7 +440,7 @@ export const CrestTile: React.FC<{
   >
     <span style={{ fontSize: '0.5em', letterSpacing: '0.02em', paddingTop: '0.06em' }}>{label}</span>
   </span>
-);
+  );
 
 /** Board-style short team name: drop FC/SC/United style suffixes. */
 export function boardName(name: string | null | undefined): string {

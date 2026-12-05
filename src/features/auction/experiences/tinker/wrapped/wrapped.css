@@ -1,0 +1,866 @@
+/* ==========================================================================
+   TINKER Wrapped: the auction as a drawing sheet (LIGHT).
+   White graph paper (90px pitch), a ruler down the left edge, crop marks on the safe area,
+   a title block in the corner. One tilted thing per slide (the hung photo or the badge card,
+   pink tape, hard shadow in the team colour), one yellow highlighter swipe behind the hero
+   number. Anton caps, Instrument Sans, JetBrains Mono. Slides are 1080 x 1920 CSS px.
+   Export-safe: no filter / mask / blend / 3D. Entrance motion only, off when data-still="1".
+   Prefix: tkw-.
+   ========================================================================== */
+
+.tkw {
+  --tkw-ink: #000000;
+  --tkw-paper: #ffffff;
+  --tkw-muted: #6b6b6b;
+  --tkw-hair: rgba(0, 0, 0, 0.12);
+  --tkw-grid-ink: rgba(0, 0, 0, 0.05);
+  --tkw-yellow: #ffe816;
+  --tkw-pink: #f79cff;
+  --tkw-x: 72px;
+  --tkw-display: 'Anton', 'Impact', 'Arial Narrow', sans-serif;
+  --tkw-body: 'Instrument Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --tkw-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--tkw-paper);
+  color: var(--tkw-ink);
+  font-family: var(--tkw-body);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+.tkw *,
+.tkw *::before,
+.tkw *::after {
+  box-sizing: border-box;
+}
+
+/* ------------------------------------------------------------------ paper */
+.tkw-grid {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(var(--tkw-grid-ink) 1px, transparent 1px), linear-gradient(90deg, var(--tkw-grid-ink) 1px, transparent 1px);
+  background-size: 90px 90px;
+  background-position: -1px -1px;
+}
+.tkw-ruler {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 34px;
+  height: 1920px;
+}
+.tkw-crop {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border: 0 solid var(--tkw-ink);
+  opacity: 0.55;
+}
+.tkw-crop[data-c='tl'] {
+  left: 40px;
+  top: 214px;
+  border-left-width: 2px;
+  border-top-width: 2px;
+}
+.tkw-crop[data-c='tr'] {
+  right: 40px;
+  top: 214px;
+  border-right-width: 2px;
+  border-top-width: 2px;
+}
+.tkw-crop[data-c='bl'] {
+  left: 40px;
+  bottom: 244px;
+  border-left-width: 2px;
+  border-bottom-width: 2px;
+}
+.tkw-crop[data-c='br'] {
+  right: 40px;
+  bottom: 244px;
+  border-right-width: 2px;
+  border-bottom-width: 2px;
+}
+
+/* title block: the drawing's corner box (sits in the bottom overlay zone, decoration only) */
+.tkw-tblock {
+  position: absolute;
+  right: var(--tkw-x);
+  bottom: 120px;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  border: 2px solid var(--tkw-ink);
+  background: var(--tkw-paper);
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--tkw-ink);
+}
+.tkw-tblock > span {
+  padding: 12px 16px;
+  white-space: nowrap;
+}
+.tkw-tblock > span + span {
+  border-left: 1px solid var(--tkw-ink);
+}
+.tkw-tblock b {
+  font-weight: 800;
+}
+
+/* ----------------------------------------------------------------- safe box */
+.tkw-safe {
+  position: absolute;
+  top: 262px;
+  bottom: 290px;
+  left: var(--tkw-x);
+  right: var(--tkw-x);
+  display: flex;
+  flex-direction: column;
+}
+.tkw-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  height: 44px;
+  flex: none;
+}
+.tkw-word {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  font-size: 32px;
+  line-height: 1;
+}
+.tkw-word span {
+  color: var(--tkw-muted);
+  font-weight: 500;
+}
+.tkw-sheet {
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.tkw-label {
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 34px;
+  line-height: 1.1;
+  color: var(--tkw-muted);
+}
+.tkw-tag {
+  display: inline-block;
+  padding: 8px 12px 7px;
+  border: 2px solid var(--tkw-ink);
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 26px;
+  line-height: 1;
+  text-transform: uppercase;
+}
+.tkw-kicker {
+  font-family: var(--tkw-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 0.92;
+  letter-spacing: 0.005em;
+  margin: 0;
+}
+.tkw-line {
+  font-family: var(--tkw-body);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 38px;
+  line-height: 1.18;
+  margin: 0;
+}
+.tkw-name {
+  font-family: var(--tkw-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  margin: 0;
+  width: 100%;
+}
+
+/* hero number: mono 800 on a yellow highlighter bar */
+.tkw-hero {
+  display: flex;
+  align-items: baseline;
+  gap: 22px;
+  white-space: nowrap;
+}
+.tkw-num {
+  font-family: var(--tkw-mono);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  padding: 0 0.1em 0 0.06em;
+  margin-left: -0.06em;
+  background-image: linear-gradient(var(--tkw-yellow), var(--tkw-yellow));
+  background-repeat: no-repeat;
+  background-size: 100% 0.36em;
+  background-position: 0 86%;
+}
+.tkw-unit {
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 52px;
+  line-height: 1;
+}
+.tkw-sub {
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 30px;
+  line-height: 1.25;
+  color: var(--tkw-ink);
+}
+.tkw-sub em {
+  font-style: normal;
+  color: var(--tkw-muted);
+}
+
+/* team line: crest + Anton name */
+.tkw-team {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  min-width: 0;
+}
+.tkw-team-name {
+  font-family: var(--tkw-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  font-size: 60px;
+  line-height: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tkw-team-pre {
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 30px;
+  color: var(--tkw-muted);
+  white-space: nowrap;
+}
+
+/* crest: flat square in the team colour, Anton monogram, ink border (an uploaded badge is shown as
+   it is instead: WrappedLogo, no square or border) */
+.tkw-crest {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border: 2px solid var(--tkw-ink);
+  font-family: var(--tkw-display);
+  font-weight: 400;
+  line-height: 1;
+  overflow: hidden;
+  background: var(--tkw-paper);
+}
+
+/* ----------------------------------------------------- hung photo / card */
+.tkw-hang {
+  position: relative;
+  flex: none;
+  border: 2px solid var(--tkw-ink);
+  background: #fafafa;
+  transform: rotate(-3deg);
+  box-shadow: 16px 16px 0 var(--team, var(--tkw-ink));
+}
+.tkw-hang > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 18%;
+  display: block;
+}
+.tkw-hang-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-family: var(--tkw-display);
+  color: #cfcfcf;
+  background:
+    linear-gradient(var(--tkw-grid-ink) 1px, transparent 1px) 0 0 / 30px 30px,
+    linear-gradient(90deg, var(--tkw-grid-ink) 1px, transparent 1px) 0 0 / 30px 30px,
+    #fafafa;
+}
+.tkw-tape {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  top: -22px;
+  width: 210px;
+  height: 46px;
+  margin-left: -105px;
+  background: var(--tkw-pink);
+  opacity: 0.85;
+}
+.tkw-hang-card {
+  display: grid;
+  place-items: center;
+  background: var(--tkw-paper);
+}
+
+/* --------------------------------------------------------------- layouts */
+.tkw-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 48px;
+  align-items: end;
+  margin-top: 70px;
+  flex: none;
+}
+.tkw-top-left {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding-bottom: 6px;
+  min-width: 0;
+}
+.tkw-outro-top {
+  position: relative;
+  margin-top: 90px;
+  flex: none;
+}
+.tkw-bottom {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+/* rivalry */
+.tkw-vs {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin-top: 110px;
+}
+.tkw-vs-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 30px;
+  min-width: 0;
+}
+.tkw-vs-x {
+  font-family: var(--tkw-display);
+  font-size: 110px;
+  line-height: 1;
+  padding: 0 14px 90px;
+}
+.tkw-vs-name {
+  font-family: var(--tkw-display);
+  text-transform: uppercase;
+  font-size: 54px;
+  line-height: 0.96;
+  text-align: center;
+  width: 100%;
+}
+.tkw-dim {
+  position: relative;
+  height: 40px;
+  margin-top: 56px;
+}
+.tkw-dim svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tkw-dim span {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 0 18px;
+  background: var(--tkw-paper);
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 26px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* squads: the parts list */
+.tkw-bom {
+  margin-top: 40px;
+  display: flex;
+  flex-direction: column;
+}
+.tkw-bom-head {
+  display: grid;
+  grid-template-columns: 64px 1fr 120px 220px;
+  column-gap: 24px;
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 26px;
+  color: var(--tkw-muted);
+  padding-bottom: 14px;
+  border-bottom: 2px solid var(--tkw-ink);
+}
+.tkw-bom-row {
+  display: grid;
+  grid-template-columns: 64px 1fr 120px 220px;
+  column-gap: 24px;
+  align-items: center;
+  border-bottom: 1px solid var(--tkw-hair);
+}
+.tkw-bom-team {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  min-width: 0;
+}
+.tkw-bom-name {
+  font-weight: 600;
+  font-size: 38px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tkw-bom-no {
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 26px;
+  color: var(--tkw-muted);
+}
+.tkw-bom-qty {
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 32px;
+  text-align: right;
+}
+.tkw-bom-amt {
+  font-family: var(--tkw-mono);
+  font-weight: 800;
+  font-size: 40px;
+  text-align: right;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.tkw-bom-amt b {
+  font-weight: 800;
+  background-image: linear-gradient(var(--tkw-yellow), var(--tkw-yellow));
+  background-repeat: no-repeat;
+  background-size: 100% 0.4em;
+  background-position: 0 88%;
+  padding: 0 4px;
+}
+
+/* intro: the kit box drawing */
+.tkw-box {
+  position: relative;
+  width: 936px;
+  height: 640px;
+  margin-top: 40px;
+  flex: none;
+}
+.tkw-box svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.tkw-box-label {
+  position: absolute;
+  display: grid;
+  place-items: center;
+}
+.tkw-dimlabel {
+  position: absolute;
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1;
+  white-space: nowrap;
+  background: var(--tkw-paper);
+  padding: 4px 10px;
+}
+.tkw-title {
+  font-family: var(--tkw-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 0.88;
+  margin: 0;
+}
+.tkw-title .tkw-swipe {
+  background-image: linear-gradient(var(--tkw-yellow), var(--tkw-yellow));
+  background-repeat: no-repeat;
+  background-size: 100% 0.32em;
+  background-position: 0 90%;
+  padding: 0 0.06em;
+  margin-left: -0.06em;
+}
+.tkw-share {
+  display: flex;
+  align-items: stretch;
+  border: 2px solid var(--tkw-ink);
+  box-shadow: 8px 8px 0 var(--tkw-ink);
+  background: var(--tkw-paper);
+  width: fit-content;
+  max-width: 100%;
+}
+.tkw-share > span {
+  padding: 18px 22px;
+  font-family: var(--tkw-mono);
+  font-size: 28px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.tkw-share > span:first-child {
+  background: var(--tkw-yellow);
+  font-weight: 700;
+  border-right: 2px solid var(--tkw-ink);
+}
+.tkw-share > span:last-child {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* summary: the spec sheet (title-block totals, numbered part callouts, compact parts list) */
+.tkw-sum {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-top: 18px;
+}
+.tkw-sum-kicker {
+  font-size: 96px;
+  line-height: 0.92;
+}
+.tkw-sum[data-roomy='1'] {
+  gap: 44px;
+  padding-top: 0;
+  padding-bottom: 30px;
+  justify-content: center;
+}
+.tkw-sum[data-roomy='1'] .tkw-sum-kicker {
+  font-size: 132px;
+}
+.tkw-sum-totals {
+  display: grid;
+  border: 2px solid var(--tkw-ink);
+  background: var(--tkw-paper);
+  flex: none;
+}
+.tkw-sum-total {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 12px;
+  min-width: 0;
+}
+.tkw-sum-total + .tkw-sum-total {
+  border-left: 1px solid var(--tkw-ink);
+}
+.tkw-sum-total-n {
+  font-family: var(--tkw-mono);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  width: 100%;
+}
+.tkw-sum-hl {
+  background-image: linear-gradient(var(--tkw-yellow), var(--tkw-yellow));
+  background-repeat: no-repeat;
+  background-size: 100% 0.4em;
+  background-position: 0 88%;
+  padding: 0 3px;
+}
+.tkw-sum-total-l {
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--tkw-muted);
+  text-transform: lowercase;
+  white-space: nowrap;
+}
+.tkw-sum[data-roomy='1'] .tkw-sum-total {
+  padding: 22px 20px 18px;
+  gap: 12px;
+}
+.tkw-sum[data-roomy='1'] .tkw-sum-total-l {
+  font-size: 26px;
+}
+
+.tkw-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px 22px;
+  padding-right: 6px;
+  flex: none;
+}
+.tkw-sum-grid[data-cols='1'] {
+  grid-template-columns: minmax(0, 1fr);
+  padding-right: 10px;
+}
+.tkw-sum-grid[data-cols='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 30px 34px;
+  padding-right: 10px;
+}
+.tkw-sum-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px 18px 16px;
+  border: 2px solid var(--tkw-ink);
+  background: var(--tkw-paper);
+  box-shadow: 6px 6px 0 var(--team, var(--tkw-ink));
+}
+.tkw-sum-cell-l {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--tkw-body);
+  font-weight: 600;
+  font-size: 22px;
+  line-height: 1;
+  text-transform: lowercase;
+  color: var(--tkw-muted);
+  white-space: nowrap;
+}
+.tkw-sum-ball {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 2px solid var(--tkw-ink);
+  border-radius: 50%;
+  font-family: var(--tkw-mono);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--tkw-ink);
+}
+.tkw-sum-cell-n {
+  font-family: var(--tkw-mono);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  width: 100%;
+}
+.tkw-sum-cell-d {
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 2.4em;
+}
+.tkw-sum-grid:not([data-cols='3']) .tkw-sum-cell {
+  padding: 30px 28px;
+  gap: 16px;
+  box-shadow: 10px 10px 0 var(--team, var(--tkw-ink));
+}
+.tkw-sum-grid:not([data-cols='3']) .tkw-sum-cell-l {
+  font-size: 28px;
+}
+.tkw-sum-grid:not([data-cols='3']) .tkw-sum-cell-d {
+  font-size: 28px;
+}
+
+.tkw-sum-bom {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+.tkw-sum-tr {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 64px var(--amt-w, 100px) minmax(0, 290px);
+  column-gap: 18px;
+  align-items: center;
+  border-bottom: 1px solid var(--tkw-hair);
+}
+.tkw-sum-th {
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--tkw-ink);
+  font-family: var(--tkw-body);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 1;
+  color: var(--tkw-muted);
+}
+.tkw-sum-r {
+  text-align: right;
+}
+.tkw-sum-no {
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 20px;
+  color: var(--tkw-muted);
+}
+.tkw-sum-club {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.tkw-sum-name,
+.tkw-sum-top {
+  font-family: var(--tkw-body);
+  font-size: 26px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.tkw-sum-name {
+  font-weight: 600;
+}
+.tkw-sum-top {
+  font-weight: 500;
+  color: var(--tkw-muted);
+}
+.tkw-sum-qty {
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 24px;
+}
+.tkw-sum-amt {
+  font-family: var(--tkw-mono);
+  font-weight: 800;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tkw-sum-amt b {
+  font-weight: 800;
+  background-image: linear-gradient(var(--tkw-yellow), var(--tkw-yellow));
+  background-repeat: no-repeat;
+  background-size: 100% 0.4em;
+  background-position: 0 88%;
+  padding: 0 3px;
+}
+.tkw-sum-more > span:last-child {
+  grid-column: 2 / -1;
+  font-family: var(--tkw-mono);
+  font-weight: 500;
+  font-size: 22px;
+  color: var(--tkw-muted);
+}
+.tkw-sum[data-roomy='1'] .tkw-sum-name,
+.tkw-sum[data-roomy='1'] .tkw-sum-top {
+  font-size: 30px;
+}
+
+/* ----------------------------------------------------------------- motion
+   Entrance only, in 90 ms frames on the theme ease. data-still="1" (PNG export) renders none. */
+.tkw[data-still='0'] .tkw-a-up {
+  animation: tkw-up 540ms cubic-bezier(0.2, 0.9, 0.1, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.tkw[data-still='0'] .tkw-a-fade {
+  animation: tkw-fade 360ms linear both;
+  animation-delay: var(--d, 0ms);
+}
+.tkw[data-still='0'] .tkw-a-press {
+  animation: tkw-press 630ms cubic-bezier(0.2, 0.9, 0.1, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.tkw[data-still='0'] .tkw-a-swipe {
+  animation: tkw-swipe 450ms cubic-bezier(0.2, 0.9, 0.1, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+.tkw[data-still='0'] .tkw-a-tape {
+  animation: tkw-fade 180ms linear both;
+  animation-delay: var(--d, 0ms);
+}
+.tkw[data-still='0'] .tkw-a-draw {
+  stroke-dasharray: 3000;
+  animation: tkw-draw 1080ms cubic-bezier(0.2, 0.9, 0.1, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes tkw-up {
+  from {
+    opacity: 0;
+    transform: translateY(36px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tkw-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* the part is lifted, then pressed onto the sheet: its shadow grows as it lands */
+@keyframes tkw-press {
+  0% {
+    opacity: 0;
+    transform: translate(-30px, -60px) rotate(-7deg) scale(1.06);
+    box-shadow: 0 0 0 var(--team, #000);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(4px, 6px) rotate(-2.6deg) scale(0.99);
+    box-shadow: 4px 4px 0 var(--team, #000);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(-3deg);
+    box-shadow: 16px 16px 0 var(--team, #000);
+  }
+}
+@keyframes tkw-swipe {
+  from {
+    background-size: 0% 0.36em;
+  }
+  to {
+    background-size: 100% 0.36em;
+  }
+}
+@keyframes tkw-draw {
+  from {
+    stroke-dashoffset: 3000;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tkw[data-still='0'] * {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

@@ -21,6 +21,7 @@ import {
   useIsPhone,
 } from './shared';
 import { preloadDeadlineSamples } from './sfx';
+import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 const DESK_ROWS = 5;
 const PHONE_ROWS = 3;
@@ -43,10 +44,10 @@ function useFitLine<T extends HTMLElement>(dep: unknown) {
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(run) : null;
     if (el.parentElement) ro?.observe(el.parentElement);
     void document.fonts?.ready.then(run);
-    const t = window.setTimeout(run, 350);
+    const t = stageTimeout(run, 350);
     return () => {
       ro?.disconnect();
-      window.clearTimeout(t);
+      stageClearTimeout(t);
     };
   }, [dep]);
   return ref;
@@ -67,16 +68,16 @@ const GAP_K = 0.14;
    Timing helpers
    -------------------------------------------------------------------------- */
 
-/** True while Date.now() < until; re-renders when it flips. */
+/** True while stageNow() < until; re-renders when it flips. */
 function useUntil(until: number | null): boolean {
   const [, bump] = useState(0);
-  const active = until != null && Date.now() < until;
+  const active = until != null && stageNow() < until;
   useEffect(() => {
     if (until == null) return;
-    const ms = until - Date.now();
+    const ms = until - stageNow();
     if (ms <= 0) return;
-    const t = window.setTimeout(() => bump(x => x + 1), ms + 16);
-    return () => window.clearTimeout(t);
+    const t = stageTimeout(() => bump(x => x + 1), ms + 16);
+    return () => stageClearTimeout(t);
   }, [until]);
   return active;
 }

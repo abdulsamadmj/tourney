@@ -1,7 +1,7 @@
 # Deploying to Cloudflare
 
-Three runbooks in one page (plus the small additive rollouts, newest first: **Part I** auction
-phases `0010`, **Part H** auction automation `0009`):
+Three runbooks in one page (plus the small additive rollouts, newest first: **Part J** player
+phone `0011`, **Part I** auction phases `0010`, **Part H** auction automation `0009`):
 
 - **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
   passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
@@ -67,6 +67,43 @@ put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"
 ```
 
 A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part J: player phone numbers (0011)
+
+`0011_player_phone.sql` is additive (one nullable column, no default, no backfill), so it is safe
+to apply **before** pushing, and the Worker live now keeps working against it (it never reads the
+column). Apply it before the deploy: the new Worker reads and writes `players.phone` on every
+player create / update / import (`no such column: phone` until 0011 has run).
+
+| column | meaning |
+|---|---|
+| `players.phone` (NULL) | the player's phone (WhatsApp) number, stored as `+<country code><number>`, 8-15 digits (`+919876543210`). Normalised by the Worker (`src/lib/phone.ts`; 10 digits without a code get `+91`, `DEFAULT_COUNTRY_CODE`); a CHECK refuses anything else |
+
+**Private.** Only the tournament's owner, co-admins and platform admins (every player), and the
+captain of the player's team (their own squad, with a WhatsApp button) get `phone` back
+(`worker/context.ts` `phoneScope`). `decodeRow` drops it from every other answer
+(`worker/schema.ts` `PRIVATE_COLUMNS`): the public pages, the big screen, the live auction
+snapshot and its realtime pushes, other captains, Wrapped. Duplicating a tournament copies the
+numbers into the owner's copy.
+
+```bash
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"          # 0010_auction_phases.sql
+d1file migrations/0011_player_phone.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0011_player_phone.sql')"
+d1 "SELECT COUNT(*) AS n, COUNT(phone) AS with_phone FROM players"    # n = all players, with_phone 0
+d1 "SELECT sql FROM sqlite_master WHERE name = 'players'"             # ends with: phone TEXT CHECK (...)
+```
+
+Smoke check after the deploy: Admin → Players → edit a pre-registered player, Phone `98765 43210`,
+save; the list shows `+91 98765 43210`. Signed out, `GET /api/tournaments/<id>/players` has no
+`phone` key; that team's captain sees the WhatsApp button on **My Squad**.
+
+Rollback: the previous Worker ignores the column; nothing to undo. To wipe the numbers:
+`d1 "UPDATE players SET phone = NULL"`. Removing the column altogether (only with the previous
+Worker live, which never reads it): `d1 "ALTER TABLE players DROP COLUMN phone"` and
+`d1 "DELETE FROM d1_migrations WHERE name = '0011_player_phone.sql'"`.
 
 ---
 
@@ -432,7 +469,7 @@ immediately is not confirmed**, so R7 checks the live behaviour.
 | 4 | Sign out, sign in as `admin@tourney.app` with the existing password | Dashboard with one card, role Owner. Cookie `__Secure-tf.session_token`. `/platform` opens. |
 | 5 | `/platform` Overview and `/platform/settings` | Totals show; sign-up mode `open`; Google switch disabled "Add Google keys first" if the secrets are not set. |
 | 6 | `/auction`, `/fixtures`, `/standings`, `/teams` signed out | Redirect to `/t/tourney-cup-2026/...`, same content as before. |
-| 7 | An existing captain invite link, and an already open captain session | Lands on `/t/tourney-cup-2026/captain/auction`; can bid. |
+| 7 | An existing captain invite link, and an already open captain session | Lands on `/t/tourney-cup-2026/captain/squad` (on `/captain/auction` while the auction is live); can bid from Auction. |
 | 8 | Sign up with a new email (needs Turnstile) | Wizard → a new tournament; it cannot open `/t/tourney-cup-2026/admin`. Then in the console: view it as that user, disable, delete (clean up). |
 | 9 | Admin → Storage (`/t/tourney-cup-2026/admin/storage`) | Page loads; "Connect your own bucket" is available only when `CRED_KEK_V1` is set. |
 | 10 | Upload a team logo | Works, shown through `/media/...`. |
@@ -577,10 +614,12 @@ off, and you cannot reach the console before signing in). Locked out later: a re
 3. **Teams → Import CSV** (sample: "Download sample CSV"). Rows with `captain_name` create the captain
    and an invite link: press **Download invite links CSV** right after the import (links are shown once).
 4. **Players → Import CSV**, then **Upload photos** (files named after the player or their number).
-5. **Captains**: create captains one by one (name, optional email, team) with Copy / Share / QR code;
-   Regenerate or Revoke a link; Export invite links CSV.
-6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`. It signs them
-   in for 30 days on each device and lands on `/t/<slug>/captain/auction`.
+5. **Captains**: create captains one by one (name, optional email and WhatsApp number, team) with
+   Copy / Share / QR code; Regenerate or Revoke a link; Export invite links CSV.
+6. Send each captain their link `https://tourney.samadmj4.workers.dev/invite#<token>`, e.g. from
+   **Teams** (Captain link, Copy, or WhatsApp with the link typed in). It signs them in for 30 days
+   on each device and lands on their squad, `/t/<slug>/captain/squad` (the bidding console,
+   `/captain/auction`, while the auction is live).
 7. Optional: **Storage** to keep photos in your own bucket ([BYO_STORAGE.md](./BYO_STORAGE.md));
    **Members** to invite co-admins.
 

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import type { Player, PlayerPosition, Team } from '@/types/database.types';
 import { readableInk, relativeLuminance, teamFill } from '../live/teamIdentity';
 import { useThemeInk } from '../console/useThemeInk';
+import { BadgeImage, badgeAttrs } from '../console/TeamBadge';
+import { useResolvedBadge } from '../live/teamBadge';
 
 export const POS_SHORT: Record<PlayerPosition, string> = { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD', ALL_ROUNDER: 'ALL' };
 export const POS_WORD: Record<PlayerPosition, string> = {
@@ -64,15 +66,19 @@ export function useViewport(): { w: number; h: number } {
   return vp;
 }
 
-/** Crest for the show: team logo if any, else the monogram plate in team colours. */
-export const ShowCrest: React.FC<{ team: Team; paint: TeamPaint; className?: string; monogram: string }> = ({ team, paint, className = '', monogram }) => (
-  <div
-    className={`rd-crest ${className}`}
-    style={{ '--c-fill': paint.fill, '--c-edge': paint.second, '--c-ink': paint.ink } as React.CSSProperties}
-    aria-hidden
-  >
-    {team.logo_url ? <img src={team.logo_url} alt="" draggable={false} /> : <span>{monogram}</span>}
-  </div>
-);
+/** Crest for the show: the club badge bare in the crest's box, else the monogram plate in team colours. */
+export const ShowCrest: React.FC<{ team: Team; paint: TeamPaint; className?: string; monogram: string }> = ({ team, paint, className = '', monogram }) => {
+  const badge = useResolvedBadge(team);
+  return (
+    <div
+      className={`rd-crest ${className}`}
+      style={{ '--c-fill': paint.fill, '--c-edge': paint.second, '--c-ink': paint.ink } as React.CSSProperties}
+      aria-hidden
+      {...badgeAttrs(badge)}
+    >
+      {badge.kind === 'logo' ? <BadgeImage badge={badge} /> : <span>{monogram}</span>}
+    </div>
+  );
+};
 
 export type PlayerLike = Player | null | undefined;

@@ -7,6 +7,7 @@ import {
   viewError,
   notify,
   ownerTournament,
+  phoneScope,
   requireRowRole,
   requireTournamentRole,
   requireUser,
@@ -31,7 +32,11 @@ import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tour
 import { extraSettingsPatch } from '../../src/lib/tournament/theme';
 import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/tournament/soundboard';
 import { storedSoundsProblem } from './soundboard';
+import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '../../src/lib/tournament/wrappedSettings';
+import { storedTrackProblem } from './wrapped';
+import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
+import { normalizePhone } from '../../src/lib/phone';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
 
@@ -41,8 +46,18 @@ function encodeOrThrow(table: TableName, body: Record<string, unknown>, allowed:
   return values;
 }
 
-/** UPDATE `table` SET <values>, updated_at WHERE id = ?; returns the decoded row. */
-async function updateRow<T>(db: D1Database, table: TableName, where: { col: string; val: string }, values: Record<string, unknown>, touch = true): Promise<T> {
+/**
+ * UPDATE `table` SET <values>, updated_at WHERE id = ?; returns the decoded row (private columns
+ * only with `keepPrivate`: the caller has checked the viewer may see them).
+ */
+async function updateRow<T>(
+  db: D1Database,
+  table: TableName,
+  where: { col: string; val: string },
+  values: Record<string, unknown>,
+  touch = true,
+  keepPrivate = false,
+): Promise<T> {
   const sets = Object.keys(values).map(k => `${k} = ?`);
   if (touch) sets.push('updated_at = ?');
   const binds = [...Object.values(values), ...(touch ? [nowIso()] : [])];
@@ -50,16 +65,16 @@ async function updateRow<T>(db: D1Database, table: TableName, where: { col: stri
     ? await db.prepare(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${where.col} = ? RETURNING *`).bind(...binds, where.val).first<Record<string, unknown>>()
     : await db.prepare(`SELECT * FROM ${table} WHERE ${where.col} = ?`).bind(where.val).first<Record<string, unknown>>();
   if (!row) throw notFound();
-  return decodeRow<T>(table, row);
+  return decodeRow<T>(table, row, { keepPrivate });
 }
 
-async function insertRow<T>(db: D1Database, table: TableName, values: Record<string, unknown>): Promise<T> {
+async function insertRow<T>(db: D1Database, table: TableName, values: Record<string, unknown>, keepPrivate = false): Promise<T> {
   const cols = Object.keys(values);
   const row = await db
     .prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) RETURNING *`)
     .bind(...Object.values(values))
     .first<Record<string, unknown>>();
-  return decodeRow<T>(table, row!);
+  return decodeRow<T>(table, row!, { keepPrivate });
 }
 
 export const slugify = (name: string) =>
@@ -181,6 +196,12 @@ const EXTRA_SETTINGS_MAX_CHARS = 16_000;
  * `soundboard` (a SoundboardConfig, src/lib/soundboard/types.ts), top level or inside
  * `extra_settings`, is validated strictly (parseSoundboardConfig, and every pad's sound must be
  * stored for this tournament) and stored, normalised, as `extra_settings.soundboard`; null removes it.
+ *
+ * `extra_settings.wrapped` (Auction Wrapped: `{ music: 'builtin' | 'off' | { url } }`) is validated
+ * by parseWrappedSettings (an uploaded track must be stored for this tournament).
+ *
+ * `extra_settings.og` (link preview images) is ignored here: only the og upload writes it, and it
+ * does not count against the size limit of the other keys.
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -195,6 +216,8 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
   delete body.theme;
   delete body.extra_settings;
   if (extra && 'error' in extra) throw badRequest(extra.error);
+  // Link preview entries are written by PUT /api/tournaments/:id/og/:kind only (worker/routes/og.ts).
+  if (extra && OG_SETTINGS_KEY in extra.patch) delete extra.patch[OG_SETTINGS_KEY];
   if (soundboardRaw !== undefined) extra = { patch: { ...(extra?.patch ?? {}), [SOUNDBOARD_SETTINGS_KEY]: soundboardRaw } };
   if (extra && SOUNDBOARD_SETTINGS_KEY in extra.patch && extra.patch[SOUNDBOARD_SETTINGS_KEY] !== null) {
     const board = parseSoundboardConfig(extra.patch[SOUNDBOARD_SETTINGS_KEY], p.id);
@@ -202,6 +225,14 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
     const missing = await storedSoundsProblem(c.env, p.id, board.value);
     if (missing) throw new HttpError(400, missing, 'invalid_soundboard');
     extra.patch[SOUNDBOARD_SETTINGS_KEY] = board.value;
+  }
+  if (extra && WRAPPED_SETTINGS_KEY in extra.patch && extra.patch[WRAPPED_SETTINGS_KEY] !== null) {
+    const w = parseWrappedSettings(extra.patch[WRAPPED_SETTINGS_KEY], p.id);
+    if (!w.ok) throw new HttpError(400, w.error, 'invalid_wrapped');
+    const missing = await storedTrackProblem(c.env, p.id, w.value);
+    if (missing) throw new HttpError(400, missing, 'invalid_wrapped');
+    // Replaced whole (not merged): music switches between a string and an object.
+    extra.patch[WRAPPED_SETTINGS_KEY] = w.value;
   }
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
   if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
@@ -214,7 +245,7 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
       .prepare(
         `UPDATE tournament_settings SET extra_settings = json_patch(extra_settings, ?1)
          WHERE tournament_id = ?2 AND length(json_patch(extra_settings, ?1)) <= ?3
-           AND length(json_remove(json_patch(extra_settings, ?1), '$.${SOUNDBOARD_SETTINGS_KEY}')) <= ?4
+           AND length(json_remove(json_patch(extra_settings, ?1), '$.${SOUNDBOARD_SETTINGS_KEY}', '$.${OG_SETTINGS_KEY}')) <= ?4
          RETURNING tournament_id`,
       )
       .bind(JSON.stringify(extra.patch), p.id, EXTRA_SETTINGS_MAX_CHARS, EXTRA_SETTINGS_OTHER_MAX_CHARS)
@@ -244,16 +275,20 @@ export async function standings(c: Ctx, p: Record<string, string>): Promise<Resp
 
 // ---------------------------------------------------------------- teams
 
-/** GET /api/tournaments/:id/teams: teams with wallet and members[].player */
+/**
+ * GET /api/tournaments/:id/teams: teams with wallet and members[].player. members[].player.phone
+ * for the tournament's admins (every team) and a captain (their own team only); see phoneScope.
+ */
 export async function teams(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
-  return json(await listTeams(c.env.DB, { tournamentId: p.id }));
+  return json(await listTeams(c.env.DB, { tournamentId: p.id }, await phoneScope(c, p.id)));
 }
 
-/** GET /api/teams/:id */
+/** GET /api/teams/:id (phones as for the teams list: admins, or this team's captain). */
 export async function team(c: Ctx, p: Record<string, string>): Promise<Response> {
-  await visibleTournament(c, await ownerTournament(c, 'teams', p.id));
-  const [t] = await listTeams(c.env.DB, { teamId: p.id });
+  const tournamentId = await ownerTournament(c, 'teams', p.id);
+  await visibleTournament(c, tournamentId);
+  const [t] = await listTeams(c.env.DB, { teamId: p.id }, await phoneScope(c, tournamentId));
   if (!t) throw notFound('Team not found');
   return json(t);
 }
@@ -349,13 +384,24 @@ export async function deleteTeam(c: Ctx, p: Record<string, string>): Promise<Res
 
 // ---------------------------------------------------------------- players
 
-/** GET /api/tournaments/:id/players (rating desc) */
+/**
+ * GET /api/tournaments/:id/players (rating desc). `phone` for the tournament's admins (every
+ * player) and a captain (their own squad only); nobody else gets it (phoneScope).
+ */
 export async function players(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
-  return json(await listPlayers(c.env.DB, p.id));
+  return json(await listPlayers(c.env.DB, p.id, await phoneScope(c, p.id)));
 }
 
-const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'stats', 'notes', 'registration_status'] as const;
+const PLAYER_FIELDS = ['full_name', 'nickname', 'photo_url', 'position', 'player_number', 'rating', 'stats', 'notes', 'registration_status', 'phone'] as const;
+
+/** `phone` of a player body normalised in place (src/lib/phone.ts); 400 when it is not a phone number. */
+function normalizePhoneField(fields: Record<string, unknown>): void {
+  if (!('phone' in fields) || fields.phone === undefined) return;
+  const r = normalizePhone(fields.phone);
+  if (!r.ok) throw badRequest(`phone ${r.error}`, [{ field: 'phone', message: r.error }]);
+  fields.phone = r.value;
+}
 
 /**
  * `team_id` in a player body: undefined = leave the squad alone, null = no team, else a team id.
@@ -369,18 +415,22 @@ function teamIdOf(body: Record<string, unknown>): string | null | undefined {
 
 interface Placement {
   status: string;
-  member: { team_id: string; assignment_type: string } | null;
+  /** Player name, for ledger descriptions. */
+  name?: string;
+  member: { team_id: string; assignment_type: string; acquisition_price?: number | null } | null;
   pool: { status: string } | null;
 }
 
 async function placementOf(db: D1Database, tournamentId: string, playerId: string): Promise<Placement> {
   const [p, m, a] = await db.batch([
-    db.prepare('SELECT registration_status AS status FROM players WHERE id = ?').bind(playerId),
-    db.prepare('SELECT team_id, assignment_type FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
+    db.prepare('SELECT registration_status AS status, full_name FROM players WHERE id = ?').bind(playerId),
+    db.prepare('SELECT team_id, assignment_type, acquisition_price FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
     db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
   ]);
+  const player = p.results[0] as { status?: string; full_name?: string } | undefined;
   return {
-    status: String((p.results[0] as { status?: string } | undefined)?.status ?? 'auction_pool'),
+    status: String(player?.status ?? 'auction_pool'),
+    name: player?.full_name,
     member: (m.results[0] as Placement['member']) ?? null,
     pool: (a.results[0] as Placement['pool']) ?? null,
   };
@@ -391,6 +441,11 @@ async function placementOf(db: D1Database, tournamentId: string, playerId: strin
  * apply it: joining, moving or leaving a team (pre-registered only), and entering or leaving
  * the auction catalogue when the registration status changes. Auction sales are never undone
  * here; that is the undo_sale auction command (AuctionRoom).
+ *
+ * A placement the admin charged to the purse (AuctionRoom assign_player with a price: a
+ * 'pre_registered' row with acquisition_price > 0) is refunded when the player leaves the team (a
+ * 'refund' transaction); a move to another team takes the charge along (refund to the old team,
+ * 'adjustment' on the new one, refused when the new team's purse cannot cover it).
  */
 async function placementPlan(
   db: D1Database,
@@ -415,20 +470,29 @@ async function placementPlan(
   let target: string | null | undefined = next.teamId;
   if (next.status === 'auction_pool' && before.member && !sold) target = null;
 
+  // What the admin charged for this placement (assign_player), refunded or moved with the player.
+  const charged = !sold && before.member ? Math.max(0, before.member.acquisition_price ?? 0) : 0;
+  const who = before.name ?? 'player';
   if (target !== undefined && !sold && target !== (before.member?.team_id ?? null)) {
+    if (charged > 0 && before.member) out.push(...purseChange(db, tournamentId, before.member.team_id, playerId, -charged, target === null ? `${who} taken off the team: placement refunded` : `${who} moved to another team: placement refunded`));
     if (target === null) {
       out.push(db.prepare("DELETE FROM team_members WHERE tournament_id = ? AND player_id = ? AND assignment_type <> 'auction_acquired'").bind(tournamentId, playerId));
     } else {
       const row = await db
         .prepare(
           `SELECT t.name, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS n,
-                  (SELECT max_squad_size FROM tournament_settings WHERE tournament_id = t.tournament_id) AS cap
+                  (SELECT max_squad_size FROM tournament_settings WHERE tournament_id = t.tournament_id) AS cap,
+                  (SELECT allocated_tokens - spent_tokens FROM team_wallets w WHERE w.team_id = t.id) AS purse
              FROM teams t WHERE t.id = ? AND t.tournament_id = ?`,
         )
         .bind(target, tournamentId)
-        .first<{ name: string; n: number; cap: number | null }>();
+        .first<{ name: string; n: number; cap: number | null; purse: number | null }>();
       if (!row) throw badRequest('That team is not in this tournament.');
       if (row.cap && row.n + 1 > row.cap) throw conflict(`${row.name} already has ${row.n} players (max_squad_size is ${row.cap}).`);
+      if (charged > 0) {
+        if ((row.purse ?? 0) < charged) throw conflict(`${row.name} has ${row.purse ?? 0} TKN left; this placement was charged ${charged}. Set No team first (refunds it), then assign again.`);
+        out.push(...purseChange(db, tournamentId, target, playerId, charged, `Assigned by the admin: ${who} (moved from another team)`));
+      }
       if (before.member) {
         out.push(
           db.prepare('UPDATE team_members SET team_id = ?, assigned_at = ? WHERE tournament_id = ? AND player_id = ?').bind(target, nowIso(), tournamentId, playerId),
@@ -469,6 +533,25 @@ async function placementPlan(
 }
 
 /**
+ * Purse statements for an admin placement: `amount` > 0 charges the team (an 'adjustment'),
+ * < 0 gives it back (a 'refund'). spent_tokens never goes below zero.
+ */
+function purseChange(db: D1Database, tournamentId: string, teamId: string, playerId: string, amount: number, description: string): D1PreparedStatement[] {
+  const now = nowIso();
+  return [
+    db
+      .prepare('UPDATE team_wallets SET spent_tokens = MAX(0, spent_tokens + ?), updated_at = ? WHERE team_id = ? AND tournament_id = ?')
+      .bind(amount, now, teamId, tournamentId),
+    db
+      .prepare(
+        `INSERT INTO token_transactions (id, tournament_id, team_id, transaction_type, amount, reference_id, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(crypto.randomUUID(), tournamentId, teamId, amount > 0 ? 'adjustment' : 'refund', Math.abs(amount), playerId, description, now),
+  ];
+}
+
+/**
  * POST /api/players: auction-pool players also join the auction catalogue (at the end);
  * pre-registered players may name a `team_id` to join its squad.
  */
@@ -479,6 +562,7 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   requireTournamentRole(c, tournamentId, 'admin');
   if (!str(body, 'full_name', { required: true, max: 120 })?.trim()) throw badRequest('full_name is required');
   const { team_id: _team, ...fields } = body;
+  normalizePhoneField(fields);
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   if (!values.position) throw badRequest('position is required');
   const teamId = teamIdOf(body);
@@ -500,14 +584,13 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   const fresh: Placement = { status, member: null, pool: null };
   const plan = await placementPlan(db, tournamentId, playerId, fresh, { status, teamId, jersey: undefined });
   const now = nowIso();
-  const player = await insertRow<Player>(db, 'players', {
-    registration_status: 'auction_pool',
-    ...values,
-    id: playerId,
-    tournament_id: tournamentId,
-    created_at: now,
-    updated_at: now,
-  });
+  // Admin-only route: the answer keeps the phone.
+  const player = await insertRow<Player>(
+    db,
+    'players',
+    { registration_status: 'auction_pool', ...values, id: playerId, tournament_id: tournamentId, created_at: now, updated_at: now },
+    true,
+  );
   if (plan.length) await db.batch(plan);
   notify(c, tournamentId, 'auction', 'player');
   return json(player, 201);
@@ -522,6 +605,7 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
   const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');
   const body = await readJson(c.request);
   const { team_id: _team, ...fields } = body;
+  normalizePhoneField(fields);
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   const db = c.env.DB;
   const before = await placementOf(db, tournamentId, p.id);
@@ -530,7 +614,7 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
     teamId: teamIdOf(body),
     jersey: 'player_number' in values ? (values.player_number as number | null) : undefined,
   });
-  const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values);
+  const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values, true, true);
   if (plan.length) await db.batch(plan);
   notify(c, player.tournament_id, 'auction', 'player');
   if (plan.length) notify(c, player.tournament_id, 'auction', 'team');

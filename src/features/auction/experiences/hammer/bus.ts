@@ -3,6 +3,7 @@
  * host mounts in a different React tree. Also the shared event clock and the debug URL params.
  */
 import { useSyncExternalStore } from 'react';
+import { stageNow } from '../../live/stageClock';
 
 export interface Rect {
   x: number;
@@ -64,14 +65,14 @@ export function useHammerBus(): HammerBusState {
 const starts = new Map<string, number>();
 
 /**
- * Start time (Date.now() ms) of an event as shown on screen. The event's own detection time when
+ * Start time (stageNow() ms) of an event as shown on screen. The event's own detection time when
  * it is fresh (that is when the host scheduled its sound), else the moment it was first shown
  * (e.g. a nomination that waited behind a ceremony).
  */
 export function startOf(ev: { id: string; at: number }): number {
   let s = starts.get(ev.id);
   if (s == null) {
-    const now = Date.now();
+    const now = stageNow();
     s = now - ev.at < 250 ? ev.at : now;
     starts.set(ev.id, s);
     if (starts.size > 64) {

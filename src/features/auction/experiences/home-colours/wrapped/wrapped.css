@@ -1,0 +1,830 @@
+/* ==========================================================================
+   HOME COLOURS Wrapped: stills of the Home Colours stage, portrait, 1080 x 1920 CSS px.
+   Same tokens as theme.css (graphite #181716, surface #222220 / #32312F, line #484642,
+   muted #A3A099, white accent, red #FA4F38), same type (Outfit 900 numbers, 800 caps
+   names, 700 caps labels at 0.12em; Geist Mono 700 amounts and timer), radius 0, flat
+   full-strength team colour in full-width bands. Sizes are the portrait stage's at
+   1080 x 1920 (see DESIGN.md), a little larger where a slide has one hero stat.
+   Export-safe: no filter / backdrop-filter / mask / blend / 3D / canvas. Entrance motion
+   is CSS only, finished by ~1.2s, and off when data-still="1". Prefix: hcw-.
+   ========================================================================== */
+
+.hcw {
+  --hcw-bg: #181716;
+  --hcw-surface: #222220;
+  --hcw-s2: #32312f;
+  --hcw-line: #484642;
+  --hcw-muted: #a3a099;
+  --hcw-bad: #fa4f38;
+  --hcw-x: 72px;
+  --hcw-display: 'Outfit', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --hcw-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* the stage Roundel's monogram reads --font-display */
+  --font-display: var(--hcw-display);
+  --ease-snap: cubic-bezier(0.25, 1, 0.35, 1);
+  position: relative;
+  width: 1080px;
+  height: 1920px;
+  overflow: hidden;
+  background: var(--hcw-bg);
+  color: #ffffff;
+  font-family: var(--hcw-display);
+  -webkit-font-smoothing: antialiased;
+  box-sizing: border-box;
+}
+.hcw *,
+.hcw *::before,
+.hcw *::after {
+  box-sizing: border-box;
+}
+.hcw p,
+.hcw h1 {
+  margin: 0;
+}
+.hcw-abs {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+
+/* ------------------------------------------------------------------ type atoms */
+.hcw-label {
+  font-family: var(--hcw-display);
+  font-weight: 700;
+  font-size: 27px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--hcw-muted);
+  white-space: nowrap;
+}
+.hcw .hc-digits {
+  display: inline-flex;
+  white-space: nowrap;
+}
+.hcw .hc-dg {
+  display: inline-block;
+  width: 0.6em;
+  text-align: center;
+}
+.hcw .hc-dsep {
+  display: inline-block;
+  width: 0.28em;
+  text-align: center;
+}
+.hcw .hc-roundel {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+/* ------------------------------------------------------------------ head (the stage head) */
+.hcw-head {
+  position: absolute;
+  z-index: 6;
+  top: 256px;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+.hcw-word {
+  font-weight: 900;
+  font-size: 44px;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: #ffffff;
+}
+.hcw-kicker {
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #ffffff;
+  white-space: nowrap;
+}
+.hcw-mark {
+  margin-left: auto;
+}
+
+/* ------------------------------------------------------------------ crest */
+.hcw-crest {
+  position: relative;
+  display: block;
+  flex: none;
+}
+.hcw-crest > svg {
+  display: block;
+}
+/* an uploaded logo, bare: no disc, ring, plate or border; capped, natural aspect, never cropped */
+.hcw-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.hcw-logo img {
+  display: block;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}
+
+/* ------------------------------------------------------------------ photo (upper band) */
+.hcw-photo {
+  position: absolute;
+  right: 0;
+  overflow: hidden;
+}
+.hcw-photo[data-full] {
+  left: 0;
+}
+.hcw-photo-move {
+  position: absolute;
+  inset: 0;
+}
+.hcw-photo-move img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 22%;
+  display: block;
+}
+.hcw-photo-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--hcw-surface);
+  font-weight: 900;
+  line-height: 1;
+  color: var(--hcw-line);
+}
+.hcw-photo-dim {
+  position: absolute;
+  inset: 0;
+  background: var(--hcw-bg);
+  opacity: 0.5;
+}
+.hcw-photo-fade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to bottom, rgb(24 23 22 / 0.7) 0%, rgb(24 23 22 / 0) 18%),
+    linear-gradient(to right, var(--hcw-bg) 0%, rgb(24 23 22 / 0) 22%),
+    linear-gradient(to top, var(--hcw-bg) 0%, rgb(24 23 22 / 0) 34%);
+}
+.hcw-photo[data-full] .hcw-photo-fade {
+  background:
+    linear-gradient(to bottom, rgb(24 23 22 / 0.72) 0%, rgb(24 23 22 / 0) 26%),
+    linear-gradient(to top, rgb(24 23 22 / 0.88) 0%, rgb(24 23 22 / 0) 38%);
+}
+/* where the photo stands on a club / tournament slide (the idle stage's photo area) */
+.hcw-panel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--hcw-surface);
+}
+
+/* ------------------------------------------------------------------ name block */
+.hcw-name {
+  position: absolute;
+  z-index: 3;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: 10px;
+  color: #ffffff;
+}
+.hcw-name[data-dim] {
+  color: var(--hcw-muted);
+}
+.hcw-pos {
+  margin-bottom: 6px;
+}
+.hcw-first {
+  font-weight: 700;
+  font-size: 56px;
+  line-height: 1;
+}
+.hcw-sur {
+  width: 100%;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------------ hero band */
+.hcw-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  background: var(--hcw-s2);
+}
+.hcw-band-fill {
+  position: absolute;
+  inset: 0;
+}
+.hcw-band-in {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 34px;
+  padding: 0 var(--hcw-x) 10px;
+}
+.hcw-bid {
+  display: flex;
+  align-items: flex-end;
+  gap: 18px;
+}
+.hcw-num {
+  display: inline-flex;
+  align-items: flex-end;
+  font-weight: 900;
+  line-height: 0.74;
+  letter-spacing: -0.02em;
+  padding-top: 0.04em;
+  white-space: nowrap;
+  transform-origin: 0% 60%;
+}
+.hcw-num-plus {
+  display: inline-block;
+  width: 0.56em;
+  text-align: left;
+}
+.hcw-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+.hcw-side-label {
+  color: inherit;
+  opacity: 0.72;
+}
+.hcw-unit {
+  font-weight: 800;
+  font-size: 48px;
+  line-height: 0.8;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.hcw-timer {
+  display: block;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform-origin: 0% 60%;
+}
+.hcw-timer-box {
+  display: block;
+}
+.hcw-timer[data-warn] .hcw-timer-box {
+  padding: 0.06em 0.14em;
+  background: #ffffff;
+  color: var(--hcw-bad);
+}
+.hcw-leader {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  min-height: 108px;
+}
+.hcw-leader-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.hcw-leader-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 700;
+  color: inherit;
+  opacity: 0.6;
+  white-space: nowrap;
+}
+.hcw-timebar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 12px;
+}
+.hcw-timebar-in {
+  height: 100%;
+  background: currentColor;
+  opacity: 0.85;
+  transform-origin: 0 50%;
+}
+.hcw-blank {
+  font-weight: 900;
+  font-size: 130px;
+  line-height: 0.8;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  color: var(--hcw-muted);
+}
+
+/* ------------------------------------------------------------------ bid rows (the stream) */
+.hcw-rows {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.hcw-rows-label {
+  display: block;
+  height: 54px;
+}
+.hcw-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--hcw-muted);
+}
+.hcw-row[data-top] {
+  color: #ffffff;
+}
+.hcw-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-row-amt {
+  flex: none;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ------------------------------------------------------------------ purse ribbon cells */
+.hcw-purses {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  padding: 0 var(--hcw-x);
+  background: var(--hcw-surface);
+}
+.hcw-purse {
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 0 14px;
+  border-left: 1px solid var(--hcw-line);
+  color: #ffffff;
+  text-align: center;
+}
+.hcw-purse:first-child {
+  border-left: 0;
+}
+.hcw-purse-tok {
+  width: 100%;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: center;
+}
+.hcw-clubs .hcw-purse,
+.hcw-sum-grid .hcw-purse {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-purse-crest {
+  flex-direction: row;
+}
+
+/* ------------------------------------------------------------------ the sold ceremony */
+.hcw-field {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.hcw-stripe {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 24px;
+}
+.hcw-sold-photo {
+  position: absolute;
+  left: 0;
+  right: 0;
+  overflow: hidden;
+  background: var(--hcw-bg);
+}
+.hcw-sold-name {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  bottom: 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #ffffff;
+}
+.hcw-sold-team {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+.hcw-sold-label {
+  font-weight: 700;
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.hcw-sold-club {
+  display: flex;
+  align-items: center;
+  gap: 30px;
+}
+.hcw-sold-teamname {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.hcw-price {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 0 var(--hcw-x);
+  background: #ffffff;
+  color: var(--hcw-bg);
+}
+.hcw-price-num {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+.hcw-price-unit {
+  font-weight: 800;
+  font-size: 52px;
+  line-height: 0.8;
+  letter-spacing: 0.02em;
+  padding-bottom: 6px;
+}
+.hcw-price-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 14px;
+  text-align: right;
+}
+.hcw-price-side .hcw-label {
+  color: var(--hcw-bg);
+  opacity: 0.7;
+}
+.hcw-price-side-num {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 56px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ rivalry */
+.hcw-derby-club {
+  display: flex;
+  align-items: center;
+  gap: 32px;
+}
+.hcw-tag {
+  position: absolute;
+  z-index: 3;
+  right: var(--hcw-x);
+  transform: translateY(-50%);
+  padding: 0.4em 0.7em;
+  background: var(--hcw-bad);
+  color: #ffffff;
+  font-weight: 800;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ squads table */
+.hcw-table {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.hcw-trow {
+  display: grid;
+  align-items: center;
+  column-gap: 22px;
+  padding: 0 var(--hcw-x);
+  font-weight: 700;
+  line-height: 1;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+.hcw-trow + .hcw-trow:not([data-lead]) {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-trow[data-lead] + .hcw-trow {
+  border-top: 0;
+}
+.hcw-th {
+  height: 50px;
+  align-items: start;
+}
+.hcw-th .hcw-label:nth-child(3),
+.hcw-th .hcw-label:nth-child(4) {
+  text-align: right;
+}
+.hcw-trow-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-trow[data-lead] .hcw-trow-name {
+  font-weight: 800;
+}
+.hcw-trow-n,
+.hcw-trow-amt {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hcw-trow-n {
+  opacity: 0.72;
+}
+
+/* ------------------------------------------------------------------ outro share line */
+.hcw-share {
+  position: absolute;
+  left: var(--hcw-x);
+  right: var(--hcw-x);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-share-url {
+  width: 100%;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ summary */
+.hcw-sum {
+  position: absolute;
+  inset: 0;
+}
+.hcw-sum-stats {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.hcw-sum-stat {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 0 var(--hcw-x);
+  color: #ffffff;
+}
+.hcw-sum-stat + .hcw-sum-stat:not([data-lead]) {
+  border-top: 1px solid var(--hcw-line);
+}
+.hcw-sum-stat[data-lead] + .hcw-sum-stat {
+  border-top: 0;
+}
+.hcw-sum-txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hcw-sum-l {
+  font-size: 21px;
+}
+.hcw-sum-stat[data-lead] .hcw-sum-l {
+  color: inherit;
+  opacity: 0.75;
+}
+.hcw-sum-d {
+  font-weight: 700;
+  font-size: 30px;
+  line-height: 1.05;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-sum-v {
+  flex: none;
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 38px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-l {
+  font-size: 25px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-d {
+  font-size: 32px;
+}
+.hcw-sum[data-roomy='1'] .hcw-sum-v {
+  font-size: 50px;
+}
+.hcw-sum-gl {
+  position: absolute;
+  left: var(--hcw-x);
+  font-size: 21px;
+}
+.hcw-sum-sq {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 14px;
+  padding: 0 18px;
+  text-align: left;
+}
+.hcw-sum-sq:nth-child(odd) {
+  border-left: 0;
+}
+.hcw-sum-sq:nth-child(odd):first-child,
+.hcw-sum-grid .hcw-sum-sq:nth-child(odd) {
+  padding-left: 0;
+}
+.hcw-sum-sq-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hcw-sum-sq-tok {
+  font-family: var(--hcw-mono);
+  font-weight: 700;
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.hcw-sum-sq-n {
+  font-family: var(--hcw-mono);
+  font-weight: 500;
+  font-size: 22px;
+  line-height: 1;
+  opacity: 0.72;
+}
+.hcw-sum-more .hcw-label {
+  font-size: 20px;
+  white-space: normal;
+}
+
+/* ==========================================================================
+   Entrances: the stage's own beats. Never when data-still="1" (PNG export).
+   chase = the 12-step LED reveal; cut = appears on its beat, no travel; settle = the photo
+   landing from 1.06; pop = the bid number arriving at 1.16; rise = the sold field growing out
+   of the hero band; crest = the roundel landing; drop = the newest bid row sliding in from above (inside the clipped stream).
+   ========================================================================== */
+.hcw[data-still='0'] .hcw-a-chase {
+  animation: hcw-chase 360ms steps(12, end) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-cut {
+  animation: hcw-cut 1ms steps(1, end) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-settle {
+  animation: hcw-settle 300ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-pop {
+  animation: hcw-pop 220ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-rise {
+  animation: hcw-rise 320ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-crest {
+  animation: hcw-crest 200ms var(--ease-snap) var(--d, 0ms) both;
+}
+.hcw[data-still='0'] .hcw-a-drop {
+  animation: hcw-drop 180ms var(--ease-snap) var(--d, 0ms) both;
+}
+@keyframes hcw-chase {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes hcw-cut {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes hcw-settle {
+  from {
+    transform: scale(1.06);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+@keyframes hcw-pop {
+  0% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+  1% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hcw-rise {
+  from {
+    clip-path: inset(52.6% 0 25.5% 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+@keyframes hcw-crest {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  1% {
+    opacity: 1;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes hcw-drop {
+  from {
+    opacity: 1;
+    transform: translateY(-100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hcw[data-still='0'] * {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+  }
+}

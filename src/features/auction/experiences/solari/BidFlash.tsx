@@ -2,8 +2,10 @@ import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import type { BidEvent, OverlayProps } from '../types';
 import { monogram } from '../../live';
+import { useTeamBadge } from '../../console/TeamBadge';
 import { CrestTile, FlapRow, ReducedCtx, boardName, later, tilesEm, useBox } from './Flap';
 import { AMBER, fillOf } from './parts';
+import { stageClearTimeout, stagePerfNow, stageTimeout } from '../../live/stageClock';
 
 /**
  * The bid slat: the bidding team's colour wipes across the name block (never the photo, never
@@ -64,19 +66,20 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
   const name = boardName(team?.name ?? 'BID');
   const valueStr = String(Math.max(0, Math.round(event.amount)));
   const fill = team ? fillOf(team) : 'var(--accent)';
+  const badge = useTeamBadge(team);
 
-  const prev = useMemo(() => (performance.now() < lastSlat.until ? lastSlat : null), []);
+  const prev = useMemo(() => (stagePerfNow() < lastSlat.until ? lastSlat : null), []);
   const inPlace = isBurst || Boolean(prev);
   const fromValue = prev?.value ?? (event.previousAmount != null ? String(event.previousAmount) : '');
 
   const [leaving, setLeaving] = useState(false);
   useEffect(() => {
-    lastSlat = { value: valueStr, until: performance.now() + exitAt };
+    lastSlat = { value: valueStr, until: stagePerfNow() + exitAt };
     const a = later(exitAt, () => setLeaving(true));
-    const b = window.setTimeout(onDone, total);
+    const b = stageTimeout(onDone, total);
     return () => {
       a();
-      window.clearTimeout(b);
+      stageClearTimeout(b);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -122,7 +125,7 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
   const tile = { bg: 'var(--flap)', ink: 'var(--ink)', fast: true, weight: 7 as const };
   const chip = team ? (
     <span className="shrink-0 inline-flex" style={{ fontSize: geo?.twoRow ? Fn * 1.1 : Fv }}>
-      <CrestTile label={monogram(team.name)} fill="var(--flap)" ink="var(--ink)" style={{ boxShadow: `inset 0.1em 0 0 ${fill}` }} />
+      <CrestTile label={monogram(team.name)} fill="var(--flap)" ink="var(--ink)" badge={badge} style={badge.kind === 'logo' ? undefined : { boxShadow: `inset 0.1em 0 0 ${fill}` }} />
     </span>
   ) : null;
   const nameRow = (

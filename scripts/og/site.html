@@ -1,0 +1,279 @@
+<!doctype html>
+<!--
+  Link-preview card for the site pages (docs/design/LINK_PREVIEWS.md, WP3).
+  Open with ?page=<home|login|signup|dashboard|platform|legal|default>; scripts/og/render.mjs
+  screenshots it at 1200x630 into public/og/site/<page>.png.
+  Look: the Deadline Day stage (the default theme): night-blue ground, volt strap, sheared plates,
+  Sofia Sans Extra Condensed italic. Everything that matters sits inside the central 1000x520.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Tourney OG card</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans+Extra+Condensed:ital,wght@1,800;1,900&family=Sofia+Sans:wght@500;600&display=block" rel="stylesheet" />
+<style>
+  :root {
+    --bg: #0A0E1F;
+    --surface: #121833;
+    --surface-2: #1B2347;
+    --ink: #F4F6FF;
+    --muted: #A9B1D3;
+    --accent: #E9F425;
+    --accent-2: #FF4B1F;
+    --display: 'Sofia Sans Extra Condensed', 'Arial Narrow', sans-serif;
+    --body: 'Sofia Sans', 'Helvetica Neue', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1200px; height: 630px; overflow: hidden; background: var(--bg); }
+  .card {
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background:
+      radial-gradient(ellipse 720px 520px at 18% 110%, rgb(27 35 71 / 0.85), transparent 70%),
+      var(--bg);
+    color: var(--ink);
+  }
+  /* The volt strap: a sheared slab running off the right edge, with an orange cut on its left side. */
+  .strap {
+    position: absolute;
+    top: -40px;
+    bottom: -40px;
+    left: 812px;
+    right: -120px;
+    background: var(--accent);
+    transform: skewX(-7deg);
+  }
+  .cut {
+    position: absolute;
+    top: -40px;
+    bottom: -40px;
+    left: 780px;
+    width: 14px;
+    background: var(--accent-2);
+    transform: skewX(-7deg);
+  }
+  .motif {
+    position: absolute;
+    left: 840px;
+    top: 135px;
+    width: 300px;
+    height: 360px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .motif svg { width: 100%; height: 100%; overflow: visible; }
+
+  .copy {
+    position: absolute;
+    left: 100px;
+    top: 64px;
+    width: 620px;
+    height: 502px;
+    display: flex;
+    flex-direction: column;
+  }
+  .wordmark {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 900;
+    font-size: 54px;
+    line-height: 1;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+  .wordmark::before {
+    content: '';
+    width: 26px;
+    height: 26px;
+    background: var(--accent-2);
+    clip-path: polygon(7px 0, 100% 0, calc(100% - 7px) 100%, 0 100%);
+  }
+  .headline-box {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    min-height: 0;
+  }
+  h1 {
+    font-family: var(--display);
+    font-style: italic;
+    font-weight: 900;
+    line-height: 0.88;
+    letter-spacing: -0.005em;
+    text-transform: uppercase;
+    text-wrap: balance;
+    padding-right: 12px; /* italic overhang */
+  }
+  h1 em { font-style: italic; color: var(--accent); }
+  .sub {
+    font-family: var(--body);
+    font-weight: 500;
+    font-size: 33px;
+    line-height: 1.2;
+    color: var(--muted);
+    max-width: 600px;
+    text-wrap: balance;
+  }
+</style>
+</head>
+<body>
+<main class="card" id="card">
+  <div class="cut"></div>
+  <div class="strap"></div>
+  <div class="motif" id="motif"></div>
+  <section class="copy">
+    <div class="wordmark">Tourney</div>
+    <div class="headline-box"><h1 id="headline"></h1></div>
+    <p class="sub" id="sub"></p>
+  </section>
+</main>
+<script>
+  const PRODUCT = 'Run your football tournament <em>and live player auction</em>';
+  const PRODUCT_SUB = 'Auction, fixtures, live scores and standings, all in one place.';
+  const PAGES = {
+    home: { h: PRODUCT, sub: PRODUCT_SUB, motif: 'ballGavel' },
+    default: { h: PRODUCT, sub: PRODUCT_SUB, motif: 'ballGavel' },
+    login: { h: 'Sign in <em>to Tourney</em>', sub: 'Your tournaments, auctions and teams.', motif: 'ball' },
+    signup: { h: 'Create your <em>tournament</em>', sub: 'Import players, auction them live, play it out.', motif: 'trophy' },
+    dashboard: { h: 'Your <em>tournaments</em>', sub: 'Auctions, fixtures and standings in one place.', motif: 'bracket' },
+    platform: { h: 'Platform <em>admin</em>', sub: 'Organisers, tournaments and settings across Tourney.', motif: 'pitch' },
+    legal: { h: 'Privacy <em>and terms</em>', sub: 'How Tourney handles your data, and the rules of use.', motif: 'shield' },
+  };
+
+  const NAVY = '#0A0E1F';
+  const pt = (r, deg) => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  const poly = pts => pts.map(p => p.map(n => n.toFixed(2)).join(',')).join(' ');
+
+  /** A classic black-and-white football, drawn around (0,0) with radius R. */
+  function ball(R, sw) {
+    const angles = [0, 1, 2, 3, 4].map(k => -90 + 72 * k);
+    const centre = angles.map(a => pt(R * 0.34, a));
+    const rimPentR = R * 0.3;
+    const rimPentC = R * 0.93;
+    const rim = angles.map(a => {
+      const [cx, cy] = pt(rimPentC, a);
+      // one vertex points back at the centre
+      return [0, 1, 2, 3, 4].map(j => {
+        const [x, y] = pt(rimPentR, a + 180 + 72 * j);
+        return [cx + x, cy + y];
+      });
+    });
+    let s = `<defs><clipPath id="ballclip"><circle r="${R}"/></clipPath></defs>`;
+    s += `<circle r="${R}" fill="#F4F6FF"/>`;
+    s += `<g clip-path="url(#ballclip)" stroke="${NAVY}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round">`;
+    s += `<polygon points="${poly(centre)}" fill="${NAVY}"/>`;
+    rim.forEach(p => (s += `<polygon points="${poly(p)}" fill="${NAVY}"/>`));
+    angles.forEach((a, k) => {
+      // spoke: centre pentagon vertex to the rim pentagon's inner vertex
+      s += `<line x1="${centre[k][0]}" y1="${centre[k][1]}" x2="${rim[k][0][0]}" y2="${rim[k][0][1]}"/>`;
+      // seam between neighbouring rim pentagons, out to the edge
+      const a1 = rim[k][1];
+      const b1 = rim[(k + 1) % 5][4];
+      const edge = pt(R * 1.05, a + 36);
+      s += `<polyline fill="none" points="${poly([a1, pt(R * 0.86, a + 36), b1])}"/>`;
+      s += `<line x1="${pt(R * 0.86, a + 36)[0]}" y1="${pt(R * 0.86, a + 36)[1]}" x2="${edge[0]}" y2="${edge[1]}"/>`;
+    });
+    s += `</g><circle r="${R}" fill="none" stroke="${NAVY}" stroke-width="${sw * 1.4}"/>`;
+    return s;
+  }
+
+  /** An auctioneer's gavel: head centred on (0,0) lying along x, handle running up `len`. */
+  function gavel(len) {
+    return `<g fill="${NAVY}">
+      <rect x="-11" y="${-len}" width="22" height="${len}" rx="11"/>
+      <rect x="-56" y="-26" width="112" height="52" rx="9"/>
+      <rect x="-68" y="-34" width="24" height="68" rx="7"/>
+      <rect x="44" y="-34" width="24" height="68" rx="7"/>
+    </g>`;
+  }
+
+  const MOTIFS = {
+    ball: () => `<svg viewBox="-150 -180 300 360"><g transform="translate(0,0)">${ball(128, 7)}</g></svg>`,
+    // The gavel comes down on the ball: head flat on its upper-right shoulder, handle pointing out.
+    ballGavel: () => {
+      const R = 96, cx = -22, cy = 52, at = -58;
+      const [hx, hy] = pt(R + 40, at);
+      return `<svg viewBox="-150 -180 300 360">
+        <g transform="translate(${cx},${cy})">${ball(R, 6)}</g>
+        <g transform="translate(${cx + hx},${cy + hy}) rotate(${at + 90})">${gavel(128)}</g>
+      </svg>`;
+    },
+    trophy: () => `<svg viewBox="-150 -180 300 360"><g fill="${NAVY}">
+        <path d="M-84 -140 H84 V-60 C84 6 46 44 0 50 C-46 44 -84 6 -84 -60 Z"/>
+        <path d="M-84 -116 H-128 V-82 C-128 -40 -104 -16 -72 -10 L-66 -34 C-90 -40 -102 -56 -102 -82 V-92 H-84 Z"/>
+        <path d="M84 -116 H128 V-82 C128 -40 104 -16 72 -10 L66 -34 C90 -40 102 -56 102 -82 V-92 H84 Z"/>
+        <rect x="-16" y="48" width="32" height="54"/>
+        <rect x="-66" y="100" width="132" height="26" rx="4"/>
+        <rect x="-88" y="132" width="176" height="34" rx="4"/>
+      </g>
+      <path d="M0 -112 L10 -86 L38 -86 L16 -70 L24 -44 L0 -60 L-24 -44 L-16 -70 L-38 -86 L-10 -86 Z" fill="#E9F425"/>
+      </svg>`,
+    bracket: () => {
+      const st = `stroke="${NAVY}" stroke-width="10" fill="none" stroke-linejoin="miter" stroke-linecap="square"`;
+      const slot = (x, y, w) => `<rect x="${x}" y="${y - 17}" width="${w}" height="34" fill="${NAVY}"/>`;
+      const r1 = [-138, -62, 62, 138];
+      const r2 = [-100, 100];
+      return `<svg viewBox="-150 -180 300 360">
+        ${r1.map(y => slot(-140, y, 84)).join('')}
+        ${r2.map(y => slot(-34, y, 84)).join('')}
+        <rect x="72" y="-24" width="68" height="48" fill="${NAVY}"/>
+        <path d="M-56 -138 H-46 V-62 H-56 M-46 -100 H-34" ${st}/>
+        <path d="M-56 62 H-46 V138 H-56 M-46 100 H-34" ${st}/>
+        <path d="M50 -100 H60 V100 H50 M60 0 H72" ${st}/>
+        <path d="M106 -9 l5 10 l11 1.6 l-8 7.8 l1.9 11 l-9.9 -5.2 l-9.9 5.2 l1.9 -11 l-8 -7.8 l11 -1.6 z" fill="#E9F425" transform="translate(0,-2)"/>
+      </svg>`;
+    },
+    pitch: () => {
+      const st = `stroke="${NAVY}" stroke-width="9" fill="none"`;
+      return `<svg viewBox="-150 -180 300 360">
+        <rect x="-110" y="-160" width="220" height="320" ${st}/>
+        <line x1="-110" y1="0" x2="110" y2="0" ${st}/>
+        <circle r="40" ${st}/><circle r="8" fill="${NAVY}"/>
+        <rect x="-56" y="-160" width="112" height="56" ${st}/>
+        <rect x="-56" y="104" width="112" height="56" ${st}/>
+        <rect x="-26" y="-160" width="52" height="22" ${st}/>
+        <rect x="-26" y="138" width="52" height="22" ${st}/>
+      </svg>`;
+    },
+    shield: () => `<svg viewBox="-150 -180 300 360">
+        <path d="M0 -150 L112 -110 V-10 C112 70 60 124 0 150 C-60 124 -112 70 -112 -10 V-110 Z" fill="${NAVY}"/>
+        <path d="M-48 -4 L-14 32 L54 -42" stroke="#E9F425" stroke-width="22" fill="none" stroke-linecap="square"/>
+      </svg>`,
+  };
+
+  const key = new URLSearchParams(location.search).get('page') || 'default';
+  const page = PAGES[key] || PAGES.default;
+  document.title = `og:${key}`;
+  const h1 = document.getElementById('headline');
+  h1.innerHTML = page.h;
+  document.getElementById('sub').textContent = page.sub;
+  document.getElementById('motif').innerHTML = MOTIFS[page.motif]();
+
+  /** Biggest headline size (up to 156px) that fits the box without breaking a word. */
+  function fit() {
+    const box = h1.parentElement;
+    for (let size = 156; size >= 60; size -= 2) {
+      h1.style.fontSize = size + 'px';
+      if (h1.scrollWidth <= box.clientWidth + 1 && h1.offsetHeight <= box.clientHeight - 16) break;
+    }
+  }
+  window.ogReady = Promise.all([
+    document.fonts.load('italic 900 40px "Sofia Sans Extra Condensed"'),
+    document.fonts.load('500 20px "Sofia Sans"'),
+  ])
+    .then(loaded => document.fonts.ready.then(() => loaded))
+    .then(loaded => {
+      fit();
+      return { page: key, fonts: loaded.every(faces => faces.length > 0), headlinePx: parseFloat(h1.style.fontSize) };
+    });
+</script>
+</body>
+</html>

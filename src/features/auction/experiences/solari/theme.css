@@ -35,6 +35,10 @@
   --sf-texture: none;
 }
 
+/* Club badge in a crest tile's place: the logo alone (no tile, stripe or seam); a wide wordmark
+   gets a wider slot (two flaps' worth) so it does not shrink to a sliver. */
+.sf-badge-tile[data-badge-shape='wide'] { width: 1.45em !important; }
+
 /* Restyles live in the components layer so Tailwind utilities (absolute, hidden,
    sm:inline-flex...) still win. Keep the layer order even if parsed before index.css. */
 @layer theme, base, components, utilities;

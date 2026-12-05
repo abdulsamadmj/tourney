@@ -5,21 +5,25 @@ import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { SoundToggle, SoundUnlockHint, claimOnce } from '@/lib/sfx';
-import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
+import { NarratorToggle, useAnnouncer, type AnnouncerContext } from '@/lib/announcer';
 import { canVibrate, haptic } from '@/lib/haptics';
 import {
   AuctionOverlayHost,
   useAuctionIntensity,
   eventCueKey,
   type AuctionEvent,
+  type LiveAuctionState,
   useKiosk,
+  useBadgePreload,
   useLiveAuction,
   useOverlayQueue,
   usePrefersReducedMotion,
+  useStageFrozen,
 } from './live';
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 import { useSoundboardSfx } from './useSoundboardSfx';
+import { WrappedQrBadge, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -39,7 +43,7 @@ function usePublicHaptics(events: AuctionEvent[]) {
 }
 
 /** Screen chrome (sound toggle) shows for a few seconds after pointer / key activity, like a video player. */
-function useChromeActive(ms = 2800): boolean {
+export function useChromeActive(ms = 2800): boolean {
   const [active, setActive] = useState(false);
   useEffect(() => {
     let t = 0;
@@ -58,36 +62,70 @@ function useChromeActive(ms = 2800): boolean {
   return active;
 }
 
+export interface LiveAuctionStageProps {
+  /** The auction to show: useLiveAuction() live, or a simulated state (the replay). */
+  live: LiveAuctionState;
+  /** Narrator context: 'screen' (default ON) live, 'replay' (default OFF) for the replay. */
+  narratorContext?: AnnouncerContext;
+  /**
+   * Live-only wiring, default true: soundboard presses from the admin's console, the reload on a
+   * new deploy while the ring is empty, and the demo dock. Off for the replay.
+   */
+  liveWiring?: boolean;
+  /** Changing it drops the overlays in flight and restarts the rounds layer (the replay seeking). */
+  resetKey?: string | number;
+  /** Extra chrome over the stage (the replay's controls). */
+  children?: React.ReactNode;
+}
+
 /**
- * Public full-viewport auction screen (/auction): the active experience's Stage,
- * its overlays (with sound, via the host), a small sound toggle that appears top-right on pointer
- * activity (kiosk: a first-gesture hint instead),
- * the demo dock (demo mode only) and a tiny link home. Never scrolls.
+ * The full-viewport auction stage for a given LiveAuctionState: the active experience's Stage,
+ * its overlays (with sound, via the host), the rounds layer, a small sound toggle that appears
+ * top-right on pointer activity (kiosk: a first-gesture hint instead), the demo dock (demo mode
+ * only) and a tiny link home. Never scrolls. LiveAuctionScreen feeds it the live auction; the
+ * replay (src/features/auction/replay) feeds it a simulated one.
  */
-export const LiveAuctionScreen: React.FC = () => {
+export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narratorContext = 'screen', liveWiring = true, resetKey, children }) => {
   const path = useTournamentPath();
-  const live = useLiveAuction();
+  // Club badges load before the first sale ceremony needs them (no pop-in mid-reveal; replay too).
+  useBadgePreload(live.teams);
   const { experience } = useTheme();
   const reducedMotion = usePrefersReducedMotion();
   const kiosk = useKiosk();
   const queue = useOverlayQueue(live.events, { hasNominatedIntro: Boolean(experience.NominatedIntro) });
   const Stage = experience.Stage;
   usePublicHaptics(live.events);
-  // Auctioneer narrator (TTS), default ON here; only the visible tab speaks.
+  // Auctioneer narrator (TTS), default ON on the screen (OFF in the replay); only the visible tab speaks.
   // Intensity (reads the bidding; drives the narrator and the theme hook). One per page.
   const intensity = useAuctionIntensity(live);
-  useAnnouncer(live, experience, { context: 'screen', intensity });
+  useAnnouncer(live, experience, { context: narratorContext, intensity });
   // Soundboard presses from the admin's soundboard console (every theme).
-  useSoundboardSfx(useOptionalTournament()?.tournament.id);
+  const tournamentId = useOptionalTournament()?.tournament.id;
+  useSoundboardSfx(liveWiring ? tournamentId : undefined);
   const chrome = useChromeActive();
+  // Stage time frozen (the replay paused): `data-paused` holds every CSS animation (src/index.css).
+  const frozen = useStageFrozen();
   // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
   // (packs / reveals mark themselves busy).
   const liveRef = useRef(live);
   liveRef.current = live;
-  useDeployReload(() => !liveRef.current.loading && !liveRef.current.auction?.current_player_id && phaseOf(liveRef.current.auction) !== 'randomiser');
+  useDeployReload(
+    () => !liveRef.current.loading && !liveRef.current.auction?.current_player_id && phaseOf(liveRef.current.auction) !== 'randomiser',
+    liveWiring ? undefined : { enabled: false },
+  );
+  // A seek: nothing in flight belongs to the new moment.
+  const { reset } = queue;
+  const firstReset = useRef(true);
+  useEffect(() => {
+    if (firstReset.current) {
+      firstReset.current = false;
+      return;
+    }
+    reset();
+  }, [resetKey, reset]);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction">
+    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction" data-paused={frozen ? '' : undefined}>
       {live.loading ? (
         <div className="h-full flex flex-col items-center justify-center gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-line border-t-accent animate-spin" />
@@ -98,7 +136,11 @@ export const LiveAuctionScreen: React.FC = () => {
       )}
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
-      <RoundsStage live={live} reducedMotion={reducedMotion} />
+      <RoundsStage key={resetKey} live={live} reducedMotion={reducedMotion} />
+      {/* Auction over: a small QR to the Wrapped story (subtle, over the final squads board) */}
+      {!live.loading && auctionFinished(live.auction) && hasRealSale(live.auctionPlayers) && (
+        <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} />
+      )}
 
       {!kiosk && (
         <Link
@@ -120,7 +162,7 @@ export const LiveAuctionScreen: React.FC = () => {
           <SoundToggle size={26} />
         </div>
       )}
-      {PUBLIC_DEMO && (
+      {PUBLIC_DEMO && liveWiring && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
           data-demo-badge=""
@@ -130,9 +172,16 @@ export const LiveAuctionScreen: React.FC = () => {
         </span>
       )}
       <CommentaryCredit />
-      <DemoDock hideToggle={kiosk} />
+      {liveWiring && <DemoDock hideToggle={kiosk} />}
+      {children}
     </div>
   );
+};
+
+/** Public full-viewport auction screen (/auction): the stage, fed by the live auction. */
+export const LiveAuctionScreen: React.FC = () => {
+  const live = useLiveAuction();
+  return <LiveAuctionStage live={live} />;
 };
 
 export default LiveAuctionScreen;
