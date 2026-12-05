@@ -204,7 +204,7 @@ export const PressRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, sta
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Matchday Press squads board: the final edition, every squad typeset in its own column. */
-export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { w: vw, h: vh } = useViewport();
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
@@ -221,7 +221,7 @@ export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) 
   const nameFs = Math.max(10, Math.min(rowH * 0.62, (colW - vw * 0.016 - 34) / (longest * 0.52 + 1.7)));
   const total = teams.reduce((s, t) => s + (t.members?.length ?? 0), 0);
   return (
-    <motion.div className="mpr-bd mpr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="">
+    <motion.div className="mpr-bd mpr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <div className="mpr-bd-page">
         <header className="mpr-mast">
           <div className="mpr-mast-top mp-mono">
@@ -235,6 +235,7 @@ export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) 
               <span className="mp-mono">Window</span>
               <b className="mpr-ear-num">Closed</b>
             </div>
+            {headerAside}
           </div>
           <div className="mpr-mast-date mp-mono">
             <span>The Matchday Press</span>

@@ -206,7 +206,7 @@ export const DeadlineRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, 
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Deadline Day squads board: the window has shut, every squad confirmed, one column per club. */
-export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { w: vw, h: vh } = useViewport();
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
@@ -225,7 +225,7 @@ export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players 
   const colW = (vw * 0.95) / cols - vw * 0.016;
   const nameFs = Math.max(11, Math.min(rowH * 0.62, (colW - vw * 0.02 - 44) / (longest * 0.4 + 1.8)));
   return (
-    <motion.div className="ddr-bd ddr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="">
+    <motion.div className="ddr-bd ddr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <header className="ddr-strap">
         <span className="dd-plate dd-plate--hot ddr-breaking">
           <span className="dd-in">Window closed</span>
@@ -237,6 +237,7 @@ export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players 
         <span className="ddr-clock dd-mono" data-zero="">
           00:00
         </span>
+        {headerAside}
       </header>
       <div className="ddr-sb-grid" style={{ '--cols': cols, '--grows': gRows, '--row': `${rowH}px`, '--name': `${nameFs}px` } as React.CSSProperties}>
         {teams.map((t, ti) => {

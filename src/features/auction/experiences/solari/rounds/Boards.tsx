@@ -11,6 +11,7 @@ import { usePrefersReducedMotion } from '../../../live';
 import { FlapRow, ReducedCtx, Silk, boardName } from '../Flap';
 import { AMBER, Crest, fillOf, teamInk, two } from '../parts';
 import { boardSurname, clockText, fitTiles, tilesW } from './util';
+import { wrappedQrHeight } from '../../../wrapped/WrappedLinks';
 import './rounds.css';
 import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
 
@@ -236,7 +237,7 @@ const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
  * After the reveal: the full timetable. One departures panel per team, team name on team-colour
  * tiles, the squad by line (GK, DEF, MID, FWD), captain marked in amber.
  */
-export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { w: vw, h: vh } = useViewport();
   const reduced = usePrefersReducedMotion();
   const u = vh / 100;
@@ -246,7 +247,8 @@ export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
   const rowsOfTeams = Math.max(1, Math.ceil(k / cols));
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const pad = Math.round(vw * 0.022);
-  const headH = 9 * u;
+  // The header grows to hold the Auction Wrapped badge (headerAside) with a margin.
+  const headH = headerAside ? Math.max(9 * u, wrappedQrHeight(vh) + 16) : 9 * u;
   const blockH = (vh - headH - pad * 2 - 6) / rowsOfTeams;
   const blockW = (vw - pad * 2) / cols - pad;
   const rowH = Math.max(18, Math.min(4.4 * u, (blockH - 7 * u) / most));
@@ -254,7 +256,7 @@ export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
 
   return (
     <ReducedCtx.Provider value={reduced}>
-      <motion.div className="sfr-board sf-root" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15, ease: 'linear' }} data-squads-board="">
+      <motion.div className="sfr-board sf-root" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15, ease: 'linear' }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
         <header className="sfr-head" style={{ padding: `0 ${pad}px`, minHeight: headH }}>
           <span className="flex items-center" style={{ gap: '1.4vw' }}>
             <span style={{ fontSize: Math.min(4.6 * u, 52) }}>
@@ -262,7 +264,14 @@ export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
             </span>
             <Silk style={{ fontSize: Math.max(14, 2.2 * u) }}>{live.tournament?.name ?? 'Timetable'}</Silk>
           </span>
-          <Clock size={4.4 * u} />
+          {headerAside ? (
+            <span className="sfr-head-right">
+              <Clock size={4.4 * u} />
+              {headerAside}
+            </span>
+          ) : (
+            <Clock size={4.4 * u} />
+          )}
         </header>
         <div className="sf-dbl" />
         <main className="sfr-squads" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, padding: `${Math.round(2 * u)}px ${pad}px`, columnGap: pad, rowGap: Math.round(2.4 * u), overflow: vw < 700 ? 'auto' : undefined }}>

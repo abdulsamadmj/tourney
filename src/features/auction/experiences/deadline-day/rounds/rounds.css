@@ -572,3 +572,7 @@
 .ddr-sb-pos { flex: none; width: 2.1em; font-size: calc(var(--name) * 0.8); color: var(--accent); }
 .ddr-sb-player { flex: 1; min-width: 0; font-family: var(--font-display); font-weight: 800; font-style: italic; text-transform: uppercase; font-size: var(--name); line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ddr-sb-c { flex: none; font-size: calc(var(--row) * 0.46); padding: 0.1em 0.36em 0; background: var(--accent-2); color: var(--plate); transform: skewX(var(--shear)); }
+
+/* Auction Wrapped QR in the strap (SquadsBoardProps.headerAside): the strap grows to hold it. */
+.ddr-sb[data-aside] { grid-template-rows: max(var(--strap-h), calc(var(--wq-h) + 12px)) minmax(0, 1fr) var(--tick-h); }
+.ddr-sb[data-aside] .ddr-strap > [data-wrapped-qr] { margin-left: 1vw; }

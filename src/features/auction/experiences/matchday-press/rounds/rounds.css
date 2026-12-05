@@ -405,3 +405,6 @@
 .mpr-sb-pos { flex: none; width: 2.6em; font-size: calc(var(--name) * 0.62); color: var(--mp-verm-ink); }
 .mpr-sb-player { flex: 1; min-width: 0; font-family: var(--font-display); font-weight: 800; font-stretch: 75%; text-transform: uppercase; letter-spacing: 0; font-size: var(--name); line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mpr-sb-team li em { flex: none; font-size: calc(var(--name) * 0.9); color: var(--mp-verm-ink); }
+
+/* Auction Wrapped QR in the masthead (SquadsBoardProps.headerAside), right of the ear. */
+.mpr-sb[data-aside] .mpr-mast-title > [data-wrapped-qr] { align-self: center; }

@@ -295,3 +295,7 @@
   .sfr-row[data-hit]::after,
   .sfr-row[data-lock] .sfr-sweep { animation: none; opacity: 0; }
 }
+
+/* Auction Wrapped QR beside the clock (SquadsBoardProps.headerAside). */
+.sfr-board[data-aside] { --wq-mr: max(0px, calc(70px - 2.2vw)); }
+.sfr-board[data-aside] .sfr-head-right { gap: 1.6vw; }

@@ -152,7 +152,7 @@ function membersOf(team: Team, players: Map<string, Player>): Member[] {
 }
 
 /** After the reveal: every club's team sheet, a colour block head over a white list (shirt number, name, position). */
-export const KitSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const KitSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const teams = live.teams;
   const n = teams.length;
   const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5;
@@ -161,10 +161,11 @@ export const KitSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) =>
   const pageH = (83 - (rows - 1) * 2.4) / rows;
   const rowH = Math.min(4.8, (pageH - 9) / most);
   return (
-    <motion.div className="klr-board klr-sb" style={{ ['--klr-cols' as string]: cols, ['--klr-row-h' as string]: `${rowH}vh` } as React.CSSProperties} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} data-squads-board="">
+    <motion.div className="klr-board klr-sb" style={{ ['--klr-cols' as string]: cols, ['--klr-row-h' as string]: `${rowH}vh` } as React.CSSProperties} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <header className="klr-sb-top">
         <span className="klr-sb-title">The squads</span>
         <span className="klr-label">{live.tournament?.name ?? ''}</span>
+        {headerAside && <span className="klr-sb-aside">{headerAside}</span>}
       </header>
       <div className="klr-sb-grid">
         {teams.map((t, ti) => {

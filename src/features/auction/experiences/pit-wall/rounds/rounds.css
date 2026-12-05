@@ -815,7 +815,12 @@
 }
 
 /* ---------------------------------------------------------------- final classification */
-.pwr-fb { grid-template-rows: max(40px, calc(var(--u) * 7)) minmax(0, 1fr); }
+/* Header height (also in the rows' --fb-rh, Boards.tsx); taller with the Auction Wrapped QR. */
+.pwr-fb { --pwr-fb-head: max(40px, calc(var(--u) * 7)); grid-template-rows: var(--pwr-fb-head) minmax(0, 1fr); }
+.pwr-fb[data-aside] {
+  --pwr-fb-head: max(40px, calc(var(--u) * 7), calc(var(--wq-h) + 10px));
+  --wq-mr: max(0px, calc(40px - max(12px, calc(var(--u) * 2)) - var(--pad)));
+}
 .pwr-fb-grid { display: grid; gap: var(--pw-gap, 2px); min-height: 0; grid-auto-rows: minmax(0, 1fr); }
 .pwr-fb-team > .pwr-in { display: flex; flex-direction: column; gap: 2px; padding: 2px; background: var(--bg); }
 .pwr-fb-head {

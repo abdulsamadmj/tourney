@@ -603,3 +603,8 @@
 .klr-sb-name { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .klr-sb-c { background: var(--accent-2); color: #fff; font-family: var(--font-display); font-stretch: 75%; font-weight: 800; font-size: 0.78em; padding: 0.1em 0.4em; }
 .klr-sb-pos { font-family: var(--font-mono); font-weight: 700; font-size: 0.62em; color: var(--muted); width: 2.6em; text-align: right; }
+
+/* Auction Wrapped QR (SquadsBoardProps.headerAside), right-aligned in the title row; the board's
+   top padding gives back what the taller row takes. */
+.klr-sb[data-aside] { padding-top: 1.6vh; gap: 2vh; --wq-mr: max(0px, calc(70px - 3vw)); }
+.klr-sb-aside { margin-left: auto; align-self: center; display: flex; }

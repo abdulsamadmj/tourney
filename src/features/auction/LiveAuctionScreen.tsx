@@ -23,7 +23,7 @@ import {
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 import { useSoundboardSfx } from './useSoundboardSfx';
-import { WrappedQrBadge, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
+import { WrappedQrBadge, wrappedQrPlacement } from './wrapped/WrappedLinks';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -124,6 +124,11 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
     reset();
   }, [resetKey, reset]);
 
+  // Auction over with a real sale: a QR to the Auction Wrapped story, in the final squads board's
+  // header or top-right over the idle board (never over the randomiser or the squad reveal).
+  const wrappedAt = live.loading ? null : wrappedQrPlacement(live.auction, live.auctionPlayers);
+  const wrappedUrl = wrappedAt ? `${window.location.origin}${path('/wrapped')}` : null;
+
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction" data-paused={frozen ? '' : undefined}>
       {live.loading ? (
@@ -136,11 +141,13 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
       )}
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
-      <RoundsStage key={resetKey} live={live} reducedMotion={reducedMotion} />
-      {/* Auction over: a small QR to the Wrapped story (subtle, over the final squads board) */}
-      {!live.loading && auctionFinished(live.auction) && hasRealSale(live.auctionPlayers) && (
-        <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} />
-      )}
+      <RoundsStage
+        key={resetKey}
+        live={live}
+        reducedMotion={reducedMotion}
+        squadsAside={wrappedUrl && wrappedAt === 'header' ? <WrappedQrBadge url={wrappedUrl} /> : undefined}
+      />
+      {wrappedUrl && wrappedAt === 'corner' && <WrappedQrBadge url={wrappedUrl} corner />}
 
       {!kiosk && (
         <Link

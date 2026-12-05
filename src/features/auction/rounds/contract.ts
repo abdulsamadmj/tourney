@@ -69,6 +69,12 @@ export interface RandomiserBoardProps {
 export interface SquadsBoardProps {
   live: LiveAuctionState;
   players: Map<string, Player>;
+  /**
+   * Extra content for the board's header, right-aligned in the theme's header band (the Auction
+   * Wrapped QR badge once the auction is over). `--wq-h` tall: the theme makes its header at
+   * least that tall so it never sits over a squad. Mark the board root `data-aside` when given.
+   */
+  headerAside?: React.ReactNode;
 }
 
 /**

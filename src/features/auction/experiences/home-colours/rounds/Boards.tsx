@@ -149,7 +149,7 @@ export const HomeRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, stat
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Home Colours final squads: one column per team, headed by its colour band, rows banded. */
-export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { h: vh } = useViewport();
   const teams = live.teams;
   const n = teams.length;
@@ -159,10 +159,17 @@ export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) =
   const colH = (vh * 0.86) / rows;
   const rowH = Math.max(16, Math.min(vh * 0.062, (colH - vh * 0.14) / most));
   return (
-    <motion.div className="hcr hcr-board hcr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="">
+    <motion.div className="hcr hcr-board hcr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <header className="hcr-sb-head">
         <span className="hcr-sb-title">The squads</span>
-        <span className="hcr-label">{live.tournament?.name ?? ''}</span>
+        {headerAside ? (
+          <span className="hcr-sb-right">
+            <span className="hcr-label">{live.tournament?.name ?? ''}</span>
+            {headerAside}
+          </span>
+        ) : (
+          <span className="hcr-label">{live.tournament?.name ?? ''}</span>
+        )}
       </header>
       <div className="hcr-sb-grid" style={{ '--cols': cols, '--row-h': `${rowH}px` } as React.CSSProperties}>
         {teams.map((t, ti) => {

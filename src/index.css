@@ -128,3 +128,60 @@ body {
 [data-screen='live-auction'][data-paused] *::after {
   animation-play-state: paused !important;
 }
+
+/*
+ * Auction Wrapped QR badge (WrappedQrBadge, src/features/auction/wrapped/WrappedLinks.tsx). Its
+ * height `--wq-h` is set on the stage root so each theme's squads-board header can make room for
+ * it (and wrappedQrHeight() mirrors it in px). The QR is the height less the padding: ≈ 82 px at
+ * 1080p, at least 56 px.
+ */
+[data-screen='live-auction'] {
+  --wq-h: clamp(74px, 9.4vh, 136px);
+}
+.wq-badge {
+  flex: none;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--wq-h) * 0.1);
+  height: var(--wq-h);
+  padding: 5px calc(var(--wq-h) * 0.14) 5px 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font-style: normal;
+  text-align: left;
+  letter-spacing: normal;
+  white-space: nowrap;
+  /* A theme whose header runs close to the right edge sets --wq-mr so the badge clears the sound
+     toggles (top-right, about 70 px wide, shown on pointer activity). */
+  margin-right: var(--wq-mr, 0px);
+}
+.wq-badge-code {
+  flex: none;
+  padding: 4px;
+  border-radius: 4px;
+  background: #fff;
+  line-height: 0;
+}
+.wq-badge-svg {
+  display: block;
+  width: calc(var(--wq-h) - 18px);
+  height: calc(var(--wq-h) - 18px);
+}
+.wq-badge-text { line-height: 1.15; }
+.wq-badge-title {
+  font-weight: 800;
+  font-size: max(12px, calc(var(--wq-h) * 0.17));
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.wq-badge-sub {
+  margin-top: 0.35em;
+  font-size: max(9px, calc(var(--wq-h) * 0.105));
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+}

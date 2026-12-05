@@ -149,7 +149,7 @@ export const TinkerRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, st
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Tinker final squads: every team as its own island on the sheet, players as a plain list. */
-export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { h: vh } = useViewport();
   const teams = live.teams;
   const n = teams.length;
@@ -159,7 +159,7 @@ export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
   const islandH = (vh * 0.74 - (rows - 1) * vh * 0.05) / rows;
   const rowH = Math.max(14, Math.min(vh * 0.062, (islandH - vh * 0.085) / most));
   return (
-    <motion.div className="tkr tkr-board tkr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-squads-board="">
+    <motion.div className="tkr tkr-board tkr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.27 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <div className="tkr-grid" aria-hidden />
       <header className="tkr-sb-head">
         <div className="tkr-sb-title">
@@ -168,7 +168,14 @@ export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
             the squads
           </span>
         </div>
-        <span className="tkr-label tkr-sb-meta">{live.tournament?.name ?? ''}</span>
+        {headerAside ? (
+          <span className="tkr-sb-right">
+            <span className="tkr-label tkr-sb-meta">{live.tournament?.name ?? ''}</span>
+            {headerAside}
+          </span>
+        ) : (
+          <span className="tkr-label tkr-sb-meta">{live.tournament?.name ?? ''}</span>
+        )}
       </header>
       <div className="tkr-sb-grid" style={{ '--cols': cols, '--row-h': `${rowH}px` } as React.CSSProperties}>
         {teams.map((t, ti) => {

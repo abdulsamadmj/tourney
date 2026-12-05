@@ -741,3 +741,6 @@
 .tkr-sb-team li .tkr-tag { width: 3.4em; text-align: center; font-size: 0.72em; padding: 0.2em 0; }
 .tkr-sb-pname { flex: 1; min-width: 0; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tkr-sb-cap { position: static; width: 1.3em; height: 1.3em; font-size: 0.7em; }
+
+/* Auction Wrapped QR right of the tournament name (SquadsBoardProps.headerAside). */
+.tkr-sb-right { display: flex; align-items: center; gap: 2vw; }

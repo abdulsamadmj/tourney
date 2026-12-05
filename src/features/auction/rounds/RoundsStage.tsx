@@ -69,6 +69,8 @@ const HeroCrest: React.FC<{ team: Team }> = ({ team }) => {
 export interface RoundsStageProps {
   live: LiveAuctionState;
   reducedMotion: boolean;
+  /** Passed to the final squads board's header (SquadsBoardProps.headerAside). */
+  squadsAside?: React.ReactNode;
 }
 
 /**
@@ -77,7 +79,7 @@ export interface RoundsStageProps {
  * reveal of the team on screen (restarted when step_at changes) and the final squads board.
  * Renders nothing during the auction itself.
  */
-export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion }) => {
+export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion, squadsAside }) => {
   const { PackOpening, SquadReveal, RandomiserBoard, SquadsBoard } = useRoundsVisuals();
   const phase = phaseOf(live.auction);
   const { on: sound } = useSfxState();
@@ -120,7 +122,7 @@ export const RoundsStage: React.FC<RoundsStageProps> = ({ live, reducedMotion })
       );
     }
   } else if (phase === 'done') {
-    base = <SquadsBoard live={live} players={players} />;
+    base = <SquadsBoard live={live} players={players} headerAside={squadsAside} />;
   }
 
   let pack: React.ReactNode = null;
@@ -303,17 +305,25 @@ export const SharedRandomiserBoard: React.FC<BoardProps> = ({ live, state, playe
 
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
-export const SharedSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const SharedSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const { bg } = useThemeInk();
   const teams = live.teams;
   const n = teams.length;
   const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   return (
-    <motion.div className="rs-board rs-final" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.4 }} data-squads-board="">
+    <motion.div
+      className="rs-board rs-final"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.4 }}
+      data-squads-board=""
+      data-aside={headerAside ? '' : undefined}
+    >
       <header className="rs-top">
         <span className="rs-tag rd-display">The squads</span>
         <span className="rs-meta rd-label">{live.tournament?.name ?? ''}</span>
+        {headerAside && <span className="rs-aside">{headerAside}</span>}
       </header>
       <div className="rs-final-grid" style={{ '--rs-cols': cols, '--rs-rows': most, '--rs-grows': Math.max(1, Math.ceil(n / cols)) } as React.CSSProperties}>
         {teams.map((t, ti) => {

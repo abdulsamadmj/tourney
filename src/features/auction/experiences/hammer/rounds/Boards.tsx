@@ -178,7 +178,7 @@ function membersOf(team: Team, players: Map<string, Player>): Member[] {
  * After the reveal: the sale catalogue, one ivory page per club (team slab, crest, name, squad
  * size) listing every player by line, captain marked; on the dark saleroom ground.
  */
-export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const teams = live.teams;
   const n = teams.length;
   const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5;
@@ -195,6 +195,7 @@ export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
       animate={{ opacity: 1 }}
       transition={{ duration: 0.4 }}
       data-squads-board=""
+      data-aside={headerAside ? '' : undefined}
     >
       <div className="hmr-room" />
       <div className="hmr-curtain" />
@@ -202,6 +203,7 @@ export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players })
         <span className="hmr-brass hm-display">The squads</span>
         <span className="hm-serif hmr-sb-line">Every lot knocked down</span>
         <span className="hm-label hmr-muted hmr-sb-tour">{live.tournament?.name ?? ''}</span>
+        {headerAside}
       </header>
       <div className="hmr-sb-grid">
         {teams.map((t, ti) => {

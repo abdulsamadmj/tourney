@@ -192,7 +192,7 @@ export const PitWallRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, s
 const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** After the reveal: the final classification, one timing tower per team. */
-export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) => {
+export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
   const k = teams.length;
@@ -201,7 +201,7 @@ export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const rowsOfTeams = Math.max(1, Math.ceil(k / cols));
   return (
-    <motion.div className="pwr-board pwr-fb" data-reduced={reduced ? '' : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="">
+    <motion.div className="pwr-board pwr-fb" data-reduced={reduced ? '' : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
       <div className="pwr-cell pwr-head" style={{ '--i': 0 } as React.CSSProperties}>
         <div className="pwr-in">
           <span className="pwr-wordmark">Final classification</span>
@@ -211,11 +211,12 @@ export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }
             <span className="pw-label">Teams</span>
             <b>{pad2(k)}</b>
           </span>
+          {headerAside}
         </div>
       </div>
       <div
         className="pwr-fb-grid"
-        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, '--rows': most, '--fb-rh': `calc((100vh - 12vh - ${rowsOfTeams} * 7vh) / ${rowsOfTeams * most + 1})`, overflow: narrow ? 'auto' : undefined } as React.CSSProperties}
+        style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, '--rows': most, '--fb-rh': `calc((100vh - 5vh - var(--pwr-fb-head) - ${rowsOfTeams} * 7vh) / ${rowsOfTeams * most + 1})`, overflow: narrow ? 'auto' : undefined } as React.CSSProperties}
       >
         {teams.map((t, ti) => {
           const fill = fillOf(t);

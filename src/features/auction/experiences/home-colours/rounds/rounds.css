@@ -527,3 +527,7 @@
 .hcr-sb-pos { width: 2.8em; font-family: var(--font-mono); font-weight: 700; font-size: 0.78em; color: var(--hcr-muted); }
 .hcr-sb-pname { flex: 1; min-width: 0; font-weight: 700; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hcr-sb-cap { display: grid; place-items: center; width: 1.3em; height: 1.3em; border-radius: 50%; background: #ffffff; color: var(--hcr-dark); font-weight: 900; font-size: 0.72em; }
+
+/* Auction Wrapped QR right of the tournament name (SquadsBoardProps.headerAside). */
+.hcr-sb-right { display: flex; align-items: center; gap: 2vw; }
+.hcr-sb[data-aside] { grid-template-rows: max(12vh, calc(var(--wq-h) + 12px)) minmax(0, 1fr); --wq-mr: max(0px, calc(70px - var(--hcr-gut))); }

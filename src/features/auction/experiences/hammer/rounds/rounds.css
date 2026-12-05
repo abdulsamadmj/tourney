@@ -792,3 +792,8 @@
 .hmr-sb-pos { font-size: 0.72em; background: var(--accent); color: var(--accent-ink); padding: 0.16em 0.3em 0.06em; width: 2.8em; text-align: center; flex: none; }
 .hmr-sb-name { flex: 1; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hmr-sb-c { width: 1.3em; height: 1.3em; border-radius: 50%; display: grid; place-items: center; background: var(--hm-plate-ink); color: var(--accent); font-size: 0.7em; flex: none; }
+
+/* Auction Wrapped QR (SquadsBoardProps.headerAside): the header fills the band above the pages,
+   badge centred in it, right of the tournament name. */
+.hmr-sb[data-aside] .hmr-rb-top { top: 0; height: 12.5vh; }
+.hmr-sb[data-aside] { --wq-mr: max(0px, calc(70px - 3vw)); }
