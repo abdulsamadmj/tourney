@@ -19,6 +19,7 @@ import * as members from './routes/members';
 import * as narration from './routes/narration';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
+import * as replay from './routes/replay';
 import * as soundboard from './routes/soundboard';
 import * as storage from './routes/storage';
 import * as tenants from './routes/tenants';
@@ -144,6 +145,8 @@ route('GET', '/api/tournaments/:id/wrapped', wrapped.wrapped);
 // Auction Wrapped music: the admin's own track (src/lib/tournament/wrappedSettings.ts)
 route('POST', '/api/tournaments/:id/wrapped/music', wrapped.uploadMusic);
 route('GET', '/api/tournaments/:id/wrapped/music/:file', wrapped.serveMusic, { file: '[0-9a-f]{40}\\.(?:mp3|ogg|m4a|wav)' });
+// Auction replay timeline (src/lib/auction/replay.ts), same visibility as the auction reads
+route('GET', '/api/tournaments/:id/replay', replay.replay);
 
 // Malayalam commentary clips (docs/design/MALAYALAM_COMMENTARY.md section 4): owner / co-admin
 // writes, public reads with the tournament's visibility.

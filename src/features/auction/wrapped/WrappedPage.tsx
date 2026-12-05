@@ -18,7 +18,7 @@
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Download, Images, LayoutGrid, Link2, Loader2, Pause, Play, Settings2, Share2, Volume2, VolumeX, X } from 'lucide-react';
+import { Check, Download, History, Images, LayoutGrid, Link2, Loader2, Pause, Play, Settings2, Share2, Volume2, VolumeX, X } from 'lucide-react';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
@@ -132,6 +132,7 @@ export const WrappedPage: React.FC = () => {
       stats={load.stats}
       shareUrl={shareUrl}
       homePath={path('/')}
+      replayPath={path('/replay')}
       music={music}
       settingsPath={isManager ? path('/admin/settings') : null}
       allowSkinPreview={isManager}
@@ -150,11 +151,13 @@ const StoryViewer: React.FC<{
   stats: WrappedStats;
   shareUrl: string;
   homePath: string;
+  /** The auction replay page (offered at the end of a finished auction's story). */
+  replayPath: string;
   music: WrappedMusic;
   /** Admins: link to the Wrapped settings (music). */
   settingsPath: string | null;
   allowSkinPreview: boolean;
-}> = ({ stats, shareUrl, homePath, music: musicSetting, settingsPath, allowSkinPreview }) => {
+}> = ({ stats, shareUrl, homePath, replayPath, music: musicSetting, settingsPath, allowSkinPreview }) => {
   const themed = useWrappedSkin();
   const { themeId } = useTheme();
   // `?skin=shared` (admins) shows the shared skin in the tournament's theme (to compare with the theme's own)
@@ -465,6 +468,13 @@ const StoryViewer: React.FC<{
           {copied ? <Check size={18} /> : <Link2 size={18} />}
           <span>{copied ? 'Copied' : 'Copy link'}</span>
         </button>
+        {/* The end of the story (outro and the stat sheet): the whole auction, played back */}
+        {stats.finished && (kind === 'outro' || kind === 'summary' || index === count - 1) && (
+          <Link to={replayPath} className="wr-btn wr-btn-compact" data-action="replay" aria-label="Replay">
+            <History size={18} />
+            <span>Replay</span>
+          </Link>
+        )}
       </div>
 
       {readyShare && (

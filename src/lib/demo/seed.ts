@@ -79,13 +79,17 @@ export const INITIAL_SETTINGS: TournamentSettings = {
   updated_at: new Date().toISOString(),
 };
 
+/**
+ * Club badges: sample SVGs under public/samples/badges (square shield, wide wordmark, tall white
+ * badge on transparent, opaque square). Two clubs have none, so the monogram fallback shows too.
+ */
 export const INITIAL_TEAMS: Team[] = [
   {
     id: 'b0000000-0000-0000-0000-000000000001',
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Neon Strikers FC',
     slug: 'neon-strikers-fc',
-    logo_url: 'https://images.unsplash.com/photo-1511886929837-354d827aae26?w=100&auto=format&fit=crop&q=80',
+    logo_url: '/samples/badges/neon-strikers.svg',
     primary_color: '#10b981',
     secondary_color: '#064e3b',
     captain_user_id: '00000000-0000-0000-0000-000000000001',
@@ -98,7 +102,7 @@ export const INITIAL_TEAMS: Team[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Red Titans SC',
     slug: 'red-titans-sc',
-    logo_url: 'https://images.unsplash.com/photo-1560272564-c83b66b1ad12?w=100&auto=format&fit=crop&q=80',
+    logo_url: '/samples/badges/red-titans.svg',
     primary_color: '#ef4444',
     secondary_color: '#7f1d1d',
     captain_user_id: null,
@@ -111,7 +115,7 @@ export const INITIAL_TEAMS: Team[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Blue Thunder',
     slug: 'blue-thunder',
-    logo_url: 'https://images.unsplash.com/photo-1540747913346-19e32dc3e97e?w=100&auto=format&fit=crop&q=80',
+    logo_url: '/samples/badges/blue-thunder.svg',
     primary_color: '#06b6d4',
     secondary_color: '#164e63',
     captain_user_id: null,
@@ -124,7 +128,7 @@ export const INITIAL_TEAMS: Team[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Golden Hawks',
     slug: 'golden-hawks',
-    logo_url: 'https://images.unsplash.com/photo-1522778119026-d647f0596c20?w=100&auto=format&fit=crop&q=80',
+    logo_url: '/samples/badges/golden-hawks.svg',
     primary_color: '#f59e0b',
     secondary_color: '#78350f',
     captain_user_id: null,
@@ -137,7 +141,7 @@ export const INITIAL_TEAMS: Team[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Shadow Wolves',
     slug: 'shadow-wolves',
-    logo_url: 'https://images.unsplash.com/photo-1518091043644-c1d4457512c6?w=100&auto=format&fit=crop&q=80',
+    logo_url: null,
     primary_color: '#8b5cf6',
     secondary_color: '#4c1d95',
     captain_user_id: null,
@@ -150,7 +154,7 @@ export const INITIAL_TEAMS: Team[] = [
     tournament_id: DEFAULT_TOURNAMENT_ID,
     name: 'Apex Predators',
     slug: 'apex-predators',
-    logo_url: 'https://images.unsplash.com/photo-1517466787929-bc90951d0974?w=100&auto=format&fit=crop&q=80',
+    logo_url: null,
     primary_color: '#f97316',
     secondary_color: '#7c2d12',
     captain_user_id: null,

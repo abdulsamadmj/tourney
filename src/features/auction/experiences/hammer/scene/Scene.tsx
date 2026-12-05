@@ -420,6 +420,17 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     const ring = new THREE.MeshBasicMaterial({ color: '#E8D9BC', transparent: true, opacity: 0, depthWrite: false });
     return { baize, curtain, paddleCanvas, paddleTex, paddleFace, card, ring };
   }, [vDiff, vNor]);
+  // Paint the paddle face; a club badge still loading repaints it once ready (if still that club).
+  const paintPaddle = (team: Team | null) => {
+    const id = team?.id ?? '';
+    mats.paddleCanvas.dataset.team = id;
+    drawPaddleFace(mats.paddleCanvas, team, () => {
+      if (mats.paddleCanvas.dataset.team !== id) return;
+      drawPaddleFace(mats.paddleCanvas, team);
+      mats.paddleTex.needsUpdate = true;
+      invalidate();
+    });
+  };
   const dust = useMemo(makeDust, []);
 
   /* ---------- object refs ---------- */
@@ -546,7 +557,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
   const startPaddle = (kind: PaddleMove, t0: number, team: Team | null) => {
     const pd = st.paddle;
     if (reduced) {
-      drawPaddleFace(mats.paddleCanvas, team);
+      paintPaddle(team);
       mats.paddleTex.needsUpdate = true;
       pd.clip = null;
       pd.pose = [...(team ? PP.lean : PP.down)];
@@ -561,7 +572,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
     if (pd.target === undefined) {
       // First mount: show the current leader resting (no animation).
       pd.target = leader;
-      drawPaddleFace(mats.paddleCanvas, leader);
+      paintPaddle(leader);
       mats.paddleTex.needsUpdate = true;
       pd.pose = [...(leader ? PP.lean : PP.down)];
       invalidate();
@@ -736,7 +747,7 @@ const FullWorld: React.FC<SceneProps & { degrade: (level: number) => void; level
         const frozenP = typeof fz === 'number' ? fz : null;
         const t = frozenP ?? now - pd.clip.t0;
         if (!pd.clip.swapped && t >= pd.clip.swap) {
-          drawPaddleFace(mats.paddleCanvas, pd.clip.team);
+          paintPaddle(pd.clip.team);
           mats.paddleTex.needsUpdate = true;
           pd.clip.swapped = true;
         }

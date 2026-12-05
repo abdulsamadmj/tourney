@@ -508,6 +508,30 @@
   padding-top: 0.06em;
   user-select: none;
 }
+/* Club badge in the crest square: paper plate, badge contained, team colour as an inner keyline. */
+[data-theme="tinker"] {
+  --badge-plate-light: #FFFFFF;
+  --badge-plate-dark: #111111;
+}
+.tk-crest[data-badge] {
+  position: relative;
+  overflow: hidden;
+  background: var(--badge-plate);
+  padding: calc(var(--crest, 32px) * 0.13);
+}
+.tk-crest[data-badge][data-badge-tone='opaque'] {
+  padding: calc(var(--crest, 32px) * 0.08);
+}
+.tk-crest[data-badge][data-badge-shape='wide'] {
+  padding-inline: calc(var(--crest, 32px) * 0.08);
+}
+.tk-crest[data-badge]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: max(1px, calc(var(--crest, 32px) * 0.05)) solid var(--tk-team, var(--ink));
+  pointer-events: none;
+}
 
 /* --------------------------------------------------------- player island */
 .tk-player {

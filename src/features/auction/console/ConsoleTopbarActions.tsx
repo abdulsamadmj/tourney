@@ -2,17 +2,19 @@
  * The auction console's buttons in the admin top bar (RailLayout's `header.tf-topbar`), rendered
  * through a portal so only the console shows them:
  *
- *   [Wrapped]  [big screen]  [soundboard]
+ *   [Wrapped]  [Replay]  [big screen]  [soundboard]
  *
  * - Wrapped (Sparkles + label): opens `/t/:slug/wrapped` in a new tab once the auction has made a
  *   real sale. Mid-auction it is a quiet button (the story says "so far"); once the auction is
  *   finished it becomes the accent (primary) button.
+ * - Replay (History icon + label): the auction replay (`/t/:slug/replay`) in a new tab, once the
+ *   auction is finished (and made a real sale).
  * - Big screen (MonitorPlay icon): the dialog with the public auction page's link and QR code.
  * - Soundboard (AudioLines icon): the soundboard console in a new tab.
  */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AudioLines, Copy, ExternalLink, MonitorPlay, Share2, Sparkles } from 'lucide-react';
+import { AudioLines, Copy, ExternalLink, History, MonitorPlay, Share2, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
@@ -62,6 +64,20 @@ export const ConsoleTopbarActions: React.FC<{ wrapped?: ConsoleWrappedState }> =
             >
               <Sparkles className="h-4 w-4" aria-hidden />
               <span className="max-sm:sr-only">Wrapped</span>
+            </a>
+          )}
+          {wrapped === 'finished' && (
+            <a
+              href={path('/replay')}
+              target="_blank"
+              rel="noopener"
+              title="Auction replay: the whole auction played back"
+              data-testid="replay-link"
+              data-replay-link=""
+              className="tf-btn tf-btn-quiet tf-btn-sm inline-flex items-center gap-1.5 !px-2.5"
+            >
+              <History className="h-4 w-4" aria-hidden />
+              <span className="max-sm:sr-only">Replay</span>
             </a>
           )}
           <button

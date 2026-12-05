@@ -1,11 +1,12 @@
 /**
- * Entry points to Auction Wrapped (`/t/:slug/wrapped`): a button for the admin console, a subtle
- * QR badge for the big screen once the auction is over, and the predicates that decide when they
- * show (the auction is finished, and it made at least one real sale).
+ * Entry points to Auction Wrapped (`/t/:slug/wrapped`) and the auction replay (`/t/:slug/replay`):
+ * buttons for the admin console, a subtle QR badge for the big screen once the auction is over,
+ * and the predicates that decide when they show (the auction is finished, and it made at least
+ * one real sale).
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Sparkles } from 'lucide-react';
+import { History, Sparkles } from 'lucide-react';
 import type { Auction, AuctionPlayer } from '@/types/database.types';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
 
@@ -34,6 +35,25 @@ export const WrappedButton: React.FC<{ to: string; className?: string; newTab?: 
     data-wrapped-link=""
   >
     <Sparkles size={16} aria-hidden />
+    <span>{label}</span>
+  </Link>
+);
+
+/** "Replay" button: the finished auction played back on the big-screen stage. */
+export const ReplayButton: React.FC<{ to: string; className?: string; newTab?: boolean; label?: string }> = ({
+  to,
+  className = '',
+  newTab = false,
+  label = 'Replay',
+}) => (
+  <Link
+    to={to}
+    className={className}
+    target={newTab ? '_blank' : undefined}
+    rel={newTab ? 'noopener' : undefined}
+    data-replay-link=""
+  >
+    <History size={16} aria-hidden />
     <span>{label}</span>
   </Link>
 );

@@ -32,11 +32,13 @@ interface QueueState {
 
 type Action =
   | { type: 'push'; item: ActiveOverlay; now: number; hasIntro: boolean }
-  | { type: 'done'; id: string };
+  | { type: 'done'; id: string }
+  | { type: 'reset' };
 
 const isCeremony = (e: OverlayEvent | undefined | null) => e?.type === 'sold' || e?.type === 'unsold';
 
 function reducer(state: QueueState, action: Action): QueueState {
+  if (action.type === 'reset') return state.active || state.queue.length ? { active: null, queue: [] } : state;
   if (action.type === 'done') {
     if (!state.active || state.active.event.id !== action.id) return state;
     const [head, ...rest] = state.queue;
@@ -77,6 +79,8 @@ export interface OverlayQueue {
   done: (eventId: string) => void;
   /** Finish whatever is active (skip). */
   skip: () => void;
+  /** Drop the active overlay and everything queued (the replay seeking to another moment). */
+  reset: () => void;
 }
 
 export interface UseOverlayQueueOptions {
@@ -147,5 +151,10 @@ export function useOverlayQueue(events: AuctionEvent[], options: UseOverlayQueue
     if (activeId) dispatch({ type: 'done', id: activeId });
   }, [activeId]);
 
-  return { active, done, skip };
+  const reset = useCallback(() => {
+    bidTimes.current = [];
+    dispatch({ type: 'reset' });
+  }, []);
+
+  return { active, done, skip, reset };
 }

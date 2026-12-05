@@ -428,6 +428,15 @@ html[data-theme="deadline-day"] body {
   transform: skewX(var(--shear));
 }
 .dd-chip > span { transform: skewX(var(--unshear)); padding-top: 0.05em; }
+/* club badge in a chip: neutral plate, team colour as the sheared foot, badge kept level */
+.dd-chip[data-badge] {
+  width: 1.9em;
+  height: 1.3em;
+  padding: 0.1em 0.22em 0.2em;
+  background: var(--badge-plate);
+  box-shadow: inset 0 -0.12em 0 var(--dd-chip-team), inset 0 0 0 1px rgb(10 14 31 / 0.14);
+}
+.dd-chip[data-badge] > .tf-badge-img { transform: skewX(var(--unshear)); }
 
 /* ---------- last lot (previous player's result, under the bids) ---------- */
 .dd-last { display: grid; gap: 0.9vh; min-width: 0; }

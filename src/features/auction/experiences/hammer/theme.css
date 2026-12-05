@@ -894,3 +894,25 @@ html[data-theme="hammer"] body {
   [data-theme="hammer"] .tf-live::before,
   .hm-dot[data-on] { animation: none; }
 }
+
+/* ------------------------------------------------------------------ club badges (teams.logo_url)
+   Plates are the saleroom ivory (dark walnut for white artwork). */
+[data-theme="hammer"] {
+  --badge-plate-light: #F5EFE2;
+  --badge-plate-dark: #1B1410;
+}
+.hm-chip[data-badge] {
+  background: var(--badge-plate);
+  box-shadow: inset 0 0 0 max(1.5px, 0.09em) var(--hm-chip-ring, var(--line));
+  padding: 0.12em 0.2em;
+  overflow: hidden;
+}
+.hm-chip[data-badge] .tf-badge-img { width: 100%; height: 100%; }
+
+/* App crests (consoles) on the shield clip: keep the badge clear of the shield's point. */
+@layer components {
+  [data-theme="hammer"] .tf-crest[data-badge] {
+    padding: calc(var(--crest-size) * 0.1) calc(var(--crest-size) * 0.16) calc(var(--crest-size) * 0.3);
+  }
+}
+.hm-chip[data-badge][data-badge-shape='wide'] { padding: 0.06em 0.1em; }

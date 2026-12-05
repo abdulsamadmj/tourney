@@ -2,20 +2,24 @@ import React from 'react';
 import type { Team } from '@/types/database.types';
 import { monogram, readableInk, teamFill } from '../live';
 import { useThemeInk } from './useThemeInk';
+import { useResolvedBadge } from '../live/teamBadge';
+import { BadgeImage, badgeAttrs } from './TeamBadge';
 
 export interface TeamCrestProps {
-  team: Pick<Team, 'name' | 'primary_color' | 'secondary_color'> | null | undefined;
+  team: (Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null }) | null | undefined;
   /** Edge length in px. */
   size?: number;
   className?: string;
 }
 
 /**
- * Flat monogram crest (spec 0.2): team fill, readable ink, primary kept as a 4px edge when the
- * fill falls back to the secondary colour.
+ * Team crest: the club's uploaded badge (logo_url) on a neutral plate ringed in the team colour;
+ * without one (or when it fails to load) the flat monogram crest (spec 0.2): team fill, readable
+ * ink, primary kept as a 4px edge when the fill falls back to the secondary colour.
  */
 export const TeamCrest: React.FC<TeamCrestProps> = ({ team, size = 32, className = '' }) => {
   const { bg, darkInk } = useThemeInk();
+  const badge = useResolvedBadge(team);
   if (!team) {
     return (
       <span
@@ -29,6 +33,19 @@ export const TeamCrest: React.FC<TeamCrestProps> = ({ team, size = 32, className
   }
   const fill = teamFill(team, bg);
   const edge = fill !== team.primary_color;
+  if (badge.kind === 'logo') {
+    return (
+      <span
+        className={`tf-crest ${className}`}
+        style={{ '--crest-size': `${size}px`, '--crest-ring': fill } as React.CSSProperties}
+        title={team.name}
+        aria-hidden
+        {...badgeAttrs(badge)}
+      >
+        <BadgeImage badge={badge} />
+      </span>
+    );
+  }
   return (
     <span
       className={`tf-crest ${className}`}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { AuctionPlayer, Bid, Team } from '@/types/database.types';
+import type { Auction, AuctionPlayer, Bid, Team } from '@/types/database.types';
 import { clockEndsAt, clockSeconds } from '@/lib/auction/clock';
 import { useSettingsSync } from '@/features/tournament/settingsSync';
 import { diffSnapshots, type LiveSnapshot } from './diff';
@@ -126,7 +126,7 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
   // read `auction.timer_seconds` as the length of the CURRENT window (for their progress bars),
   // so it is replaced here by that window (src/lib/auction/clock.ts, shared with the Worker).
   const rawAuction = snapshot?.auction ?? null;
-  const auction = useMemo(() => (rawAuction ? { ...rawAuction, timer_seconds: clockSeconds(rawAuction) } : null), [rawAuction]);
+  const auction = useMemo(() => withClockWindow(rawAuction), [rawAuction]);
   const timerSeconds = auction?.timer_seconds ?? 0;
   const timerEndsAt = rawAuction ? clockEndsAt(rawAuction) : null;
 
@@ -137,40 +137,7 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
     return () => window.clearInterval(id);
   }, [timerEndsAt]);
 
-  const derived = useMemo(() => {
-    const teams: Team[] = snapshot?.teams ?? [];
-    const teamsById: Record<string, Team> = {};
-    teams.forEach(t => (teamsById[t.id] = t));
-    const auctionPlayers = [...(snapshot?.auctionPlayers ?? EMPTY)].sort((a, b) => a.order_index - b.order_index);
-    const withTeam = (ap: AuctionPlayer): AuctionPlayer =>
-      ap.winning_team_id && teamsById[ap.winning_team_id] ? { ...ap, winning_team: teamsById[ap.winning_team_id] } : ap;
-    const recentFirst = (a: AuctionPlayer, b: AuctionPlayer) =>
-      (toMs(b.auctioned_at) ?? 0) - (toMs(a.auctioned_at) ?? 0);
-
-    const bids: Bid[] = (snapshot?.bids ?? []).map(b => ({ ...b, team: teamsById[b.team_id] ?? b.team }));
-    const currentId = auction?.current_player_id ?? null;
-    const currentAuctionPlayer = currentId ? auctionPlayers.find(ap => ap.player_id === currentId) ?? null : null;
-
-    return {
-      teams,
-      teamsById,
-      auctionPlayers,
-      bids,
-      // This lot's bids only: a player back in the ring (unsold, then back to auction; or a sale
-      // undone) keeps the bids of the earlier lot in history, and those must not show as live bids.
-      currentBids: currentId ? currentLotBids(bids, currentId, auction?.bid_count ?? 0) : [],
-      currentAuctionPlayer,
-      currentPlayer: currentId ? auction?.current_player ?? currentAuctionPlayer?.player ?? null : null,
-      currentBidderTeam: auction?.current_bidder_team_id
-        ? teamsById[auction.current_bidder_team_id] ?? auction.current_bidder_team ?? null
-        : null,
-      upcoming: auctionPlayers.filter(ap => ap.status === 'upcoming'),
-      // Randomiser placements are not sales (no bids, free): kept apart from `sold`.
-      sold: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').map(withTeam).sort(recentFirst),
-      randomised: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation === 'random').map(withTeam).sort(recentFirst),
-      unsold: auctionPlayers.filter(ap => ap.status === 'unsold' || ap.status === 'passed').sort(recentFirst),
-    };
-  }, [snapshot, auction]);
+  const derived = useMemo(() => deriveLiveState(snapshot, auction), [snapshot, auction]);
 
   const timeLeft = timerEndsAt != null ? Math.max(0, (timerEndsAt - now) / 1000) : null;
   const timerFraction = timeLeft != null && timerSeconds > 0 ? Math.min(1, timeLeft / timerSeconds) : null;
@@ -193,6 +160,53 @@ export function useLiveAuction(options: UseLiveAuctionOptions = {}): LiveAuction
     }),
     [snapshot, error, auction, rawAuction, derived, events, timeLeft, timerFraction, timerEndsAt, refresh]
   );
+}
+
+/** The auction with `timer_seconds` replaced by the current clock window (opening time, or the reset after a bid). */
+export function withClockWindow(raw: Auction | null): Auction | null {
+  return raw ? { ...raw, timer_seconds: clockSeconds(raw) } : null;
+}
+
+export type DerivedLiveState = Pick<
+  LiveAuctionState,
+  'teams' | 'teamsById' | 'auctionPlayers' | 'bids' | 'currentBids' | 'currentAuctionPlayer' | 'currentPlayer' | 'currentBidderTeam' | 'upcoming' | 'sold' | 'randomised' | 'unsold'
+>;
+
+/**
+ * Everything a screen reads, derived from one snapshot (`auction` = withClockWindow(snapshot.auction)).
+ * Shared by useLiveAuction and the auction replay (src/features/auction/replay), which feeds
+ * simulated snapshots through the same path.
+ */
+export function deriveLiveState(snapshot: LiveSnapshot | null, auction: Auction | null): DerivedLiveState {
+  const teams: Team[] = snapshot?.teams ?? [];
+  const teamsById: Record<string, Team> = {};
+  teams.forEach(t => (teamsById[t.id] = t));
+  const auctionPlayers = [...(snapshot?.auctionPlayers ?? EMPTY)].sort((a, b) => a.order_index - b.order_index);
+  const withTeam = (ap: AuctionPlayer): AuctionPlayer =>
+    ap.winning_team_id && teamsById[ap.winning_team_id] ? { ...ap, winning_team: teamsById[ap.winning_team_id] } : ap;
+  const recentFirst = (a: AuctionPlayer, b: AuctionPlayer) => (toMs(b.auctioned_at) ?? 0) - (toMs(a.auctioned_at) ?? 0);
+
+  const bids: Bid[] = (snapshot?.bids ?? []).map(b => ({ ...b, team: teamsById[b.team_id] ?? b.team }));
+  const currentId = auction?.current_player_id ?? null;
+  const currentAuctionPlayer = currentId ? auctionPlayers.find(ap => ap.player_id === currentId) ?? null : null;
+
+  return {
+    teams,
+    teamsById,
+    auctionPlayers,
+    bids,
+    // This lot's bids only: a player back in the ring (unsold, then back to auction; or a sale
+    // undone) keeps the bids of the earlier lot in history, and those must not show as live bids.
+    currentBids: currentId ? currentLotBids(bids, currentId, auction?.bid_count ?? 0) : [],
+    currentAuctionPlayer,
+    currentPlayer: currentId ? auction?.current_player ?? currentAuctionPlayer?.player ?? null : null,
+    currentBidderTeam: auction?.current_bidder_team_id ? teamsById[auction.current_bidder_team_id] ?? auction.current_bidder_team ?? null : null,
+    upcoming: auctionPlayers.filter(ap => ap.status === 'upcoming'),
+    // Randomiser placements are not sales (no bids, free): kept apart from `sold`.
+    sold: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').map(withTeam).sort(recentFirst),
+    randomised: auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation === 'random').map(withTeam).sort(recentFirst),
+    unsold: auctionPlayers.filter(ap => ap.status === 'unsold' || ap.status === 'passed').sort(recentFirst),
+  };
 }
 
 /**
