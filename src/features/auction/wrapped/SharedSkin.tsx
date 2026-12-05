@@ -74,6 +74,15 @@ const In: React.FC<{ d?: number; className?: string; style?: React.CSSProperties
   </div>
 );
 
+/** The slide's big number: as large as fits one line (up to `max` px), in the accent. */
+const HeroN: React.FC<{ d?: number; max?: number; children: React.ReactNode }> = ({ d = 0, max = 400, children }) => (
+  <In d={d} className="wr-hero-n wr-accent">
+    <FitText max={max} min={120} lines={1} lineHeight={0.8}>
+      {children}
+    </FitText>
+  </In>
+);
+
 const Price: React.FC<{ value: number; size: number; className?: string }> = ({ value, size, className = '' }) => (
   <div className={`wr-price ${className}`} style={{ fontSize: size }}>
     {fmtNum(value)}
@@ -150,7 +159,7 @@ function Intro(p: WrappedSlideProps) {
   return (
     <Frame props={p}>
       <In d={80}>
-        <FitText as="h1" max={210} min={80} lines={3} className="wr-display">
+        <FitText as="h1" max={190} min={72} lines={2} className="wr-display">
           {stats.tournament.name}
         </FitText>
       </In>
@@ -194,7 +203,7 @@ function TopSigning(p: WrappedSlideProps) {
         <Photo player={s.player} className="wr-photo-fill" />
       </In>
       <In d={200}>
-        <FitText as="h2" max={150} min={64} lines={2} className="wr-display">
+        <FitText as="h2" max={130} min={56} lines={2} className="wr-display">
           {s.player.name}
         </FitText>
       </In>
@@ -215,11 +224,12 @@ function MostCompetitive(p: WrappedSlideProps) {
       <In d={60} className="wr-sub">
         The lot with the most bids
       </In>
-      <In d={120} className="wr-hero-n wr-accent">
-        {fmtNum(s.bids)}
-      </In>
+      <HeroN d={120}>{fmtNum(s.bids)}</HeroN>
       <In d={180} className="wr-hero-l">
-        bids · {s.clubs} {s.clubs === 1 ? 'club' : 'clubs'} in the race
+        bids
+      </In>
+      <In d={220} className="wr-sub">
+        {s.clubs} {s.clubs === 1 ? 'club' : 'clubs'} in the race
       </In>
       <div className="wr-grow" />
       <In d={260} className="wr-card">
@@ -290,19 +300,20 @@ function MostActive(p: WrappedSlideProps) {
         The club that bid the most
       </In>
       <In d={120} className="wr-badge-hero">
-        <TeamBadge team={s.team} size={260} />
+        <TeamBadge team={s.team} size={220} />
       </In>
       <In d={180}>
-        <FitText as="h2" max={140} min={60} lines={2} className="wr-display">
+        <FitText as="h2" max={120} min={56} lines={2} className="wr-display">
           {s.team.name}
         </FitText>
       </In>
       <div className="wr-grow" />
-      <In d={240} className="wr-hero-n wr-accent">
-        {fmtNum(s.bids)}
-      </In>
+      <HeroN d={240} max={320}>{fmtNum(s.bids)}</HeroN>
       <In d={300} className="wr-hero-l">
-        bids across {s.lotsBidOn} {s.lotsBidOn === 1 ? 'lot' : 'lots'}
+        bids
+      </In>
+      <In d={340} className="wr-sub">
+        across {s.lotsBidOn} {s.lotsBidOn === 1 ? 'lot' : 'lots'}
       </In>
     </Frame>
   );
@@ -317,8 +328,8 @@ function Rivalry(p: WrappedSlideProps) {
       </In>
       <div className="wr-vs">
         <In d={120} className="wr-vs-side">
-          <TeamBadge team={s.a} size={300} />
-          <FitText max={76} min={40} lines={2} className="wr-display wr-center">
+          <TeamBadge team={s.a} size={230} />
+          <FitText max={68} min={36} lines={2} className="wr-display wr-center">
             {s.a.name}
           </FitText>
         </In>
@@ -326,18 +337,19 @@ function Rivalry(p: WrappedSlideProps) {
           vs
         </In>
         <In d={240} className="wr-vs-side">
-          <TeamBadge team={s.b} size={300} />
-          <FitText max={76} min={40} lines={2} className="wr-display wr-center">
+          <TeamBadge team={s.b} size={230} />
+          <FitText max={68} min={36} lines={2} className="wr-display wr-center">
             {s.b.name}
           </FitText>
         </In>
       </div>
       <div className="wr-grow" />
-      <In d={300} className="wr-hero-n wr-accent">
-        {fmtNum(s.lots)}
-      </In>
+      <HeroN d={300}>{fmtNum(s.lots)}</HeroN>
       <In d={360} className="wr-hero-l">
-        {s.lots === 1 ? 'lot' : 'lots'} head to head · {fmtNum(s.bidsBetween)} bids traded
+        {s.lots === 1 ? 'lot' : 'lots'} head to head
+      </In>
+      <In d={400} className="wr-sub">
+        {fmtNum(s.bidsBetween)} bids traded between them
       </In>
     </Frame>
   );
@@ -354,7 +366,7 @@ function Bargain(p: WrappedSlideProps) {
         <Photo player={s.player} className="wr-photo-fill" />
       </In>
       <In d={200}>
-        <FitText as="h2" max={150} min={64} lines={2} className="wr-display">
+        <FitText as="h2" max={130} min={56} lines={2} className="wr-display">
           {s.player.name}
         </FitText>
       </In>
@@ -375,9 +387,7 @@ function BiggestJump(p: WrappedSlideProps) {
       <In d={60} className="wr-sub">
         The biggest raise in one bid
       </In>
-      <In d={120} className="wr-hero-n wr-accent">
-        +{fmtNum(s.to - s.from)}
-      </In>
+      <HeroN d={120}>+{fmtNum(s.to - s.from)}</HeroN>
       <In d={180} className="wr-hero-l">
         {fmtNum(s.from)} → {fmtTkn(s.to)}
       </In>
@@ -408,9 +418,7 @@ function LongestLot(p: WrappedSlideProps) {
           <In d={60} className="wr-sub">
             The longest lot, first bid to last
           </In>
-          <In d={120} className="wr-hero-n wr-accent">
-            {fmtDuration(l.seconds)}
-          </In>
+          <HeroN d={120} max={q ? 300 : 400}>{fmtDuration(l.seconds)}</HeroN>
           <In d={180} className="wr-card wr-card-sm">
             <Photo player={l.player} className="wr-card-photo" />
             <div className="wr-card-text">
@@ -496,7 +504,7 @@ function Outro(p: WrappedSlideProps) {
   return (
     <Frame props={p}>
       <In d={80}>
-        <FitText as="h1" max={190} min={72} lines={3} className="wr-display">
+        <FitText as="h1" max={170} min={64} lines={2} className="wr-display">
           {stats.tournament.name}
         </FitText>
       </In>
