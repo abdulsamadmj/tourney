@@ -47,6 +47,21 @@ Plus on every page: `og:site_name=Tourney`, `og:type` (website), `og:url` (canon
 tournament's theme, and on public tournament pages JSON-LD `SportsEvent`. The SPA also keeps
 `document.title` and the tags in step on client-side navigation (`useDocumentMeta`).
 
+### WP1 as built (worker/pages.ts, src/lib/seo/)
+- Reads from `extra_settings.og`: `[kind].hash` (the `?v=`, `0` when missing or malformed),
+  `[kind].type` (`jpeg` -> `og:image:type=image/jpeg`, else `image/png`), `wrapped.summary` (the Wrapped
+  description; a generic line without it). `inputs` and `at` are not read.
+- `run_worker_first`: `/api/*`, `/media/*`, `/og/*` except `!/og/site/*`, `/robots.txt`, `/sitemap.xml`,
+  `/`, `/t/*`, `/login`, `/signup`, `/join`, `/invite`, `/recover`, `/dashboard`, `/new`, `/account`,
+  `/platform`, `/platform/*`, `/privacy`, `/terms`. Static files (icons, manifest, `/og/site/*.png`,
+  `/assets/*`) never run the Worker; a path with a file extension that does reach it is passed to the
+  assets.
+- noindex (meta robots + `X-Robots-Tag`): `/join`, `/invite`, `/recover`, `/dashboard`, `/new`,
+  `/account`, `/platform/*`, admin and captain pages, private / disabled / unknown tournaments, unknown
+  sub-pages. robots.txt disallows the same organiser / captain / platform / token paths and `/api/`.
+- A public tournament with a logo gets it as favicon; titles and descriptions are clipped (90 / 200
+  chars). Team and match pages say "Team" / "Match" (no extra read for their names).
+
 ## Work packages (parallel)
 - **WP1 server meta:** `wrangler.jsonc` `run_worker_first` adds page routes (all non-asset paths:
   `/`, `/t/*`, `/login`, ... but never `/assets/*` or files with an extension), Worker HTML handler

@@ -16,6 +16,8 @@ import { getActiveSlug, setActiveSlug } from '@/lib/tournament/active';
 import { isNotFoundError } from '@/lib/tournament/errors';
 import { tPath } from '@/lib/tournament/paths';
 import { tournamentThemeOf } from '@/lib/tournament/theme';
+import { RouteMeta } from '@/lib/seo/RouteMeta';
+import { seoTournamentFromBundle } from '@/lib/seo/meta';
 import { useTournamentThemeSync } from '@/theme/ThemeProvider';
 import { SettingsSyncContext, sameSettings } from './settingsSync';
 import type { Tournament, TournamentSettings } from '@/types/database.types';
@@ -142,10 +144,25 @@ export const TournamentProvider: React.FC = () => {
     };
   }, [ready, slug, load, syncSettings]);
 
-  if (state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready') {
-    if (state.kind === 'not_found') return <TournamentNotFoundView />;
-    if (state.kind === 'disabled') return <TournamentDisabledView />;
-    return <TournamentErrorView message={state.message} onRetry={load} />;
+  // Title and link-preview tags of this route: the tournament's once loaded, generic when it is
+  // missing or not visible, untouched while loading (the server-rendered ones stay).
+  const seo = useMemo(() => (ready ? seoTournamentFromBundle(ready.tournament, ready.settings) : null), [ready]);
+  const failed = state.kind !== 'loading' && state.slug === slug && state.kind !== 'ready';
+  const routeMeta = <RouteMeta tournament={ready ? seo : failed ? null : undefined} />;
+
+  if (failed) {
+    return (
+      <>
+        {routeMeta}
+        {state.kind === 'not_found' ? (
+          <TournamentNotFoundView />
+        ) : state.kind === 'disabled' ? (
+          <TournamentDisabledView />
+        ) : (
+          <TournamentErrorView message={state.message} onRetry={load} />
+        )}
+      </>
+    );
   }
   if (!value) {
     // Full-screen story pages paint black while loading (not the default theme's shell).
@@ -160,6 +177,7 @@ export const TournamentProvider: React.FC = () => {
   }
   return (
     <TournamentContext.Provider value={value}>
+      {routeMeta}
       <SettingsSyncContext.Provider value={syncSettings}>
         <React.Fragment key={slug}>
           <Outlet />

@@ -1,11 +1,13 @@
 /**
- * Tourney Worker: JSON API under /api/*, R2 media under /media/*, and the built
- * SPA for everything else (served by the assets binding before the Worker runs).
+ * Tourney Worker: JSON API under /api/*, R2 media under /media/*, page HTML with link-preview
+ * metadata plus robots.txt / sitemap.xml (worker/pages.ts, the routes in wrangler.jsonc
+ * run_worker_first), and the built SPA for everything else (served by the assets binding).
  * Routing is a hand-rolled method + path table, no framework.
  */
 import { loadSession } from './auth/session';
 import { impersonationGuard, type Ctx } from './context';
 import { errorResponse, forbidden, json } from './http';
+import { handlePages } from './pages';
 import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
@@ -229,7 +231,7 @@ export default {
       return response;
     }
     if (url.pathname.startsWith('/media/')) return media.serve(request, env, exec);
-    return env.ASSETS.fetch(request);
+    return handlePages(request, env, exec, url);
   },
 
   /**

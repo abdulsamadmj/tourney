@@ -9,6 +9,7 @@ import { LegacyRedirect } from '@/features/authentication/LegacyRedirect';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { tPath } from '@/lib/tournament/paths';
+import { RouteMeta } from '@/lib/seo/RouteMeta';
 
 /** Auction Wrapped: the public story page, and the dev-only slide preview for skin authors. */
 const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedPage'));
@@ -106,6 +107,8 @@ export const App: React.FC = () => {
           <BrowserRouter>
             {/* "Viewing as" bar on every route while a platform admin impersonates someone */}
             <ImpersonationBanner />
+            {/* Title, description and link-preview tags of site pages (tournament pages: TournamentProvider) */}
+            <RouteMeta />
             <Routes>
               {/* Captain invite link: /invite#<token> */}
               <Route path="/invite" element={<InvitePage />} />
