@@ -304,10 +304,14 @@ describe('co-admin invite state', () => {
     ]);
   });
 
-  it('captain invite links land in their tournament, organisers on the dashboard', () => {
-    expect(inviteLanding('captain', 'alpha-cup')).toBe('/t/alpha-cup/captain/auction');
-    expect(inviteLanding('captain', null)).toBe('/captain/auction');
+  it('captain invite links land on their squad in their tournament (the console while the auction is live), organisers on the dashboard', () => {
+    expect(inviteLanding('captain', 'alpha-cup')).toBe('/t/alpha-cup/captain/squad');
+    expect(inviteLanding('captain', 'alpha-cup', false)).toBe('/t/alpha-cup/captain/squad');
+    expect(inviteLanding('captain', 'alpha-cup', true)).toBe('/t/alpha-cup/captain/auction');
+    expect(inviteLanding('captain', null)).toBe('/captain/squad');
+    expect(inviteLanding('captain', null, true)).toBe('/captain/auction');
     expect(inviteLanding('admin', 'alpha-cup')).toBe('/dashboard');
+    expect(inviteLanding('admin', 'alpha-cup', true)).toBe('/dashboard');
   });
 });
 

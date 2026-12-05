@@ -92,11 +92,11 @@ describe('sign-up is a first Google sign-in', () => {
 });
 
 describe('POST /api/auth/invite landing', () => {
-  it("sends a captain to their tournament's auction", async () => {
+  it("sends a captain to their team's player list in their tournament (no live auction)", async () => {
     const c = new Client();
     const r = await c.post<{ redirect: string }>('/api/auth/invite', { token: fixtures.captainA.inviteToken });
     expect(r.status).toBe(200);
-    expect(r.body.redirect).toBe(`/t/${fixtures.TA.slug}/captain/auction`);
+    expect(r.body.redirect).toBe(`/t/${fixtures.TA.slug}/captain/squad`);
   });
 
   it('answers a classic form post with a 303 to the same place', async () => {
@@ -107,6 +107,6 @@ describe('POST /api/auth/invite landing', () => {
       redirect: 'manual',
     });
     expect(res.status).toBe(303);
-    expect(res.headers.get('location')).toBe(`/t/${fixtures.TB.slug}/captain/auction`);
+    expect(res.headers.get('location')).toBe(`/t/${fixtures.TB.slug}/captain/squad`);
   });
 });

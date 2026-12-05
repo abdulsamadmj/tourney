@@ -1,0 +1,28 @@
+/**
+ * The WhatsApp message an organiser sends a captain with their sign-in link (Teams page). Pure,
+ * so it is unit-tested; the link itself is a bearer token, so callers never log the result.
+ */
+import { whatsappUrl } from '@/lib/phone';
+
+export interface CaptainLinkMessageInput {
+  captainName: string | null | undefined;
+  tournamentName: string | null | undefined;
+  teamName?: string | null;
+  url: string;
+}
+
+/** "Hi Aibel, here is your captain link for Tourney Cup 2026 (Mavericks FC): <url> ..." */
+export function captainLinkMessage({ captainName, tournamentName, teamName, url }: CaptainLinkMessageInput): string {
+  const name = captainName?.trim();
+  const tournament = tournamentName?.trim() || 'the tournament';
+  const team = teamName?.trim();
+  return [
+    `Hi${name ? ` ${name}` : ''}, here is your captain link for ${tournament}${team ? ` (${team})` : ''}: ${url}`,
+    'It opens your squad and the auction without a password. Please keep it private.',
+  ].join('\n\n');
+}
+
+/** wa.me chat with the captain, the message typed in; null when the phone is not usable. */
+export function captainWhatsAppUrl(phone: string | null | undefined, input: CaptainLinkMessageInput): string | null {
+  return whatsappUrl(phone, captainLinkMessage(input));
+}
