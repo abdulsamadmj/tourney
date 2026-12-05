@@ -21,7 +21,7 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
-import { WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
+import { ReplayButton, WrappedButton, auctionFinished, hasRealSale } from './wrapped/WrappedLinks';
 import {
   AddToTeamDialog,
   AssignPlayerDialog,
@@ -1278,6 +1278,13 @@ const TeamsColumn: React.FC<{
               to={path('/wrapped')}
               newTab
               label="Wrapped"
+              className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
+            />
+          )}
+          {wrapped && (
+            <ReplayButton
+              to={path('/replay')}
+              newTab
               className="tf-btn tf-btn-quiet inline-flex items-center gap-1 !px-2 !py-1 text-[10.5px] [&_svg]:w-3.5 [&_svg]:h-3.5"
             />
           )}

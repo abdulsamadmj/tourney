@@ -76,6 +76,11 @@ const TournamentCard: React.FC<{ t: TournamentSummary & { partial?: true } }> = 
             Wrapped
           </Link>
         )}
+        {(t.sold_count ?? 0) > 0 && t.auction_status === 'completed' && (
+          <Link to={tPath(t.slug, '/replay')} className={buttonClass('quiet', 'sm')} aria-label={`Auction replay of ${t.name}`} data-replay-link="">
+            Replay
+          </Link>
+        )}
         {t.role === 'owner' && (
           <Button
             type="button"

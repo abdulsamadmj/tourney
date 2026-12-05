@@ -42,7 +42,7 @@ export function useAnnouncerState(): AnnouncerSnapshot {
 }
 
 export interface UseAnnouncerOptions {
-  /** 'screen' (the /auction projector; default ON) or 'console' (captain; default OFF). */
+  /** 'screen' (the /auction projector; default ON), 'console' (captain; default OFF) or 'replay' (default OFF). */
   context?: AnnouncerContext;
   /**
    * Live intensity (`useAuctionIntensity(live)`): lines, delivery and storyline callouts follow the
