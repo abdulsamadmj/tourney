@@ -71,8 +71,10 @@ describe('inventory', () => {
   it('size for a 9-team / 66-player tournament with prices up to 1000', async () => {
     const items = buildInventory(ML_PHRASEBOOK, realSizeRoster());
     const stats = inventoryStats(ML_PHRASEBOOK, items);
-    expect(stats.total).toBeGreaterThan(700);
-    expect(stats.total).toBeLessThan(1400);
+    // Draft 2 (Shaiju vocabulary, 6-12 variants per core pool): about 1,490 clips, of which 288 price
+    // calls, 90 per-team and 440 per-player / organisation lines; about 30k characters to render.
+    expect(stats.total).toBeGreaterThan(1200);
+    expect(stats.total).toBeLessThan(1800);
     await expect(JSON.stringify({ templates: ML_PHRASEBOOK.templates.length, ...stats }, null, 2) + '\n').toMatchFileSnapshot('./__snapshots__/commentaryInventory.stats.json');
   });
 });

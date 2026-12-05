@@ -1,16 +1,16 @@
 {
-  "templates": 438,
-  "total": 1033,
+  "templates": 724,
+  "total": 1490,
   "byRef": {
-    "calm": 554,
-    "rising": 352,
-    "peak": 127
+    "calm": 864,
+    "rising": 482,
+    "peak": 144
   },
   "byKind": {
-    "generic": 403,
+    "generic": 674,
     "price": 288,
-    "team": 54,
-    "player": 288
+    "team": 90,
+    "player": 438
   },
-  "chars": 19919
+  "chars": 31076
 }
