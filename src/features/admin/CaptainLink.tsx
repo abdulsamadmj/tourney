@@ -13,7 +13,7 @@ import { useToast } from '@/components/ui/Toast';
 import { WHATSAPP_GREEN, WhatsAppGlyph } from '@/components/ui/WhatsAppButton';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
 import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
-import { captainWhatsAppUrl } from '@/lib/captainLinkMessage';
+import { captainWhatsAppShareUrl, captainWhatsAppUrl } from '@/lib/captainLinkMessage';
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
 
@@ -230,13 +230,17 @@ export const CaptainWhatsAppButton: React.FC<{
   const { error } = useToast();
   const [busy, setBusy] = useState(false);
   const message = (url: string) => ({ captainName: captain.display_name, tournamentName, teamName, url });
-  const usable = captainWhatsAppUrl(captain.phone, message('x')) !== null;
-  const label = usable ? `Send ${captain.display_name} their captain link on WhatsApp (${formatPhone(captain.phone)})` : NO_PHONE_HINT;
+  // With a saved number: straight to the captain's chat. Without: WhatsApp's share sheet, where
+  // the organiser picks the captain (the button never sits disabled looking broken).
+  const hasPhone = captainWhatsAppUrl(captain.phone, message('x')) !== null;
+  const label = hasPhone
+    ? `Send ${captain.display_name} their captain link on WhatsApp (${formatPhone(captain.phone)})`
+    : `Send ${captain.display_name} their captain link on WhatsApp (pick them in WhatsApp; ${NO_PHONE_HINT.toLowerCase()} to go straight to their chat)`;
 
   const open = async () => {
-    if (!usable || busy) return;
+    if (busy) return;
     const ready = peek?.(captain.id);
-    const toUrl = (l: InviteLink) => captainWhatsAppUrl(captain.phone, message(l.url)) ?? '';
+    const toUrl = (l: InviteLink) => captainWhatsAppShareUrl(captain.phone, message(l.url));
     setBusy(!ready);
     try {
       await openPendingTab(ready ? toUrl(ready) : getLink(captain.id).then(toUrl));
@@ -247,14 +251,14 @@ export const CaptainWhatsAppButton: React.FC<{
     }
   };
 
-  const style = { color: usable ? WHATSAPP_GREEN : undefined };
+  const style = { color: WHATSAPP_GREEN };
   const button =
     variant === 'icon' ? (
       <button
         type="button"
         onClick={open}
-        disabled={!usable}
         aria-busy={busy || undefined}
+        data-has-phone={hasPhone ? '' : undefined}
         aria-label={label}
         title={label}
         data-testid="captain-whatsapp"
@@ -264,13 +268,12 @@ export const CaptainWhatsAppButton: React.FC<{
         <WhatsAppGlyph className={`w-4 h-4 ${busy ? 'animate-pulse' : ''}`} />
       </button>
     ) : (
-      <Button size="sm" variant="secondary" onClick={open} disabled={!usable} isLoading={busy} title={label} data-testid="captain-whatsapp" style={style}>
+      <Button size="sm" variant="secondary" onClick={open} isLoading={busy} title={label} data-testid="captain-whatsapp" data-has-phone={hasPhone ? '' : undefined} style={style}>
         <WhatsAppGlyph className="w-4 h-4" />
         WhatsApp
       </Button>
     );
-  // A disabled button gets no hover events in some browsers: the wrapper carries the hint.
-  return usable ? button : <span title={NO_PHONE_HINT} className="inline-flex">{button}</span>;
+  return button;
 };
 
 /**
@@ -326,7 +329,7 @@ export const CaptainLinkDialog: React.FC<{
               )
             }
             actions={
-              whatsapp && captain?.phone ? (
+              whatsapp && captain ? (
                 <CaptainWhatsAppButton
                   variant="button"
                   captain={captain}
@@ -342,7 +345,7 @@ export const CaptainLinkDialog: React.FC<{
             <div className="rounded-card-sm border border-line bg-surface-2 p-3 space-y-2">
               <p className="text-xs text-muted">
                 <WhatsAppGlyph className="inline w-3.5 h-3.5 mr-1 align-[-2px]" />
-                Add {captain.display_name}'s WhatsApp number to send the link in one tap.
+                No number saved: WhatsApp asks you to pick {captain.display_name}. Add their number to open their chat directly.
               </p>
               <CaptainPhoneField captain={captain} compact onSaved={phone => whatsapp.onPhoneSaved(captain.id, phone)} />
             </div>

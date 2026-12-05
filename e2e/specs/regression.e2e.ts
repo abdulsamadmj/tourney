@@ -192,10 +192,19 @@ describe('captain links on the Teams page', () => {
     await page.reload();
     const row = (team: string) => page.locator(`[data-team="${team}"]`);
     await row(first.team_name!).getByTestId('teams-captain-link').waitFor();
-    // No phone: WhatsApp is disabled and says where to add one.
+    // No phone: WhatsApp still works (share sheet, the organiser picks the captain) and says where to add one.
     const noPhone = row(second.team_name!).getByTestId('captain-whatsapp');
-    assert.equal(await noPhone.isDisabled(), true);
-    assert.match(await noPhone.getAttribute('title'), /Add the captain's phone on the Captains page/);
+    assert.equal(await noPhone.isDisabled(), false);
+    assert.equal(await noPhone.getAttribute('data-has-phone'), null);
+    assert.match((await noPhone.getAttribute('title')) ?? '', /add the captain's phone on the captains page/i);
+    const shared = context.waitForEvent('page');
+    await noPhone.click();
+    const sheet = await shared;
+    await sheet.waitForURL(/^https:\/\/wa\.me\//);
+    const ws = new URL(sheet.url());
+    assert.equal(ws.origin + ws.pathname, 'https://wa.me/');
+    assert.match(ws.searchParams.get('text') ?? '', /\/invite#[A-Za-z0-9_-]{43}/);
+    await sheet.close();
     await page.screenshot({ path: `${ctx.out}/teams-captain-actions.png` });
 
     // One-click copy makes (once) and copies a shared link.

@@ -2,7 +2,7 @@
  * The WhatsApp hand-off of a captain link (Teams page): the prefilled message and the wa.me URL.
  */
 import { describe, expect, it } from 'vitest';
-import { captainLinkMessage, captainWhatsAppUrl } from '../lib/captainLinkMessage';
+import { captainLinkMessage, captainWhatsAppShareUrl, captainWhatsAppUrl } from '../lib/captainLinkMessage';
 import { whatsappUrl } from '../lib/phone';
 
 const URL_ = 'https://tourney.example/invite#AbC-_123';
@@ -46,5 +46,19 @@ describe('captainWhatsAppUrl / whatsappUrl with text', () => {
     expect(whatsappUrl('+919876543210')).toBe('https://wa.me/919876543210');
     expect(whatsappUrl('+919876543210', '')).toBe('https://wa.me/919876543210');
     expect(whatsappUrl('+919876543210', 'Hi there')).toBe('https://wa.me/919876543210?text=Hi%20there');
+  });
+});
+
+describe('captainWhatsAppShareUrl', () => {
+  const input = { captainName: 'Aibel', tournamentName: 'SpaceBar Cup', teamName: 'Mavericks FC', url: 'https://t.example/invite#abc' };
+  it("goes to the captain's chat when a number is saved", () => {
+    expect(captainWhatsAppShareUrl('+919876543210', input)).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
+  });
+  it("opens WhatsApp's share sheet with the message when there is no usable number", () => {
+    for (const phone of [null, '', '+12']) {
+      const url = new URL(captainWhatsAppShareUrl(phone, input));
+      expect(url.origin + url.pathname).toBe('https://wa.me/');
+      expect(url.searchParams.get('text')).toContain('https://t.example/invite#abc');
+    }
   });
 });

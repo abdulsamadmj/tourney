@@ -26,3 +26,12 @@ export function captainLinkMessage({ captainName, tournamentName, teamName, url 
 export function captainWhatsAppUrl(phone: string | null | undefined, input: CaptainLinkMessageInput): string | null {
   return whatsappUrl(phone, captainLinkMessage(input));
 }
+
+/**
+ * Where the WhatsApp button goes: the captain's own chat when a usable number is saved, otherwise
+ * WhatsApp's share sheet (`https://wa.me/?text=`), where the organiser picks the captain from
+ * their contacts. Never null: the button always works.
+ */
+export function captainWhatsAppShareUrl(phone: string | null | undefined, input: CaptainLinkMessageInput): string {
+  return captainWhatsAppUrl(phone, input) ?? `https://wa.me/?text=${encodeURIComponent(captainLinkMessage(input))}`;
+}
