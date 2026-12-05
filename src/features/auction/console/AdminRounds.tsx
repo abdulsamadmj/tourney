@@ -550,3 +550,33 @@ export const RemovePlayerDialog: React.FC<{ player: Player | null; busy: boolean
     </div>
   </Modal>
 );
+
+/** Confirm "Undo sale": the player leaves the team, the price goes back to the purse, the player is unsold again. */
+export const UndoSaleDialog: React.FC<{
+  player: Player | null;
+  teamName?: string;
+  price: number;
+  busy: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}> = ({ player, teamName, price, busy, onCancel, onConfirm }) => (
+  <Modal isOpen={!!player} onClose={onCancel} title="Undo sale" maxWidth="sm">
+    <div className="space-y-4 text-sm">
+      <p>
+        Take <strong>{player?.full_name ?? 'this player'}</strong> off <strong>{teamName ?? 'the team'}</strong>?
+      </p>
+      <ul className="list-disc space-y-1 pl-5 text-muted">
+        <li>{price > 0 ? `${price} TKN goes back to ${teamName ?? 'the team'}'s purse.` : 'They were placed free, so there is nothing to refund.'}</li>
+        <li>The player becomes unsold: put them back in the auction, give them to the randomiser, or remove them.</li>
+      </ul>
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button variant="danger" onClick={onConfirm} isLoading={busy} data-testid="undo-sale-confirm">
+          Undo sale
+        </Button>
+      </div>
+    </div>
+  </Modal>
+);

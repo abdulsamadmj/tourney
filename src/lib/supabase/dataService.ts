@@ -719,9 +719,9 @@ function placeLocally(
   const sold = before.member?.assignment_type === 'auction_acquired' || ap?.status === 'sold';
   const statusChanged = player.registration_status !== before.status;
   if (ap?.status === 'in_ring' && statusChanged) throw new Error('This player is in the auction ring. Sell or mark unsold first.');
-  if (sold && statusChanged) throw new Error('This player was bought at auction; undo the sale on the auction console first.');
+  if (sold && statusChanged) throw new Error('This player was bought at auction; use Undo sale (Players page or the Sold list on the auction console) first.');
   if (sold && teamId !== undefined && teamId !== before.member?.team_id) {
-    throw new Error('This player was bought at auction; undo the sale on the auction console to change the team.');
+    throw new Error('This player was bought at auction; use Undo sale (Players page or the Sold list on the auction console) to change the team.');
   }
   if (player.registration_status === 'auction_pool' && teamId) {
     throw new Error('Auction pool players get their team when they are sold. Set the player to pre-registered to choose a team.');
@@ -1654,6 +1654,35 @@ const legacyDataService = {
     s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
     if (state && !state.done && lastUnsold) demoSetPhase(s, 'randomiser', { ...state, done: true }, new Date().toISOString());
     localStore.saveToStorage(s);
+  },
+
+  /** Reverse a sale: the player leaves the team, the price is refunded, the player is unsold again. */
+  async undoSale(tournamentId: string, playerId: string): Promise<{ refunded: number; team_id: string }> {
+    if (isSupabaseConfigured()) throw new Error('Needs the Cloudflare backend.');
+    demoRequireAdmin('undo a sale');
+    const s = localStore.slice(tournamentId);
+    const phase = demoPhase(s);
+    if (phase !== 'auction' && phase !== 'done') {
+      throw new LocalDemoError(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.');
+    }
+    const ap = s.auctionPlayers.find(row => row.player_id === playerId);
+    if (!ap) throw new LocalDemoError(404, 'player_not_in_catalogue', 'Player is not in the auction pool.');
+    if (ap.status !== 'sold' || !ap.winning_team_id) throw new LocalDemoError(409, 'not_sold', 'This player has not been sold.');
+    const teamId = ap.winning_team_id;
+    const price = Math.max(0, ap.final_price ?? 0);
+    const now = new Date().toISOString();
+    s.teamMembers = s.teamMembers.filter(m => !(m.player_id === playerId && m.team_id === teamId && m.assignment_type === 'auction_acquired'));
+    if (price > 0 && s.wallets[teamId]) {
+      s.wallets[teamId].spent_tokens = Math.max(0, s.wallets[teamId].spent_tokens - price);
+      s.wallets[teamId].updated_at = now;
+    }
+    ap.status = 'unsold';
+    ap.final_price = null;
+    ap.winning_team_id = null;
+    ap.allocation = null;
+    ap.auctioned_at = now;
+    localStore.saveToStorage(s);
+    return { refunded: price, team_id: teamId };
   },
 
   /** Start the squad reveal (default order: fair random). */

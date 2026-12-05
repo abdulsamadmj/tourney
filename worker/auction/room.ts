@@ -74,6 +74,8 @@ export type AuctionCommand =
   | { op: 'round_skip' }
   | { op: 'round_end' }
   | { op: 'remove_player'; playerId: string }
+  /** Reverse a sale (auction or randomiser): the player leaves the team, the price is refunded, the player is unsold again. */
+  | { op: 'undo_sale'; playerId: string }
   | { op: 'reveal_start'; order?: string[] }
   | { op: 'reveal_goto'; index: number }
   | { op: 'reveal_end' };
@@ -242,6 +244,9 @@ export class AuctionRoom extends DurableObject<Env> {
           break;
         case 'remove_player':
           result = await this.removePlayer(tournamentId, actor, cmd.playerId);
+          break;
+        case 'undo_sale':
+          result = await this.undoSale(tournamentId, actor, cmd.playerId);
           break;
         case 'reveal_start':
           result = await this.revealStart(tournamentId, actor, cmd.order);
@@ -778,6 +783,65 @@ export class AuctionRoom extends DurableObject<Env> {
     const res = await db.batch(statements);
     if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player changed while this was processed. Try again.') };
     return { ok: true, data: { success: true, player_id: playerId, status: row.status } };
+  }
+
+  /**
+   * undo_sale: reverse a sale, whether bought in the live auction or placed by the randomiser. The
+   * player leaves the winning team, the price goes back to that team's purse (a 'refund'
+   * transaction keeps the ledger whole) and the player is unsold again, ready for "Back to auction",
+   * the randomiser or removal. Live auction or after the reveal only (not mid-round or mid-reveal).
+   */
+  private async undoSale(tournamentId: string, actor: Actor, playerId: string): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can undo a sale.') };
+    const db = this.env.DB;
+    const [auctionRes, rowRes, playerRes] = await db.batch([
+      db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
+      db
+        .prepare('SELECT status, final_price, winning_team_id FROM auction_players WHERE tournament_id = ? AND player_id = ?')
+        .bind(tournamentId, playerId),
+      db.prepare('SELECT full_name FROM players WHERE id = ?').bind(playerId),
+    ]);
+    const auction = first<AuctionState>(auctionRes);
+    if (!auction) return { ok: false, error: err(404, 'auction_not_found', 'Auction session not found.') };
+    const phase = auction.phase ?? 'auction';
+    if (phase !== 'auction' && phase !== 'done') {
+      return { ok: false, error: err(409, 'wrong_phase', 'End the randomiser round or the squad reveal first.') };
+    }
+    const row = first<{ status: string; final_price: number | null; winning_team_id: string | null }>(rowRes);
+    if (!row) return { ok: false, error: err(404, 'player_not_in_catalogue', 'Player is not in the auction pool.') };
+    if (row.status !== 'sold' || !row.winning_team_id) return { ok: false, error: err(409, 'not_sold', 'This player has not been sold.') };
+
+    const teamId = row.winning_team_id;
+    const price = Math.max(0, row.final_price ?? 0);
+    const now = new Date().toISOString();
+    const name = first<{ full_name: string }>(playerRes)?.full_name ?? 'player';
+    const statements: D1PreparedStatement[] = [
+      db
+        .prepare(
+          `UPDATE auction_players SET status = 'unsold', final_price = NULL, winning_team_id = NULL, allocation = NULL, auctioned_at = ?
+            WHERE tournament_id = ? AND player_id = ? AND status = 'sold'`,
+        )
+        .bind(now, tournamentId, playerId),
+      db
+        .prepare(`DELETE FROM team_members WHERE tournament_id = ? AND player_id = ? AND team_id = ? AND assignment_type = 'auction_acquired'`)
+        .bind(tournamentId, playerId, teamId),
+    ];
+    if (price > 0) {
+      statements.push(
+        db
+          .prepare('UPDATE team_wallets SET spent_tokens = MAX(0, spent_tokens - ?), updated_at = ? WHERE team_id = ? AND tournament_id = ?')
+          .bind(price, now, teamId, tournamentId),
+        db
+          .prepare(
+            `INSERT INTO token_transactions (id, tournament_id, team_id, transaction_type, amount, reference_id, description, created_at)
+             VALUES (?, ?, ?, 'refund', ?, ?, ?, ?)`,
+          )
+          .bind(crypto.randomUUID(), tournamentId, teamId, price, playerId, `Sale of ${name} undone`, now),
+      );
+    }
+    const res = await db.batch(statements);
+    if (res[0].meta.changes !== 1) return { ok: false, error: err(409, 'stale_state', 'The player changed while this was processed. Try again.') };
+    return { ok: true, data: { success: true, player_id: playerId, team_id: teamId, refunded: price, status: 'unsold' } };
   }
 
   /** reveal_start: the squad reveal, one team at a time (default order: fair random). */

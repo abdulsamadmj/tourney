@@ -271,6 +271,9 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     async removeAuctionPlayer(tournamentId: string, playerId: string): Promise<void> {
       await post(`/api/tournaments/${enc(tournamentId)}/auction/remove_player`, { player_id: playerId });
     },
+    async undoSale(tournamentId: string, playerId: string): Promise<{ refunded: number; team_id: string }> {
+      return post<{ refunded: number; team_id: string }>(`/api/tournaments/${enc(tournamentId)}/auction/undo_sale`, { player_id: playerId });
+    },
     async startSquadReveal(tournamentId: string, order?: string[]): Promise<SquadRevealState> {
       return (await post<{ state: SquadRevealState }>(`/api/tournaments/${enc(tournamentId)}/auction/reveal_start`, order ? { order } : {})).state;
     },

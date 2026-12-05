@@ -170,3 +170,32 @@ describe('demo store: remove player and squad reveal', () => {
     expect([...(await dataService.startSquadReveal(T)).order].sort()).toEqual([a.id, b.id].sort());
   });
 });
+
+describe('demo store: undo sale', () => {
+  it('refunds the team, takes the player off the squad and makes them unsold; refused mid-round', async () => {
+    const { T, a, ids } = await setup(2);
+    // ids[0] is sold to A for 60, then undone.
+    await dataService.requeueUnsoldPlayers(T);
+    await dataService.nominatePlayer(T, ids[0], 60);
+    await dataService.placeBid(T, ids[0], a.id, 60);
+    await dataService.sellPlayer(T, ids[0]);
+    const wallet = async () => (await dataService.getTeams(T)).find(t => t.id === a.id)!;
+    expect((await wallet()).members?.some(m => m.player_id === ids[0])).toBe(true);
+    expect((await errorOf(dataService.undoSale(T, ids[1]))).code).toBe('not_sold');
+
+    expect(await dataService.undoSale(T, ids[0])).toEqual({ refunded: 60, team_id: a.id });
+    const after = await wallet();
+    expect(after.members?.some(m => m.player_id === ids[0])).toBe(false);
+    expect(after.wallet?.spent_tokens ?? 0).toBe(0);
+    expect((await dataService.getAuctionPlayers(T)).find(ap => ap.player_id === ids[0])).toMatchObject({ status: 'unsold', winning_team_id: null, final_price: null });
+
+    await dataService.markPlayerUnsold(T, ids[1]);
+    await dataService.startRandomiserRound(T);
+    expect((await errorOf(dataService.undoSale(T, ids[0]))).code).toBe('wrong_phase');
+    const s = randomiserState(await auction(T))!;
+    const pick = await dataService.openPack(T, s.order[s.turn]);
+    expect((await errorOf(dataService.undoSale(T, pick.player_id))).code).toBe('wrong_phase');
+    await dataService.endRandomiserRound(T);
+    expect((await dataService.undoSale(T, pick.player_id)).refunded).toBe(0);
+  });
+});

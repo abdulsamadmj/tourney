@@ -133,6 +133,26 @@ export const PlayersManagementPage: React.FC = () => {
       ? playerTeamMap[selectedPlayer.id]
       : undefined;
 
+  /** Undo the auction sale of the player being edited (two clicks: Undo sale, then Confirm). */
+  const [confirmUndo, setConfirmUndo] = useState(false);
+  const [undoing, setUndoing] = useState(false);
+  useEffect(() => setConfirmUndo(false), [selectedPlayer?.id, isEditModalOpen]);
+  const handleUndoSale = async () => {
+    if (!selectedPlayer || !soldTo) return;
+    try {
+      setUndoing(true);
+      const { refunded } = await dataService.undoSale(tournamentId, selectedPlayer.id);
+      success('Sale undone', `${selectedPlayer.full_name} left ${soldTo.name}${refunded > 0 ? ` and ${refunded} TKN went back to their purse` : ''}. They are unsold in the auction now.`);
+      setConfirmUndo(false);
+      setTeamId('');
+      await loadPlayers(true);
+    } catch (err: any) {
+      error('Could not undo the sale', err.message);
+    } finally {
+      setUndoing(false);
+    }
+  };
+
   const handleOpenDelete = (p: Player) => {
     setSelectedPlayer(p);
     setIsDeleteModalOpen(true);
@@ -555,9 +575,25 @@ export const PlayersManagementPage: React.FC = () => {
 
             <Field label="Team" className="sm:col-span-2">
               {soldTo ? (
-                <p className="tf-input w-full text-muted" data-testid="player-team-sold">
-                  {soldTo.name} (bought at auction; undo the sale on the auction console to change it)
-                </p>
+                <div className="flex flex-wrap items-center gap-2" data-testid="player-team-sold">
+                  <p className="tf-input min-w-0 flex-1 text-muted">
+                    {soldTo.name} (bought at auction{memberMap[selectedPlayer?.id ?? '']?.acquisition_price ? ` for ${memberMap[selectedPlayer?.id ?? ''].acquisition_price} TKN` : ''})
+                  </p>
+                  {confirmUndo ? (
+                    <>
+                      <Button type="button" variant="ghost" onClick={() => setConfirmUndo(false)} disabled={undoing}>
+                        Cancel
+                      </Button>
+                      <Button type="button" variant="danger" onClick={() => void handleUndoSale()} isLoading={undoing} data-testid="player-undo-sale-confirm">
+                        Confirm: refund and make unsold
+                      </Button>
+                    </>
+                  ) : (
+                    <Button type="button" variant="ghost" onClick={() => setConfirmUndo(true)} data-testid="player-undo-sale" title="Take the player off the team, refund the price, and make them unsold in the auction">
+                      Undo sale
+                    </Button>
+                  )}
+                </div>
               ) : regStatus === 'pre_registered' ? (
                 <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
                   <option value="">No team yet</option>

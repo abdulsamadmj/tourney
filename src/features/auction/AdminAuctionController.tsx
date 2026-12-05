@@ -19,7 +19,7 @@ import { PlayerPhoto } from './console/PlayerPhoto';
 import { TeamCrest } from './console/TeamCrest';
 import { bidRules, isTypingTarget, maxAffordableBid, minNextBid, nameScale, tkn, type BidRules } from './console/format';
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
-import { RemovePlayerDialog, RoundsBar, RoundsPanel, StartRevealDialog, StartRoundDialog, type RoundsActions } from './console/AdminRounds';
+import { RemovePlayerDialog, UndoSaleDialog, RoundsBar, RoundsPanel, StartRevealDialog, StartRoundDialog, type RoundsActions } from './console/AdminRounds';
 import { revealStartBlocker, roundStartBlocker, teamsWithOpenSlots } from './console/rounds';
 import { usePlayerLookup } from './console/useRounds';
 
@@ -234,6 +234,25 @@ export const AdminAuctionController: React.FC = () => {
     });
   };
 
+  // UNDO SALE: a sold player (auction or randomiser) leaves the team, the price is refunded, the player is unsold.
+  const [undoTarget, setUndoTarget] = useState<AuctionPlayer | null>(null);
+  const handleUndoSale = () => {
+    const ap = undoTarget;
+    if (!ap) return;
+    let refunded = 0;
+    const team = ap.winning_team_id ? teamName(ap.winning_team_id) : 'the team';
+    void run(
+      'Could not undo the sale',
+      async () => {
+        refunded = (await dataService.undoSale(tid, ap.player_id)).refunded;
+      },
+      () => {
+        setUndoTarget(null);
+        info('Sale undone', `${ap.player?.full_name ?? 'The player'} is unsold again${refunded > 0 ? `; ${refunded} TKN back to ${team}` : ''}.`);
+      },
+    );
+  };
+
   // ACTION: Finish the auction session
   const handleFinish = async () => {
     if (!auction || actionLoading) return;
@@ -411,6 +430,8 @@ export const AdminAuctionController: React.FC = () => {
         inAuction={inAuction}
         unsoldFirst={phase === 'randomiser'}
         onRemove={setRemoveTarget}
+        canUndo={phase === 'auction' || phase === 'done'}
+        onUndo={setUndoTarget}
       />
       <StartRoundDialog
         open={confirmRound}
@@ -422,6 +443,14 @@ export const AdminAuctionController: React.FC = () => {
       />
       <StartRevealDialog open={confirmReveal} teams={live.teams} busy={actionLoading} onCancel={() => setConfirmReveal(false)} onConfirm={handleStartReveal} />
       <RemovePlayerDialog player={removeTarget} busy={actionLoading} onCancel={() => setRemoveTarget(null)} onConfirm={handleRemove} />
+      <UndoSaleDialog
+        player={undoTarget?.player ?? null}
+        teamName={undoTarget?.winning_team_id ? teamName(undoTarget.winning_team_id) : undefined}
+        price={undoTarget?.final_price ?? 0}
+        busy={actionLoading}
+        onCancel={() => setUndoTarget(null)}
+        onConfirm={handleUndoSale}
+      />
 
       {inAuction ? (
         <RingColumn
@@ -517,7 +546,10 @@ const QueueColumn: React.FC<{
   /** List the unsold players before the pool (during the randomiser round). */
   unsoldFirst: boolean;
   onRemove: (player: Player) => void;
-}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise, roundBlocker, inAuction, unsoldFirst, onRemove }) => {
+  /** Undo sale is allowed (live auction, or after the reveal). */
+  canUndo: boolean;
+  onUndo: (row: AuctionPlayer) => void;
+}> = ({ live, onDraw, startBidText, onStartBid, canNominate, accentNominate, ringBusy, busy, onNominate, onRequeue, onRandomise, roundBlocker, inAuction, unsoldFirst, onRemove, canUndo, onUndo }) => {
   const [q, setQ] = useState('');
   const match = useMemo(() => {
     const needle = q.trim().toLowerCase();
@@ -531,6 +563,13 @@ const QueueColumn: React.FC<{
   }, [q]);
   const rest = useMemo(() => live.upcoming.filter(match), [live.upcoming, match]);
   const unsoldRows = useMemo(() => live.unsold.filter(match), [live.unsold, match]);
+  const soldRows = useMemo(
+    () =>
+      live.sold
+        .filter(match)
+        .sort((a, b) => new Date(b.auctioned_at ?? 0).getTime() - new Date(a.auctioned_at ?? 0).getTime()),
+    [live.sold, match],
+  );
 
   const nominateDisabled = busy || ringBusy || !inAuction || live.auction?.status === 'completed';
   const why = !inAuction ? 'Back in the live auction only' : ringBusy ? 'Sell or mark the player in the ring unsold first' : undefined;
@@ -590,6 +629,36 @@ const QueueColumn: React.FC<{
             </p>
           </div>
           {removeButton(ap)}
+        </li>
+      ))}
+    </>
+  );
+
+  const soldSection = soldRows.length > 0 && (
+    <>
+      <li className="sticky top-0 z-[1] border-b border-line bg-surface px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-muted">Sold · {soldRows.length}</li>
+      {soldRows.map(ap => (
+        <li key={ap.id} className="flex items-center gap-2.5 border-b border-line px-3 py-1.5 last:border-b-0 hover:bg-surface-2" data-testid="sold-row">
+          <PlayerPhoto player={ap.player} className="h-8 w-7 shrink-0 rounded-[3px] text-[9px] opacity-80" />
+          <div className="min-w-0 flex-1 leading-tight">
+            <p className="truncate text-[13px] font-semibold">{ap.player?.full_name}</p>
+            <p className="truncate font-mono text-[10.5px] text-muted">
+              {ap.winning_team?.name ?? live.teamsById[ap.winning_team_id ?? '']?.name ?? 'team'} ·{' '}
+              {ap.allocation === 'random' ? 'randomiser' : `${ap.final_price ?? 0} TKN`}
+            </p>
+          </div>
+          <button
+            type="button"
+            className="tf-btn tf-btn-quiet tf-btn-sm inline-flex !h-7 shrink-0 items-center gap-1 !px-2 text-[10.5px] disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={busy || !canUndo}
+            onClick={() => onUndo(ap)}
+            title={canUndo ? `Undo the sale of ${ap.player?.full_name ?? 'this player'}: refund the team, player becomes unsold` : 'End the randomiser round or the squad reveal first'}
+            aria-label={`Undo the sale of ${ap.player?.full_name ?? 'this player'}`}
+            data-testid="undo-sale"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Undo
+          </button>
         </li>
       ))}
     </>
@@ -693,7 +762,8 @@ const QueueColumn: React.FC<{
             {unsoldSection}
           </>
         )}
-        {rest.length + unsoldRows.length === 0 && q && <li className="px-3 py-4 font-mono text-xs text-muted">No match for "{q}"</li>}
+        {soldSection}
+        {rest.length + unsoldRows.length + soldRows.length === 0 && q && <li className="px-3 py-4 font-mono text-xs text-muted">No match for "{q}"</li>}
       </ul>
     </section>
   );
