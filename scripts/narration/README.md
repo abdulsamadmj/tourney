@@ -11,6 +11,7 @@ big screen (`src/lib/announcer/library/`).
 | `render_indicf5.py` | renders missing lines (`space`, `local` or `fake` backend), trims silence, normalises to about -16 LUFS, encodes Ogg Opus mono 48 kHz 32 kbps, writes `<key>.opus` + `results.json` |
 | `sync.ts` | inventory, diff against the stored manifest, render, upload clips, upload the manifest |
 | `colab.ipynb` | the renderer on a free Colab GPU, for when the Space quota is not enough |
+| `demo-roster.ts`, `spoken.demo.json` | the offline demo's roster and Malayalam name spellings, for the demo bundle (`sync.ts --demo --bundle public/narration-demo`, see `DEMO.md`) |
 
 ## Inputs
 

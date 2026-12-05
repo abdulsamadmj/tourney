@@ -38,3 +38,6 @@ assets/3d-source/
 # Malayalam commentary renders (scripts/narration/sync.ts --out default) and reference recordings
 .narration/
 __pycache__/
+
+# Offline demo commentary bundle (scripts/narration/DEMO.md): generated clips, never committed
+public/narration-demo/

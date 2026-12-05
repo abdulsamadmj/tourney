@@ -237,6 +237,8 @@ export class CommentaryDirector {
   private paused = false;
   private auctionStarted = false;
   private story: StoryView | null = null;
+  /** Only parts with a rendered clip (setRendered); null: every phrasebook part. */
+  private rendered: ((ref: VoiceRef, text: string) => boolean) | null = null;
   /** Called with the serial of a tracker cue the director did not voice (give its budget back). */
   onCueDropped: ((serial: number) => void) | null = null;
 
@@ -255,6 +257,15 @@ export class CommentaryDirector {
   /** Swap the roster (a player added before the auction, after a re-render). */
   setRoster(roster: CommentaryRoster) {
     this.ros = new RosterIndex(roster);
+  }
+
+  /**
+   * Speak only parts whose clip is rendered (a partial inventory, e.g. the offline demo's small
+   * bundle): variants are picked among the rendered ones and a part with no clip is left out of its
+   * line, instead of the whole line being skipped by the player. null: every phrasebook part (default).
+   */
+  setRendered(has: ((ref: VoiceRef, text: string) => boolean) | null) {
+    this.rendered = has;
   }
 
   /** The earliest time a `tick` has something due (a countdown call), for precise scheduling. */
@@ -914,7 +925,8 @@ export class CommentaryDirector {
 
   private fill(t: Template, values: SlotValues): Part | null {
     const text = fillText(t.text, values);
-    return text ? { text, ref: t.ref, id: t.id } : null;
+    if (!text || (this.rendered && !this.rendered(t.ref, text))) return null;
+    return { text, ref: t.ref, id: t.id };
   }
 
   /** A fixed part by template id. */
@@ -925,7 +937,8 @@ export class CommentaryDirector {
 
   /** A rotated variant from a pool (only templates whose slots can be filled). */
   private pick(moment: Moment, level: LevelKey | null, tags?: Record<string, TagValue>, values: SlotValues = {}): Part | null {
-    const pool = this.idx.pool({ moment, level, tags }).filter(t => slotsOf(t.text).every(s => values[s]));
+    let pool = this.idx.pool({ moment, level, tags }).filter(t => slotsOf(t.text).every(s => values[s]));
+    if (this.rendered) pool = pool.filter(t => this.fill(t, values));
     if (!pool.length) return null;
     const key = `${moment}|${level ?? '*'}|${tags ? JSON.stringify(tags) : ''}`;
     return this.fill(pool[this.picker.index(key, pool.length)], values);

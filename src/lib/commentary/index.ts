@@ -26,6 +26,7 @@ export * from './roster';
 export * from './story';
 export * from './director';
 export * from './inventory';
+export * from './demoInventory';
 export * from './review';
 export * from './preview';
 export * from './prefetch';

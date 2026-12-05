@@ -2,7 +2,7 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'path';
 
 // With VITE_BACKEND=cloudflare, `npm run dev` proxies the Worker API, realtime socket
@@ -21,6 +21,28 @@ const transformersVersion: string = JSON.parse(
 ).version;
 const ORT_WASM_BASE = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${transformersVersion}/dist/`;
 
+// Offline demo's Malayalam commentary (scripts/narration/DEMO.md): a clip bundle generated into
+// public/narration-demo/ (git-ignored) is picked up when Vite starts. Never under Vitest, so unit
+// tests do not depend on a local bundle.
+const narrationDemoManifest = path.resolve(import.meta.dirname, 'public/narration-demo/manifest.json');
+const narrationDemoDetected = !process.env.VITEST && existsSync(narrationDemoManifest);
+
+function warnFakeNarrationDemo(): Plugin {
+  return {
+    name: 'warn-fake-narration-demo',
+    apply: 'build',
+    buildStart() {
+      if (!narrationDemoDetected) return;
+      try {
+        const voice = String((JSON.parse(readFileSync(narrationDemoManifest, 'utf8')) as { voice?: unknown }).voice ?? '');
+        if (/fake/i.test(voice)) this.warn(`public/narration-demo holds placeholder clips (voice "${voice}"): they ship with this build. Delete the folder before a real deploy.`);
+      } catch {
+        /* unreadable manifest: the client treats it as missing */
+      }
+    },
+  };
+}
+
 function dropOnnxWasm(): Plugin {
   return {
     name: 'drop-onnxruntime-wasm',
@@ -35,9 +57,10 @@ function dropOnnxWasm(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), dropOnnxWasm()],
+  plugins: [react(), tailwindcss(), dropOnnxWasm(), warnFakeNarrationDemo()],
   define: {
     __ORT_WASM_BASE__: JSON.stringify(ORT_WASM_BASE),
+    __NARRATION_DEMO_DETECTED__: JSON.stringify(narrationDemoDetected),
     // The public demo has no backend: never bake Supabase settings from .env.local into it.
     ...(publicDemo
       ? { 'import.meta.env.VITE_SUPABASE_URL': '""', 'import.meta.env.VITE_SUPABASE_ANON_KEY': '""' }

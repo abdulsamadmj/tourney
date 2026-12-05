@@ -9,6 +9,7 @@ import {
   FakeClock,
   ML_PHRASEBOOK,
   PREVIEW_T0,
+  buildDemoInventory,
   buildInventory,
   buildRoster,
   inventoryKey,
@@ -18,6 +19,7 @@ import {
   type CommentaryLine,
   type CommentaryManifestView,
   type CommentaryPort,
+  type CommentaryRuntimeOptions,
   type DirectedLine,
   type SpokenNames,
 } from '@/lib/commentary';
@@ -59,7 +61,7 @@ interface Run {
   runtime: CommentaryRuntime;
 }
 
-function run(script: AuctionScript, keys: Set<string>, spoken: SpokenNames): Run {
+function run(script: AuctionScript, keys: Set<string>, spoken: SpokenNames, opts: CommentaryRuntimeOptions = {}): Run {
   const clock = new FakeClock();
   const sim = new LiveAuctionSim(script, clock.now);
   const out: Run = { spoken: [], notRendered: [], prefetches: [], bids: [], runtime: null as never };
@@ -106,7 +108,7 @@ function run(script: AuctionScript, keys: Set<string>, spoken: SpokenNames): Run
     prefetch: lines => void out.prefetches.push(lines),
     manifest: () => view,
   };
-  const rt = new CommentaryRuntime(port);
+  const rt = new CommentaryRuntime(port, opts);
   out.runtime = rt;
   rt.update(sim.live); // mount: nothing on screen is replayed
   const steps = [...script.steps].sort((a, b) => a.t - b.t);
@@ -186,6 +188,36 @@ describe('commentary runtime: a player rendered after the manifest is left unnam
     expect(roster.teams).toHaveLength(9);
     expect(roster.prices[0]).toBe(50);
     expect(liveRoster({ teams: [], auctionPlayers: [], settings: null }, null).teams).toEqual([]);
+  });
+});
+
+describe('commentary runtime over a partial inventory (the offline demo bundle, onlyRendered)', () => {
+  const roster = buildRoster({
+    teams: whole.teams,
+    players: whole.players.filter(p => !p.team).map(p => ({ id: p.id, full_name: p.name, position: p.position, notes: null })),
+    settings: { bid_increment: whole.settings.increment, min_starting_bid: whole.settings.startingBid, token_budget_per_team: whole.settings.budget },
+    auctionPlayers: whole.players.filter(p => !p.team).map(() => ({ starting_bid: whole.settings.startingBid })),
+    spoken,
+  });
+  const demoKeys = new Set(buildDemoInventory(ML_PHRASEBOOK, roster).map(i => inventoryKey(i.ref, i.text)));
+  const plain = run(whole, demoKeys, spoken);
+  const only = run(whole, demoKeys, spoken, { onlyRendered: true });
+
+  it('without it, many lines ask for a variant that was not rendered and are lost', () => {
+    expect(plain.notRendered.length).toBeGreaterThan(50);
+  });
+
+  it('with it, the director asks only for rendered clips and still narrates the auction', () => {
+    expect(only.notRendered).toEqual([]);
+    for (const s of only.spoken) for (const p of s.line.parts) expect(demoKeys.has(inventoryKey(p.ref, p.text)), `${p.ref}|${p.text}`).toBe(true);
+    const kinds = new Set(only.spoken.map(s => s.line.kind));
+    for (const k of ['status', 'nominate', 'bid', 'timer', 'sold']) expect(kinds.has(k as never), k).toBe(true);
+    expect(only.spoken.length).toBeGreaterThan(plain.spoken.length);
+  });
+
+  it('is off by default: a full manifest speaks exactly the same lines', () => {
+    const again = run(whole, keys, spoken, { onlyRendered: true });
+    expect(again.spoken.map(s => s.line.parts.map(p => p.text).join(' | '))).toEqual(texts);
   });
 });
 

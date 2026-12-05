@@ -67,6 +67,50 @@ export function indexClips(m: ClipManifest): Map<string, ClipEntry> {
 
 export type ManifestResult = { state: 'ready'; manifest: ClipManifest } | { state: 'missing' } | { state: 'error'; error: string };
 
+/**
+ * Where a clip library reads its manifest and clips from. Default: the tournament's narration API
+ * (`fetchClipManifest` / `clipUrl`). The offline demo uses static files instead (`staticNarrationSource`).
+ */
+export interface NarrationSource {
+  manifestUrl: string;
+  clipUrl(entry: Pick<ClipEntry, 'file'>): string;
+  /** Treat the manifest as switched on (a static bundle has no owner switch). */
+  forceEnabled?: boolean;
+  /** Stage credit when the manifest has none (`sync.ts --credit` sets one). */
+  defaultCredit?: string;
+}
+
+/** Stage credit of a static demo bundle made without `--credit`. */
+export const DEMO_DEFAULT_CREDIT = 'Malayalam commentary · demo';
+
+/**
+ * A bundle made by `scripts/narration/sync.ts --bundle <dir>` served as static files under `base`
+ * (`<base>manifest.json`, clips at `<base>ml/<key>.opus`): the offline demo's commentary
+ * (DEMO.md in scripts/narration). The manifest counts as switched on; without a credit it gets
+ * DEMO_DEFAULT_CREDIT.
+ */
+export function staticNarrationSource(base: string): NarrationSource {
+  const root = base.endsWith('/') ? base : `${base}/`;
+  return { manifestUrl: `${root}manifest.json`, clipUrl: entry => `${root}${entry.file}`, forceEnabled: true, defaultCredit: DEMO_DEFAULT_CREDIT };
+}
+
+/**
+ * GET a static bundle's manifest. Anything that is not a manifest (404, an SPA fallback page, bad
+ * JSON, a network error) is 'missing': the demo then narrates in English, exactly as without it.
+ */
+export async function fetchSourceManifest(source: NarrationSource, fetchImpl: typeof fetch = fetch): Promise<ManifestResult> {
+  try {
+    const res = await fetchImpl(source.manifestUrl, { credentials: 'same-origin' });
+    if (!res.ok) return { state: 'missing' };
+    const m = parseClipManifest(await res.json());
+    if (!m) return { state: 'missing' };
+    const credit = m.credit.trim() ? m.credit : source.defaultCredit ?? '';
+    return { state: 'ready', manifest: { ...m, enabled: source.forceEnabled ? true : m.enabled, credit } };
+  } catch {
+    return { state: 'missing' };
+  }
+}
+
 /** GET the manifest: 'missing' when the tournament has none (404) or the response is not a manifest. */
 export async function fetchClipManifest(tournamentId: string, fetchImpl: typeof fetch = fetch, base = API_BASE): Promise<ManifestResult> {
   try {

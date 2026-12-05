@@ -11,9 +11,12 @@
  * `--spoken spoken.json` (`{ teams?, players?, orgs? }`, SpokenNames in src/lib/commentary/types.ts);
  * the same map goes into the manifest so the runtime builds the same roster.
  * `--lines lines.json` (`[{ text, ref }]`) still works for hand-made test lines.
+ * `--demo`: the small demo inventory (src/lib/commentary/demoInventory.ts; names of the auction pool
+ * and the teams only), for the offline demo's bundle (scripts/narration/DEMO.md).
  *
  *   node scripts/narration/inventory.ts --roster roster.json --spoken .narration/spoken.json --stats
  *   node scripts/narration/inventory.ts --tournament <id> --api https://… --spoken spoken.json > items.json
+ *   node scripts/narration/inventory.ts --roster .narration/roster.demo.json --spoken scripts/narration/spoken.demo.json --demo --stats
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -57,6 +60,7 @@ interface Brain {
   ML_PHRASEBOOK: { version: string; templates: unknown[] };
   buildRoster(input: Record<string, unknown>): { teams: unknown[]; players: unknown[]; prices: number[] };
   buildInventory(book: Brain['ML_PHRASEBOOK'], roster: ReturnType<Brain['buildRoster']>): Array<InventoryLine & { sources: string[] }>;
+  buildDemoInventory(book: Brain['ML_PHRASEBOOK'], roster: ReturnType<Brain['buildRoster']>): Array<InventoryLine & { sources: string[] }>;
   inventoryStats(book: Brain['ML_PHRASEBOOK'], items: Array<InventoryLine & { sources: string[] }>): InventoryStats;
   validatePhrasebook(book: Brain['ML_PHRASEBOOK']): string[];
 }
@@ -149,6 +153,8 @@ export interface InventoryOptions {
   spoken?: SpokenNames;
   /** Cap the price ladder (default: the per-team budget). */
   maxPrice?: number;
+  /** The small demo inventory (demoInventory.ts): the auction pool's names only, a few variants per moment. */
+  demo?: boolean;
 }
 
 /** Players the roster may name: the pool, squad members and auction rows. */
@@ -160,6 +166,12 @@ function rosterPlayers(r: RosterFile): RosterPlayer[] {
   return [...out.values()];
 }
 
+/** The demo names the auction pool (they are nominated and sold); squad members are not on its roster. */
+function demoPlayers(r: RosterFile): RosterPlayer[] {
+  const pool = (r.auctionPlayers ?? []).map(ap => ap.player).filter((p): p is RosterPlayer => !!p);
+  return pool.length ? pool : r.players;
+}
+
 /** The inventory's lines and the brain's stats for them. */
 export async function loadInventory(o: InventoryOptions): Promise<{ lines: InventoryLine[]; stats: InventoryStats | null }> {
   if (o.lines) return { lines: fromLinesFile(o.lines), stats: null };
@@ -169,13 +181,13 @@ export async function loadInventory(o: InventoryOptions): Promise<{ lines: Inven
   if (errors.length) throw new Error(`phrasebook has ${errors.length} problem(s): ${errors.slice(0, 5).join('; ')}`);
   const roster = b.buildRoster({
     teams: o.roster.teams,
-    players: rosterPlayers(o.roster),
+    players: o.demo ? demoPlayers(o.roster) : rosterPlayers(o.roster),
     settings: o.roster.settings ?? null,
     auctionPlayers: o.roster.auctionPlayers ?? [],
     maxPrice: o.maxPrice,
     spoken: o.spoken,
   });
-  const items = b.buildInventory(b.ML_PHRASEBOOK, roster);
+  const items = o.demo ? b.buildDemoInventory(b.ML_PHRASEBOOK, roster) : b.buildInventory(b.ML_PHRASEBOOK, roster);
   return { lines: items.map(i => ({ text: i.text, ref: i.ref })), stats: b.inventoryStats(b.ML_PHRASEBOOK, items) };
 }
 
@@ -215,6 +227,7 @@ if (import.meta.main) {
       roster,
       spoken: opt('spoken') ? readSpoken(opt('spoken')!) : undefined,
       maxPrice: opt('max-price') ? Number(opt('max-price')) : undefined,
+      demo: argv.includes('--demo'),
     };
     const { lines, stats } = await loadInventory(o);
     if (argv.includes('--stats')) {

@@ -22,13 +22,17 @@ const asLang = (v: unknown): CommentaryLang | null => {
   return null;
 };
 
-export function parseCommentaryPref(raw: string | null | undefined): CommentaryPref {
-  if (!raw) return { ...DEFAULT_COMMENTARY_PREF };
+/**
+ * The stored pref, else `fallback` (default English; the offline demo passes Malayalam when its
+ * clip bundle is present, see ./demo.ts).
+ */
+export function parseCommentaryPref(raw: string | null | undefined, fallback: CommentaryPref = DEFAULT_COMMENTARY_PREF): CommentaryPref {
+  if (!raw) return { ...fallback };
   try {
     const v = JSON.parse(raw) as { lang?: unknown } | null;
-    return { lang: asLang(v?.lang) ?? DEFAULT_COMMENTARY_PREF.lang };
+    return { lang: asLang(v?.lang) ?? fallback.lang };
   } catch {
-    return { ...DEFAULT_COMMENTARY_PREF };
+    return { ...fallback };
   }
 }
 

@@ -6,7 +6,7 @@
  *
  *   TOURNEY_COOKIE='<Cookie header of a signed-in owner / co-admin>' \
  *   node scripts/narration/sync.ts --tournament <id> --spoken spoken.json --refs refs.json \
- *     [--roster roster.json | --lines lines.json] [--max-price N] \
+ *     [--roster roster.json | --lines lines.json] [--max-price N] [--demo] \
  *     [--voice shaiju-indicf5-v1] [--api https://tourney.example] [--out .narration/<id>] \
  *     [--renderer space|local|fake|none] [--python "<command>"] [--limit N] [--prune] [--dry-run]
  *
@@ -24,6 +24,11 @@
  * --renderer fake             placeholder clips (macOS `say` or a tone), to test the pipeline
  * --renderer none             render nothing: use what is in --out (e.g. unzipped from Colab)
  * Every run writes <out>/jobs.json (the lines still missing locally) for Colab.
+ *
+ * --demo        the small demo inventory (src/lib/commentary/demoInventory.ts, about 120 clips for
+ *               the demo seed) instead of the full one; with --bundle, for the offline demo page
+ *               (scripts/narration/DEMO.md)
+ * --credit <t>  the stage credit written into a --bundle manifest (the server keeps its own on sync)
  *
  * Auth: TOURNEY_COOKIE is sent as the Cookie header (copy it from a signed-in browser's request to
  * /api/auth/me). It is never printed. The owner's enabled switch and credit are kept by the server.
@@ -47,6 +52,10 @@ export interface SyncOptions {
   /** Name spellings the clips are rendered with (also written into the manifest). */
   spoken?: SpokenNames;
   maxPrice?: number;
+  /** The small demo inventory (inventory.ts `demo`). */
+  demo?: boolean;
+  /** Stage credit for a --bundle manifest. */
+  credit?: string;
   refs?: string;
   out: string;
   renderer: 'space' | 'local' | 'fake' | 'none';
@@ -132,8 +141,8 @@ export interface SyncResult {
   manifestClips: number;
 }
 
-const inventoryOf = (o: Pick<SyncOptions, 'voice' | 'lines' | 'roster' | 'spoken' | 'maxPrice'>) =>
-  inventory({ voice: o.voice, lines: o.lines, roster: o.roster, spoken: o.spoken, maxPrice: o.maxPrice });
+const inventoryOf = (o: Pick<SyncOptions, 'voice' | 'lines' | 'roster' | 'spoken' | 'maxPrice' | 'demo'>) =>
+  inventory({ voice: o.voice, lines: o.lines, roster: o.roster, spoken: o.spoken, maxPrice: o.maxPrice, demo: o.demo });
 
 export interface EmitJobsResult {
   inventory: number;
@@ -291,7 +300,7 @@ export async function bundle(o: SyncOptions & { dir: string }): Promise<{ invent
     lang: 'ml',
     voice: o.voice,
     enabled: false,
-    credit: '',
+    credit: o.credit?.trim() ?? '',
     generatedAt: new Date().toISOString(),
     clips,
     ...(o.spoken ? { spoken: o.spoken } : {}),
@@ -326,7 +335,7 @@ if (import.meta.main) {
     console.error(
       'usage: TOURNEY_COOKIE=... node scripts/narration/sync.ts --tournament <id> [--roster roster.json | --lines lines.json] [--spoken spoken.json] --refs refs.json [--renderer space|local|fake|none] [--api <origin>] [--voice <id>] [--out <dir>] [--max-price N] [--limit N] [--prune] [--dry-run]\n' +
         '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] [--refs refs.json] --emit-jobs <dir>\n' +
-        '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] --refs refs.json --renderer local --bundle <dir>'
+        '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] --refs refs.json --renderer local --bundle <dir> [--demo] [--credit <text>]'
     );
     if (!cookie && !offline) console.error('TOURNEY_COOKIE is not set (the Cookie header of a signed-in owner / co-admin).');
     process.exit(2);
@@ -347,6 +356,8 @@ if (import.meta.main) {
       roster,
       spoken: opt('spoken') ? readSpoken(resolve(opt('spoken')!)) : undefined,
       maxPrice: opt('max-price') ? Number(opt('max-price')) : undefined,
+      demo: flag('demo'),
+      credit: opt('credit'),
       refs: opt('refs') ? resolve(opt('refs')!) : undefined,
       out: resolve(opt('out') ?? join('.narration', tournament)),
       renderer,
