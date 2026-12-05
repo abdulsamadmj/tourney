@@ -2,6 +2,7 @@ import type React from 'react';
 import type { SfxPack } from '@/lib/sfx/types';
 import type { AnnouncerScript } from '@/lib/announcer/script';
 import type { RoundsVisuals } from '../rounds/contract';
+import type { WrappedSkin } from '../wrapped/contract';
 import type {
   AuctionEvent,
   BidEvent,
@@ -82,4 +83,10 @@ export interface AuctionExperience {
    * Contract: src/features/auction/rounds/contract.ts RoundsVisuals.
    */
   rounds?: RoundsVisuals;
+  /**
+   * Optional theme version of Auction Wrapped (the 1080x1920 story slides of a finished auction,
+   * `/t/:slug/wrapped`); the shared skin (`src/features/auction/wrapped/SharedSkin.tsx`) is the
+   * fallback. Contract: src/features/auction/wrapped/contract.ts WrappedSkin.
+   */
+  wrapped?: WrappedSkin;
 }

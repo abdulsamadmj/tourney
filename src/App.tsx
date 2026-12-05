@@ -10,6 +10,12 @@ import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { tPath } from '@/lib/tournament/paths';
 
+/** Auction Wrapped: the public story page, and the dev-only slide preview for skin authors. */
+const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedPage'));
+const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/WrappedDevPreview'));
+/** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
+const WRAPPED_DEV = import.meta.env.DEV || PUBLIC_DEMO;
+
 // Layouts
 import { Navbar } from '@/components/layout/Navbar';
 import { Footer } from '@/components/layout/Footer';
@@ -103,6 +109,16 @@ export const App: React.FC = () => {
               <Route path="/invite" element={<InvitePage />} />
               {/* Break-glass organiser recovery link: /recover#<token> (scripts/cf-platform.ts) */}
               <Route path="/recover" element={<RecoverPage />} />
+              {WRAPPED_DEV && (
+                <Route
+                  path="/dev/wrapped"
+                  element={
+                    <React.Suspense fallback={null}>
+                      <WrappedDevPreview />
+                    </React.Suspense>
+                  }
+                />
+              )}
 
               {/* Platform pages */}
               <Route element={<PublicLayout />}>
@@ -142,6 +158,15 @@ export const App: React.FC = () => {
               <Route path="/t/:slug" element={<TournamentProvider />}>
                 {/* Full-viewport live auction stage (no site navbar/footer) */}
                 <Route path="auction" element={<LiveAuctionScreen />} />
+                {/* Auction Wrapped story (public like the big screen, no site chrome) */}
+                <Route
+                  path="wrapped"
+                  element={
+                    <React.Suspense fallback={<div className="fixed inset-0 bg-black" />}>
+                      <WrappedPage />
+                    </React.Suspense>
+                  }
+                />
 
                 <Route element={<PublicLayout />}>
                   <Route index element={<HomePage />} />
