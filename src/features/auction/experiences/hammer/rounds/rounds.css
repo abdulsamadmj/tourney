@@ -845,6 +845,8 @@
 .hmr-sb[data-layout] .hmr-rb-top .hmr-brass { font-size: 16px; }
 .hmr-sb[data-layout] .hmr-sb-line { font-size: 15px; }
 .hmr-sb[data-layout='portrait'] .hmr-sb-tour { display: none; }
+.hmr-sb[data-layout='portrait']:not([data-fit]) .hmr-sb-team, .hmr-sb[data-layout='portrait']:not([data-fit]) .hmr-sb-head b { font-size: min(3.6vh, 3.6vw); }
+.hmr-sb[data-layout='portrait']:not([data-fit]) .hmr-sb-crest { height: min(6vh, 6vw); }
 .hmr-sb[data-fit='scroll'] .hmr-sb-grid {
   left: 0;
   right: 0;

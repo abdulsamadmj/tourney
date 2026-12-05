@@ -643,6 +643,7 @@
 .ddr-rb[data-layout='short'] .ddr-rb-h, .ddr-rb[data-layout='short'] .ddr-rb-next .dd-label, .ddr-rb[data-layout='short'] .ddr-rb-pick-team { font-size: 10px; }
 .ddr-rb[data-layout='short'] .ddr-rb-picks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ddr-rb[data-layout='short'] .ddr-rb-pick:nth-child(n + 5) { display: none; }
+.ddr-rb[data-layout='short'] .ddr-rb-pick-seq { font-size: 9px; }
 
 /* squads board: phones scroll the clubs (one column upright, three in landscape) */
 .ddr-sb[data-fit='scroll'] .ddr-sb-grid {

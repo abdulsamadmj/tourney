@@ -227,8 +227,10 @@ export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players }) 
   const longest = Math.min(18, Math.max(8, ...teams.flatMap(t => membersOf(t, players).map(m => (m.player?.full_name ?? '').length))));
   // The columns get ≈ 66 % of the height (under a two-deck club band); names are set in condensed
   // Archivo caps (≈ 0.52 em per letter) beside a position column of 1.6 em.
-  const boxH = (vh * 0.66) / gRows - vh * 0.02;
-  const rowH = scroll ? Math.max(28, Math.min(38, vh * 0.048)) : Math.max(14, Math.min(vh * 0.07, (boxH - Math.max(56, vh * 0.12)) / most));
+  const boxH = (vh * (grid.layout === 'portrait' ? 0.76 : 0.66)) / gRows - vh * 0.02;
+  // Club band height: two decks of the name (desk); portrait screens set the name smaller (CSS).
+  const bandH = grid.layout === 'portrait' ? Math.max(56, vh * 0.07) : Math.max(56, vh * 0.12);
+  const rowH = scroll ? Math.max(28, Math.min(38, vh * 0.048)) : Math.max(14, Math.min(vh * 0.07, (boxH - bandH) / most));
   const colW = (vw * 0.9) / cols - vw * 0.014;
   const fitFs = (colW - vw * 0.016 - 34) / (longest * 0.52 + 1.7);
   const nameFs = scroll ? Math.max(13, Math.min(rowH * 0.58, 19, fitFs)) : Math.max(10, Math.min(rowH * 0.62, fitFs));

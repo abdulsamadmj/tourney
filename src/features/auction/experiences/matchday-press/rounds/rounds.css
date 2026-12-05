@@ -469,3 +469,4 @@
 .mpr-sb[data-fit='scroll'] .mpr-sb-team ol { flex: none; justify-content: flex-start; padding: 4px 10px 6px; }
 .mpr-sb[data-fit='scroll'] .mpr-sb-team li { gap: 8px; }
 .mpr-sb[data-layout='short'] .mpr-sb-name { font-size: 16px; }
+.mpr-sb[data-layout='portrait']:not([data-fit]) .mpr-sb-name { font-size: min(3.4vh, 3.6vw); }
