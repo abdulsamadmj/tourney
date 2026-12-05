@@ -7,6 +7,7 @@ import { TinkerUnsoldStamp } from './UnsoldStamp';
 import { TinkerNominatedIntro } from './NominatedIntro';
 import { tinkerSfx } from './sfx';
 import { tinkerRounds } from './rounds';
+import { tinkerWrapped } from './wrapped';
 
 /** TinkerHub × TinkerSpace v2: one sheet, three islands (LIGHT). Spec: docs/design/TINKER_V2.md. */
 const tinker: AuctionExperience = {
@@ -28,6 +29,7 @@ const tinker: AuctionExperience = {
   NominatedIntro: TinkerNominatedIntro,
   sfx: tinkerSfx,
   rounds: tinkerRounds,
+  wrapped: tinkerWrapped,
 };
 
 export default tinker;
