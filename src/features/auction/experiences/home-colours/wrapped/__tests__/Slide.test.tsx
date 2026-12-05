@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WRAPPED_SLIDES, type WrappedSlideKind, type WrappedStats } from '@/features/auction/wrapped/contract';
 import { SAMPLE_WRAPPED } from '@/features/auction/wrapped/sample';
+import { summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import { homeColoursWrapped } from '../index';
 import { standBitmap } from '../bits';
 import homeColours from '../../index';
@@ -86,6 +87,36 @@ describe('home-colours Wrapped skin', () => {
   it('puts the share link on the outro', () => {
     expect(render('outro', SAMPLE_WRAPPED)).toContain('tourney.example/t/malabar-sevens/wrapped');
     expect(render('outro', SAMPLE_WRAPPED, true, '')).not.toContain('See yours');
+  });
+
+  it('summary: full-time stats show every total, all nine headline stats and the table', () => {
+    const html = render('summary', SAMPLE_WRAPPED);
+    expect(html).toContain('Full-time stats');
+    for (const t of summaryTotals(SAMPLE_WRAPPED)) expect(html).toContain(`>${t.value}<`);
+    const cells = summaryCells(SAMPLE_WRAPPED);
+    expect(cells).toHaveLength(9);
+    expect(html.match(/class="hcw-sum-tile /g)?.length).toBe(9);
+    for (const c of cells) {
+      expect(html).toContain(`>${c.label}<`);
+      expect(html).toContain(`>${c.value}<`);
+    }
+    expect(html.match(/class="hcw-sum-row hcw-sum-scarf /g)?.length).toBe(SAMPLE_WRAPPED.squads.length);
+    expect(html).toContain('What a night!');
+  });
+
+  it('summary: many clubs fit in 8 lines with a "+N more" line', () => {
+    const html = render('summary', MANY);
+    const { rows, more } = summarySquads(MANY, 8);
+    expect(html.match(/class="hcw-sum-row hcw-sum-scarf /g)?.length).toBe(rows.length);
+    expect(html).toContain(`+ ${more} more clubs`);
+  });
+
+  it('summary: sparse stats render roomy tiles and no empty table', () => {
+    const html = render('summary', SPARSE);
+    expect(html).toContain('data-roomy="1"');
+    expect(html).toContain('data-cols="2"');
+    expect(html).not.toContain('hcw-sum-table');
+    expect(html).toContain('hcw-bunting');
   });
 
   it('uses no export-unsafe CSS in the slide sheet', async () => {

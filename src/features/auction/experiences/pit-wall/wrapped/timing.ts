@@ -29,6 +29,7 @@ export const SESSION: Record<WrappedSlideKind, { title: string; sector: Sector }
   longestLot: { title: 'Longest stint', sector: 'yellow' },
   squads: { title: 'Classification', sector: 'purple' },
   outro: { title: 'Chequered flag', sector: 'red' },
+  summary: { title: 'Race report', sector: 'red' },
 };
 
 /** 1250 -> "1,250" (Indian grouping, like fmtTkn). */

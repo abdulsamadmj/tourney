@@ -10,8 +10,21 @@
  * per location. Private tournaments are never cached.
  */
 import { buildWrapped, type WrappedInput } from '../../src/lib/auction/wrapped';
+import {
+  WRAPPED_TRACK_CONTENT_TYPES,
+  WRAPPED_TRACK_FILE_RE,
+  WRAPPED_TRACK_MAX_BYTES,
+  sniffWrappedTrack,
+  wrappedTrackFileOf,
+  wrappedTrackPath,
+  type WrappedSettings,
+  type WrappedTrackExt,
+} from '../../src/lib/tournament/wrappedSettings';
 import { visibleTournament, type Ctx } from '../context';
-import { json } from '../http';
+import { HttpError, json } from '../http';
+import { MAX_WRAPPED_TRACKS_PER_TOURNAMENT, enforceRate, wrappedTrackRateRule } from '../limits';
+import { declaredLength } from './media';
+import { manager, readCapped, serveStoredAudio } from './soundboard';
 
 const CACHE_SECONDS = 60;
 
@@ -71,4 +84,75 @@ export async function wrapped(c: Ctx, p: Record<string, string>): Promise<Respon
   response.headers.set('cache-control', t.is_public ? `public, max-age=${CACHE_SECONDS}` : 'private, no-store');
   if (t.is_public) c.exec.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => undefined));
   return response;
+}
+
+/* ------------------------------------------------------------------------------------ music */
+// The admin's own Wrapped track (src/lib/tournament/wrappedSettings.ts). Stored in the platform R2
+// bucket (MEDIA) under wrapped/<tournamentId>/<sha1 of the bytes>.<mp3|ogg|m4a|wav>; chosen with the
+// settings PATCH `{ extra_settings: { wrapped: { music: { url } } } }` (validated in tournaments.ts).
+//
+//   POST /api/tournaments/:id/wrapped/music        owner / co-admin; raw audio body <= 8 MB, sniffed.
+//        -> { url, bytes, stored }
+//   GET  /api/tournaments/:id/wrapped/music/:file  same visibility as the auction; immutable, ranges.
+
+const trackDirKey = (tournamentId: string) => `wrapped/${tournamentId}/`;
+const trackObjectKey = (tournamentId: string, file: string) => `${trackDirKey(tournamentId)}${file}`;
+const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const trackTooLarge = () => new HttpError(413, `A track must be ${WRAPPED_TRACK_MAX_BYTES / 1_000_000} MB or smaller.`, 'too_large');
+
+/** POST /api/tournaments/:id/wrapped/music (raw body) */
+export async function uploadMusic(c: Ctx, p: Record<string, string>): Promise<Response> {
+  const userId = await manager(c, p.id);
+  const size = declaredLength(c.request.headers.get('content-length'));
+  if (size > WRAPPED_TRACK_MAX_BYTES) throw trackTooLarge();
+  if (size === 0 || !c.request.body) throw new HttpError(400, 'Empty upload.', 'invalid_upload');
+  const bytes = await readCapped(c.request.body, WRAPPED_TRACK_MAX_BYTES);
+  if (!bytes) throw trackTooLarge();
+  if (bytes.byteLength !== size) throw new HttpError(400, 'The upload was cut off. Try again.', 'invalid_upload');
+  const ext = sniffWrappedTrack(bytes.subarray(0, 64));
+  if (!ext) throw new HttpError(415, 'Only MP3, Ogg, M4A or WAV audio is allowed.', 'invalid_upload');
+  const file = `${hex(await crypto.subtle.digest('SHA-1', bytes))}.${ext}`;
+  const key = trackObjectKey(p.id, file);
+  const url = wrappedTrackPath(p.id, file);
+  if (await c.env.MEDIA.head(key)) return json({ url, bytes: bytes.byteLength, stored: false });
+  const listed = await c.env.MEDIA.list({ prefix: trackDirKey(p.id), limit: 100 });
+  if (listed.objects.length >= MAX_WRAPPED_TRACKS_PER_TOURNAMENT) {
+    // Keep the newest few: drop the oldest ones that the settings do not point at.
+    const current = await currentTrackFile(c, p.id);
+    const old = listed.objects
+      .filter(o => o.key !== trackObjectKey(p.id, current ?? ''))
+      .sort((a, b) => a.uploaded.getTime() - b.uploaded.getTime())
+      .slice(0, listed.objects.length - MAX_WRAPPED_TRACKS_PER_TOURNAMENT + 1)
+      .map(o => o.key);
+    if (old.length) await c.env.MEDIA.delete(old);
+  }
+  await enforceRate(c, [wrappedTrackRateRule(p.id)]);
+  await c.env.MEDIA.put(key, bytes, {
+    httpMetadata: { contentType: WRAPPED_TRACK_CONTENT_TYPES[ext], cacheControl: 'public, max-age=31536000, immutable' },
+    customMetadata: { uploadedBy: userId, source: 'wrapped-upload' },
+  });
+  return json({ url, bytes: bytes.byteLength, stored: true }, 201);
+}
+
+async function currentTrackFile(c: Ctx, tournamentId: string): Promise<string | null> {
+  const row = await c.env.DB.prepare(`SELECT json_extract(extra_settings, '$.wrapped.music.url') AS url FROM tournament_settings WHERE tournament_id = ?`)
+    .bind(tournamentId)
+    .first<{ url: string | null }>();
+  return wrappedTrackFileOf(tournamentId, row?.url ?? null);
+}
+
+/** GET /api/tournaments/:id/wrapped/music/:file */
+export async function serveMusic(c: Ctx, p: Record<string, string>): Promise<Response> {
+  const t = await visibleTournament(c, p.id);
+  const m = WRAPPED_TRACK_FILE_RE.exec(p.file ?? '');
+  if (!m) return new Response('Not found', { status: 404 });
+  return serveStoredAudio(c, t.is_public, trackObjectKey(p.id, p.file), WRAPPED_TRACK_CONTENT_TYPES[m[2] as WrappedTrackExt]);
+}
+
+/** Settings PATCH helper: why a validated Wrapped settings value cannot be stored (its track is not uploaded), or null. */
+export async function storedTrackProblem(env: Env, tournamentId: string, value: WrappedSettings): Promise<string | null> {
+  if (typeof value.music !== 'object') return null;
+  const file = wrappedTrackFileOf(tournamentId, value.music.url);
+  if (!file || !(await env.MEDIA.head(trackObjectKey(tournamentId, file)))) return 'wrapped: that track is not uploaded for this tournament (upload it first)';
+  return null;
 }

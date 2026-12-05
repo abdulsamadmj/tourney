@@ -220,6 +220,47 @@
 .ddw-row-spent { font-size: 0.3em; width: 4.4em; text-align: right; }
 .ddw-board-more { padding: 8px 0 0 30px; }
 
+/* stat sheet (summary): totals strip, 3x3 (or 2-col) stat plates, compact window board */
+.ddw-sum { gap: 22px; }
+.ddw-sum .ddw-board-title .ddw-display { font-size: 100px; }
+.ddw-sum .ddw-board-title .ddw-label { white-space: nowrap; }
+.ddw-sum-totals { display: flex; gap: 12px; height: 112px; padding: 0 8px; }
+.ddw-sum-total { flex: 1; min-width: 0; height: 100%; padding: 0 22px; }
+.ddw-sum-total .ddw-in { flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; }
+.ddw-sum-total-n { height: 58px; display: flex; align-items: flex-end; line-height: 0.86; padding-top: 0.06em; white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+.ddw-sum-total .ddw-label { font-size: 20px; letter-spacing: 0.1em; white-space: nowrap; opacity: 0.8; }
+
+.ddw-sum-grid { display: grid; gap: 12px 14px; padding: 0 8px; }
+.ddw-sum-cell { min-width: 0; padding: 0 20px 0 36px; align-items: stretch; box-shadow: inset 10px 0 0 var(--t-fill); }
+.ddw-sum-cell.ddw-plate--navy { background: var(--surface); }
+.ddw-sum-cell .ddw-in { flex-direction: column; align-items: flex-start; justify-content: flex-start; align-self: stretch; padding-top: 24px; gap: 12px; width: 100%; }
+.ddw-sum-cell-l { font-size: 20px; letter-spacing: 0.08em; white-space: nowrap; color: var(--muted); }
+.ddw-sum-cell.ddw-plate--volt .ddw-sum-cell-l { color: var(--accent-ink); opacity: 0.75; }
+.ddw-sum-cell-n { height: 1em; display: flex; align-items: flex-end; line-height: 0.84; padding-top: 0.06em; white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+.ddw-sum-cell.ddw-plate--navy .ddw-sum-cell-n { color: var(--accent); }
+.ddw-sum-cell-n small { font-size: 0.5em; margin-left: 0.14em; }
+.ddw-sum-cell-d { font-size: 22px; font-weight: 600; line-height: 1.2; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; }
+.ddw-sum[data-roomy] .ddw-sum-cell { padding: 0 28px 0 44px; }
+.ddw-sum[data-roomy] .ddw-sum-cell .ddw-in { gap: 18px; padding-top: 34px; }
+.ddw-sum[data-roomy] .ddw-sum-cell-l { font-size: 24px; }
+.ddw-sum[data-roomy] .ddw-sum-cell-d { font-size: 28px; }
+
+.ddw-sum-table { display: flex; flex-direction: column; gap: 6px; }
+.ddw-sum-th { display: flex; align-items: flex-end; gap: 14px; height: 34px; padding: 0 22px 8px 108px; border-bottom: 4px solid var(--accent); font-size: 20px; letter-spacing: 0.1em; margin-bottom: 4px; }
+.ddw-sum-tr { height: 44px; width: 100%; padding: 0 22px 0 16px; }
+.ddw-sum-tr .ddw-in { width: 100%; gap: 14px; }
+.ddw-sum-rank { width: 34px; font-size: 20px; color: var(--muted); flex: none; }
+.ddw-sum-tr.ddw-plate--volt .ddw-sum-rank { color: var(--accent-ink); }
+.ddw-sum-badge.ddw-logo { box-shadow: none; }
+.ddw-sum-club { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; line-height: 1; padding-top: 0.06em; }
+.ddw-sum-in { width: 56px; flex: none; text-align: right; font-size: 32px; line-height: 1; padding-top: 0.06em; }
+.ddw-sum-spent { width: 92px; margin-right: 12px; flex: none; text-align: right; font-size: 24px; }
+.ddw-sum-buy { width: 250px; flex: none; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.ddw-sum-tr.ddw-plate--volt .ddw-sum-buy { color: var(--accent-ink); }
+.ddw-sum-th > span { font-size: inherit; padding: 0; }
+.ddw-sum-th .ddw-sum-buy { color: inherit; font-weight: inherit; }
+.ddw-sum-more { height: 40px; display: flex; align-items: center; padding-left: 30px; font-size: 22px; }
+
 /* ---------------------------------------------------------------- motion (entrances only) */
 .ddw-a-wipe { animation: ddw-wipe 380ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: var(--d, 0ms); }
 .ddw-a-rise { animation: ddw-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: var(--d, 0ms); }

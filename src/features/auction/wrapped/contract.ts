@@ -90,11 +90,18 @@ export type WrappedSlideKind =
   | 'biggestJump'
   | 'longestLot'
   | 'squads'
-  | 'outro';
+  | 'outro'
+  /**
+   * The stat sheet: every stat at once on one slide (totals, the nine headline stats, a compact
+   * squads table). Always the last slide; also the page's `?slide=summary` view. Build it from
+   * `summaryTotals` / `summaryCells` / `summarySquads` in slides.ts so every skin shows the same,
+   * null-safe numbers.
+   */
+  | 'summary';
 
 /** Slide order (a slide is skipped when its stat is null). */
 export const WRAPPED_SLIDES: readonly WrappedSlideKind[] = [
-  'intro', 'topSigning', 'mostCompetitive', 'biggestSpender', 'mostActive', 'rivalry', 'bargain', 'biggestJump', 'longestLot', 'squads', 'outro',
+  'intro', 'topSigning', 'mostCompetitive', 'biggestSpender', 'mostActive', 'rivalry', 'bargain', 'biggestJump', 'longestLot', 'squads', 'outro', 'summary',
 ];
 
 export interface WrappedSlideProps {

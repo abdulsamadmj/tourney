@@ -1,6 +1,7 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { summaryCells, summaryTotals } from '@/features/auction/wrapped/slides';
 import { WRAPPED_SLIDES, type WrappedSlideKind, type WrappedStats } from '@/features/auction/wrapped/contract';
 import { SAMPLE_WRAPPED } from '@/features/auction/wrapped/sample';
 import { hammerWrapped } from '../index';
@@ -62,5 +63,35 @@ describe('hammer Wrapped skin', () => {
     const empty: WrappedStats = { ...FULL, topSigning: null, rivalry: null };
     expect(render('topSigning', empty)).not.toContain('hmw-card');
     expect(render('rivalry', empty)).not.toContain('hmw-versus');
+  });
+  it('summary: all the stats at once (totals, the nine cells, the squads table)', () => {
+    const html = render('summary', FULL);
+    const esc = (t: string) => t.replace(/&/g, '&amp;');
+    expect(summaryCells(FULL)).toHaveLength(9);
+    expect(html.match(/class="hmw-note hmw-in/g)?.length).toBe(9);
+    for (const c of summaryCells(FULL)) {
+      expect(html).toContain(c.label);
+      expect(html).toContain(esc(c.value));
+    }
+    for (const t of summaryTotals(FULL)) expect(html).toContain(t.value);
+    expect(html.match(/class="hmw-ix"/g)?.length).toBe(FULL.squads.length);
+    expect(html).not.toContain('hmw-ix-more');
+  });
+
+  it('summary: many clubs fold into a "+N more" line; sparse and minimal stats render cleanly', () => {
+    const many = render('summary', MANY);
+    // At most eight lines counting the "+N more" one (one fewer when a row of notes runs long).
+    const shown = many.match(/class="hmw-ix"/g)?.length ?? 0;
+    expect(shown).toBeGreaterThanOrEqual(6);
+    expect(shown).toBeLessThanOrEqual(7);
+    expect(many).toContain(`and ${MANY.squads.length - shown} more buyers`);
+    const sparse = render('summary', SPARSE);
+    expect(sparse).not.toContain('undefined');
+    expect(sparse).not.toContain('NaN');
+    expect(sparse).not.toContain('class="hmw-ix"'); // no club signed anyone: no table
+    const few: WrappedStats = { ...FULL, mostCompetitive: null, mostActive: null, rivalry: null, bargain: null, biggestJump: null, longestLot: null, quickestSale: null, squads: FULL.squads.slice(0, 1) };
+    const html = render('summary', few);
+    expect(html).toContain('data-cols="2"');
+    expect(html.match(/class="hmw-note hmw-in/g)?.length).toBe(2);
   });
 });

@@ -45,7 +45,7 @@ describe('buildWrapped: edge cases', () => {
       ['Bravo', 0, 0, null],
       ['Charlie', 0, 0, null],
     ]);
-    expect(slidesFor(w)).toEqual(['intro', 'outro']);
+    expect(slidesFor(w)).toEqual(['intro', 'outro', 'summary']);
   });
 
   it('sales without bids (admin-entered prices): sale stats only', () => {

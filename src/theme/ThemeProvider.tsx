@@ -23,6 +23,8 @@ interface ThemeContextValue {
   previewing: boolean;
   /** Set by TournamentProvider (useTournamentThemeSync): the current tournament's stored theme, or null. */
   setTournamentTheme: (id: string | null) => void;
+  /** Ignore the `?theme=` preview while set (useBlockThemePreview: Auction Wrapped for non-admins). */
+  setPreviewBlocked: (blocked: boolean) => void;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -50,7 +52,9 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Read once: a tab opened with ?theme=<id> stays on it (lets several themes run side by side).
   const [preview] = useState<string | null>(readPreview);
   const [tournamentTheme, setTournamentTheme] = useState<string | null>(null);
-  const themeId = resolveThemeId({ preview, tournament: tournamentTheme }, isKnown, defaultExperience.meta.id);
+  const [previewBlocked, setPreviewBlocked] = useState(false);
+  const activePreview = previewBlocked ? null : preview;
+  const themeId = resolveThemeId({ preview: activePreview, tournament: tournamentTheme }, isKnown, defaultExperience.meta.id);
   const experience = getExperience(themeId) ?? defaultExperience;
 
   useLayoutEffect(() => {
@@ -79,10 +83,11 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       experience,
       experiences: visibleExperiences,
       allExperiences,
-      previewing: preview !== null,
+      previewing: activePreview !== null,
       setTournamentTheme,
+      setPreviewBlocked,
     }),
-    [experience, preview]
+    [experience, activePreview]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
@@ -105,4 +110,18 @@ export function useTournamentThemeSync(themeId: string | null): void {
     setTournamentTheme(themeId);
   }, [themeId, setTournamentTheme]);
   useLayoutEffect(() => () => setTournamentTheme(null), [setTournamentTheme]);
+}
+
+/**
+ * While the calling component is mounted (and `block` is true), the tab's `?theme=` preview is
+ * ignored and the tournament's own theme renders. Auction Wrapped uses it so that only the
+ * tournament's admins can preview the story in another theme; everyone else always gets the
+ * theme the admins chose, whatever the shared link says.
+ */
+export function useBlockThemePreview(block: boolean): void {
+  const { setPreviewBlocked } = useTheme();
+  useLayoutEffect(() => {
+    setPreviewBlocked(block);
+  }, [block, setPreviewBlocked]);
+  useLayoutEffect(() => () => setPreviewBlocked(false), [setPreviewBlocked]);
 }

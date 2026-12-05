@@ -708,6 +708,60 @@
   box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
   white-space: nowrap;
 }
+.wr-gate {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: #fff;
+  background: radial-gradient(circle at 50% 50%, rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.72));
+  cursor: pointer;
+}
+.wr-gate-disc {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 10px rgb(255 255 255 / 0.12);
+  animation: wr-gate-pulse 1.6s ease-in-out infinite;
+}
+.wr-gate-title {
+  margin-top: 8px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 26px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.wr-gate-sub {
+  font-size: 14px;
+  opacity: 0.75;
+}
+@keyframes wr-gate-pulse {
+  50% {
+    box-shadow: 0 0 0 18px rgb(255 255 255 / 0.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wr-gate-disc {
+    animation: none;
+  }
+}
+@media (max-width: 480px) {
+  .wr-btn-compact span {
+    display: none;
+  }
+  .wr-btn-compact {
+    padding: 0 13px;
+  }
+}
 .wr-export-host {
   position: fixed;
   left: -20000px;
@@ -716,4 +770,170 @@
   height: 1920px;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* ---- summary: the stat sheet (every stat at once) ---------------------------------------- */
+.wr-root[data-kind='summary'] .wr-kicker {
+  margin-top: 28px;
+  font-size: 40px;
+}
+.wr-root[data-kind='summary'] .wr-body {
+  gap: 20px;
+  padding-top: 22px;
+}
+.wr-root[data-kind='summary'] .wr-foot {
+  margin-top: 18px;
+  padding-top: 18px;
+}
+.wr-sum-totals {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+.wr-sum-total {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.wr-sum-total:first-child {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.wr-sum-total-n {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 52px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-sum-total-l {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.75;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-sum-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  flex: none;
+}
+.wr-sum-cell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px 14px 24px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border: 2px solid color-mix(in srgb, var(--ink) 10%, transparent);
+  position: relative;
+  overflow: hidden;
+}
+.wr-sum-cell::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: var(--wr-row);
+}
+.wr-sum-cell-l {
+  font-family: var(--font-mono);
+  font-size: 19px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-sum-cell-n {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.wr-sum-cell > * {
+  flex: none;
+}
+.wr-sum-grid[data-cols='2'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wr-sum-cell-d {
+  min-height: calc(23px * 1.22 * 2);
+  font-size: 23px;
+  line-height: 1.22;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wr-sum-table {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-top: 2px solid color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.wr-sum-tr {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1.5fr) 110px 130px minmax(0, 1.2fr);
+  align-items: center;
+  gap: 16px;
+  font-size: 25px;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.wr-sum-th {
+  height: 36px;
+  font-family: var(--font-mono);
+  font-size: 17px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wr-sum-club {
+  font-family: var(--font-display);
+  font-weight: 800;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-sum-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.wr-sum-spent {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--accent);
+}
+.wr-sum-top {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wr-sum-more {
+  height: 42px;
+  display: flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 19px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
 }

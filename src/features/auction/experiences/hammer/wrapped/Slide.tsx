@@ -1,9 +1,10 @@
 import React from 'react';
 import { STORY_H, STORY_W, fmtTkn } from '@/features/auction/wrapped/contract';
 import type { WrappedPlayer, WrappedSkin, WrappedSlideProps, WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
+import { summaryCells, summarySquads, summaryTotals, fmtNum } from '@/features/auction/wrapped/slides';
 import { pad2, posShort } from '../shared';
 import { QrCode } from '@/lib/qr/QrCodeSvg';
-import { Badge, Fit, Gavel, Name, Photo, fit } from './parts';
+import { Badge, Fit, FitLine, Gavel, Name, Photo, fit } from './parts';
 import './wrapped.css';
 
 /**
@@ -255,6 +256,8 @@ function body(p: WrappedSlideProps): React.ReactNode {
     }
     case 'squads':
       return <Squads stats={s} />;
+    case 'summary':
+      return <SaleReport stats={s} />;
     case 'outro': {
       const url = host(p.shareUrl);
       return (
@@ -327,6 +330,82 @@ const Squads: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
             and {plural(more, 'more buyer')}
           </div>
         )}
+      </div>
+    </>
+  );
+};
+
+/**
+ * The sale report: the catalogue's back page with the whole night on one ivory sheet. The
+ * takings in a ruled strip, the nine lot notes (the auctioneer's italic label, the figure in
+ * condensed caps, the who under it) and the results by buyer as a ruled index. With few notes
+ * the sheet drops to two columns, the figures grow and the sheet sits centred on the dark room.
+ */
+const SaleReport: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  const cols = cells.length <= 4 ? 2 : 3;
+  const gridRows = Math.ceil(cells.length / cols);
+  // Lines left for the buyers' index once the notes have their rows (8 with three rows of notes),
+  // one fewer for each row of notes whose longest detail may run to a third line.
+  const tall = Array.from({ length: gridRows }, (_, r) => cells.slice(r * cols, r * cols + cols)).filter(row => row.some(c => c.detail.length > (cols === 2 ? 52 : 44))).length;
+  const { rows, more } = summarySquads(stats, ([16, 13, 11, 8][gridRows] ?? 8) - tall);
+  return (
+    <>
+      <Room table={false} />
+      <div className="hmw-sheet-box">
+        <div className="hmw-sheet hmw-in hmw-in-drop" data-cols={cols} style={{ ...d(160), ['--r' as string]: '-0.4deg' }}>
+          <div className="hmw-sheet-head">
+            <span className="hmw-sheet-title">The sale in full</span>
+            <span className="hmw-sheet-sub">{stats.tournament.name || 'The auction'}</span>
+          </div>
+          <i className="hmw-rule" />
+          <div className="hmw-sheet-totals" data-n={totals.length}>
+            {totals.map(t => (
+              <div key={t.key} className="hmw-sheet-total">
+                <span className="hmw-sheet-total-n">{t.value}</span>
+                <span className="hmw-sheet-total-l">{t.label}</span>
+              </div>
+            ))}
+          </div>
+          {cells.length > 0 && (
+            <div className="hmw-notes" data-cols={cols}>
+              {cells.map((c, i) => (
+                <div key={c.key} className="hmw-note hmw-in hmw-in-fade" style={d(360 + i * 50)}>
+                  <span className="hmw-note-top">
+                    <span className="hmw-note-l">{c.label}</span>
+                    <span className="hmw-note-i">{pad2(i + 1)}</span>
+                  </span>
+                  <FitLine max={cols === 2 ? 104 : 66} min={34} className="hmw-note-n">
+                    {c.value}
+                  </FitLine>
+                  <span className="hmw-note-d">{c.detail}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {rows.length > 0 && (
+            <div className="hmw-index hmw-in hmw-in-fade" style={d(860)}>
+              <div className="hmw-ix hmw-ix-th">
+                <span />
+                <span>Buyer</span>
+                <span className="hmw-ix-num">Lots</span>
+                <span className="hmw-ix-num">Spent</span>
+                <span>Top lot</span>
+              </div>
+              {rows.map((r, i) => (
+                <div key={r.team.id || i} className="hmw-ix">
+                  <Badge team={r.team} size={30} />
+                  <span className="hmw-ix-club">{(r.team.name || 'Club').toUpperCase()}</span>
+                  <span className="hmw-ix-num">{fmtNum(r.signings)}</span>
+                  <span className="hmw-ix-num hmw-ix-spent">{fmtNum(r.spent)}</span>
+                  <span className="hmw-ix-top">{r.topBuy ? r.topBuy.player.name || 'Unnamed' : '–'}</span>
+                </div>
+              ))}
+              {more > 0 && <div className="hmw-ix-more">and {plural(more, 'more buyer')}</div>}
+            </div>
+          )}
+        </div>
       </div>
     </>
   );

@@ -3,6 +3,7 @@ import type { WrappedPlayer, WrappedSlideProps, WrappedStats, WrappedTeam } from
 import { fillOf, inkOn } from '../shared';
 import { Badge, Bars, HereWeGo, Photo, Plate, Ticker } from './parts';
 import { dateLabel, duration, fitPx, num, percent, plural, splitName, teamColours } from './format';
+import { summaryCells, summarySquads, summaryTotals } from '../../../wrapped/slides';
 import './wrapped.css';
 
 /**
@@ -54,6 +55,7 @@ const KICKER: Record<WrappedSlideProps['kind'], string> = {
   longestLot: 'Longest saga',
   squads: 'Window board',
   outro: 'Window closed',
+  summary: 'Window in numbers',
 };
 
 const pad = (n: number) => String(Math.max(0, n)).padStart(2, '0');
@@ -334,6 +336,8 @@ const Body: React.FC<WrappedSlideProps> = ({ kind, stats, shareUrl }) => {
     }
     case 'squads':
       return <Board stats={stats} />;
+    case 'summary':
+      return <StatSheet stats={stats} />;
     case 'outro': {
       const url = shareUrl.replace(/^https?:\/\//, '');
       return (
@@ -387,6 +391,101 @@ const Board: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
         ))}
         {more > 0 && <div className="ddw-board-more ddw-label ddw-muted">+ {plural(more, 'more club')}</div>}
       </div>
+    </div>
+  );
+};
+
+/** "480 TKN" -> ["480", "TKN"]; "+130" / "2:22" stay whole (the unit is set smaller, the number as given). */
+const splitUnit = (v: string): [string, string | null] => {
+  const m = /^(.*\S)\s+([A-Za-z]+)$/.exec(v);
+  return m ? [m[1], m[2]] : [v, null];
+};
+
+/**
+ * The stat sheet: the whole window on one broadcast graphic. A strip of total plates (the first on
+ * volt), the nine headline stats as sheared plates with a club-colour edge (the record signing on
+ * volt), then the window board shrunk to a compact table. The table gets whatever height the grid
+ * leaves (summarySquads counts the "+N more" line), so 9 stats and 8 clubs fit in the 1200px body.
+ */
+const StatSheet: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
+  const totals = summaryTotals(stats);
+  const cells = summaryCells(stats);
+  const roomy = cells.length <= 4;
+  const cols = roomy ? 2 : 3;
+  const cellH = roomy ? 236 : 188;
+  const gridRows = Math.ceil(cells.length / cols);
+  const gridH = gridRows ? gridRows * cellH + (gridRows - 1) * 12 : 0;
+  // With a short grid there is room for the board-style title (~140px with its gap).
+  const titled = gridRows <= 2;
+  // body 1200 = [title 140] + totals 112 + gaps 22 + grid + table head 40 + lines at a 50px pitch
+  const budget = 1200 - (titled ? 140 : 0) - 112 - 22 - (gridH ? gridH + 22 : 0) - 40;
+  const { rows, more } = summarySquads(stats, Math.max(2, Math.min(12, Math.floor((budget + 6) / 50))));
+  const cellW = (936 - (cols - 1) * 14) / cols - 56;
+  const totW = (936 - (totals.length - 1) * 12) / Math.max(1, totals.length) - 44;
+  return (
+    <div className="ddw-col ddw-sum" data-roomy={roomy ? '' : undefined}>
+      {titled && (
+        <div className="ddw-board-title ddw-a-wipe" style={d(30)}>
+          <span className="ddw-display">The whole window</span>
+          <span className="ddw-label ddw-muted">All the stats</span>
+        </div>
+      )}
+      <div className="ddw-sum-totals ddw-a-wipe" style={d(60)}>
+        {totals.map((t, i) => (
+          <Plate key={t.key} tone={i === 0 ? 'volt' : 'navy'} className="ddw-sum-total">
+            <span className="ddw-sum-total-n ddw-display" style={{ fontSize: fitPx(t.value, 66, totW, 0.42, 34) }}>
+              {t.value}
+            </span>
+            <span className="ddw-label">{t.label}</span>
+          </Plate>
+        ))}
+      </div>
+      {cells.length > 0 && (
+        <div className="ddw-sum-grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {cells.map((c, i) => {
+            const [n, unit] = splitUnit(c.value);
+            const size = fitPx(c.value, roomy ? 104 : 74, cellW, 0.4, 40);
+            return (
+              <Plate
+                key={c.key}
+                tone={c.key === 'topSigning' ? 'volt' : 'navy'}
+                className="ddw-sum-cell ddw-a-wipe"
+                style={{ ...d(140 + i * 50), height: cellH, ['--t-fill' as string]: fillOf(teamColours(c.team)) }}
+              >
+                <span className="ddw-sum-cell-l ddw-label">{c.label}</span>
+                <span className="ddw-sum-cell-n ddw-display" style={{ fontSize: size }}>
+                  {n}
+                  {unit && <small>{unit}</small>}
+                </span>
+                <span className="ddw-sum-cell-d">{c.detail}</span>
+              </Plate>
+            );
+          })}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="ddw-sum-table ddw-a-wipe" style={d(620)}>
+          <div className="ddw-sum-th ddw-label ddw-muted">
+            <span className="ddw-sum-club">Club</span>
+            <span className="ddw-sum-in">In</span>
+            <span className="ddw-sum-spent">Spent</span>
+            <span className="ddw-sum-buy">Top buy</span>
+          </div>
+          {rows.map((r, i) => (
+            <Plate key={r.team.id + i} tone={i === 0 ? 'volt' : 'navy'} className="ddw-sum-tr">
+              <span className="ddw-sum-rank ddw-mono">{pad(i + 1)}</span>
+              <Badge team={r.team} size={30} className="ddw-sum-badge" />
+              <span className="ddw-sum-club ddw-display" style={{ fontSize: fitPx(r.team.name, 32, 330, 0.43, 22) }}>
+                {r.team.name}
+              </span>
+              <span className="ddw-sum-in ddw-display">{num(r.signings)}</span>
+              <span className="ddw-sum-spent ddw-mono">{num(r.spent)}</span>
+              <span className="ddw-sum-buy">{r.topBuy ? r.topBuy.player.name : '–'}</span>
+            </Plate>
+          ))}
+          {more > 0 && <div className="ddw-sum-more ddw-label ddw-muted">+ {plural(more, 'more club')}</div>}
+        </div>
+      )}
     </div>
   );
 };

@@ -51,6 +51,7 @@ import {
 } from '@/lib/tournament/limits';
 import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
 import { buildWrapped } from '@/lib/auction/wrapped';
+import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '@/lib/tournament/wrappedSettings';
 import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import {
   REMOVABLE_STATUSES,
@@ -1107,6 +1108,12 @@ const legacyDataService = {
     // Same rules as the Worker: `theme` lives in extra_settings, which is merged, not replaced.
     const extra = extraSettingsPatch({ theme, extra_settings });
     if (extra && 'error' in extra) throw new LocalDemoError(400, 'bad_request', extra.error);
+    if (extra && WRAPPED_SETTINGS_KEY in extra.patch && extra.patch[WRAPPED_SETTINGS_KEY] !== null) {
+      // Same rule as the Worker (the offline demo has no uploaded tracks, so: 'builtin' or 'off').
+      const w = parseWrappedSettings(extra.patch[WRAPPED_SETTINGS_KEY], tournamentId);
+      if (!w.ok) throw new LocalDemoError(400, 'bad_request', w.error);
+      extra.patch[WRAPPED_SETTINGS_KEY] = w.value;
+    }
     if (isSupabaseConfigured()) {
       let updates: Partial<TournamentSettings> = columns;
       if (extra) {

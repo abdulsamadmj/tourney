@@ -232,3 +232,27 @@
   .pww-in[data-anim], .pww-roll-ch[data-anim], .pww-rule[data-anim], .pww-fade[data-anim] { animation: pww-fade 150ms linear both; }
   .pww-bulb[data-anim] { animation: none; }
 }
+
+/* summary: the race report */
+.pww-sum-grid { display: grid; gap: 6px; }
+.pww-sum-detail {
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  color: #EEF2F6;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.pww-sum-top {
+  flex: none;
+  padding-left: 12px;
+  padding-right: 20px;
+  font-family: 'Saira Semi Condensed', 'Saira', ui-sans-serif, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

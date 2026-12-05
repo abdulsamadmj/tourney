@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WRAPPED_SLIDES, type WrappedSlideKind, type WrappedStats } from '@/features/auction/wrapped/contract';
 import { SAMPLE_WRAPPED } from '@/features/auction/wrapped/sample';
+import { summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import { tinkerWrapped } from '../index';
 import tinker from '../../index';
 import { MANY, QUICK, SPARSE } from './fixture';
@@ -84,6 +85,37 @@ describe('tinker Wrapped skin', () => {
   it('puts the share link on the outro', () => {
     expect(render('outro', SAMPLE_WRAPPED)).toContain('tourney.example/t/malabar-sevens/wrapped');
     expect(render('outro', SAMPLE_WRAPPED, true, '')).not.toContain('see yours');
+  });
+
+  it('summary: the spec sheet shows every total, all nine headline stats and the parts list', () => {
+    const html = render('summary', SAMPLE_WRAPPED);
+    for (const t of summaryTotals(SAMPLE_WRAPPED)) expect(html).toContain(t.value);
+    const cells = summaryCells(SAMPLE_WRAPPED);
+    expect(cells).toHaveLength(9);
+    expect(html.match(/class="tkw-sum-cell /g)?.length).toBe(9);
+    for (const c of cells) {
+      expect(html).toContain(`</span>${c.label}</span>`);
+      expect(html).toContain(c.value.replace(/&/g, '&amp;'));
+    }
+    expect(html).toContain('data-cols="3"');
+    expect(html).toContain('Fahad Rahman'); // Kochi's top buy in the parts list
+    expect(html).toContain('spec sheet');
+  });
+
+  it('summary: many clubs fit in 8 lines with a "+N more" line', () => {
+    const html = render('summary', MANY);
+    const { rows, more } = summarySquads(MANY, 8);
+    expect(rows).toHaveLength(7);
+    expect(html.match(/class="tkw-sum-tr" /g)?.length).toBe(7);
+    expect(html).toContain(`+ ${more} more clubs`);
+  });
+
+  it('summary: sparse stats render two roomy columns and no empty parts list', () => {
+    const html = render('summary', SPARSE);
+    expect(html).toContain('data-roomy="1"');
+    expect(html).toContain('data-cols="2"');
+    expect(html).not.toContain('tkw-sum-bom');
+    expect(html).not.toContain('Bidding'); // no duration
   });
 
   it('uses no export-unsafe CSS in the slide sheet', async () => {

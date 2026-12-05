@@ -56,7 +56,7 @@ const soundDirKey = (tournamentId: string) => `soundboard/${tournamentId}/`;
 const soundObjectKey = (tournamentId: string, file: string) => `${soundDirKey(tournamentId)}${file}`;
 
 /** Owner / co-admin of an existing tournament (a platform admin passes the role check for any id). */
-async function manager(c: Ctx, tournamentId: string): Promise<string> {
+export async function manager(c: Ctx, tournamentId: string): Promise<string> {
   requireUser(c);
   const actor = requireTournamentRole(c, tournamentId, 'admin');
   if (actor.isPlatformAdmin) {
@@ -84,7 +84,7 @@ function upstreamFetch(url: string, accept: string): Promise<Response> {
 }
 
 /** Reads a body up to `max` bytes; null (and the stream cancelled) when it is longer. */
-async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array | null> {
+export async function readCapped(body: ReadableStream<Uint8Array> | null, max: number): Promise<Uint8Array | null> {
   if (!body) return new Uint8Array(0);
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -285,21 +285,28 @@ export async function serveSound(c: Ctx, p: Params): Promise<Response> {
   const t = await visibleTournament(c, p.id);
   const m = SOUND_FILE_RE.exec(p.file);
   if (!m) throw notFound();
-  const ext = m[2] as SoundExt;
+  return serveStoredAudio(c, t.is_public, soundObjectKey(p.id, p.file), SOUND_CONTENT_TYPES[m[2] as SoundExt]);
+}
+
+/**
+ * Serves an immutable (content-hash named) audio object of MEDIA: byte ranges, ETag / 304, and for
+ * public tournaments the edge cache. The caller has already checked visibility. Also used for the
+ * Auction Wrapped music (worker/routes/wrapped.ts).
+ */
+export async function serveStoredAudio(c: Ctx, isPublic: boolean, key: string, contentType: string): Promise<Response> {
   const range = c.request.headers.get('range');
   // The edge cache answers ranges of a cached full response itself.
   const cacheKey = new Request(c.url.toString(), { method: 'GET', headers: range ? { range } : {} });
-  if (t.is_public) {
+  if (isPublic) {
     const hit = await caches.default.match(cacheKey);
     if (hit) return conditional(c.request, hit);
   }
-  const key = soundObjectKey(p.id, p.file);
   const obj = await c.env.MEDIA.get(key, range ? { range: c.request.headers } : {});
   if (!obj) return new Response('Not found', { status: 404, headers: { ...BASE_HEADERS, 'cache-control': 'public, max-age=60' } });
   const headers = new Headers({
     ...BASE_HEADERS,
-    'content-type': SOUND_CONTENT_TYPES[ext],
-    'cache-control': `${t.is_public ? 'public' : 'private'}, ${SOUND_CACHE}`,
+    'content-type': contentType,
+    'cache-control': `${isPublic ? 'public' : 'private'}, ${SOUND_CACHE}`,
     etag: obj.httpEtag,
     'accept-ranges': 'bytes',
     'content-security-policy': "default-src 'none'; sandbox",
@@ -313,7 +320,7 @@ export async function serveSound(c: Ctx, p: Params): Promise<Response> {
   }
   headers.set('content-length', String(obj.size));
   const response = new Response(obj.body, { status: 200, headers });
-  if (t.is_public && !range) c.exec.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => undefined));
+  if (isPublic && !range) c.exec.waitUntil(caches.default.put(cacheKey, response.clone()).catch(() => undefined));
   return conditional(c.request, response);
 }
 

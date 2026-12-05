@@ -1,6 +1,7 @@
 import React from 'react';
 import type { WrappedPlayer, WrappedSlideProps, WrappedStats, WrappedTeam } from '../../../wrapped/contract';
-import { COL_W, Cell, Chip, Head, HeroCell, Photo, Plate, Roll, Session } from './parts';
+import { COL_W, Cell, Chequer, Chip, Head, HeroCell, Photo, Plate, Roll, Session } from './parts';
+import { SummaryScreen } from './summary';
 import { PW_BG, PW_INK, PW_MUTED, SECTOR, SESSION, type Sector, gapTo, lapTime, num, pct, raceTime, shortClub, teamPaint, towerName } from './timing';
 import './wrapped.css';
 
@@ -246,19 +247,6 @@ function RivalryScreen({ a, b, lots, bidsBetween, still }: { a: WrappedTeam; b: 
 
 // ------------------------------------------------------------------ outro: the chequered flag
 
-const Chequer: React.FC<{ w: number; h: number; sq: number }> = ({ w, h, sq }) => {
-  const cols = Math.ceil(w / sq);
-  const rows = Math.ceil(h / sq);
-  const cells: React.ReactNode[] = [];
-  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if ((r + c) % 2 === 0) cells.push(<rect key={`${r}-${c}`} x={c * sq} y={r * sq} width={sq} height={sq} fill={PW_INK} />);
-  return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block' }} aria-hidden="true">
-      <rect width={w} height={h} fill={PW_BG} />
-      {cells}
-    </svg>
-  );
-};
-
 function OutroScreen({ stats, still, shareUrl }: { stats: WrappedStats; still: boolean; shareUrl: string }) {
   const s = SESSION.outro;
   return (
@@ -379,6 +367,8 @@ function screen(props: WrappedSlideProps): React.ReactNode {
       return <ClassificationScreen stats={stats} still={still} />;
     case 'outro':
       return <OutroScreen stats={stats} still={still} shareUrl={props.shareUrl} />;
+    case 'summary':
+      return <SummaryScreen stats={stats} still={still} />;
     default:
       return null;
   }
