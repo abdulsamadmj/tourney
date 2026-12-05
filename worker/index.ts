@@ -10,6 +10,7 @@ import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
+import * as duplicate from './routes/duplicate';
 import * as google from './routes/google';
 import * as imports from './routes/imports';
 import * as matches from './routes/matches';
@@ -81,6 +82,7 @@ route('GET', '/api/slug-check', tenants.slugCheck);
 route('POST', '/api/tournaments', tenants.create);
 route('DELETE', '/api/tournaments/:id', tenants.remove);
 route('POST', '/api/tournaments/:id/transfer', tenants.transfer);
+route('POST', '/api/tournaments/:id/duplicate', duplicate.duplicate);
 
 // Co-admins
 route('GET', '/api/tournaments/:id/members', members.list);

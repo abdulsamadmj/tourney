@@ -22,6 +22,7 @@ import type {
 import type {
   AcceptedInvite,
   CreateTournamentInput,
+  DuplicateTournamentInput,
   MemberInviteLink,
   MemberInvitePreview,
   MembersList,
@@ -124,6 +125,11 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async createTournament(input: CreateTournamentInput) {
       const bundle = await post<TournamentBundle>('/api/tournaments', input);
+      viewers.set(bundle.tournament.slug, bundle.viewer);
+      return bundle;
+    },
+    async duplicateTournament(id: string, input: DuplicateTournamentInput) {
+      const bundle = await post<TournamentBundle>(`/api/tournaments/${enc(id)}/duplicate`, input);
       viewers.set(bundle.tournament.slug, bundle.viewer);
       return bundle;
     },

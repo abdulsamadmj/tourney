@@ -23,6 +23,7 @@ import type {
 import type {
   AcceptedInvite,
   CreateTournamentInput,
+  DuplicateTournamentInput,
   Member,
   Membership,
   MemberInviteLink,
@@ -36,7 +37,8 @@ import type {
 } from '@/types/tenancy';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { NotSupported, TournamentNotFound } from '@/lib/tournament/errors';
-import { slugProblem, suggestSlug } from '@/lib/tournament/slug';
+import { slugFromName, slugProblem, suggestSlug } from '@/lib/tournament/slug';
+import { duplicateData, duplicateStatus, type Row } from '@/lib/tournament/duplicate';
 import { applyMergePatch, extraSettingsPatch } from '@/lib/tournament/theme';
 import {
   APP_LIMITS,
@@ -502,6 +504,76 @@ function newSlice(input: CreateTournamentInput, name: string): LocalSlice {
     matches: [],
     matchEvents: [],
     transactions: [],
+  };
+}
+
+/**
+ * A copy of a demo tournament (the offline twin of POST /api/tournaments/:id/duplicate): new ids,
+ * references remapped and, with `resetPool`, only the registered base squads kept
+ * (src/lib/tournament/duplicate.ts). The auction starts fresh; bids and the token history are not
+ * copied. Demo captains and group ids are shared labels and stay as they are, and so do soundboard
+ * pads (demo sounds are not stored per tournament).
+ */
+function duplicateSlice(s: LocalSlice, name: string, slug: string, resetPool: boolean): LocalSlice {
+  const id = newLocalId();
+  const now = new Date().toISOString();
+  const groupIds = [...new Set(s.matches.map(m => m.group_id).filter((g): g is string => !!g))];
+  const rows = <T,>(list: T[]) => list as unknown as Row[];
+  const data = duplicateData(
+    {
+      teams: rows(s.teams),
+      wallets: rows(Object.values(s.wallets)),
+      players: rows(s.players),
+      members: rows(s.teamMembers),
+      catalogue: rows(s.auctionPlayers),
+      groups: groupIds.map(g => ({ id: g })),
+      groupTeams: [],
+      matches: rows(s.matches),
+      events: rows(s.matchEvents),
+    },
+    { tournamentId: id, resetPool, budget: s.settings.token_budget_per_team, minStartingBid: s.settings.min_starting_bid, now, newId: newLocalId },
+  );
+  const wallets: Record<string, TeamWallet> = {};
+  for (const w of data.wallets as unknown as TeamWallet[]) wallets[w.team_id] = w;
+  return {
+    tournament: {
+      ...clone(s.tournament),
+      id,
+      name,
+      slug,
+      status: duplicateStatus(s.tournament.status, resetPool) as Tournament['status'],
+      created_at: now,
+      updated_at: now,
+    },
+    settings: { ...clone(s.settings), id: `s-${id}`, tournament_id: id, created_at: now, updated_at: now },
+    teams: data.teams as unknown as Team[],
+    wallets,
+    players: data.players as unknown as Player[],
+    teamMembers: data.members as unknown as TeamMember[],
+    auction: {
+      id: `auc-${id}`,
+      tournament_id: id,
+      status: 'pending',
+      current_player_id: null,
+      current_bid: 0,
+      current_bidder_team_id: null,
+      bid_count: 0,
+      timer_seconds: s.auction.timer_seconds,
+      bid_reset_seconds: s.auction.bid_reset_seconds,
+      auto_sell: s.auction.auto_sell,
+      auto_draw: s.auction.auto_draw,
+      phase: 'auction',
+      phase_state: null,
+      timer_started_at: null,
+      started_at: null,
+      ended_at: null,
+      updated_at: now,
+    },
+    auctionPlayers: data.catalogue as unknown as AuctionPlayer[],
+    bids: [],
+    matches: (data.matches as unknown as Match[]).map((m, i) => ({ ...m, group_id: s.matches[i]?.group_id ?? null })),
+    matchEvents: data.events as unknown as MatchEvent[],
+    transactions: data.ledger as unknown as TokenTransaction[],
   };
 }
 
@@ -1114,6 +1186,36 @@ const legacyDataService = {
     }
     if (s.auction.status === 'active') throw new LocalDemoError(409, 'auction_live', 'Pause or finish the live auction first.');
     localStore.removeSlice(id);
+  },
+
+  /**
+   * Demo: a copy of a tournament in this browser, owned by the demo admin (duplicateSlice). Same
+   * errors as the Worker (`bad_request`, `slug_taken`, `quota_tournaments`, `forbidden`).
+   */
+  async duplicateTournament(id: string, input: DuplicateTournamentInput): Promise<TournamentBundle> {
+    if (isSupabaseConfigured()) throw notSupported('Duplicating tournaments needs the live site.');
+    requireDemoOwner('duplicate a tournament');
+    const s = localStore.slices[id];
+    if (!s) throw new TournamentNotFound();
+    const name = typeof input?.name === 'string' ? input.name.trim() : '';
+    if (!name || name.length > 120) throw new LocalDemoError(400, 'bad_request', 'Give the copy a name (1-120 characters).');
+    const taken = localStore.list().map(x => x.tournament.slug);
+    let slug = input.slug;
+    if (slug) {
+      const problem = slugProblem(slug);
+      if (problem) throw new LocalDemoError(400, 'bad_request', problem === 'reserved' ? 'That link is reserved.' : 'Use 3-40 lowercase letters, digits and single hyphens.');
+      if (taken.includes(slug)) throw new LocalDemoError(409, 'slug_taken', 'That link is taken.');
+    } else {
+      slug = suggestSlug(slugFromName(name) || 'tournament', taken);
+    }
+    const max = APP_LIMITS.tournaments_per_account;
+    if (localStore.list().length >= max) {
+      throw new LocalDemoError(403, 'quota_tournaments', `You can own up to ${max} tournaments. Delete one to duplicate this one.`);
+    }
+    const copy = duplicateSlice(s, name, slug, input.reset_pool === true);
+    localStore.slices[copy.tournament.id] = copy;
+    localStore.saveToStorage(copy);
+    return { tournament: copy.tournament, settings: copy.settings, viewer: { role: 'owner', team_id: null } };
   },
 
   /**

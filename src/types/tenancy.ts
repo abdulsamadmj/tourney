@@ -99,6 +99,19 @@ export interface SessionPayload {
   config: AppConfig;
 }
 
+/**
+ * POST /api/tournaments/:id/duplicate body (owner or platform admin) -> 201 TournamentBundle of the copy.
+ * Rules and what is copied: worker/routes/duplicate.ts and src/lib/tournament/duplicate.ts.
+ */
+export interface DuplicateTournamentInput {
+  /** Name of the copy, 1-120 characters. */
+  name: string;
+  /** Link of the copy; omitted: derived from the name (first free variant). */
+  slug?: string;
+  /** Keep only the registered base squads; every other player goes back to the auction pool, purses reset. */
+  reset_pool: boolean;
+}
+
 /** POST /api/tournaments body. */
 export interface CreateTournamentInput {
   name: string;
