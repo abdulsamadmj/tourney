@@ -576,3 +576,103 @@
 /* Auction Wrapped QR in the strap (SquadsBoardProps.headerAside): the strap grows to hold it. */
 .ddr-sb[data-aside] { grid-template-rows: max(var(--strap-h), calc(var(--wq-h) + 12px)) minmax(0, 1fr) var(--tick-h); }
 .ddr-sb[data-aside] .ddr-strap > [data-wrapped-qr] { margin-left: 1vw; }
+/* ==========================================================================
+   Boards on phones (data-layout from stageLayoutOf; desk screens never get it)
+   portrait: one column, the essentials first; squads board scrolls (data-fit='scroll')
+   short:    landscape phones, compact type
+   ========================================================================== */
+.ddr-bd[data-layout] {
+  --strap-h: clamp(44px, 7vh, 64px);
+  --tick-h: clamp(28px, 4.6vh, 40px);
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.ddr-bd[data-layout] .ddr-strap { padding: 0 calc(3vw + 60px) 0 3vw; gap: 2vw; font-size: calc(var(--strap-h) * 0.4); }
+.ddr-bd[data-layout] .ddr-strap-label { display: none; }
+.ddr-bd[data-layout='portrait'] .ddr-breaking { display: none; }
+.ddr-bd[data-layout] .ddr-clock { font-size: 1em; }
+
+/* randomiser board: team on the clock, then the turn order, then a swipeable strip of signings */
+.ddr-rb[data-layout='portrait'] { grid-template-rows: var(--strap-h) minmax(0, 1fr) auto var(--tick-h); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 2vh; padding: 2vh 4vw 1vh; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-hero-in { gap: 1.4vh; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-plate { padding: 1.6vh 4vw; margin-left: 2vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-plate-in { gap: 3vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-crest { width: min(14vw, 8vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-name { font-size: min(calc(11vw * var(--k, 1)), 7vh); overflow-wrap: normal; word-break: normal; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-sub { font-size: min(6vw, 3.6vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-done { font-size: min(14vw, 9vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-next { padding: 0.8vh 3vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-next .dd-in { gap: 2vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-next .dd-label { font-size: 11px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-next b { font-size: min(5vw, 3vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-next .dd-chip { font-size: min(4.4vw, 2.6vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-h { font-size: 11px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-order ol { justify-content: flex-start; gap: 0.8vh; overflow-y: auto; overscroll-behavior: contain; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-order li { grid-template-columns: 7vw min(7vw, 4.4vh) minmax(0, 1fr) auto; column-gap: 2.4vw; row-gap: 0.4vh; padding: 0.8vh 3vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-num { font-size: min(4vw, 2.4vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-row-crest { width: min(7vw, 4.4vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-row-name { font-size: min(5.2vw, 3.2vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-state { font-size: 11px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pips { gap: 1vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pips i { max-width: 6vw; height: 0.7vh; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-latest { padding: 1vh 0 1.4vh 4vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-picks {
+  display: flex;
+  gap: 2.4vw;
+  height: clamp(56px, 9vh, 90px);
+  flex: none;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scroll-snap-type: x proximity;
+  padding-right: 4vw;
+  scrollbar-width: none;
+}
+.ddr-rb[data-layout='portrait'] .ddr-rb-picks::-webkit-scrollbar { display: none; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick { flex: none; width: 44vw; scroll-snap-align: start; gap: 2vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick-photo { width: 32%; font-size: 14px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick-text { gap: 0.5vh; padding-right: 2vw; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick-name { font-size: min(5vw, 2.8vh); }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick-team { font-size: 10px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-pick-seq { top: 4px; right: 6px; font-size: 10px; }
+.ddr-rb[data-layout='portrait'] .ddr-rb-empty { font-size: min(6vw, 3.4vh); }
+
+/* landscape phone: the desk grid, compact */
+.ddr-rb[data-layout='short'] { grid-template-rows: var(--strap-h) minmax(0, 1fr) 24vh var(--tick-h); }
+.ddr-rb[data-layout='short'] .ddr-rb-main { padding: 2vh 2.4vw 1vh; }
+.ddr-rb[data-layout='short'] .ddr-rb-order ol { gap: 0.6vh; }
+.ddr-rb[data-layout='short'] .ddr-rb-order li { padding: 0.4vh 1vw; row-gap: 0.3vh; }
+.ddr-rb[data-layout='short'] .ddr-rb-row-name { font-size: 4.4vh; }
+.ddr-rb[data-layout='short'] .ddr-rb-state { font-size: 10px; }
+.ddr-rb[data-layout='short'] .ddr-rb-h, .ddr-rb[data-layout='short'] .ddr-rb-next .dd-label, .ddr-rb[data-layout='short'] .ddr-rb-pick-team { font-size: 10px; }
+.ddr-rb[data-layout='short'] .ddr-rb-picks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ddr-rb[data-layout='short'] .ddr-rb-pick:nth-child(n + 5) { display: none; }
+.ddr-rb[data-layout='short'] .ddr-rb-pick-seq { font-size: 9px; }
+
+/* squads board: phones scroll the clubs (one column upright, three in landscape) */
+.ddr-sb[data-fit='scroll'] .ddr-sb-grid {
+  grid-template-rows: none;
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 14px 2.4vw;
+  padding: 14px 4vw calc(14px + 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.ddr-sb[data-fit='scroll'] .ddr-sb-head { min-height: 48px; padding: 8px 12px; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-head-in { gap: 10px; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-crest { width: 28px; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-name { font-size: 20px; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-head b { font-size: 18px; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-team { min-height: auto; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-team ul { flex: none; padding: 4px 12px 6px; justify-content: flex-start; }
+.ddr-sb[data-fit='scroll'] .ddr-sb-team li { gap: 8px; }
+.ddr-sb[data-layout='short'][data-fit='scroll'] .ddr-sb-grid { padding: 10px 2.4vw calc(10px + 64px); }
+.ddr-sb[data-layout='short'] .ddr-sb-head { min-height: 40px; padding: 6px 10px; }
+.ddr-sb[data-layout='short'] .ddr-sb-name { font-size: 16px; }
+
+/* phones: the Wrapped link (headerAside) gets its own row in the strap, under the title and clock */
+.ddr-sb[data-aside][data-fit='scroll'] { grid-template-rows: auto minmax(0, 1fr) var(--tick-h); }
+.ddr-sb[data-aside][data-fit='scroll'] .ddr-strap { flex-wrap: wrap; row-gap: 8px; min-height: var(--strap-h); padding-top: 8px; padding-bottom: 8px; }
+.ddr-sb[data-aside][data-fit='scroll'] .ddr-strap > [data-wrapped-qr] { flex: 1 0 100%; justify-content: center; margin: 0; }

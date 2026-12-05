@@ -108,6 +108,7 @@
   grid-template-areas: "l t" "a b" "c c";
 }
 .pwr-po[data-variant='phone'] .pwr-tower > * { min-height: 0; }
+.pwr-po[data-variant='phone'] .pwr-head .pw-live { display: none; } /* room for the pack count */
 .pwr-po[data-variant='phone'] .pwr-tower > :nth-child(1) { grid-area: l; }
 .pwr-po[data-variant='phone'] .pwr-tower > :nth-child(2) { grid-area: a; }
 .pwr-po[data-variant='phone'] .pwr-tower > :nth-child(3) { grid-area: b; }
@@ -478,6 +479,10 @@
 /* timing tower */
 .pwr-sr-tower > .pwr-in { display: flex; flex-direction: column; gap: calc(var(--u) * 1.2); padding: calc(var(--u) * 1.6) calc(var(--u) * 1.6) calc(var(--u) * 1.6) calc(var(--u) * 1.6); }
 .pwr-sr[data-variant='phone'] .pwr-sr-tower > .pwr-in { padding: 8px; gap: 6px; }
+/* phone on its side: the tower drops its heading and keeps every row (see rowH in SquadReveal) */
+.pwr-sr[data-short] .pwr-sr-tower > .pwr-in { padding: 6px; gap: 0; }
+.pwr-sr[data-short] .pwr-sr-tower-h { display: none; }
+.pwr-sr[data-short] .pwr-trow { font-size: max(11px, calc(var(--rh) * 0.5)); }
 .pwr-trows { display: flex; flex-direction: column; gap: 2px; min-height: 0; }
 .pwr-pitlane { display: flex; align-items: flex-end; padding-bottom: 4px; }
 .pwr-trow {
@@ -623,6 +628,13 @@
 .pwr-sr[data-variant='phone'] .pwr-spot-photo { left: 0; right: auto; width: 42%; }
 .pwr-sr[data-variant='phone'] .pwr-spot-photo img { -webkit-mask-image: none; mask-image: none; }
 .pwr-sr[data-variant='phone'] .pwr-spot-txt { left: calc(42% + 12px); right: 10px; top: 10px; bottom: 10px; gap: 4px; }
+/* phone on its side: a smaller grid slot so the position plate and the nickname keep their height */
+.pwr-sr[data-short] .pwr-spot-slot { height: calc(var(--u) * 12); }
+.pwr-sr[data-short] .pwr-spot-slot span { font-size: calc(var(--u) * 13); }
+.pwr-sr[data-short] .pwr-spot-pos { height: max(22px, calc(var(--u) * 4.4)); }
+.pwr-sr[data-short] .pwr-spot-pos span { font-size: max(11px, calc(var(--u) * 2.6)); }
+.pwr-sr[data-short] .pwr-spot-first { height: max(20px, calc(var(--u) * 4.6)); }
+.pwr-sr[data-short] .pwr-spot-first span { font-size: max(15px, calc(var(--u) * 4)); }
 .pwr-sr[data-variant='phone'] .pwr-spot-slot { height: 48px; }
 .pwr-sr[data-variant='phone'] .pwr-spot-slot span { font-size: 50px; }
 .pwr-sr[data-variant='phone'] .pwr-spot-pos { height: 22px; }
@@ -809,9 +821,36 @@
 .pwr-rb-empty { display: flex; align-items: center; gap: calc(var(--u) * 3); padding: 0 calc(var(--u) * 3); }
 .pwr-rb-empty b { font-family: var(--font-display); font-weight: 800; font-size: calc(var(--u) * 3.6); text-transform: uppercase; color: var(--muted); }
 @media (max-width: 760px) {
-  .pwr-rb { grid-template-columns: minmax(0, 1fr); grid-template-rows: 44px minmax(0, 1.1fr) minmax(0, 1fr) 120px; grid-template-areas: "head" "box" "tower" "log"; }
+  /* phone upright: the box on top, the pit order as a list sized to the width, the last two picks */
+  .pwr-rb {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 44px clamp(176px, 30vh, 270px) minmax(0, 1fr) 68px;
+    grid-template-areas: "head" "box" "tower" "log";
+    padding: max(var(--pad), env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right)) max(var(--pad), env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
+  }
   .pwr-rb-log { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+  .pwr-rb-log > :nth-child(n + 3) { display: none; }
   .pwr-rb .pwr-head-stat:nth-of-type(n + 2) { display: none; }
+  .pwr-rb-box-in { inset: 0 0 46px 0; gap: 6px; padding: 12px 16px; }
+  .pwr-rb-box .pwr-lock-row { gap: 10px; }
+  .pwr-rb-box .pwr-lock-chip { font-size: clamp(22px, 7vw, 34px); }
+  .pwr-rb-box .pwr-lock-name { font-size: calc(clamp(24px, 8.4vw, 40px) * var(--k, 1)); }
+  .pwr-rb-call { font-size: clamp(15px, 4.6vw, 22px); }
+  .pwr-rb-slots { font-size: clamp(11px, 3.2vw, 14px); }
+  .pwr-rb-slots b { font-size: 2em; }
+  .pwr-rb-next { height: 46px; gap: 10px; padding: 0 12px 0 calc(var(--tick) + 12px); font-size: clamp(13px, 4vw, 17px); }
+  .pwr-rb-next b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .pwr-rb .pwr-cheq { height: 18px; background-size: 9px 9px; }
+  .pwr-rb-tower > .pwr-in { gap: 8px; padding: 10px; }
+  .pwr-rb-row { grid-template-columns: 2.6em minmax(0, 1fr); flex: 0 1 46px; font-size: clamp(14px, 4.4vw, 19px); }
+  .pwr-rb-row .pwr-chip { font-size: 0.8em; }
+  .pwr-rb-open { display: none; }
+  .pwr-rb-tag { font-size: 0.7em; }
+  .pwr-rb-pick { gap: 4px; padding: 0 8px 0 calc(var(--tick) + 8px); }
+  .pwr-rb-pick b { font-size: clamp(15px, 4.6vw, 20px); }
+  .pwr-rb-pick-team { display: none; }
+  .pwr-rb-empty { gap: 12px; padding: 0 12px; }
+  .pwr-rb-empty b { font-size: 16px; }
 }
 
 /* ---------------------------------------------------------------- final classification */
@@ -854,6 +893,30 @@
 .pwr-fb-name { flex: 1; min-width: 0; font-family: var(--font-body); font-weight: 700; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pwr-fb-name small { font-size: 0.75em; opacity: 0.65; margin-right: 0.3em; }
 
+/* phone upright (and more teams than fit side by side on a phone on its side): every team in
+   full, at a readable size, in a list that scrolls inside the board */
+.pwr-fb[data-scroll] {
+  padding: max(var(--pad), env(safe-area-inset-top)) max(var(--pad), env(safe-area-inset-right)) 0 max(var(--pad), env(safe-area-inset-left));
+}
+.pwr-fb[data-scroll] .pwr-fb-grid {
+  grid-auto-rows: max-content;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: max(var(--pad), env(safe-area-inset-bottom));
+}
+.pwr-fb[data-scroll] .pwr-fb-team > .pwr-in { position: relative; inset: auto; }
+.pwr-fb[data-scroll] .pwr-head > .pwr-in > .pw-label,
+.pwr-fb[data-scroll] .pwr-head-stat { display: none; } /* tournament name and team count: no room next to the title */
+.pwr-fb[data-scroll] .pwr-wordmark { font-size: clamp(14px, 4.6vw, 20px); }
+.pwr-fb[data-scroll] .pwr-fb-head { height: 44px; padding: 0 12px; gap: 10px; font-size: 18px; }
+.pwr-fb[data-scroll] .pwr-fb-row { flex: none; height: 32px; max-height: none; font-size: 15px; }
+/* phone on its side: all teams in one row, rows sized to the height (never below 11px type) */
+.pwr-fb[data-short]:not([data-scroll]) .pwr-fb-head { height: max(26px, calc(var(--u) * 7)); padding: 0 8px; gap: 6px; font-size: max(12px, calc(var(--u) * 3.2)); }
+.pwr-fb[data-short]:not([data-scroll]) .pwr-fb-row { max-height: none; gap: 0.4em; padding: 0 0.45em; font-size: max(11px, min(14px, calc(var(--fb-rh) * 0.5))); }
+.pwr-fb[data-short]:not([data-scroll]) .pwr-fb-p { display: none; }
+
 .pwr-show[data-reduced] :is(.pwr-team, .pwr-photo) { clip-path: none; opacity: 0; transition: opacity 200ms linear; }
 .pwr-show[data-reduced][data-team] .pwr-team,
 .pwr-show[data-reduced][data-photo] .pwr-photo { opacity: 1; }
@@ -862,3 +925,8 @@
 @media (prefers-reduced-motion: reduce) {
   .pwr-in, .pwr-r-in, .pwr-team, .pwr-photo, .pwr-gantry { animation: none; transition-duration: 1ms; }
 }
+
+/* phones: the Wrapped link (headerAside) gets its own row under the title */
+.pwr-fb[data-aside][data-scroll] { --pwr-fb-head: calc(var(--wq-h) + 56px); }
+.pwr-fb[data-aside][data-scroll] .pwr-head > .pwr-in { flex-wrap: wrap; align-content: center; row-gap: 6px; }
+.pwr-fb[data-aside][data-scroll] .pwr-head > .pwr-in > [data-wrapped-qr] { flex: 1 0 100%; justify-content: center; margin: 0; }

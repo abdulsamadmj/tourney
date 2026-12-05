@@ -6,7 +6,8 @@ import { currentTurnTeam } from '../../../rounds/contract';
 import { pickKey } from '../../../rounds/picks';
 import { lineOf } from '../../../rounds/formation';
 import { sortMembers } from '../../../rounds/SquadReveal';
-import { POS_SHORT, useViewport } from '../../../rounds/shared';
+import { POS_SHORT, squadsGridOf, useViewport } from '../../../rounds/shared';
+import { stageLayoutOf } from '../../../live/useStageSize';
 import { usePrefersReducedMotion } from '../../../live/useReducedMotion';
 import { Crest, EASE, Fit, HalftonePhoto, fillOf, inkOn, pad2, useFitText } from '../shared';
 import { splitDecks } from './clock';
@@ -65,9 +66,18 @@ export const PressRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, sta
   const next = nextId ? live.teamsById[nextId] ?? null : null;
   const left = live.unsold.length + hidden.length;
   const packNo = state.picks.length + (state.done ? 0 : 1);
+  const { w: vw, h: vh } = useViewport();
+  const layout = stageLayoutOf(vw, vh);
 
   return (
-    <motion.div className="mpr-bd mpr-rb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} data-randomiser-board="">
+    <motion.div
+      className="mpr-bd mpr-rb"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3 }}
+      data-randomiser-board=""
+      data-layout={layout === 'desk' ? undefined : layout}
+    >
       <div className="mpr-bd-page">
         <header className="mpr-mast">
           <div className="mpr-mast-top mp-mono">
@@ -209,19 +219,33 @@ export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, he
   const reduced = usePrefersReducedMotion();
   const teams = live.teams;
   const n = teams.length;
-  const cols = n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5;
-  const gRows = Math.max(1, Math.ceil(n / cols));
+  // Phones: fewer columns and the page scrolls (squadsGridOf).
+  const grid = squadsGridOf(n, vw, vh, n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5);
+  const { cols, scroll } = grid;
+  const gRows = grid.rows;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const longest = Math.min(18, Math.max(8, ...teams.flatMap(t => membersOf(t, players).map(m => (m.player?.full_name ?? '').length))));
   // The columns get ≈ 66 % of the height (under a two-deck club band); names are set in condensed
   // Archivo caps (≈ 0.52 em per letter) beside a position column of 1.6 em.
-  const boxH = (vh * 0.66) / gRows - vh * 0.02;
-  const rowH = Math.max(14, Math.min(vh * 0.07, (boxH - Math.max(56, vh * 0.12)) / most));
+  const boxH = (vh * (grid.layout === 'portrait' ? 0.76 : 0.66)) / gRows - vh * 0.02;
+  // Club band height: two decks of the name (desk); portrait screens set the name smaller (CSS).
+  const bandH = grid.layout === 'portrait' ? Math.max(56, vh * 0.07) : Math.max(56, vh * 0.12);
+  const rowH = scroll ? Math.max(28, Math.min(38, vh * 0.048)) : Math.max(14, Math.min(vh * 0.07, (boxH - bandH) / most));
   const colW = (vw * 0.9) / cols - vw * 0.014;
-  const nameFs = Math.max(10, Math.min(rowH * 0.62, (colW - vw * 0.016 - 34) / (longest * 0.52 + 1.7)));
+  const fitFs = (colW - vw * 0.016 - 34) / (longest * 0.52 + 1.7);
+  const nameFs = scroll ? Math.max(13, Math.min(rowH * 0.58, 19, fitFs)) : Math.max(10, Math.min(rowH * 0.62, fitFs));
   const total = teams.reduce((s, t) => s + (t.members?.length ?? 0), 0);
   return (
-    <motion.div className="mpr-bd mpr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.35 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
+    <motion.div
+      className="mpr-bd mpr-sb"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.35 }}
+      data-squads-board=""
+      data-aside={headerAside ? '' : undefined}
+      data-layout={grid.layout === 'desk' ? undefined : grid.layout}
+      data-fit={scroll ? 'scroll' : undefined}
+    >
       <div className="mpr-bd-page">
         <header className="mpr-mast">
           <div className="mpr-mast-top mp-mono">

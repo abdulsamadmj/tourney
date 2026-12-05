@@ -299,3 +299,10 @@
 /* Auction Wrapped QR beside the clock (SquadsBoardProps.headerAside). */
 .sfr-board[data-aside] { --wq-mr: max(0px, calc(70px - 2.2vw)); }
 .sfr-board[data-aside] .sfr-head-right { gap: 1.6vw; }
+
+/* phones: the clock and the Wrapped link (headerAside) take their own row under the title */
+@media (max-width: 699px) {
+  .sfr-board[data-aside] .sfr-head { flex-wrap: wrap; row-gap: 6px; }
+  .sfr-board[data-aside] .sfr-head-right { flex: 1 0 100%; justify-content: space-between; margin-bottom: 8px; }
+  .sfr-board[data-aside] .sfr-head-right > [data-wrapped-qr] { margin-right: 0; }
+}

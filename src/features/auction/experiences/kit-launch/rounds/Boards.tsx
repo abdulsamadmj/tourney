@@ -10,6 +10,8 @@ import { Crest, EASE, PUNCH, fillOf, inkOn, pad2, shortName } from '../shared';
 import { Hanger, Shirt } from './Shirt';
 import { shirtNumbers } from './numbers';
 import { boardTally } from './tally';
+import { squadsGridOf, useViewport } from '@/features/auction/rounds/shared';
+import { stageLayoutOf } from '@/features/auction/live/useStageSize';
 import './rounds.css';
 
 type Member = TeamMember & { player?: Player };
@@ -26,9 +28,18 @@ export const KitRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, state
   const turnTeam = turnId ? live.teamsById[turnId] ?? null : null;
   const fill = turnTeam ? fillOf(turnTeam) : 'var(--ink)';
   const ink = turnTeam ? inkOn(fill) : '#fff';
+  const { w: vw, h: vh } = useViewport();
+  const layout = stageLayoutOf(vw, vh);
 
   return (
-    <motion.div className="klr-board klr-rb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }} data-randomiser-board="">
+    <motion.div
+      className="klr-board klr-rb"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.2 }}
+      data-randomiser-board=""
+      data-layout={layout === 'desk' ? undefined : layout}
+    >
       <section className="klr-rb-hero" style={{ background: fill, color: ink }}>
         <AnimatePresence mode="wait">
           {state.done || !turnTeam ? (
@@ -155,13 +166,25 @@ function membersOf(team: Team, players: Map<string, Player>): Member[] {
 export const KitSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
   const teams = live.teams;
   const n = teams.length;
-  const cols = n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5;
-  const rows = Math.max(1, Math.ceil(n / cols));
+  const { w: vw, h: vh } = useViewport();
+  // Phones: fewer columns and the team sheets scroll (squadsGridOf).
+  const grid = squadsGridOf(n, vw, vh, n <= 4 ? Math.max(1, n) : n <= 6 ? 3 : n <= 8 ? 4 : 5);
+  const { cols, rows, scroll } = grid;
   const most = Math.max(1, ...teams.map(t => t.members?.length ?? 0));
   const pageH = (83 - (rows - 1) * 2.4) / rows;
-  const rowH = Math.min(4.8, (pageH - 9) / most);
+  const rowH = scroll ? `${Math.round(Math.max(30, Math.min(38, vh * 0.048)))}px` : `${Math.min(4.8, (pageH - 9) / most)}vh`;
   return (
-    <motion.div className="klr-board klr-sb" style={{ ['--klr-cols' as string]: cols, ['--klr-row-h' as string]: `${rowH}vh` } as React.CSSProperties} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.3 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
+    <motion.div
+      className="klr-board klr-sb"
+      style={{ ['--klr-cols' as string]: cols, ['--klr-row-h' as string]: rowH } as React.CSSProperties}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3 }}
+      data-squads-board=""
+      data-aside={headerAside ? '' : undefined}
+      data-layout={grid.layout === 'desk' ? undefined : grid.layout}
+      data-fit={scroll ? 'scroll' : undefined}
+    >
       <header className="klr-sb-top">
         <span className="klr-sb-title">The squads</span>
         <span className="klr-label">{live.tournament?.name ?? ''}</span>

@@ -32,9 +32,53 @@ export const HomeRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, stat
   const lastTeam = last ? live.teamsById[last.team_id] ?? null : null;
   const lastName = splitName(lastPlayer?.full_name);
   const heroChase = chase(false, 360);
+  // Portrait phones (same test as the stage): photo on top, hero band, the picks under it, the
+  // turn order as a 3-column grid (the stage's portrait purses).
+  const { w: vw, h: vh } = useViewport();
+  const port = vw / Math.max(1, vh) < 0.9;
+  // Landscape phones: same layout, small type floored so it stays readable.
+  const short = !port && vh < 560;
+
+  const stream = (
+    <div className="hcr-rb-stream">
+      <span className="hcr-label">Latest picks</span>
+      {shown.length === 0 ? (
+        <div className="hcr-rb-row" data-top="">
+          <span className="hcr-rb-rowname">No packs opened yet</span>
+        </div>
+      ) : (
+        shown.slice(0, port ? 3 : 5).map((p, i) => {
+          const pl = players.get(p.player_id) ?? null;
+          const t = live.teamsById[p.team_id];
+          return (
+            <motion.div
+              key={pickKey(state, p)}
+              className="hcr-rb-row"
+              data-top={i === 0 ? '' : undefined}
+              initial={i === 0 ? { opacity: 0 } : false}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0 }}
+            >
+              <Roundel team={t} className="hcr-rb-rowcrest" />
+              <span className="hcr-rb-rowname">{port ? pl?.full_name ?? 'Player' : shortName(pl?.full_name)}</span>
+              <span className="hcr-rb-rowpos">{POS_SHORT[(pl?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
+            </motion.div>
+          );
+        })
+      )}
+    </div>
+  );
 
   return (
-    <motion.div className="hcr hcr-board hcr-rb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-randomiser-board="">
+    <motion.div
+      className="hcr hcr-board hcr-rb"
+      data-layout={port ? 'port' : undefined}
+      data-short={short ? '' : undefined}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.15 }}
+      data-randomiser-board=""
+    >
       <div className="hcr-rb-upper">
         <header className="hcr-head">
           <span className="hcr-word">Randomiser round</span>
@@ -43,7 +87,12 @@ export const HomeRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, stat
             Live
           </span>
           <span className="hcr-label hcr-head-right">
-            Lap {state.round} · {state.picks.length} {state.picks.length === 1 ? 'pack' : 'packs'} opened · {left} in the pot
+            Lap {state.round}
+            <span className="hcr-rb-packs">
+              {' '}
+              · {state.picks.length} {state.picks.length === 1 ? 'pack' : 'packs'} opened
+            </span>{' '}
+            · {left} in the pot
           </span>
         </header>
 
@@ -67,33 +116,7 @@ export const HomeRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, stat
           )}
         </div>
 
-        <div className="hcr-rb-stream">
-          <span className="hcr-label">Latest picks</span>
-          {shown.length === 0 ? (
-            <div className="hcr-rb-row" data-top="">
-              <span className="hcr-rb-rowname">No packs opened yet</span>
-            </div>
-          ) : (
-            shown.slice(0, 5).map((p, i) => {
-              const pl = players.get(p.player_id) ?? null;
-              const t = live.teamsById[p.team_id];
-              return (
-                <motion.div
-                  key={pickKey(state, p)}
-                  className="hcr-rb-row"
-                  data-top={i === 0 ? '' : undefined}
-                  initial={i === 0 ? { opacity: 0 } : false}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0 }}
-                >
-                  <Roundel team={t} className="hcr-rb-rowcrest" />
-                  <span className="hcr-rb-rowname">{shortName(pl?.full_name)}</span>
-                  <span className="hcr-rb-rowpos">{POS_SHORT[(pl?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
-                </motion.div>
-              );
-            })
-          )}
-        </div>
+        {!port && stream}
       </div>
 
       <div className="hcr-rb-hero" style={paint.style}>
@@ -123,6 +146,8 @@ export const HomeRandomiserBoard: React.FC<RandomiserBoardProps> = ({ live, stat
         )}
       </div>
 
+      {port && stream}
+
       <div className="hcr-rb-ribbon" style={{ '--cells': Math.max(1, state.order.length) } as React.CSSProperties}>
         {state.order.map(id => {
           const t = live.teamsById[id];
@@ -150,7 +175,10 @@ const LINE_RANK = { GK: 0, DEF: 1, MID: 2, FWD: 3 } as const;
 
 /** Home Colours final squads: one column per team, headed by its colour band, rows banded. */
 export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, headerAside }) => {
-  const { h: vh } = useViewport();
+  const { w: vw, h: vh } = useViewport();
+  // Portrait phones: one team per block in a single scrolling column (six columns don't fit).
+  const port = vw / Math.max(1, vh) < 0.9;
+  const short = !port && vh < 560;
   const teams = live.teams;
   const n = teams.length;
   const cols = n <= 6 ? Math.max(1, n) : n <= 8 ? 4 : 5;
@@ -159,7 +187,16 @@ export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, hea
   const colH = (vh * 0.86) / rows;
   const rowH = Math.max(16, Math.min(vh * 0.062, (colH - vh * 0.14) / most));
   return (
-    <motion.div className="hcr hcr-board hcr-sb" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} data-squads-board="" data-aside={headerAside ? '' : undefined}>
+    <motion.div
+      className="hcr hcr-board hcr-sb"
+      data-layout={port ? 'port' : undefined}
+      data-short={short ? '' : undefined}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.15 }}
+      data-squads-board=""
+      data-aside={headerAside ? '' : undefined}
+    >
       <header className="hcr-sb-head">
         <span className="hcr-sb-title">The squads</span>
         {headerAside ? (
@@ -171,7 +208,7 @@ export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, hea
           <span className="hcr-label">{live.tournament?.name ?? ''}</span>
         )}
       </header>
-      <div className="hcr-sb-grid" style={{ '--cols': cols, '--row-h': `${rowH}px` } as React.CSSProperties}>
+      <div className="hcr-sb-grid" style={port ? undefined : ({ '--cols': cols, '--row-h': `${rowH}px` } as React.CSSProperties)}>
         {teams.map((t, ti) => {
           const paint = scarfVars(t);
           const members = sortMembers(membersOf(t, players)).sort((a, b) => LINE_RANK[lineOf(a.player?.position)] - LINE_RANK[lineOf(b.player?.position)]);

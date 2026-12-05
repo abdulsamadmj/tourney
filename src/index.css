@@ -185,3 +185,8 @@ body {
   letter-spacing: 0.14em;
   color: var(--muted);
 }
+
+/* WrappedLink (phones): the badge's frame around one line, 44 px tall (--wq-h set to 44px on the stage). */
+.wq-link { padding: 0 14px; gap: 8px; text-decoration: none; }
+.wq-link .wq-badge-title { font-size: 13px; }
+.wq-link-arrow { font-size: 14px; }

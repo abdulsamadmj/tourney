@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
+  PREFERRED_DEFAULT_ID,
   allExperiences,
   defaultExperience,
   getExperience,
+  loadExperiences,
   visibleExperiences,
 } from '@/features/auction/experiences/registry';
 import type { AuctionExperience } from '@/features/auction/experiences/types';
@@ -54,15 +56,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [tournamentTheme, setTournamentTheme] = useState<string | null>(null);
   const [previewBlocked, setPreviewBlocked] = useState(false);
   const activePreview = previewBlocked ? null : preview;
-  const themeId = resolveThemeId({ preview: activePreview, tournament: tournamentTheme }, isKnown, defaultExperience.meta.id);
-  const experience = getExperience(themeId) ?? defaultExperience;
+  // Dev only: a hot update can re-evaluate the registry, whose lists stay empty until
+  // loadExperiences() runs again. Load them, render nothing meanwhile, then re-render.
+  const fallback = defaultExperience as AuctionExperience | undefined;
+  const [, setReloaded] = useState(0);
+  const themeId = resolveThemeId({ preview: activePreview, tournament: tournamentTheme }, isKnown, fallback?.meta.id ?? PREFERRED_DEFAULT_ID);
+  const experience: AuctionExperience | undefined = getExperience(themeId) ?? fallback;
+  useEffect(() => {
+    if (!experience) void loadExperiences().then(() => setReloaded(n => n + 1));
+  }, [experience]);
 
   useLayoutEffect(() => {
-    applyToDocument(experience);
+    if (experience) applyToDocument(experience);
   }, [experience]);
 
   // Theme fonts (meta.fonts) as <link rel="stylesheet">, swapped with the theme
   useEffect(() => {
+    if (!experience) return;
     const urls = experience.meta.fonts ?? [];
     const links = urls.map(href => {
       const existing = document.head.querySelector<HTMLLinkElement>(`link[data-theme-font][href="${CSS.escape(href)}"]`);
@@ -77,19 +87,23 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return () => links.forEach(l => l?.remove());
   }, [experience]);
 
-  const value = useMemo<ThemeContextValue>(
-    () => ({
-      themeId: experience.meta.id,
-      experience,
-      experiences: visibleExperiences,
-      allExperiences,
-      previewing: activePreview !== null,
-      setTournamentTheme,
-      setPreviewBlocked,
-    }),
+  const value = useMemo<ThemeContextValue | null>(
+    () =>
+      experience
+        ? {
+            themeId: experience.meta.id,
+            experience,
+            experiences: visibleExperiences,
+            allExperiences,
+            previewing: activePreview !== null,
+            setTournamentTheme,
+            setPreviewBlocked,
+          }
+        : null,
     [experience, activePreview]
   );
 
+  if (!value) return null;
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 };
 

@@ -98,7 +98,9 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
     if (geo.twoRow) {
       Fv = geo.height * 0.4;
       Fn = Fv * 0.66;
-      const k = Math.min(1, avail / Math.max(Fn * 1.3 + tilesEm(nameLen) * Fn, tilesEm(vLen) * Fv));
+      // Phones: the crest chip (1.1em) + gap is wider than the 1.3em allowance; keep the name inside.
+      const chipEm = window.innerWidth < 700 ? 1.75 : 1.3;
+      const k = Math.min(1, avail / Math.max(Fn * chipEm + tilesEm(nameLen) * Fn, tilesEm(vLen) * Fv));
       Fv *= k;
       Fn *= k;
     } else {

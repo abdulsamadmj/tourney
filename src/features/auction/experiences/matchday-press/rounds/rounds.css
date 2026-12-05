@@ -408,3 +408,71 @@
 
 /* Auction Wrapped QR in the masthead (SquadsBoardProps.headerAside), right of the ear. */
 .mpr-sb[data-aside] .mpr-mast-title > [data-wrapped-qr] { align-self: center; }
+/* ==========================================================================
+   Boards on phones (data-layout from stageLayoutOf; desk screens never get it)
+   ========================================================================== */
+.mpr-bd[data-layout] .mpr-bd-page {
+  inset: calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));
+  padding: 10px 12px 12px;
+  gap: 10px;
+  box-shadow: 5px 5px 0 var(--ink);
+}
+.mpr-bd[data-layout] .mpr-mast-top, .mpr-bd[data-layout] .mpr-mast-date { font-size: 10px; gap: 8px; }
+.mpr-bd[data-layout='portrait'] .mpr-mast-top > :nth-child(2), .mpr-bd[data-layout='portrait'] .mpr-mast-date > :nth-child(3) { display: none; }
+.mpr-bd[data-layout] .mpr-mast-title { padding-right: 52px; gap: 3vw; }
+.mpr-bd[data-layout='portrait'] .mpr-wordmark { font-size: min(10vh, 9vw); }
+.mpr-bd[data-layout='portrait'] .mpr-ear { width: 27vw; }
+.mpr-bd[data-layout='portrait'] .mpr-ear .mp-mono { font-size: 9px; }
+.mpr-bd[data-layout='portrait'] .mpr-ear-num { font-size: min(5.6vh, 4.8vw); }
+.mpr-bd[data-layout='short'] .mpr-wordmark { font-size: 9vh; }
+
+/* randomiser board, portrait: the lead story, then the order of play, then a swipeable strip */
+.mpr-rb[data-layout='portrait'] .mpr-bd-page { grid-template-rows: auto minmax(0, 1fr) auto; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 1.6vh; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-lead-in { gap: 1.2vh; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-kicker { font-size: min(3.2vh, 5.6vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-head { font-size: min(9vh, 14vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-band { font-size: min(3.6vh, 6vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-band-meta { font-size: 10px; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-stand { font-size: min(2.4vh, 4.4vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-order { padding: 1.2vh 0 0; border-left: 0; border-top: var(--mp-rule) solid var(--ink); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-order ol { justify-content: flex-start; overflow-y: auto; overscroll-behavior: contain; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-order li { gap: 2.4vw; padding: 0.7vh 0; font-size: min(2.6vh, 4.6vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pips { gap: 1vw; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pips i { width: min(1.1vh, 2.4vw); height: min(1.1vh, 2.4vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-state { font-size: 10px; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-latest-h { font-size: min(2.2vh, 4.4vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-picks { display: flex; flex: none; gap: 3vw; height: clamp(64px, 10vh, 100px); overflow-x: auto; overscroll-behavior: contain; scroll-snap-type: x proximity; scrollbar-width: none; padding: 2px 4px 6px 2px; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-picks::-webkit-scrollbar { display: none; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pick { flex: none; width: 46vw; scroll-snap-align: start; gap: 2.4vw; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pick-stk { height: 100%; max-height: 9vh; }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pick-name { font-size: min(2.4vh, 4.6vw); }
+.mpr-rb[data-layout='portrait'] .mpr-rb-pick-team { font-size: 10px; }
+
+/* randomiser board, landscape phone: the desk grid, compact */
+.mpr-rb[data-layout='short'] .mpr-bd-page { grid-template-rows: auto minmax(0, 1fr) 22vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-lead { justify-content: flex-start; }
+.mpr-rb[data-layout='short'] .mpr-rb-lead-in { gap: 1vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-kicker { font-size: 3.6vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-head { font-size: 11vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-band { font-size: 4vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-stand { font-size: 3vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-order li { padding: 0.3vh 0; font-size: 3.6vh; }
+.mpr-rb[data-layout='short'] .mpr-rb-state, .mpr-rb[data-layout='short'] .mpr-rb-pick-team, .mpr-rb[data-layout='short'] .mpr-rb-band-meta { font-size: 10px; }
+.mpr-rb[data-layout='short'] .mpr-rb-picks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mpr-rb[data-layout='short'] .mpr-rb-pick:nth-child(n + 5) { display: none; }
+
+/* squads board on a phone: the whole page scrolls, one club per column */
+.mpr-sb[data-fit='scroll'] .mpr-bd-page { grid-template-rows: auto auto; align-content: start; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; padding-bottom: 64px; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-grid { grid-template-rows: none; grid-auto-rows: max-content; gap: 12px 2.4vw; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-team { min-height: auto; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-band { padding: 8px 10px; font-size: 16px; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-name { font-size: 20px; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-team ol { flex: none; justify-content: flex-start; padding: 4px 10px 6px; }
+.mpr-sb[data-fit='scroll'] .mpr-sb-team li { gap: 8px; }
+.mpr-sb[data-layout='short'] .mpr-sb-name { font-size: 16px; }
+.mpr-sb[data-layout='portrait']:not([data-fit]) .mpr-sb-name { font-size: min(3.4vh, 3.6vw); }
+
+/* phones: the Wrapped link (headerAside) gets its own row under the wordmark */
+.mpr-sb[data-aside][data-fit='scroll'] .mpr-mast-title { flex-wrap: wrap; row-gap: 8px; }
+.mpr-sb[data-aside][data-fit='scroll'] .mpr-mast-title > [data-wrapped-qr] { order: 5; flex: 1 0 100%; justify-content: center; margin: 0 0 4px; }

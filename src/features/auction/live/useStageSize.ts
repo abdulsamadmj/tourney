@@ -41,6 +41,28 @@ export function stageSizeOf(width: number, height: number): StageSize {
   };
 }
 
+/**
+ * Coarse stage layout, the same rule every theme uses:
+ *   'short'    height < 500: landscape phones, split screens (one compact row, no vertical extras)
+ *   'portrait' width / height < 0.9: phones held upright, portrait tablets and portrait TVs
+ *   'desk'     everything else: laptops, landscape TVs (the original big-screen design)
+ * A 1920x1080 or 1280x720 screen is always 'desk'.
+ */
+export type StageLayout = 'desk' | 'portrait' | 'short';
+export const SHORT_LAYOUT_HEIGHT = 500;
+export const PORTRAIT_ASPECT = 0.9;
+export function stageLayoutOf(width: number, height: number): StageLayout {
+  if (height < SHORT_LAYOUT_HEIGHT) return 'short';
+  return width / Math.max(1, height) < PORTRAIT_ASPECT ? 'portrait' : 'desk';
+}
+
+/**
+ * Which rounds variant (pack opening, squad reveal) the big screen should play at this size: the
+ * captain-phone design ('phone', one column, FWD on top) on any portrait screen, where the
+ * side-by-side stage design runs out of width, else the stage design.
+ */
+export const roundsVariantOf = (width: number, height: number): 'stage' | 'phone' => (stageLayoutOf(width, height) === 'portrait' ? 'phone' : 'stage');
+
 /** Compare size classes: `atLeast(s.size, 'md')`. */
 export const atLeast = (size: StageSizeClass, min: StageSizeClass) => ORDER.indexOf(size) >= ORDER.indexOf(min);
 

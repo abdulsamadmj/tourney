@@ -758,10 +758,13 @@ export const HammerStage: React.FC<StageProps> = ({ live, activeEvent, reducedMo
   );
 };
 
-/** Paused: an ivory `Auction paused` strap in the centre fascia band. */
+/**
+ * Paused: an ivory `Auction paused` strap in the centre fascia band. Portrait / short screens put
+ * it over the photo, so the price, the leader and the purses stay readable.
+ */
 const PausedOrLot: React.FC<{ v: View; paused: boolean; reduced: boolean; layout: StageLayout }> = ({ v, paused, reduced, layout }) => {
   const style: React.CSSProperties | undefined =
-    layout === 'desk' ? undefined : layout === 'portrait' ? { left: '4vw', width: '92vw', top: '44vh', height: '7vh' } : { left: '41vw', width: '56vw', top: '74vh', height: '13vh' };
+    layout === 'desk' ? undefined : layout === 'portrait' ? { left: '4vw', width: '92vw', top: '8vh', height: '6vh' } : { left: '3vw', width: '34vw', top: '40vh', height: '12vh' };
   return (
     <AnimatePresence>
       {paused && v.mode !== 'sold' && (

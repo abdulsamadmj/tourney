@@ -19,11 +19,12 @@ import {
   useOverlayQueue,
   usePrefersReducedMotion,
   useStageFrozen,
+  useStageSize,
 } from './live';
 import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 import { useSoundboardSfx } from './useSoundboardSfx';
-import { WrappedQrBadge, wrappedQrPlacement } from './wrapped/WrappedLinks';
+import { WRAPPED_LINK_H, WrappedLink, WrappedQrBadge, wrappedAsLink, wrappedQrPlacement } from './wrapped/WrappedLinks';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -103,6 +104,9 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   const tournamentId = useOptionalTournament()?.tournament.id;
   useSoundboardSfx(liveWiring ? tournamentId : undefined);
   const chrome = useChromeActive();
+  // Phones (portrait, or landscape and short): touch-sized chrome, a link in place of the QR.
+  const size = useStageSize();
+  const phoneSized = wrappedAsLink(size.width, size.height);
   // Stage time frozen (the replay paused): `data-paused` holds every CSS animation (src/index.css).
   const frozen = useStageFrozen();
   // A new deploy reloads this screen, only while nothing is on: an empty ring in the plain auction
@@ -125,12 +129,22 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   }, [resetKey, reset]);
 
   // Auction over with a real sale: a QR to the Auction Wrapped story, in the final squads board's
-  // header or top-right over the idle board (never over the randomiser or the squad reveal).
+  // header or top-right over the idle board (never over the randomiser or the squad reveal). On a
+  // phone the screen is the phone: a 44 px link in the same place instead of the QR.
   const wrappedAt = live.loading ? null : wrappedQrPlacement(live.auction, live.auctionPlayers);
-  const wrappedUrl = wrappedAt ? `${window.location.origin}${path('/wrapped')}` : null;
+  const wrapped = !wrappedAt ? null : phoneSized ? (
+    <WrappedLink to={path('/wrapped')} corner={wrappedAt === 'corner'} beside={size.height < 500} />
+  ) : (
+    <WrappedQrBadge url={`${window.location.origin}${path('/wrapped')}`} corner={wrappedAt === 'corner'} />
+  );
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body" data-screen="live-auction" data-paused={frozen ? '' : undefined}>
+    <div
+      className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body"
+      data-screen="live-auction"
+      data-paused={frozen ? '' : undefined}
+      style={phoneSized ? ({ '--wq-h': `${WRAPPED_LINK_H}px` } as React.CSSProperties) : undefined}
+    >
       {live.loading ? (
         <div className="h-full flex flex-col items-center justify-center gap-3">
           <div className="w-10 h-10 rounded-full border-4 border-line border-t-accent animate-spin" />
@@ -141,13 +155,8 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
       )}
 
       <AuctionOverlayHost experience={experience} live={live} queue={queue} reducedMotion={reducedMotion} intensity={intensity} />
-      <RoundsStage
-        key={resetKey}
-        live={live}
-        reducedMotion={reducedMotion}
-        squadsAside={wrappedUrl && wrappedAt === 'header' ? <WrappedQrBadge url={wrappedUrl} /> : undefined}
-      />
-      {wrappedUrl && wrappedAt === 'corner' && <WrappedQrBadge url={wrappedUrl} corner />}
+      <RoundsStage key={resetKey} live={live} reducedMotion={reducedMotion} squadsAside={wrappedAt === 'header' ? wrapped : undefined} />
+      {wrappedAt === 'corner' && wrapped}
 
       {!kiosk && (
         <Link
@@ -163,15 +172,17 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
       ) : (
         <div
           className={`absolute right-2 top-2 z-[70] flex items-center gap-1.5 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          style={phoneSized ? { top: 'calc(0.5rem + env(safe-area-inset-top, 0px))', right: 'calc(0.5rem + env(safe-area-inset-right, 0px))' } : undefined}
           data-chrome="sound"
         >
-          <NarratorToggle size={26} />
-          <SoundToggle size={26} />
+          <NarratorToggle size={phoneSized ? 44 : 26} />
+          <SoundToggle size={phoneSized ? 44 : 26} />
         </div>
       )}
       {PUBLIC_DEMO && liveWiring && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
+          style={phoneSized ? { left: 'calc(0.25rem + env(safe-area-inset-left, 0px))', top: 'calc(0.25rem + env(safe-area-inset-top, 0px))', bottom: 'auto', fontSize: 8, padding: '1px 4px', opacity: 0.5 } : undefined}
           data-demo-badge=""
           aria-label="Demo: simulated auction"
         >

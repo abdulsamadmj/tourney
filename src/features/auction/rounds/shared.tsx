@@ -4,6 +4,7 @@ import { readableInk, relativeLuminance, teamFill } from '../live/teamIdentity';
 import { useThemeInk } from '../console/useThemeInk';
 import { BadgeImage, badgeAttrs } from '../console/TeamBadge';
 import { useResolvedBadge } from '../live/teamBadge';
+import { stageLayoutOf, type StageLayout } from '../live/useStageSize';
 
 export const POS_SHORT: Record<PlayerPosition, string> = { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD', ALL_ROUNDER: 'ALL' };
 export const POS_WORD: Record<PlayerPosition, string> = {
@@ -64,6 +65,41 @@ export function useViewport(): { w: number; h: number } {
     return () => window.removeEventListener('resize', on);
   }, []);
   return vp;
+}
+
+export interface SquadsGrid {
+  /** 'desk' keeps the theme's big-screen grid untouched. */
+  layout: StageLayout;
+  cols: number;
+  rows: number;
+  /**
+   * The board scrolls vertically instead of fitting every squad on one screen (phones): rows get
+   * a readable fixed height and the grid its natural height.
+   */
+  scroll: boolean;
+}
+
+/**
+ * Columns of a final squads board for the screen it is on. Landscape big screens keep the
+ * theme's own columns (`deskCols`); a portrait phone gets one column (two from 600 px wide) and
+ * scrolls; a portrait big screen (tablet, portrait TV) two columns that fit; a landscape phone
+ * three columns and scrolls.
+ */
+export function squadsGridOf(n: number, vw: number, vh: number, deskCols: number): SquadsGrid {
+  const teams = Math.max(1, n);
+  const layout = stageLayoutOf(vw, vh);
+  if (layout === 'desk') return { layout, cols: deskCols, rows: Math.max(1, Math.ceil(n / deskCols)), scroll: false };
+  let cols = Math.max(1, deskCols);
+  let scroll = false;
+  if (layout === 'portrait') {
+    cols = vw < 600 ? 1 : 2;
+    scroll = vw < 700;
+  } else if (layout === 'short') {
+    cols = Math.min(3, cols);
+    scroll = true;
+  }
+  cols = Math.min(cols, teams);
+  return { layout, cols, rows: Math.ceil(teams / cols), scroll };
 }
 
 /** Crest for the show: the club badge bare in the crest's box, else the monogram plate in team colours. */

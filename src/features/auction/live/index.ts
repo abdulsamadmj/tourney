@@ -23,7 +23,7 @@ export { useCountdown } from './useCountdown';
 export { usePrefersReducedMotion } from './useReducedMotion';
 export { useKiosk } from './useKiosk';
 export * from './teamIdentity';
-export { useStageSize, stageSizeOf, atLeast, STAGE_WIDTH_BREAKS, STAGE_HEIGHT_BREAKS, SHORT_HEIGHT, type StageSize, type StageSizeClass } from './useStageSize';
+export { useStageSize, stageSizeOf, stageLayoutOf, roundsVariantOf, atLeast, STAGE_WIDTH_BREAKS, STAGE_HEIGHT_BREAKS, SHORT_HEIGHT, type StageSize, type StageSizeClass, type StageLayout } from './useStageSize';
 export { useAuctionSfx, useLastSeconds, eventCueKey } from './useAuctionSfx';
 export { lastLotOf, lotNumberOf, type LastLot } from './lastLot';
 export { bidRules, maxAffordableBid, type BidRules } from './bidRules';

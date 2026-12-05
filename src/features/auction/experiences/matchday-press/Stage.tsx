@@ -507,9 +507,12 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
               {v.mode === 'live' && <Clock endsAt={timerEnds} paused={v.paused} total={v.timerTotal} reduced={reduced} />}
             </div>
             <Ruler endsAt={timerEnds} paused={v.paused} total={v.timerTotal} horizontal />
+            {/* Latest bids under the clock (the bid ticket lands here) */}
+            {h >= 340 && v.mode === 'live' && <Ledger rows={v.rows} count={2} reduced={reduced} anchor />}
           </div>
         </div>
-        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '46%' }} />}
+        {/* Over the photo, never over the price or the leader */}
+        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, width: '42%', top: '30%' }} />}
         <Grain />
       </div>
     );
@@ -547,7 +550,8 @@ export const PressStage: React.FC<StageProps> = ({ live, activeEvent, reducedMot
           {showLast && <LastLotRow lot={lastLot} reduced={reduced} />}
           {showPurses && <Purses live={live} leaderId={v.leader?.id ?? null} outbidId={outbidId} compact />}
         </div>
-        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '58%' }} />}
+        {/* Over the photo, never over the price or the leader */}
+        {tapeOn && <PauseTape reduced={reduced} style={{ left: 0, right: 0, top: '26%' }} />}
         <Grain />
       </div>
     );
