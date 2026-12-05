@@ -125,7 +125,7 @@ const ClubStory: React.FC<{ team: WrappedTeam; stamp?: string; side: React.React
   <div className="mpw-story">
     <figure className="mpw-fig-photo">
       <div className="mpw-frame mpw-frame--club mpw-a-rise" style={d(220)}>
-        <Crest team={team} size={380} className="mpw-a-slap" style={d(320)} />
+        <Crest team={team} size={380} wide={1.3} className="mpw-a-slap" style={d(320)} />
       </div>
       <figcaption className="mpw-caption mpw-mono mpw-a-print" style={d(320)}>
         Club crest: {team.name}

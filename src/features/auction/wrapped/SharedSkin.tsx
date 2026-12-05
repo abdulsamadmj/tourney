@@ -584,7 +584,7 @@ function Summary(p: WrappedSlideProps) {
           </div>
           {rows.map(r => (
             <div key={r.team.id} className="wr-sum-tr" style={{ height: rowH }}>
-              <TeamBadge team={r.team} size={rowH - 14} />
+              <TeamBadge team={r.team} size={rowH - 14} wide={1} />
               <span className="wr-sum-club">{r.team.name}</span>
               <span className="wr-sum-num">{fmtNum(r.signings)}</span>
               <span className="wr-sum-num wr-sum-spent">{fmtNum(r.spent)}</span>

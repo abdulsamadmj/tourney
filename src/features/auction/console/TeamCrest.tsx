@@ -13,9 +13,10 @@ export interface TeamCrestProps {
 }
 
 /**
- * Team crest: the club's uploaded badge (logo_url) on a neutral plate ringed in the team colour;
- * without one (or when it fails to load) the flat monogram crest (spec 0.2): team fill, readable
- * ink, primary kept as a 4px edge when the fill falls back to the secondary colour.
+ * Team crest: the club's uploaded badge (logo_url) shown bare in the crest's square (no plate, no
+ * ring; a wide wordmark may run a little wider); without one (or when it fails to load) the flat
+ * monogram crest (spec 0.2): team fill, readable ink, primary kept as a 4px edge when the fill falls
+ * back to the secondary colour.
  */
 export const TeamCrest: React.FC<TeamCrestProps> = ({ team, size = 32, className = '' }) => {
   const { bg, darkInk } = useThemeInk();
@@ -37,7 +38,7 @@ export const TeamCrest: React.FC<TeamCrestProps> = ({ team, size = 32, className
     return (
       <span
         className={`tf-crest ${className}`}
-        style={{ '--crest-size': `${size}px`, '--crest-ring': fill } as React.CSSProperties}
+        style={{ '--crest-size': `${size}px` } as React.CSSProperties}
         title={team.name}
         aria-hidden
         {...badgeAttrs(badge)}

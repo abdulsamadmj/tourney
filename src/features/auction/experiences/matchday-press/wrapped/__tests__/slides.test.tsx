@@ -81,8 +81,10 @@ describe('matchday-press wrapped skin', () => {
     expect(render(SAMPLE_WRAPPED, 'outro', true, 8, 9)).toContain('Late final');
   });
 
-  it('uses the logo when a team has one, the monogram sticker otherwise', () => {
-    expect(render(SAMPLE_WRAPPED, 'topSigning', true)).toContain('mpw-crest--logo'); // Calicut has a badge
+  it('uses the logo as it is when a team has one (no sticker), the monogram sticker otherwise', () => {
+    const logo = render(SAMPLE_WRAPPED, 'topSigning', true); // Calicut has a badge
+    expect(logo).toMatch(/class="wr-logo mpw-logo[^"]*"[^>]*><img src="https:\/\/images\.unsplash\.com\/photo-1511886929837/);
+    expect(logo).not.toContain('mpw-crest--logo');
     expect(render(SAMPLE_WRAPPED, 'mostActive', true)).toContain('mpw-crest-mono');
   });
 

@@ -116,8 +116,8 @@ export function useFitWidth<T extends HTMLElement>(deps: unknown[]) {
 
 /* ------------------------------------------------------------------- crest
    A flat square in team primary, Anton monogram in readable ink, 1px ink border. With an uploaded
-   club badge: the same square as a paper plate (dark plate for white artwork), the badge contained
-   inside and the team colour kept as an inner keyline. */
+   club badge: the logo alone in that square, bare (no plate, border or keyline; a wordmark gets a
+   wider slot). */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
   className?: string;
@@ -127,7 +127,7 @@ export const Crest: React.FC<{
   const fill = team ? fillOf(team) : 'transparent';
   if (team && badge.kind === 'logo') {
     return (
-      <span className={`tk-crest ${className}`} style={{ ['--tk-team' as string]: fill, ...style }} aria-hidden="true" {...badgeAttrs(badge)}>
+      <span className={`tk-crest ${className}`} style={style} aria-hidden="true" {...badgeAttrs(badge)}>
         <BadgeImage badge={badge} />
       </span>
     );

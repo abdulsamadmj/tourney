@@ -56,7 +56,7 @@ function usePickQueue(loading: boolean, state: RandomiserRoundState | null) {
   return { queue, shift };
 }
 
-/** "Now opening" crest: the club badge on a plate, else the monogram in team colours. */
+/** "Now opening" crest: the club badge bare, else the monogram in team colours. */
 const HeroCrest: React.FC<{ team: Team }> = ({ team }) => {
   const badge = useTeamBadge(team);
   return (

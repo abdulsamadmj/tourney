@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { WrappedPlayer, WrappedTeam } from '../../../wrapped/contract';
+import { WrappedLogo } from '../../../wrapped/parts';
 import { SF_AMBER, SF_MUTED, fitTiles, initials, teamPaint } from './board';
 import { BoardRow } from './flaps';
 
@@ -51,17 +52,21 @@ export const SlatPhoto: React.FC<{
   );
 };
 
-/** Team badge: the uploaded logo on a flap-coloured tile, else a monogram crest in team colours. */
-export const Badge: React.FC<{ team: WrappedTeam | null; size: number; className?: string; style?: React.CSSProperties }> = ({ team, size, className = '', style }) => {
+/** Team badge: the uploaded logo as it is (no tile), else a monogram crest in team colours. */
+export const Badge: React.FC<{
+  team: WrappedTeam | null;
+  size: number;
+  className?: string;
+  style?: React.CSSProperties;
+  /** Max width of a logo as a multiple of `size`: 1 in board rows (tiles are fitted to a square crest), wider for hero badges. */
+  wide?: number;
+}> = ({ team, size, className = '', style, wide = size >= 120 ? 1.5 : 1 }) => {
   const [broken, setBroken] = useState(false);
   const paint = teamPaint(team);
   const logo = team?.logoUrl && !broken ? team.logoUrl : null;
   if (logo) {
-    return (
-      <span className={`sfw-crest ${className}`} style={{ width: size, height: size, background: '#F2EBDD', ...style }} aria-hidden="true">
-        <img src={logo} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    const { boxShadow: _edge, background: _bg, ...rest } = style ?? {};
+    return <WrappedLogo src={logo} size={size} wide={wide} className={`sfw-logo ${className}`} style={rest} onError={() => setBroken(true)} />;
   }
   return (
     <span

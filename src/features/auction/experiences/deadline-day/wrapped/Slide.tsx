@@ -266,7 +266,7 @@ const Body: React.FC<WrappedSlideProps> = ({ kind, stats, shareUrl }) => {
               return (
                 <div key={team.id + i} className="ddw-rv-side ddw-a-rise" style={{ ...d(60 + i * 120), ['--t-fill' as string]: fill, color: inkOn(fill) }}>
                   <div className="ddw-rv-panel">
-                    <Badge team={team} size={300} className="ddw-a-slam" style={d(240 + i * 120)} />
+                    <Badge team={team} size={300} wide={1.1} className="ddw-a-slam" style={d(240 + i * 120)} />
                   </div>
                   <span className="ddw-rv-name ddw-display" style={{ fontSize: fitPx(longestWord(team.name), 84, 420, 0.44, 40) }}>
                     {team.name}

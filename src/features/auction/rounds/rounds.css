@@ -82,11 +82,7 @@
   overflow: hidden;
   box-shadow: 0 1.5vh 5vh rgb(0 0 0 / 0.45), 0 0 0 1px rgb(255 255 255 / 0.15);
 }
-.rd-crest img { width: 100%; height: 100%; object-fit: contain; }
-/* Badge: inset by sizing the image (percentage padding would follow the parent's width). */
-.rd-crest[data-badge] { background: var(--badge-plate); box-shadow: 0 1.5vh 5vh rgb(0 0 0 / 0.45), inset 0 0 0 0.05em var(--c-fill); }
-.rd-crest[data-badge] img { width: 76%; height: 76%; }
-.rd-crest[data-badge][data-badge-tone='opaque'] img { width: 90%; height: 90%; }
+/* Club badge: the logo alone in the crest's box (no plate, ring or shadow), never cropped. */
 .rd-crest span { line-height: 1; translate: 0 0.04em; }
 
 /* sparks: converge while charging, burst on the flip */
@@ -1086,9 +1082,6 @@
   overflow: hidden;
   box-shadow: var(--shadow);
 }
-.rs-hero-crest img { width: 100%; height: 100%; object-fit: contain; }
-.rs-hero-crest[data-badge] { background: var(--badge-plate); box-shadow: inset 0 0 0 0.08em var(--rs-team, var(--accent)); }
-.rs-hero-crest[data-badge] img { width: 76%; height: 76%; }
 .rs-hero-name { font-size: clamp(44px, 12vh, 150px); min-width: 0; overflow-wrap: anywhere; }
 .rs-hero-sub { margin-top: 2vh; font-size: clamp(24px, 5.4vh, 66px); color: var(--ink); }
 .rs-hero-open { color: var(--muted); }

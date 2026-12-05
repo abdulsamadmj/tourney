@@ -308,15 +308,9 @@
   letter-spacing: -.02em;
   line-height: 1;
 }
-/* club badge sticker: paper plate in a team-colour ring; the badge sits inside the inner circle */
-.mp-crest[data-badge] {
-  --badge-plate-light: #FBF7EE;
-  background: radial-gradient(closest-side, var(--badge-plate) 83%, var(--mp-ring) 84.5%);
-  padding: calc(var(--s) * .2);
-  overflow: hidden;
-}
-.mp-crest[data-badge][data-badge-shape='wide'] { padding: calc(var(--s) * .3) calc(var(--s) * .12); }
-.mp-crest[data-badge][data-badge-shape='tall'] { padding: calc(var(--s) * .12) calc(var(--s) * .28); }
+/* club badge in the sticker's place: the logo alone (no sticker, ring or border), a wider slot
+   for a wordmark */
+.mp-crest[data-badge][data-badge-shape='wide'] { width: calc(var(--s) * 1.6); }
 
 /* Halftone duotone photo ---------------------------------------------------
    Each ink layer: greyscale photo + dot screen (screen blend) thresholded by a

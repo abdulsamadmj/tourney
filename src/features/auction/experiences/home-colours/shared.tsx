@@ -1,7 +1,7 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import { markBadgeFailed, markBadgeLoaded, monogram, readableInk, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
-import { badgeAttrs } from '../../console/TeamBadge';
+import { SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
 import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
 /** Theme ground and dark ink (token values, used only for luminance maths on team colours). */
@@ -99,7 +99,7 @@ export const Digits: React.FC<{ value: string; className?: string }> = ({ value,
 
 /**
  * Roundel crest: team-primary disc, a secondary inner ring, monogram in 900. With an uploaded club
- * badge the centre becomes a neutral plate holding the badge (monogram again if it fails to load).
+ * badge: only the logo, bare, in the roundel's box (monogram roundel again if it fails to load).
  * `ring` adds the white outer ring (required when it sits on its own team colour).
  */
 export const Roundel: React.FC<{
@@ -114,37 +114,9 @@ export const Roundel: React.FC<{
   const ink = team ? inkOn(fill) : '#A3A099';
   const mono = team ? monogram(team.name) : '–';
   const badge = useResolvedBadge(team);
-  const clipId = useId();
   if (team && badge.kind === 'logo') {
-    // Club badge: same rings, the centre disc becomes a plate and the badge sits in the largest
-    // box of its aspect ratio that fits inside it (wide wordmarks and tall shields both fit).
-    const plateR = ring ? 38 : 43.5;
-    const fitR = plateR - (badge.tone === 'opaque' ? 3 : 5);
-    const a = Math.min(4, Math.max(0.25, badge.aspect || 1));
-    const w = (2 * fitR * a) / Math.sqrt(1 + a * a);
-    const h = w / a;
-    return (
-      <svg viewBox="0 0 100 100" className={`hc-roundel ${className ?? ''}`} style={style} aria-hidden="true" {...badgeAttrs(badge)}>
-        {ring && <circle cx="50" cy="50" r="50" fill="#FFFFFF" />}
-        <circle cx="50" cy="50" r={ring ? 44 : 50} fill={fill} />
-        <circle cx="50" cy="50" r={ring ? 40.5 : 46} fill="none" stroke={secondary} strokeWidth="3.4" />
-        <circle cx="50" cy="50" r={plateR} style={{ fill: 'var(--badge-plate)' }} />
-        <clipPath id={clipId}>
-          <circle cx="50" cy="50" r={plateR} />
-        </clipPath>
-        <image
-          href={badge.src}
-          x={50 - w / 2}
-          y={50 - h / 2}
-          width={w}
-          height={h}
-          preserveAspectRatio="xMidYMid meet"
-          clipPath={`url(#${clipId})`}
-          onLoad={() => markBadgeLoaded(badge.src)}
-          onError={() => markBadgeFailed(badge.src)}
-        />
-      </svg>
-    );
+    // Club badge: the logo alone, bare, in the roundel's box (no disc, rings or plate).
+    return <SvgLogoSlot badge={badge} viewBox={[0, 0, 100, 100]} className={`hc-roundel ${className ?? ''}`} style={style} />;
   }
   return (
     <svg viewBox="0 0 100 100" className={`hc-roundel ${className ?? ''}`} style={style} aria-hidden="true">

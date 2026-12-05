@@ -130,7 +130,7 @@
   font-weight: 800;
   line-height: 1;
 }
-.pww-chip img { width: 84%; height: 84%; object-fit: contain; display: block; }
+/* .pww-logo: an uploaded logo as it is (WrappedLogo: no white tile) */
 
 /* photo */
 .pww-photo { position: absolute; inset: 0; overflow: hidden; background-color: #26282C; }

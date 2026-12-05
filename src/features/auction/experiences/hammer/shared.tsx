@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { Team } from '@/types/database.types';
 import type { AuctionEvent, BidEvent } from '../types';
-import { markBadgeFailed, monogram, relativeLuminance, teamFill, useResolvedBadge, type ResolvedBadge } from '../../live';
-import { BadgeOr, badgeAttrs } from '../../console/TeamBadge';
+import { monogram, relativeLuminance, teamFill, useResolvedBadge } from '../../live';
+import { BadgeOr, SvgLogoSlot, badgeAttrs } from '../../console/TeamBadge';
 import { frozenT, startOf } from './bus';
 import { stageClearTimeout, stageNow, stageTimeout } from '../../live/stageClock';
 
@@ -114,7 +114,7 @@ export function useDoneAfter(ev: { id: string; at: number }, ms: number, onDone:
   }, [ev, ms, onDone, freeze]);
 }
 
-/** Flat shield crest: primary above a diagonal, secondary below, monogram in team ink. */
+/** Flat shield crest: primary above a diagonal, secondary below, monogram in team ink; the bare logo when uploaded. */
 export const Crest: React.FC<{
   team: TeamLike | null | undefined;
   className?: string;
@@ -132,31 +132,8 @@ export const Crest: React.FC<{
   const path = 'M4 4 H96 V58 C96 88 74 106 50 116 C26 106 4 88 4 58 Z';
   const badge = useResolvedBadge(team);
   if (team && badge.kind === 'logo') {
-    // Club badge: the shield becomes an ivory (or, for white artwork, dark) plate, the team
-    // colour kept as its rim and the shield's tip; the badge sits in the plate, contained.
-    return (
-      <svg ref={ref} viewBox="-3 -3 106 126" className={className} style={style} aria-hidden="true" {...badgeAttrs(badge)}>
-        <defs>
-          <clipPath id={`hc${id}`}>
-            <path d={path} />
-          </clipPath>
-        </defs>
-        <g clipPath={`url(#hc${id})`}>
-          <rect x="0" y="0" width="100" height="120" fill="var(--badge-plate)" />
-          <polygon points="0,98 100,90 100,120 0,120" fill={primary} />
-        </g>
-        <path d={path} fill="none" stroke={edge ?? primary} strokeWidth="7" strokeLinejoin="round" />
-        {keyline && <path d={path} fill="none" stroke="var(--hm-plate)" strokeWidth="3" strokeLinejoin="round" transform="translate(50 60) scale(1.06) translate(-50 -60)" />}
-        {/* box per badge shape: wide marks use the shield's full shoulders, tall ones its height */}
-        {badge.aspect > 1.3 ? (
-          <SvgBadge badge={badge} x={9} y={24} w={82} h={52} />
-        ) : badge.aspect < 0.77 ? (
-          <SvgBadge badge={badge} x={20} y={10} w={60} h={80} />
-        ) : (
-          <SvgBadge badge={badge} x={15} y={13} w={70} h={72} />
-        )}
-      </svg>
-    );
+    // Club badge: only the logo, bare, in the shield's box (no shield, rim or keyline).
+    return <SvgLogoSlot ref={ref} badge={badge} viewBox={[-3, -3, 106, 126]} className={className} style={style} />;
   }
   return (
     <svg ref={ref} viewBox="-3 -3 106 126" className={className} style={style} aria-hidden="true">
@@ -186,7 +163,7 @@ export const Crest: React.FC<{
   );
 };
 
-/** Square crest chip with the monogram (bid rows, straps); the club badge on a plate when uploaded. */
+/** Square crest chip with the monogram (bid rows, straps); the bare club logo in its place when uploaded. */
 export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: string }> = ({ team, className = '' }) => {
   const bg = fillOf(team);
   const badge = useResolvedBadge(team);
@@ -194,31 +171,10 @@ export const Chip: React.FC<{ team: TeamLike | null | undefined; className?: str
   return (
     <span
       className={`hm-chip ${className}`}
-      style={logo ? { ['--hm-chip-ring' as string]: bg } : { background: bg, color: inkOn(bg) }}
+      style={logo ? undefined : { background: bg, color: inkOn(bg) }}
       {...badgeAttrs(badge)}
     >
       <BadgeOr team={team} fallback={team ? monogram(team.name) : '–'} />
     </span>
   );
 };
-
-/** A resolved badge as an SVG <image> (contained in its box), reporting a failed load. */
-export const SvgBadge: React.FC<{ badge: Extract<ResolvedBadge, { kind: 'logo' }>; x: number; y: number; w: number; h: number; clipPath?: string }> = ({
-  badge,
-  x,
-  y,
-  w,
-  h,
-  clipPath,
-}) => (
-  <image
-    href={badge.src}
-    x={x}
-    y={y}
-    width={w}
-    height={h}
-    preserveAspectRatio="xMidYMid meet"
-    clipPath={clipPath}
-    onError={() => markBadgeFailed(badge.src)}
-  />
-);

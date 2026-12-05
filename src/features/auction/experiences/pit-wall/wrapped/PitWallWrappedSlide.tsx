@@ -226,10 +226,10 @@ function RivalryScreen({ a, b, lots, bidsBetween, still }: { a: WrappedTeam; b: 
       <Session title={s.title} sector={s.sector} line={`${num(bidsBetween)} bids traded, wheel to wheel, lot after lot.`} still={still} />
       <Cell i={2} still={still} style={{ flex: '1 1 0', minHeight: 0 }} inStyle={{ display: 'flex' }}>
         <div style={{ flex: 1, background: pa.fill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Chip team={a} size={300} style={{ boxShadow: '0 0 0 6px rgba(17,18,19,0.35)' }} />
+          <Chip team={a} size={300} wide={1.1} style={{ boxShadow: '0 0 0 6px rgba(17,18,19,0.35)' }} />
         </div>
         <div style={{ flex: 1, background: pb.fill, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          <Chip team={b} size={300} style={{ boxShadow: '0 0 0 6px rgba(17,18,19,0.35)' }} />
+          <Chip team={b} size={300} wide={1.1} style={{ boxShadow: '0 0 0 6px rgba(17,18,19,0.35)' }} />
         </div>
         <span
           className="pww-wide"

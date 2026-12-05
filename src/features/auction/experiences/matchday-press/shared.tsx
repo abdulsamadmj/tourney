@@ -189,8 +189,8 @@ export function readAnchor(name: string, liveOnly = false): AnchorRect | null {
 
 /* ---------------------------------------------------------------------------
    Crest: a round sticker, flat team fill, ink outline, white die-cut border.
-   With an uploaded club badge: the same sticker, a paper plate inside a team-colour ring, the
-   badge printed in the middle (monogram again if the image fails).
+   With an uploaded club badge: the logo alone in the sticker's box, no sticker (monogram again if
+   the image fails).
    --------------------------------------------------------------------------- */
 export const Crest: React.FC<{ team: Team | null | undefined; size?: string; className?: string; style?: React.CSSProperties }> = ({
   team,
@@ -200,10 +200,12 @@ export const Crest: React.FC<{ team: Team | null | undefined; size?: string; cla
 }) => {
   const badge = useResolvedBadge(team);
   if (team && badge.kind === 'logo') {
+    // The caller's sticker paint (border colour, fill) does not apply to a bare logo.
+    const { borderColor: _b, background: _bg, boxShadow: _sh, ...rest } = style ?? {};
     return (
       <span
         className={`mp-crest ${className}`}
-        style={{ ['--s' as string]: size, ['--mp-ring' as string]: fillOf(team), color: inkOn(team), ...style }}
+        style={{ ['--s' as string]: size, ...rest }}
         aria-hidden
         {...badgeAttrs(badge)}
       >

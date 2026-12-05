@@ -125,7 +125,7 @@ export const SolariBidFlash: React.FC<OverlayProps<BidEvent>> = ({ event, onDone
   const tile = { bg: 'var(--flap)', ink: 'var(--ink)', fast: true, weight: 7 as const };
   const chip = team ? (
     <span className="shrink-0 inline-flex" style={{ fontSize: geo?.twoRow ? Fn * 1.1 : Fv }}>
-      <CrestTile label={monogram(team.name)} fill="var(--flap)" ink="var(--ink)" badge={badge} stripe={fill} style={badge.kind === 'logo' ? undefined : { boxShadow: `inset 0.1em 0 0 ${fill}` }} />
+      <CrestTile label={monogram(team.name)} fill="var(--flap)" ink="var(--ink)" badge={badge} style={badge.kind === 'logo' ? undefined : { boxShadow: `inset 0.1em 0 0 ${fill}` }} />
     </span>
   ) : null;
   const nameRow = (

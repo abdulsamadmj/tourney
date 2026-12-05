@@ -69,7 +69,7 @@ describe('deadline-day wrapped skin', () => {
   });
 
   it('uses the logo when a team has one, the shield otherwise', () => {
-    expect(render(SAMPLE_WRAPPED, 'topSigning', true)).toContain('ddw-logo'); // Calicut has a badge
+    expect(render(SAMPLE_WRAPPED, 'topSigning', true)).toMatch(/class="wr-logo ddw-logo[^"]*"[^>]*><img /); // Calicut has a badge, shown bare
     expect(render(SAMPLE_WRAPPED, 'mostActive', true)).toContain('ddw-shield');
   });
 

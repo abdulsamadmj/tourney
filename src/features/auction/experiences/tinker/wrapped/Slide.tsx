@@ -1,7 +1,7 @@
 import './wrapped.css';
 import React from 'react';
 import { monogram } from '@/features/auction/live/teamIdentity';
-import { FitText } from '@/features/auction/wrapped/parts';
+import { FitText, WrappedLogo } from '@/features/auction/wrapped/parts';
 import { fmtDuration, fmtMinutes, summaryCells, summarySquads, summaryTotals } from '@/features/auction/wrapped/slides';
 import type { WrappedPlayer, WrappedSlideKind, WrappedSlideProps, WrappedStats, WrappedTeam } from '@/features/auction/wrapped/contract';
 import { BadgeCard, Crest, HungPhoto, Paper, d, fillOf, num, posShort } from './bits';
@@ -194,9 +194,7 @@ const KitBox: React.FC<{ stats: WrappedStats }> = ({ stats }) => {
       {/* tournament label on the front face */}
       <span className="tkw-box-label tkw-a-fade" style={{ left: 490, top: 370, width: 160, height: 160, ...d(450) }}>
         {t.logoUrl && !broken ? (
-          <span className="tkw-crest" style={{ width: 160, height: 160 }}>
-            <img src={t.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-          </span>
+          <WrappedLogo src={t.logoUrl} size={150} wide={1} onError={() => setBroken(true)} />
         ) : (
           <span
             className="tkw-crest"
@@ -273,26 +271,25 @@ const Outro: React.FC<{ stats: WrappedStats; shareUrl: string }> = ({ stats, sha
           That’s
           <br />a wrap.
         </h2>
-        <div
-          className="tkw-hang tkw-hang-card tkw-a-press"
-          style={
-            {
-              position: 'absolute',
-              right: 12,
-              top: -24,
-              width: 240,
-              height: 240,
-              ['--team' as string]: '#000',
-              ...d(0),
-            } as React.CSSProperties
-          }
-          aria-hidden
-        >
-          {t.logoUrl && !broken ? (
-            <span className="tkw-crest" style={{ width: 176, height: 176 }}>
-              <img src={t.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-            </span>
-          ) : (
+        {t.logoUrl && !broken ? (
+          // The tournament logo as it is: no card, tape or shadow.
+          <WrappedLogo src={t.logoUrl} size={220} wide={1.4} className="tkw-a-fade" style={{ position: 'absolute', right: 12, top: -14, ...d(0) }} onError={() => setBroken(true)} />
+        ) : (
+          <div
+            className="tkw-hang tkw-hang-card tkw-a-press"
+            style={
+              {
+                position: 'absolute',
+                right: 12,
+                top: -24,
+                width: 240,
+                height: 240,
+                ['--team' as string]: '#000',
+                ...d(0),
+              } as React.CSSProperties
+            }
+            aria-hidden
+          >
             <span
               className="tkw-crest"
               style={{
@@ -304,9 +301,9 @@ const Outro: React.FC<{ stats: WrappedStats; shareUrl: string }> = ({ stats, sha
             >
               {monogram(t.name)}
             </span>
-          )}
-          <span className="tkw-tape tkw-a-tape" style={d(540)} />
-        </div>
+            <span className="tkw-tape tkw-a-tape" style={d(540)} />
+          </div>
+        )}
       </div>
       <div className="tkw-bottom">
         <p className="tkw-label tkw-a-up" style={{ margin: 0, ...d(270) }}>

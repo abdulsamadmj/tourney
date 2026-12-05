@@ -83,7 +83,7 @@ describe('badge rendering', () => {
     expect(renderToStaticMarkup(<BadgeOr team={team(LOGO)} fallback={fb} />)).toBe('<b>KT</b>');
   });
 
-  it('ShowCrest (rounds): badge on a plate, monogram when broken', () => {
+  it('ShowCrest (rounds): bare badge, monogram when broken', () => {
     const t = team(LOGO);
     const paint = paintOf(t, '#0a0a0a');
     expect(renderToStaticMarkup(<ShowCrest team={t} paint={paint} monogram="KT" />)).toContain('data-badge=""');

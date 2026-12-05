@@ -40,20 +40,67 @@ export function photoPlayer(p: WrappedPlayer): Player {
   return { id: p.id, full_name: p.name, photo_url: p.photoUrl } as Player;
 }
 
-/** Team badge: the uploaded logo, else (or when it fails) the app's TeamCrest monogram. */
-export const TeamBadge: React.FC<{ team: WrappedTeam; size: number; className?: string; style?: React.CSSProperties }> = ({
-  team,
-  size,
-  className = '',
-  style,
-}) => {
+/**
+ * A team (or tournament) logo as it is: no plate, ring, border or shadow box, natural aspect ratio
+ * inside a `size`-high box (a wordmark may run up to `wide` times as wide), never cropped. Every
+ * style is inline (so no skin's `img` rule can stretch it) and filter-free (the PNG export cannot
+ * render filters). `onError` lets the caller switch to its fallback crest.
+ */
+export const WrappedLogo: React.FC<{
+  src: string;
+  size: number;
+  /** Max width as a multiple of `size` (default 1.6, for wide wordmarks). */
+  wide?: number;
+  /** Centred in its slot (default) or start-aligned (rows). */
+  align?: 'center' | 'start';
+  onError?: () => void;
+  alt?: string;
+  className?: string;
+  style?: React.CSSProperties;
+}> = ({ src, size, wide = 1.6, align = 'center', onError, alt = '', className = '', style }) => (
+  <span
+    className={`wr-logo ${className}`}
+    data-logo=""
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: align === 'start' ? 'flex-start' : 'center',
+      flex: 'none',
+      minWidth: size,
+      height: size,
+      background: 'none',
+      border: 0,
+      borderRadius: 0,
+      boxShadow: 'none',
+      padding: 0,
+      overflow: 'visible',
+      ...style,
+    }}
+  >
+    <img
+      src={src}
+      alt={alt}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onError={onError}
+      style={{ display: 'block', width: 'auto', height: 'auto', maxWidth: Math.round(size * wide), maxHeight: size, objectFit: 'contain' }}
+    />
+  </span>
+);
+
+/** Team badge: the uploaded logo as it is, else (or when it fails) the app's TeamCrest monogram. */
+export const TeamBadge: React.FC<{
+  team: WrappedTeam;
+  size: number;
+  className?: string;
+  style?: React.CSSProperties;
+  align?: 'center' | 'start';
+  /** Max width of a logo as a multiple of `size` (1 in fixed-width table columns). */
+  wide?: number;
+}> = ({ team, size, className = '', style, align, wide }) => {
   const [broken, setBroken] = useState(false);
   if (team.logoUrl && !broken) {
-    return (
-      <span className={`wr-badge ${className}`} style={{ width: size, height: size, ...style }}>
-        <img src={team.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} align={align} wide={wide} className={`wr-badge ${className}`} style={style} onError={() => setBroken(true)} />;
   }
   return <TeamCrest team={crestTeam(team)} size={size} className={className} />;
 };
@@ -65,15 +112,11 @@ export const Photo: React.FC<{ player: WrappedPlayer; className?: string; style?
   </div>
 );
 
-/** Tournament logo, else its monogram on the accent. */
+/** Tournament logo as it is, else its monogram on the accent. */
 export const TournamentMark: React.FC<{ tournament: WrappedStats['tournament']; size: number }> = ({ tournament, size }) => {
   const [broken, setBroken] = useState(false);
   if (tournament.logoUrl && !broken) {
-    return (
-      <span className="wr-tmark" style={{ width: size, height: size }}>
-        <img src={tournament.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={tournament.logoUrl} size={size} className="wr-tmark" onError={() => setBroken(true)} />;
   }
   return (
     <span className="wr-tmark wr-tmark-mono" style={{ width: size, height: size, fontSize: size * 0.42 }}>

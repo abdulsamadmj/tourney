@@ -403,8 +403,8 @@ export const FlapRow: React.FC<FlapRowProps> = ({
 
 /**
  * Square crest tile: monogram on team primary, seam across the middle. With a club badge
- * (`badge`) the tile turns into a plate holding the badge, the team colour kept as the tile's
- * left stripe (`stripe`, else `edge`, else `fill`) and the flap seam still across the middle.
+ * (`badge`) the logo alone takes the tile's place: no tile, stripe or seam behind it (a wordmark
+ * gets a wider slot).
  */
 export const CrestTile: React.FC<{
   label: string;
@@ -412,15 +412,13 @@ export const CrestTile: React.FC<{
   ink: string;
   edge?: string;
   badge?: ResolvedBadge;
-  /** Team colour for the stripe on a badge plate (defaults to edge / fill). */
-  stripe?: string;
   className?: string;
   style?: React.CSSProperties;
-}> = ({ label, fill, ink, edge, badge, stripe, className, style }) =>
+}> = ({ label, fill, ink, edge, badge, className, style }) =>
   badge?.kind === 'logo' ? (
     <span
       className={`sf-badge-tile relative inline-flex items-center justify-center shrink-0 ${className ?? ''}`}
-      style={{ width: '1em', height: '1em', ...style, ['--sf-stripe' as string]: stripe ?? edge ?? fill }}
+      style={{ width: '1em', height: '1em', ...style }}
       aria-hidden="true"
       {...badgeAttrs(badge)}
     >

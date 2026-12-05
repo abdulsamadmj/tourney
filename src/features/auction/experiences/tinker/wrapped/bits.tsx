@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { monogram, readableInk, teamFill } from '@/features/auction/live/teamIdentity';
-import { teamColor } from '@/features/auction/wrapped/parts';
+import { WrappedLogo, teamColor } from '@/features/auction/wrapped/parts';
 import { fmtTkn, type WrappedPlayer, type WrappedTeam } from '@/features/auction/wrapped/contract';
 
 /* ==========================================================================
@@ -37,7 +37,7 @@ export function surname(full: string | null | undefined): string {
   return parts.length > 1 ? parts.slice(1).join(' ') : (parts[0] ?? '');
 }
 
-/** Square crest: the uploaded badge on paper, else a flat team square with the Anton monogram. */
+/** Square crest: the uploaded badge as it is (no paper square or border), else a flat team square with the Anton monogram. */
 export const Crest: React.FC<{
   team: WrappedTeam | null | undefined;
   size: number;
@@ -45,11 +45,7 @@ export const Crest: React.FC<{
 }> = ({ team, size, style }) => {
   const [broken, setBroken] = useState(false);
   if (team?.logoUrl && !broken) {
-    return (
-      <span className="tkw-crest" style={{ width: size, height: size, ...style }} aria-hidden>
-        <img src={team.logoUrl} alt="" draggable={false} onError={() => setBroken(true)} />
-      </span>
-    );
+    return <WrappedLogo src={team.logoUrl} size={size} className="tkw-logo" style={style} onError={() => setBroken(true)} />;
   }
   const fill = team ? fillOf(team) : TK_PAPER;
   return (
@@ -103,27 +99,38 @@ export const HungPhoto: React.FC<{
   );
 };
 
-/** The badge as a part card: square, tilted like the photo, tape and team shadow. */
+/**
+ * The badge as a part card: square, tilted like the photo, tape and team shadow. An uploaded logo
+ * is shown as it is instead (no card, tape or shadow), at the card's size.
+ */
 export const BadgeCard: React.FC<{
   team: WrappedTeam;
   size: number;
   delay?: number;
-}> = ({ team, size, delay = 0 }) => (
-  <div
-    className="tkw-hang tkw-hang-card tkw-a-press"
-    style={
-      {
-        width: size,
-        height: size,
-        ['--team' as string]: fillOf(team),
-        ['--d' as string]: `${delay}ms`,
-      } as React.CSSProperties
-    }
-  >
-    <Crest team={team} size={Math.round(size * 0.72)} />
-    <span className="tkw-tape tkw-a-tape" style={{ ['--d' as string]: `${delay + 540}ms` } as React.CSSProperties} />
-  </div>
-);
+  /** Max width of a logo as a multiple of `size`. */
+  wide?: number;
+}> = ({ team, size, delay = 0, wide = 1 }) => {
+  const [broken, setBroken] = useState(false);
+  if (team.logoUrl && !broken) {
+    return <WrappedLogo src={team.logoUrl} size={size} wide={wide} className="tkw-a-fade" style={d(delay)} onError={() => setBroken(true)} />;
+  }
+  return (
+    <div
+      className="tkw-hang tkw-hang-card tkw-a-press"
+      style={
+        {
+          width: size,
+          height: size,
+          ['--team' as string]: fillOf(team),
+          ['--d' as string]: `${delay}ms`,
+        } as React.CSSProperties
+      }
+    >
+      <Crest team={team} size={Math.round(size * 0.72)} />
+      <span className="tkw-tape tkw-a-tape" style={{ ['--d' as string]: `${delay + 540}ms` } as React.CSSProperties} />
+    </div>
+  );
+};
 
 /** Ruler ticks down the left edge: a short tick every 18px, a long one on each 90px grid line. */
 const RULER_PATH = (() => {

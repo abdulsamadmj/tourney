@@ -5,8 +5,9 @@ import { monogram } from './teamIdentity';
 /**
  * Club badges (teams.logo_url) on the auction screens.
  *
- * One module-wide record per badge URL: loading / ok / error, plus the badge's tone (so a plate
- * behind a transparent PNG keeps it readable) and aspect ratio. Every crest that shows a URL
+ * One module-wide record per badge URL: loading / ok / error, plus the badge's tone (white or dark
+ * artwork on a transparent ground, for a hairline contrast shadow: a logo is never put on a plate)
+ * and aspect ratio (a wide wordmark gets a wider slot). Every crest that shows a URL
  * subscribes to it, so a badge that fails once falls back to the monogram everywhere at once, and
  * the preloader (useBadgePreload) can warm and check all of a tournament's badges before a sale
  * ceremony needs them.
@@ -15,10 +16,10 @@ import { monogram } from './teamIdentity';
 type BadgeTeam = Pick<Team, 'name'> & { logo_url?: string | null };
 
 /**
- * How the badge sits on a plate:
- * - `dark`: dark artwork on a transparent ground (wants a light plate),
- * - `light`: light / white artwork on a transparent ground (wants a dark plate),
- * - `opaque`: the image fills its own box (photo, square crest): the plate barely shows.
+ * The badge's artwork:
+ * - `dark`: dark artwork on a transparent ground (may fade on a dark stage),
+ * - `light`: light / white artwork on a transparent ground (may fade on a light stage),
+ * - `opaque`: the image fills its own box (photo, square crest).
  */
 export type BadgeTone = 'dark' | 'light' | 'opaque';
 
@@ -145,7 +146,7 @@ function readTone(img: HTMLImageElement): BadgeTone | undefined {
     ctx.drawImage(img, 0, 0, size, size);
     return badgeTone(ctx.getImageData(0, 0, size, size).data);
   } catch {
-    // Cross-origin image without CORS headers: the canvas is tainted, keep the default plate.
+    // Cross-origin image without CORS headers: the canvas is tainted, keep the default tone.
     return undefined;
   }
 }
