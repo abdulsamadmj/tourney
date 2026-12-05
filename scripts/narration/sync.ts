@@ -251,6 +251,56 @@ export async function sync(o: SyncOptions): Promise<SyncResult> {
   return { inventory: items.length, remote: remoteEntries.size, rendered, uploaded, skippedUpload, missing, manifestClips: s.clips };
 }
 
+/**
+ * Offline: render what is missing in --out, then write an upload bundle (--bundle <dir>): the
+ * clips as ml/<key>.<ext> and manifest.json. The owner uploads the folder from the admin
+ * (Settings > Malayalam commentary > Upload clip library), signed in as themselves: no cookie
+ * ever leaves the browser.
+ */
+export async function bundle(o: SyncOptions & { dir: string }): Promise<{ inventory: number; rendered: number; clips: number; missing: number; dir: string }> {
+  const log = o.log ?? ((m: string) => console.log(m));
+  const items = await inventoryOf(o);
+  mkdirSync(o.out, { recursive: true });
+  let results = readResults(o.out);
+  const needRender = items.filter(it => !(results[it.key] && existsSync(join(o.out, results[it.key].file))));
+  const jobsPath = join(o.out, 'jobs.json');
+  writeFileSync(jobsPath, JSON.stringify(needRender.map(({ key, text, ref }) => ({ key, text, ref })), null, 1));
+  log(`inventory ${items.length} clip(s); ${needRender.length} to render (${jobsPath})`);
+  let rendered = 0;
+  if (needRender.length && o.renderer !== 'none' && !o.dryRun) {
+    const before = Object.keys(results).length;
+    render(o, jobsPath);
+    results = readResults(o.out);
+    rendered = Object.keys(results).length - before;
+  }
+  mkdirSync(join(o.dir, 'ml'), { recursive: true });
+  const clips: ClipEntry[] = [];
+  let missing = 0;
+  for (const it of items) {
+    const local = results[it.key];
+    if (!local || !existsSync(join(o.out, local.file))) {
+      missing++;
+      continue;
+    }
+    const entry = entryOf(it, local);
+    copyFileSync(join(o.out, local.file), join(o.dir, entry.file));
+    clips.push(entry);
+  }
+  const manifest: ClipManifest = {
+    version: 1,
+    lang: 'ml',
+    voice: o.voice,
+    enabled: false,
+    credit: '',
+    generatedAt: new Date().toISOString(),
+    clips,
+    ...(o.spoken ? { spoken: o.spoken } : {}),
+  };
+  writeFileSync(join(o.dir, 'manifest.json'), JSON.stringify(manifest));
+  log(`bundle: ${clips.length} clip(s) + manifest.json in ${o.dir}${missing ? `; ${missing} line(s) not rendered yet (run again to continue)` : ''}`);
+  return { inventory: items.length, rendered, clips: clips.length, missing, dir: o.dir };
+}
+
 const entryOf = (it: InventoryItem, r: Rendered): ClipEntry => ({
   key: it.key,
   text: it.text,
@@ -269,12 +319,14 @@ if (import.meta.main) {
   const tournament = opt('tournament');
   const cookie = process.env.TOURNEY_COOKIE ?? '';
   const emitDir = opt('emit-jobs');
-  // Emitting jobs from a roster file works offline; everything else talks to the Worker as an owner.
-  const offline = !!emitDir && (!!opt('roster') || !!opt('lines'));
+  const bundleDir = opt('bundle');
+  // Emitting jobs or a bundle from a roster file works offline; everything else talks to the Worker as an owner.
+  const offline = !!(emitDir || bundleDir) && (!!opt('roster') || !!opt('lines'));
   if (!tournament || (!cookie && !offline && !flag('help'))) {
     console.error(
       'usage: TOURNEY_COOKIE=... node scripts/narration/sync.ts --tournament <id> [--roster roster.json | --lines lines.json] [--spoken spoken.json] --refs refs.json [--renderer space|local|fake|none] [--api <origin>] [--voice <id>] [--out <dir>] [--max-price N] [--limit N] [--prune] [--dry-run]\n' +
-        '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] [--refs refs.json] --emit-jobs <dir>'
+        '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] [--refs refs.json] --emit-jobs <dir>\n' +
+        '       node scripts/narration/sync.ts --tournament <id> --roster roster.json [--spoken spoken.json] --refs refs.json --renderer local --bundle <dir>'
     );
     if (!cookie && !offline) console.error('TOURNEY_COOKIE is not set (the Cookie header of a signed-in owner / co-admin).');
     process.exit(2);
@@ -305,6 +357,7 @@ if (import.meta.main) {
       cookie,
     };
     if (emitDir) await emitJobs({ ...o, dir: resolve(emitDir) });
+    else if (bundleDir) await bundle({ ...o, dir: resolve(bundleDir) });
     else await sync(o);
   };
   main().then(

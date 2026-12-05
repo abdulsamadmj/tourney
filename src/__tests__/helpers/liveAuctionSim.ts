@@ -147,6 +147,7 @@ export class LiveAuctionSim {
       tournament: { id: 'tournament-1', name: 'Test' } as Tournament,
       settings: this.settings,
       auction: a,
+      openingSeconds: a.timer_seconds ?? null,
       currentPlayer: cur ? this.players.get(cur) ?? null : null,
       currentAuctionPlayer: cur ? rows.find(r => r.player_id === cur) ?? null : null,
       currentBidderTeam: a.current_bidder_team_id ? teamsById[a.current_bidder_team_id] : null,

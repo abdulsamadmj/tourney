@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
 import { useTournament } from '@/features/tournament/TournamentContext';
-import { getNarrationManifest, narrationAvailable, patchNarration } from '@/lib/cloudflare/narration';
+import { getNarrationManifest, narrationAvailable, patchNarration, uploadClipBundle } from '@/lib/cloudflare/narration';
 import type { ClipManifest } from '@/lib/commentary/types';
 
 const CREDIT_MAX = 200;
@@ -36,6 +36,13 @@ export const MalayalamCommentaryPanel: React.FC<{ index?: string }> = ({ index =
   const [loadError, setLoadError] = useState<string | null>(null);
   const [credit, setCredit] = useState('');
   const [busy, setBusy] = useState<'switch' | 'credit' | null>(null);
+  const [upload, setUpload] = useState<{ done: number; total: number } | null>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // Folder picking: not in React's input typings.
+    folderInput.current?.setAttribute('webkitdirectory', '');
+    folderInput.current?.setAttribute('directory', '');
+  }, []);
 
   useEffect(() => {
     if (!isManager || !narrationAvailable) return;
@@ -65,6 +72,22 @@ export const MalayalamCommentaryPanel: React.FC<{ index?: string }> = ({ index =
       error('Could not save', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const onFolder = async (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    const files = Array.from(list).map(f => ({ name: f.name, path: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name, blob: f as Blob }));
+    try {
+      setUpload({ done: 0, total: 0 });
+      const r = await uploadClipBundle(tournament.id, files, (done, total) => setUpload({ done, total }));
+      success('Clip library uploaded', `${r.clips} clips in the library (${r.uploaded} new, ${r.skipped} already stored). Switch it on above when you are ready.`);
+      setManifest(await getNarrationManifest(tournament.id));
+    } catch (e) {
+      error('Upload stopped', e instanceof Error ? e.message : String(e));
+    } finally {
+      setUpload(null);
+      if (folderInput.current) folderInput.current.value = '';
     }
   };
 
@@ -165,6 +188,26 @@ export const MalayalamCommentaryPanel: React.FC<{ index?: string }> = ({ index =
               <p className="text-[11px] text-muted mt-1">Shown small on the auction screen while the commentary speaks. Empty restores the default.</p>
             </div>
           </>
+        )}
+
+        {narrationAvailable && (
+          <div>
+            <span className="block text-[11px] font-semibold text-muted uppercase tracking-wider mb-1.5">Upload clip library</span>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="button" variant="secondary" onClick={() => folderInput.current?.click()} isLoading={!!upload} data-testid="commentary-upload">
+                {upload ? `Uploading ${upload.done}/${upload.total || '…'}` : 'Choose the clip folder'}
+              </Button>
+              <input
+                ref={folderInput}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={e => void onFolder(e.target.files)}
+                data-testid="commentary-upload-input"
+              />
+              <p className="text-[11px] text-muted">The folder made by <code>sync.ts --bundle</code> (manifest.json and the ml clips). Uploaded with your own sign-in.</p>
+            </div>
+          </div>
         )}
 
         {narrationAvailable && (

@@ -123,3 +123,19 @@ browser); missing clips are skipped, never spoken late or in English.
 
 Options: `--prune` deletes stored clips the new manifest no longer lists; `--limit N` renders at
 most N lines this run; `--out <dir>` (default `.narration/<tournament>`).
+
+## Calm voice, offline bundle, upload from the admin (2026-12-05)
+
+The owner chose the calm delivery for every line (the energy layer still rides playback rate and
+room on top). `refs.calm.json` maps `calm`, `rising` and `peak` to the same calm reference, so the
+manifest keeps its per-level labels and the client is unchanged. Render offline into a bundle and
+upload it from Settings > Malayalam commentary > Upload clip library (the owner's own session; no
+cookie is copied anywhere):
+
+```bash
+node scripts/narration/sync.ts --tournament <id> --roster roster.json --spoken spoken.json \
+  --refs .narration/refs.calm.json --voice shaiju-indicf5-calm-v1 --renderer local \
+  --out .narration/calm-<id> --bundle .narration/bundle-calm
+```
+
+Re-running renders only what is missing in `--out` and rewrites the bundle.
