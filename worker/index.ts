@@ -27,6 +27,7 @@ import * as narration from './routes/narration';
 import * as og from './routes/og';
 import * as platform from './routes/platform';
 import * as recovery from './routes/recovery';
+import * as referee from './routes/referee';
 import * as replay from './routes/replay';
 import * as soundboard from './routes/soundboard';
 import * as storage from './routes/storage';
@@ -209,8 +210,21 @@ route('POST', '/api/tournaments/:id/fixtures/generate', matches.generate);
 route('PATCH', '/api/matches/:id/status', matches.setStatus);
 route('PATCH', '/api/matches/:id/score', matches.setScore);
 route('PATCH', '/api/matches/:id/schedule', matches.setSchedule);
-route('POST', '/api/matches/:id/events', matches.addEvent);
+// Events: any kind, from the referee console and the admin scorer (worker/routes/referee.ts)
+route('POST', '/api/matches/:id/events', referee.addEvent);
 route('POST', '/api/matches/:id/finalize', matches.finalize);
+
+// Referee module and live match engine (docs/design/MATCHDAY.md, worker/routes/referee.ts)
+route('POST', '/api/matches/:id/live', referee.live);
+route('GET', '/api/matches/:id/live', referee.matchLive);
+route('PATCH', '/api/matches/:id/events/:eventId', referee.updateEvent);
+route('DELETE', '/api/matches/:id/events/:eventId', referee.deleteEvent);
+route('GET', '/api/tournaments/:id/live-matches', referee.liveMatches);
+route('GET', '/api/tournaments/:id/referee', referee.board);
+route('GET', '/api/tournaments/:id/referees', referee.listReferees);
+route('POST', '/api/tournaments/:id/referees', referee.createReferee);
+route('POST', '/api/tournaments/:id/referees/:userId/link', referee.refereeLink);
+route('DELETE', '/api/tournaments/:id/referees/:userId', referee.revokeReferee);
 
 /**
  * Cookie auth + same-origin app: refuse state-changing requests from other sites.

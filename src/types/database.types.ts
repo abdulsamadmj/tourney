@@ -1,3 +1,6 @@
+import type { MatchEventKind } from '../lib/matchday/contract';
+
+
 export type Json =
   | string
   | number
@@ -13,7 +16,8 @@ export type RegistrationStatus = 'pre_registered' | 'auction_pool' | 'withdrawn'
 export type AuctionPlayerStatus = 'upcoming' | 'in_ring' | 'sold' | 'unsold' | 'passed';
 export type MatchStatus = 'scheduled' | 'live' | 'completed' | 'postponed' | 'cancelled';
 export type MatchStage = 'group' | 'quarter_final' | 'semi_final' | 'third_place' | 'final';
-export type MatchEventType = 'goal' | 'yellow_card' | 'red_card' | 'own_goal' | 'penalty_goal' | 'substitution';
+/** match_events.event_type: every MatchEventKind since migration 0014 (src/lib/matchday/contract.ts). */
+export type MatchEventType = MatchEventKind;
 export type TournamentFormat = 'round_robin' | 'group_knockout' | 'straight_knockout';
 
 export interface Tournament {
@@ -319,6 +323,18 @@ export interface Match {
   current_minute: number;
   started_at: string | null;
   completed_at: string | null;
+  /**
+   * Migration 0014: the referee's clock (src/lib/matchday/contract.ts MatchClock, rules in
+   * src/lib/matchday/clock.ts). A match at half time is status 'live' with live_phase 'break'.
+   * Absent on older rows and other backends.
+   */
+  clock_period?: number | null;
+  clock_running?: boolean;
+  clock_started_at?: string | null;
+  clock_elapsed_ms?: number;
+  clock_period_minutes?: number | null;
+  live_phase?: 'playing' | 'break' | null;
+  live_at?: string | null;
   created_at: string;
   updated_at: string;
   home_team?: Team;
@@ -330,12 +346,24 @@ export interface Match {
 export interface MatchEvent {
   id: string;
   match_id: string;
-  team_id: string;
+  /**
+   * The team the event belongs to; null for neutral events (kick-off, half time, a note; 0014).
+   * Own goal: the team of the player who scored it (the goal counts for the other side). The
+   * referee API's MatchEventRecord names the credited team instead (src/lib/matchday/events.ts).
+   */
+  team_id: string | null;
   player_id: string | null;
   assist_player_id: string | null;
   event_type: MatchEventType;
   minute: number;
   description: string | null;
+  /** Migration 0014 (absent on older backends). */
+  player_in_id?: string | null;
+  period?: number | null;
+  note?: string | null;
+  data?: Record<string, unknown> | null;
+  created_by?: string | null;
+  updated_at?: string | null;
   created_at: string;
   player?: Player;
   assist_player?: Player;

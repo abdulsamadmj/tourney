@@ -250,8 +250,16 @@ export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Respo
  * `winner_team_id` (legacy) only names the winner of a level group match (no flow effect).
  */
 export async function finalize(c: Ctx, p: Record<string, string>): Promise<Response> {
-  const m = await managedMatch(c, p.id);
-  const body = await readJson(c.request, 1024);
+  return finalizeMatch(c, await managedMatch(c, p.id), await readJson(c.request, 1024));
+}
+
+/**
+ * The result of POST /api/matches/:id/finalize for a match the caller may run (already checked):
+ * also the referee's full time (worker/routes/referee.ts), whose clock and event statements
+ * (`extra`) go in the same batch.
+ */
+export async function finalizeMatch(c: Ctx, m: Match, body: Record<string, unknown>, extra: D1PreparedStatement[] = []): Promise<Response> {
+  const p = { id: m.id };
   const home = int(body, 'home_score', { required: true, min: 0, max: 999 })!;
   const away = int(body, 'away_score', { required: true, min: 0, max: 999 })!;
   const homePens = int(body, 'home_pens', { min: 0, max: 99 });
@@ -274,6 +282,7 @@ export async function finalize(c: Ctx, p: Record<string, string>): Promise<Respo
       )
       .bind(home, away, outcome.home_pens, outcome.away_pens, winner, now, now, p.id),
   ];
+  stmts.push(...extra);
   const slotCol = (slot: unknown) => (slot === 'home' ? 'home_team_id' : slot === 'away' ? 'away_team_id' : null);
   const nextCol = slotCol(m.next_match_slot);
   if (knockout && m.next_match_id && winner && nextCol) {

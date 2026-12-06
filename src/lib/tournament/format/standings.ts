@@ -190,11 +190,11 @@ export function computeStandings(
 }
 
 /** Card points per team from match events (yellow 1, red 3). */
-export function cardPoints(events: readonly { team_id: string; event_type: string }[]): Record<string, number> {
+export function cardPoints(events: readonly { team_id: string | null; event_type: string }[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const e of events) {
     const pts = e.event_type === 'yellow_card' ? 1 : e.event_type === 'red_card' ? 3 : 0;
-    if (pts) out[e.team_id] = (out[e.team_id] ?? 0) + pts;
+    if (pts && e.team_id) out[e.team_id] = (out[e.team_id] ?? 0) + pts;
   }
   return out;
 }

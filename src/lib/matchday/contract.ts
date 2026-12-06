@@ -76,6 +76,12 @@ export interface MatchClock {
   elapsed_ms: number;
   /** Period length in minutes (from settings: match_duration_minutes / 2 for halves). */
   period_minutes: number;
+  /**
+   * Additive (referee engine): match minutes played before this period (0, one half, two halves...),
+   * so a screen can show the minute without the tournament's settings. readClock() in
+   * src/lib/matchday/clock.ts turns a clock into "23'" / "45+2'" / "34:05".
+   */
+  base_minute?: number;
 }
 
 export interface LiveMatch {
@@ -93,6 +99,20 @@ export interface LiveMatch {
   events: MatchEventRecord[];
   /** Lineups when the captains have set them (see Lineup). */
   lineups: { home: Lineup | null; away: Lineup | null };
+  /*
+   * Additive (referee engine, src/lib/matchday/live.ts). `status` 'half_time' covers every break
+   * between periods: clock.period 1 = half time, 2 = before extra time, 3 = extra-time half time.
+   * Period 5 = the penalty shoot-out (home_pens / away_pens are the running tally).
+   */
+  stage?: string;
+  is_knockout?: boolean;
+  match_number?: number;
+  scheduled_at?: string | null;
+  /** First kick-off. */
+  live_at?: string | null;
+  /** Full time (matches.completed_at); the live list keeps a match ~10 minutes after it. */
+  ended_at?: string | null;
+  winner_team_id?: string | null;
 }
 
 /* ------------------------------------------------------------------ lineups */

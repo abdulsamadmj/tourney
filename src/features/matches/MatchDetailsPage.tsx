@@ -12,15 +12,19 @@ import { PageLoader } from '@/components/ui/Loader';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { codeTitle, pensLabel, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 import { outcomeLine } from '@/features/tournament/bracket/results';
+import { EVENT_LABELS } from '@/lib/matchday/events';
 
 
-const EVENT_LABEL: Record<MatchEventType, { label: string; tone: TagTone }> = {
+/** Tags of the common kinds; every other kind (referee console, 0014) uses EVENT_LABELS. */
+const EVENT_LABEL: Partial<Record<MatchEventType, { label: string; tone: TagTone }>> = {
   goal: { label: 'Goal', tone: 'ink' },
   penalty_goal: { label: 'Penalty', tone: 'ink' },
   own_goal: { label: 'Own goal', tone: 'bad' },
   yellow_card: { label: 'Yellow', tone: 'warn' },
   red_card: { label: 'Red', tone: 'bad' },
   substitution: { label: 'Sub', tone: 'muted' },
+  second_yellow: { label: 'Second yellow', tone: 'bad' },
+  penalty_miss: { label: 'Pen missed', tone: 'muted' },
 };
 
 const Roster: React.FC<{ team?: Team; members: TeamMember[]; placeholder: string }> = ({ team, members, placeholder }) => (
@@ -149,7 +153,8 @@ export const MatchDetailsPage: React.FC = () => {
             <ol className="divide-y divide-line">
               {events.map(e => {
                 const home = e.team_id === match.home_team_id;
-                const kind = EVENT_LABEL[e.event_type] ?? { label: e.event_type, tone: 'muted' as TagTone };
+                const kind = EVENT_LABEL[e.event_type] ?? { label: EVENT_LABELS[e.event_type] ?? e.event_type, tone: 'muted' as TagTone };
+                const neutral = !e.team_id;
                 return (
                   <li key={e.id} className="grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3">
                     <span className="font-mono font-bold text-ink tabular-nums text-lg leading-none">{e.minute}'</span>
@@ -157,7 +162,7 @@ export const MatchDetailsPage: React.FC = () => {
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Tag tone={kind.tone}>{kind.label}</Tag>
                         <span className="text-sm font-semibold text-ink truncate">
-                          {e.player?.full_name ?? e.team?.name ?? (home ? match.home_team?.name : match.away_team?.name)}
+                          {e.player?.full_name ?? e.team?.name ?? (neutral ? (e.note ?? '') : home ? match.home_team?.name : match.away_team?.name)}
                         </span>
                       </div>
                       {(e.description || e.assist_player) && (
@@ -166,11 +171,15 @@ export const MatchDetailsPage: React.FC = () => {
                         </p>
                       )}
                     </div>
-                    <Crest
-                      team={e.team ?? (home ? match.home_team : match.away_team)}
-                      size={24}
-                      title={e.team?.name ?? (home ? match.home_team?.name : match.away_team?.name)}
-                    />
+                    {neutral ? (
+                      <span />
+                    ) : (
+                      <Crest
+                        team={e.team ?? (home ? match.home_team : match.away_team)}
+                        size={24}
+                        title={e.team?.name ?? (home ? match.home_team?.name : match.away_team?.name)}
+                      />
+                    )}
                   </li>
                 );
               })}
