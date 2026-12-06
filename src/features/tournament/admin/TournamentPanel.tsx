@@ -6,7 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 import type { DrawOp, FormatConfig, GroupDrawState, KnockoutDrawState, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
 import { ConsoleButton } from '@/features/auction/console/HoldButton';
 import { TeamCrest } from '@/features/auction/console/TeamCrest';
-import { drawCommand } from '../live/commands';
+import { drawCommand, saveFormat } from '../live/commands';
 import { currentStepIndex, errorText, formatSummary, groupSizes, sourceLabel, stageSteps } from '../bracket/labels';
 import { drawProgress, groupBoard, lastPickText, playedOf } from './drawProgress';
 import { isAutopilotEnabled, isDemoMode, onAutopilotChange, setAutopilotEnabled } from '@/lib/demo/auctionSimulator';
@@ -97,6 +97,9 @@ export const TournamentPanel: React.FC<{
       setBusy(true);
       setProblem(null);
       if (op === 'draw_start') stopDemoAutopilot();
+      // Kick-off times are local to the venue: a format never saved has no UTC offset yet (the
+      // server would read 09:00 as UTC), so record this browser's before the fixtures are made.
+      if (op === 'draw_start' && format.schedule.utcOffsetMinutes === undefined) await saveFormat(tournamentId, {}).catch(() => undefined);
       await drawCommand(tournamentId, op, body);
       setConfirm(null);
     } catch (err) {

@@ -283,4 +283,40 @@ describe('reset, format setting, legacy generator, live snapshot', () => {
       ws.close();
     }
   });
+
+  it('pages listing matches (matches topic) hear about fixtures made or cleared by a draw', async () => {
+    const { owner, T } = await setup('fmtmtopic', 4);
+    const reasons: string[] = [];
+    const ws = owner.ws(`/api/realtime/${T}?topics=matches`);
+    ws.addEventListener('message', e => {
+      try {
+        const m = JSON.parse(String(e.data)) as { topic?: string; reason?: string };
+        if (m.topic === 'matches' && m.reason) reasons.push(m.reason);
+      } catch {
+        // non-JSON frames
+      }
+    });
+    await new Promise<void>((ok, fail) => {
+      ws.addEventListener('open', () => ok(), { once: true });
+      ws.addEventListener('error', () => fail(new Error('socket error')), { once: true });
+    });
+    const waitFor = async (reason: string) => {
+      const end = Date.now() + 15_000;
+      while (Date.now() < end && !reasons.includes(reason)) await new Promise(r => setTimeout(r, 50));
+      expect(reasons).toContain(reason);
+    };
+    try {
+      await cmd(owner, T, 'draw_start', { kind: 'group' });
+      await waitFor('draw_start');
+      await cmd(owner, T, 'draw_auto');
+      await cmd(owner, T, 'draw_end');
+      await waitFor('draw_end');
+      await cmd(owner, T, 'draw_reset');
+      await waitFor('draw_reset');
+      // A pick changes no fixture: no matches notification for it.
+      expect(reasons.filter(r => r === 'draw_auto' || r === 'draw_next')).toEqual([]);
+    } finally {
+      ws.close();
+    }
+  });
 });

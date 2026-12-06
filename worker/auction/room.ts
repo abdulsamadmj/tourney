@@ -364,6 +364,9 @@ export class AuctionRoom extends DurableObject<Env> {
           console.error(JSON.stringify({ event: 'push_failed', tournamentId, message: String(e) })),
         ),
       );
+      // Draw commands that create or delete fixtures: pages listing matches (scorer, fixtures)
+      // follow the 'matches' topic, so tell them too.
+      if (cmd.op === 'draw_start' || cmd.op === 'draw_end' || cmd.op === 'draw_reset') this.broadcast('matches', cmd.op);
     }
     return result;
   }
