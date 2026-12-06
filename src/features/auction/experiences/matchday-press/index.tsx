@@ -8,6 +8,7 @@ import { PressNominatedIntro } from './NominatedIntro';
 import { matchdayPressSfx } from './sfx';
 import { pressRounds } from './rounds';
 import { pressWrapped } from './wrapped';
+import { pressTournament } from './tournament';
 
 /**
  * Matchday Press: a two-colour printed programme, cut down to the data: bid, leader, clock,
@@ -33,6 +34,7 @@ const matchdayPress: AuctionExperience = {
   sfx: matchdayPressSfx,
   rounds: pressRounds,
   wrapped: pressWrapped,
+  tournament: pressTournament,
 };
 
 export default matchdayPress;
