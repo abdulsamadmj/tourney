@@ -184,7 +184,7 @@ describe('variant memory over the whole-auction replay (integrated runtime)', ()
     const b = runAuction(whole, fullKeys, spoken, { director: { random: seededRandom(99) } });
     expect(text(a)).toEqual(text(b));
     checkRule(a.said);
-  });
+  }, 30_000); // two whole auctions: heavy (not slow on its own), times out under full-suite load
 
   it('every line carries the lot it was said on (the memory survives across snapshots and lots)', () => {
     const lots = full.said.map(l => l.lot);

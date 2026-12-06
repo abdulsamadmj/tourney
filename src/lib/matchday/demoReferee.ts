@@ -5,7 +5,8 @@
  */
 import type { Match, MatchEvent, Player, Team, TeamMember } from '@/types/database.types';
 import { LIVE_ACTIONS, applyLiveAction, clockOf, eventMinute, type ClockConfig, type LiveAction } from './clock';
-import type { LiveMatch } from './contract';
+import type { Lineup, LiveMatch } from './contract';
+import { lineupForSquad } from './lineup';
 import { SCORE_KINDS, inputOf, parseEventInput, scoreDelta, storedTeam, toRecord, type EventInput, type Sides } from './events';
 import { buildLiveMatch, isKnockout, isListedLive, liveColumns, liveStateOf, sortLiveMatches } from './live';
 import type { EventBody, EventResult, LiveActionResult, MatchControlRole, RefereeBoard, RefereeLink, RefereeSummary } from './refereeTypes';
@@ -18,6 +19,8 @@ export interface DemoMatchSlice {
   teamMembers: TeamMember[];
   matches: Match[];
   matchEvents: MatchEvent[];
+  /** Captain lineups (src/lib/matchday/lineupDemo.ts). */
+  lineups?: Lineup[];
 }
 
 export interface DemoMatchdayDeps<S extends DemoMatchSlice> {
@@ -91,7 +94,14 @@ export function createDemoMatchday<S extends DemoMatchSlice>(deps: DemoMatchdayD
     return m;
   };
 
-  const live = (s: S, m: Match): LiveMatch => buildLiveMatch(m, s.matchEvents, deps.clockConfig(s));
+  /** A team's lineup for a match, limited to players still in its squad (like the Worker). */
+  const lineupOf = (s: S, matchId: string, teamId: string | null): Lineup | null => {
+    const l = teamId ? (s.lineups ?? []).find(x => x.match_id === matchId && x.team_id === teamId) : undefined;
+    if (!l) return null;
+    return lineupForSquad(structuredClone(l), s.teamMembers.filter(tm => tm.team_id === teamId).map(tm => tm.player_id));
+  };
+  const lineupsOf = (s: S, m: Match) => ({ home: lineupOf(s, m.id, m.home_team_id), away: lineupOf(s, m.id, m.away_team_id) });
+  const live = (s: S, m: Match): LiveMatch => buildLiveMatch(m, s.matchEvents, deps.clockConfig(s), lineupsOf(s, m));
 
   const assertPlayers = (s: S, v: EventInput) => {
     for (const id of [v.player_id, v.assist_player_id, v.player_in_id]) {
@@ -147,7 +157,7 @@ export function createDemoMatchday<S extends DemoMatchSlice>(deps: DemoMatchdayD
         tournament_id: s.tournament.id,
         role,
         config: cfg,
-        matches: [...s.matches].sort((a, b) => a.match_number - b.match_number).map(m => buildLiveMatch(m, s.matchEvents, cfg)),
+        matches: [...s.matches].sort((a, b) => a.match_number - b.match_number).map(m => buildLiveMatch(m, s.matchEvents, cfg, lineupsOf(s, m))),
         teams: [...s.teams]
           .sort((a, b) => a.name.localeCompare(b.name))
           .map(t => ({

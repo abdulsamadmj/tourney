@@ -8,7 +8,7 @@
  */
 import { BACKEND } from '@/lib/backend';
 import { del, get, post, postFile } from '@/lib/cloudflare/api';
-import { dataService } from '@/lib/supabase/dataService';
+import { dataService, demoMatchdayStore } from '@/lib/supabase/dataService';
 import { compressImage } from '@/lib/media/compress';
 import { tPath } from '@/lib/tournament/paths';
 import type { Player } from '@/types/database.types';
@@ -43,7 +43,9 @@ export async function localTournamentStats(tournamentId: string): Promise<Player
   ]);
   const events: StatsEvent[] = matches.flatMap(m => (m.events ?? []) as unknown as StatsEvent[]);
   const members = teams.flatMap(t => (t.members ?? []).map(m => ({ player_id: m.player_id, team_id: t.id })));
-  return computePlayerStats({ matches, events, members, playerIds: players.map(p => p.id) });
+  // Demo: the captains' lineups decide appearances (starters, subs on) like on the Worker.
+  const lineups = BACKEND === 'demo' ? demoMatchdayStore.lineupsOf(tournamentId) : [];
+  return computePlayerStats({ matches, events, members, lineups, playerIds: players.map(p => p.id) });
 }
 
 /** Every player's match stats in a tournament (public). */

@@ -9,6 +9,7 @@ import type { Auction, Bid, Player, Team } from '@/types/database.types';
 import { SoundToggle, claimOnce, playSfx, resolveSfxPack, useSfxState, type SfxPack } from '@/lib/sfx';
 import { NarratorToggle, useAnnouncer, useMatchNarration } from '@/lib/announcer';
 import { useAuctionPlayers, useLiveMatchFeed } from '@/features/matchday/live/useLiveMatchFeed';
+import { useLiveMatches } from '@/lib/matchday/useLiveMatches';
 import { haptic } from '@/lib/haptics';
 import { FullscreenToggle, useImmersive } from '@/lib/immersive';
 import {
@@ -84,13 +85,15 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
 
   // After the auction (tournament_flow.stage past setup): the draws, groups and bracket on the phone
   // (docs/design/TOURNAMENT_FORMAT.md section 5). Hooks run before the early returns.
-  const tournamentLive = useTournamentLive(useOptionalTournament()?.tournament.id);
+  const tournamentId = useOptionalTournament()?.tournament.id;
+  const tournamentLive = useTournamentLive(tournamentId);
   const tournamentStage = tournamentLive.flow?.stage ?? 'setup';
   // Match day: the compact live match view (own match first) and its narration (console: default OFF).
-  // TODO(merge): pass `liveMatches: useLiveMatches(tournamentId).liveMatches` and `lineups` (useMatchLineups).
-  const liveMatches = useLiveMatchFeed({ matches: tournamentLive.matches });
+  // The referee engine's live matches carry the clock, the events and both lineups.
+  const live$ = useLiveMatches(tournamentId);
+  const liveMatches = useLiveMatchFeed({ liveMatches: live$.liveMatches, matches: tournamentLive.matches, loading: live$.loading });
   const matchPlayers = useAuctionPlayers(live);
-  useMatchNarration({ context: 'console', teamsById: live.teamsById, players: matchPlayers, tournament: tournamentLive, liveMatches });
+  useMatchNarration({ context: 'console', teamsById: live.teamsById, players: matchPlayers, tournament: tournamentLive, liveMatches: liveMatches ?? undefined });
 
   // Randomiser round / squad reveal (docs/design/ROUNDS_AND_REVEAL.md). Hooks run before the early returns.
   const phase = phaseOf(live.auction);

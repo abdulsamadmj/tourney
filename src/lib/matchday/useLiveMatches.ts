@@ -11,7 +11,7 @@
  * useMatchClock(clock): the clock reading (minute, stoppage, mm:ss), ticking every second while the
  * clock runs.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveMatch, MatchClock } from './contract';
 import { readClock, type ClockReading } from './clock';
 import { RECENT_END_MS } from './live';
@@ -76,11 +76,10 @@ export function useLiveMatches(tournamentId: string | undefined): LiveMatchesSta
     };
   }, [tournamentId, load]);
 
-  return {
-    liveMatches: (list ?? []).filter(m => stillListed(m, now)),
-    loading: !!tournamentId && list === null,
-    refresh: () => void load(),
-  };
+  // Stable while nothing changed (screens diff it for new events).
+  const liveMatches = useMemo(() => (list ?? []).filter(m => stillListed(m, now)), [list, now]);
+  const refresh = useCallback(() => void load(), [load]);
+  return { liveMatches, loading: !!tournamentId && list === null, refresh };
 }
 
 /** The reading of a match clock, re-rendered every second while it runs (every 250 ms with `fine`). */

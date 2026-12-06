@@ -9,6 +9,9 @@
  * the pick reveals (the stage has moved on by the time they reload). The fixtures reveal does play
  * once when the target stops right after a draw (`group_stage` or `knockout` with no results): it
  * starts from the flow's change, like after a live draw_end (FixturesRevealModel fixturesCue).
+ * Simulated results are typed in (never live), so the live match board stays for referee matches;
+ * `group_stage` leaves every group fixture ready for the referee to kick off (`?as=referee`), and
+ * the seeded teams come with default lineups (src/lib/matchday/demoLineups.ts).
  */
 import { dataService, seededDemoTournament } from '@/lib/supabase/dataService';
 import type { TournamentStage } from '@/lib/tournament/format/contract';
@@ -52,12 +55,34 @@ async function playMatches(tournamentId: string, which: 'group' | 'knockout', li
     const [h, a] = score(random);
     const level = h === a && which === 'knockout';
     const pens: [number, number] | null = level ? (random() < 0.5 ? [5, 4] : [3, 4]) : null;
-    if (next.status !== 'live') await dataService.updateMatchStatus(next.id, 'live');
-    await dataService.updateMatchScore(next.id, h, a, 20);
+    // A result typed in, never played live: it stays off the live match board (no kick-off or
+    // full-time moments for a dozen simulated matches on open screens).
     await dataService.finalizeMatchResult(next.id, { home_score: h, away_score: a, home_pens: pens?.[0] ?? null, away_pens: pens?.[1] ?? null });
     played++;
   }
   return played;
+}
+
+/**
+ * The auction is over once the draws start: every player still without a team joins the smallest
+ * squad (free, like an admin assignment), so the lineups, the live match board and the player
+ * stats have whole squads to show.
+ */
+async function fillSquads(tournamentId: string): Promise<void> {
+  const [teams, players] = await Promise.all([dataService.getTeams(tournamentId), dataService.getPlayers(tournamentId)]);
+  if (!teams.length) return;
+  const size = new Map(teams.map(t => [t.id, (t.members ?? []).length]));
+  const taken = new Set(teams.flatMap(t => (t.members ?? []).map(m => m.player_id)));
+  for (const p of players) {
+    if (taken.has(p.id)) continue;
+    const team = [...size.entries()].sort((a, b) => a[1] - b[1])[0];
+    try {
+      await dataService.assignPlayer(tournamentId, p.id, team[0], 0);
+      size.set(team[0], team[1] + 1);
+    } catch {
+      // squad full or locked: leave them out
+    }
+  }
 }
 
 /** Move the seeded demo tournament forward to `target` (a target behind it reseeds first). */
@@ -80,6 +105,7 @@ export async function fastForwardDemo(target: FastForwardTarget, opts: FastForwa
 
     let stage = await stageOf(id());
     if (stage === 'setup') {
+      await fillSquads(id());
       await dataService.drawCommand(id(), 'draw_start', { kind: 'group' });
       stage = 'group_draw';
     }

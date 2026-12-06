@@ -255,6 +255,8 @@ describe('user helpers', () => {
   it('labels roles, tournaments, methods and initials', () => {
     expect(userRoleLabel(user({}))).toBe('Organiser');
     expect(userRoleLabel(user({ kind: 'captain' }))).toBe('Captain');
+    expect(userRoleLabel(user({ kind: 'captain', link_role: 'player' }))).toBe('Player');
+    expect(userRoleLabel(user({ kind: 'captain', link_role: 'referee' }))).toBe('Referee');
     expect(userRoleLabel(user({ platform_role: 'admin' }))).toBe('Platform admin');
     expect(userTournamentsLabel(user({}))).toBe('None');
     expect(userTournamentsLabel(user({ owned_count: 2, co_admin_count: 1 }))).toBe('2 owned · 1 co-admin');

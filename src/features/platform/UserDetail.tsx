@@ -208,7 +208,7 @@ export const UserDetail: React.FC<UserDetailProps> = ({ userId, initial, onChang
           <Avatar name={row.name} image={row.image} size={drawer ? 44 : 52} />
           <div className="min-w-0 flex-1">
             <h2 className="tf-display text-[24px] sm:text-[28px] !leading-tight break-words">{row.name}</h2>
-            <p className="text-sm text-muted break-all">{row.email ?? 'No email (captain)'}</p>
+            <p className="text-sm text-muted break-all">{row.email ?? `No email (${userRoleLabel(row).toLowerCase()})`}</p>
             <div className="flex flex-wrap gap-x-3 gap-y-1.5 mt-2">
               <Tag tone={userRoleTone(row)}>{userRoleLabel(row)}</Tag>
               <Tag tone={row.status === 'disabled' ? 'bad' : 'good'} data-testid="user-status">

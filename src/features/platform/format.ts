@@ -359,9 +359,10 @@ export function replaceRow<T extends { id: string | number }>(rows: T[], id: T['
 
 // ---------------------------------------------------------------- users
 
-export function userRoleLabel(u: Pick<PlatformUserRow, 'kind' | 'platform_role'>): string {
+export function userRoleLabel(u: Pick<PlatformUserRow, 'kind' | 'platform_role' | 'link_role'>): string {
   if (u.platform_role === 'admin') return 'Platform admin';
-  return u.kind === 'captain' ? 'Captain' : 'Organiser';
+  if (u.kind !== 'captain') return 'Organiser';
+  return u.link_role === 'player' ? 'Player' : u.link_role === 'referee' ? 'Referee' : 'Captain';
 }
 
 export function userRoleTone(u: Pick<PlatformUserRow, 'kind' | 'platform_role'>): Tone {

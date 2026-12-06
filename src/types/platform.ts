@@ -139,6 +139,11 @@ export interface PlatformUserRow {
   owned_count: number;
   co_admin_count: number;
   image: string | null;
+  /**
+   * What a link account (kind 'captain') is for: a team captain, a player (0016 player link, no
+   * profile) or a referee (0014 referee link). Absent for organisers.
+   */
+  link_role?: 'captain' | 'player' | 'referee';
 }
 
 export interface PlatformUserQuery {

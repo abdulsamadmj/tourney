@@ -8,11 +8,16 @@ import { useTournamentVisuals } from './useTournamentVisuals';
 import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawPick } from './model';
 import { inViewport } from './DrawReveal';
 import { useFixturesRevealCue } from './FixturesRevealCue';
+import { fixturesOf } from './FixturesRevealModel';
+import { emitNarration } from '@/lib/announcer/matchNarration';
 import type { TeamsById } from './shared';
 import type { LiveMatch } from '@/lib/matchday/contract';
 import { useLiveMatchLayer } from '@/features/matchday/live/useLiveMatchLayer';
 import { useDrawPickNarration } from '@/features/matchday/live/useDrawPickNarration';
 import type { PlayersById } from '@/features/matchday/live/model';
+
+/** A fixtures reveal replay is narrated only by screens that see it start (not a late join). */
+const FX_NARRATE_WINDOW_MS = 4000;
 
 interface QueuedPick {
   key: string;
@@ -123,6 +128,13 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
   // Once a draw is finished: the fixtures reveal over the groups board / bracket (FixturesReveal).
   const fixtures = useFixturesRevealCue(live, showDraw);
+  // The admin's replay of the fixtures reveal is narrated as it starts (the stage change already
+  // narrates the first showing; a screen joining a reveal mid-way says nothing).
+  const fxCue = fixtures.cue;
+  useEffect(() => {
+    if (!fxCue?.replay || stageNow() - fxCue.startedAt > FX_NARRATE_WINDOW_MS) return;
+    emitNarration({ kind: 'fixtures_revealed', count: fixturesOf(fxCue.kind, live.matches).length });
+  }, [fxCue?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const celebration = useCelebration(stage, live.flow?.celebrate_at);
   // Match day: the live match board while a match is on, and each new event's moment over it.
   const matchLayer = useLiveMatchLayer({ variant, liveMatches, loading: live.loading, teamsById, players, myTeamId, reducedMotion, visuals: V });

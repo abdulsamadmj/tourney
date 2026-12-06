@@ -2,7 +2,9 @@
  * D1 reads for the referee engine: the clock settings of a tournament, a match row, and LiveMatch
  * lists (src/lib/matchday/live.ts) for the live snapshot and the API.
  */
-import type { LiveMatch } from '../../src/lib/matchday/contract';
+import type { Lineup, LiveMatch } from '../../src/lib/matchday/contract';
+import { lineupForSquad } from '../../src/lib/matchday/lineup';
+import { loadLineups } from '../matches/lineups';
 import { clockConfig, type ClockConfig } from '../../src/lib/matchday/clock';
 import type { StoredEvent } from '../../src/lib/matchday/events';
 import { buildLiveMatch, isListedLive, RECENT_END_MS, sortLiveMatches, type LiveMatchSource } from '../../src/lib/matchday/live';
@@ -82,8 +84,45 @@ export async function loadLiveMatches(
   const cfg = clockConfigFromSettings((settingsRes.results as Row[])[0]);
   const matches = (matchesRes.results as Row[]).map(r => decodeRow<MatchRow>('matches', r));
   const events = (eventsRes.results as Row[]).map(r => decodeRow<StoredEvent>('match_events', r));
-  const list = matches.filter(m => opts.all || opts.matchId || isListedLive(m, now)).map(m => buildLiveMatch(m, events, cfg));
+  const shown = matches.filter(m => opts.all || opts.matchId || isListedLive(m, now));
+  const lineups = await loadLiveLineups(db, shown);
+  const list = shown.map(m => buildLiveMatch(m, events, cfg, lineups(m)));
   return opts.all || opts.matchId ? list : sortLiveMatches(list);
+}
+
+type Sides = { home: Lineup | null; away: Lineup | null };
+const NO_LINEUPS = (): Sides => ({ home: null, away: null });
+
+/**
+ * The captains' lineups of these matches, limited to players still in each squad (like
+ * GET /api/matches/:id/lineups). One batch; none before migration 0015 (never throws).
+ */
+async function loadLiveLineups(db: D1Database, matches: readonly MatchRow[]): Promise<(m: MatchRow) => Sides> {
+  if (!matches.length) return NO_LINEUPS;
+  const teamIds = [...new Set(matches.flatMap(m => [m.home_team_id, m.away_team_id]).filter((t): t is string => !!t))];
+  try {
+    const [stored, members] = await Promise.all([
+      loadLineups(db, matches.map(m => m.id)),
+      teamIds.length
+        ? db
+            .prepare(`SELECT team_id, player_id FROM team_members WHERE team_id IN (${teamIds.map(() => '?').join(', ')})`)
+            .bind(...teamIds)
+            .all<{ team_id: string; player_id: string }>()
+            .then(r => r.results)
+        : Promise.resolve([] as { team_id: string; player_id: string }[]),
+    ]);
+    if (!stored.length) return NO_LINEUPS;
+    const squads = new Map<string, string[]>();
+    for (const r of members) squads.set(r.team_id, [...(squads.get(r.team_id) ?? []), r.player_id]);
+    const side = (matchId: string, teamId: string | null): Lineup | null => {
+      const l = teamId ? stored.find(x => x.match_id === matchId && x.team_id === teamId) : undefined;
+      return l ? lineupForSquad(l, squads.get(teamId!) ?? []) : null;
+    };
+    return m => ({ home: side(m.id, m.home_team_id), away: side(m.id, m.away_team_id) });
+  } catch (e) {
+    console.error(JSON.stringify({ event: 'live_lineups_failed', message: String(e) }));
+    return NO_LINEUPS;
+  }
 }
 
 /** loadLiveMatches() for the snapshot: never throws (before migration 0014 it is simply empty). */

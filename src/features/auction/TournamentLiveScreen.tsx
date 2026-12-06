@@ -1,7 +1,8 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { TournamentLive } from '@/lib/tournament/format/contract';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useLiveMatches } from '@/lib/matchday/useLiveMatches';
 import { TournamentStage } from '@/features/tournament/live/visuals';
 import { useRoadSquads } from '@/features/tournament/live/useRoadSquads';
 import { DemoDock } from '@/lib/demo/DemoDock';
@@ -22,7 +23,7 @@ import { useChromeActive } from './LiveAuctionScreen';
  * toggle on pointer activity (kiosk: the first-gesture hint), the reload on a new deploy while no
  * reveal is playing, the demo badge / dock and a tiny link home. Portrait screens get the phone
  * layout. Teams (names, colours, logos) come from the live auction snapshot. Match day: while a
- * match is live the live match board shows (TournamentStage), and the narrator (default ON here)
+ * match is live the live match board shows (TournamentStage, fed by the referee engine), and the narrator (default ON here)
  * calls the match events, the draws, the fixtures, the knockout stage and the champions.
  */
 export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament: TournamentLive }> = ({ live, tournament }) => {
@@ -38,13 +39,14 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   const phone = variant === 'phone';
   // The champions' squad for the Road to the Final's parade (players fetched once it is completed).
   const squads = useRoadSquads(live, tournament.flow?.stage === 'completed');
-  // Match day. TODO(merge): pass `liveMatches: useLiveMatches(tournamentId).liveMatches` (src/lib/matchday/liveApi.ts)
-  // and `lineups` from useMatchLineups; until then the feed falls back to the live matches in `tournament.matches`.
-  const liveMatches = useLiveMatchFeed({ matches: tournament.matches });
+  // Match day: the referee engine's live matches (clock, events, lineups; pushed snapshot on
+  // Cloudflare, the local store in the demo).
+  const live$ = useLiveMatches(useOptionalTournament()?.tournament.id);
+  const liveMatches = useLiveMatchFeed({ liveMatches: live$.liveMatches, matches: tournament.matches, loading: live$.loading });
   const players = useAuctionPlayers(live);
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
-  useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
+  useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
 
   return (
     <div

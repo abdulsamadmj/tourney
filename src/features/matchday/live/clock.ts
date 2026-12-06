@@ -1,13 +1,16 @@
 /**
- * The match clock as people read it, from the referee's MatchClock (src/lib/matchday/contract.ts).
- * Pure, unit tested. TODO(merge): when the referee work lands `src/lib/matchday/clock.ts`, prefer its
- * helpers if they compute the same thing (this file only reads the contract).
+ * The match clock as the live match screens show it, from the referee's MatchClock
+ * (src/lib/matchday/contract.ts). The minute, the stoppage and the elapsed time come from the
+ * referee engine's readClock() (src/lib/matchday/clock.ts), so the big screen, the phones and the
+ * referee console always agree; this file only adds the TV presentation (mm:ss stopping at the
+ * period's end with the added time beside it). Pure, unit tested.
  *
- * Minutes run on across periods: the second half starts at `period_minutes` (45' for 90-minute
- * matches), extra time after both halves; a period running past its length shows added time
+ * Minutes run on across periods: the second half starts at one half's length, extra time after
+ * both halves (the clock's `base_minute`); a period running past its length shows added time
  * ("45+2'"). The shoot-out (period 5) has no clock.
  */
 import type { MatchClock, MatchPeriod } from '@/lib/matchday/contract';
+import { elapsedMs, readClock as engineClock } from '@/lib/matchday/clock';
 
 export interface ClockReading {
   /** Milliseconds played in the current period (live, while running). */
@@ -22,14 +25,17 @@ export interface ClockReading {
   mmss: string | null;
   /** "+2:13" added time, null when inside the period. */
   addedMmss: string | null;
-  /** "37'" or "45+2'". */
+  /** "37'" or "45+2'" (the referee console's minute). */
   label: string | null;
   running: boolean;
 }
 
 const pad = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0');
 
-/** Minutes on the clock when `period` starts (`halfMinutes`: a half's length; extra time follows both halves). */
+/**
+ * Minutes on the clock when `period` starts, for a clock without `base_minute` (`halfMinutes`: a
+ * half's length; extra time follows both halves).
+ */
 export function periodBaseMinutes(period: MatchPeriod | null, periodMinutes: number, halfMinutes = periodMinutes): number {
   switch (period) {
     case 2:
@@ -43,40 +49,30 @@ export function periodBaseMinutes(period: MatchPeriod | null, periodMinutes: num
   }
 }
 
-/** Milliseconds played in the current period at `now`. */
-export function periodElapsedMs(clock: MatchClock, now = Date.now()): number {
-  const started = clock.running && clock.started_at ? Date.parse(clock.started_at) : NaN;
-  const run = Number.isFinite(started) ? Math.max(0, now - started) : 0;
-  return Math.max(0, (clock.elapsed_ms || 0) + run);
-}
-
 /**
- * Read the clock. `halfMinutes`: length of a half when the clock is in extra time (its
- * `period_minutes` is then the extra-time period's length); defaults to `period_minutes`.
+ * Read the clock. The clock's `base_minute` (the referee engine sets it) wins; without it
+ * `halfMinutes` (length of a half when the clock is in extra time) defaults to `period_minutes`.
  */
 export function readClock(clock: MatchClock | null | undefined, now = Date.now(), halfMinutes?: number): ClockReading {
   if (!clock || clock.period == null || clock.period === 5 || !(clock.period_minutes > 0)) {
     return { periodMs: 0, baseMinutes: 0, minute: null, added: 0, mmss: null, addedMmss: null, label: null, running: !!clock?.running };
   }
   const len = clock.period_minutes;
-  const base = periodBaseMinutes(clock.period, len, halfMinutes ?? len);
-  const ms = periodElapsedMs(clock, now);
+  const base = typeof clock.base_minute === 'number' ? clock.base_minute : periodBaseMinutes(clock.period, len, halfMinutes ?? len);
+  const r = engineClock({ ...clock, base_minute: base }, now);
+  const ms = elapsedMs(clock, now);
   const lenMs = len * 60_000;
   const inside = Math.min(ms, lenMs);
-  const over = Math.max(0, ms - lenMs);
+  const overSec = Math.floor(Math.max(0, ms - lenMs) / 1000);
   const totalSec = base * 60 + Math.floor(inside / 1000);
-  const mmss = `${pad(totalSec / 60)}:${pad(totalSec % 60)}`;
-  const added = over > 0 ? Math.floor(over / 60_000) + 1 : 0;
-  const overSec = Math.floor(over / 1000);
-  const minute = over > 0 ? base + len : base + Math.min(len, Math.floor(inside / 60_000) + 1);
   return {
     periodMs: ms,
     baseMinutes: base,
-    minute,
-    added,
-    mmss,
-    addedMmss: over > 0 ? `+${Math.floor(overSec / 60)}:${pad(overSec % 60)}` : null,
-    label: over > 0 ? `${base + len}+${added}'` : `${minute}'`,
+    minute: r.minute,
+    added: r.stoppage,
+    mmss: `${pad(totalSec / 60)}:${pad(totalSec % 60)}`,
+    addedMmss: r.stoppage > 0 ? `+${Math.floor(overSec / 60)}:${pad(overSec % 60)}` : null,
+    label: r.minuteText,
     running: clock.running,
   };
 }
@@ -99,8 +95,12 @@ export function periodName(period: MatchPeriod | null | undefined): string | nul
   }
 }
 
-/** An event's minute as shown on the timeline ("23'", "45+1'" when `data.added` is set). */
+/**
+ * An event's minute as shown on the timeline: "23'", or "45+1'" when the referee engine stamped
+ * stoppage time (`data.stoppage`, like the referee console; `data.added` is read too).
+ */
 export function eventMinuteLabel(minute: number, data?: Record<string, unknown> | null): string {
-  const added = typeof data?.added === 'number' && data.added > 0 ? Math.round(data.added) : 0;
+  const raw = typeof data?.stoppage === 'number' ? data.stoppage : data?.added;
+  const added = typeof raw === 'number' && raw > 0 ? Math.round(raw) : 0;
   return added ? `${minute}+${added}'` : `${minute}'`;
 }

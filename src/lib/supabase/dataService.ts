@@ -24,6 +24,7 @@ import type {
 } from '@/types/database.types';
 import type { CelebrateAction, DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
 import type { Lineup } from '@/lib/matchday/contract';
+import { addDefaultLineups } from '@/lib/matchday/demoLineups';
 import { celebrateOp, drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
 import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
 import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
@@ -690,6 +691,11 @@ export const demoMatchdayStore = {
   account(): { userId: string; organiser: boolean } | null {
     return legacyAccount ? { userId: legacyAccount.userId, organiser: demoTournamentRole() !== null } : null;
   },
+  /** Every stored lineup of a tournament (player stats: appearances). */
+  lineupsOf(tournamentId: string): Lineup[] {
+    const s = localStore.sliceWith(x => x.tournament.id === tournamentId);
+    return s.tournament.id === tournamentId ? structuredClone(s.lineups ?? []) : [];
+  },
 };
 
 /** The demo admin as seen by the demo co-admin on the Members page. */
@@ -1274,6 +1280,8 @@ function demoFinalize(
   }
   // The final whistle starts the Road to the Final on every screen (celebrate_at), like the Worker.
   if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now, ...(nextStage === 'completed' ? { celebrate_at: now } : {}) };
+  // Seeded demo: the teams of a knockout match just filled get a default lineup.
+  if (knockout && s.tournament.id === DEFAULT_TOURNAMENT_ID) addDefaultLineups(s, now);
 }
 
 /**
@@ -2726,6 +2734,8 @@ const legacyDataService = {
     const r = drawOp(demoFlowData(s), op, body, { rng: cryptoRng, now, by: 'admin', newId: newLocalId });
     if (!r.ok) throw new LocalDemoError(r.error.status, r.error.code, r.error.message);
     applyDemoFlowChanges(s, r.changes, now);
+    // Seeded demo: the new fixtures come with default lineups (the live board shows both pitches).
+    if (s.tournament.id === DEFAULT_TOURNAMENT_ID) addDefaultLineups(s, now);
     localStore.saveToStorage(s);
     return r.data;
   },

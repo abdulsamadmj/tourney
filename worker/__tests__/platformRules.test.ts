@@ -458,6 +458,25 @@ describe('list queries (SQLite)', () => {
     expect(await ids(d1, `cursor=${encodeCursor('2026-11-03T00:00:00.000Z', 'b')}`)).toEqual(['a', 'p']);
   });
 
+  it('link accounts: players (no profile) and referees are listed with captains and labelled', async () => {
+    const d1 = seed();
+    d1.raw.exec(`INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('pl', 'pl@invite.invalid', 'x', 'PL', '2026-11-06T00:00:00.000Z', 'x');
+                 INSERT INTO players (id, tournament_id, full_name, position) VALUES ('p1', 't1', 'Player One', 'MID');
+                 INSERT INTO player_accounts (player_id, user_id, tournament_id) VALUES ('p1', 'pl', 't1');
+                 INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('rf', 'rf@invite.invalid', 'x', 'RF', '2026-11-07T00:00:00.000Z', 'x');
+                 INSERT INTO profiles (id, display_name, email, role) VALUES ('rf', 'Ref', 'rf@invite.invalid', 'captain');
+                 INSERT INTO tournament_referees (tournament_id, user_id, label) VALUES ('t1', 'rf', 'Pitch 1');`);
+    expect(await ids(d1, 'kind=captain')).toEqual(['rf', 'pl', 'k']);
+    expect(await ids(d1, 'kind=organiser')).toEqual(['c', 'b', 'a', 'p']);
+    const { sql, args } = usersPageSql(parseUserQuery(new URLSearchParams('kind=captain')), now);
+    const rows = (await d1.prepare(sql).bind(...args).all()).results.map(r => decodeUserRow(r as unknown as UserSqlRow));
+    expect(rows.map(r => [r.id, r.kind, r.link_role])).toEqual([
+      ['rf', 'captain', 'referee'],
+      ['pl', 'captain', 'player'],
+      ['k', 'captain', 'captain'],
+    ]);
+  });
+
   it('users: the page size plus one row', () => {
     expect(usersPageSql(parseUserQuery(new URLSearchParams()), now).sql).toMatch(new RegExp(`LIMIT ${USERS_PAGE + 1}$`));
   });

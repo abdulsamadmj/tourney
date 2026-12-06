@@ -12,7 +12,7 @@ import { Avatar, Drawer, EmptyState, ErrorState, LoadMore, LoadingRows, SearchBo
 const KINDS = [
   { value: '', label: 'All' },
   { value: 'organiser', label: 'Organisers' },
-  { value: 'captain', label: 'Captains' },
+  { value: 'captain', label: 'Link accounts' },
 ] as const;
 const STATUSES = [
   { value: '', label: 'Any status' },

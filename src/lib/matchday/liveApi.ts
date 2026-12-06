@@ -8,10 +8,11 @@
  * `liveMatches`, so useLiveMatches() needs no request while a fresh one is here.
  */
 import { BACKEND } from '@/lib/backend';
-import { ApiError, del, get, patch, post } from '@/lib/cloudflare/api';
+import { del, get, patch, post } from '@/lib/cloudflare/api';
 import { getLiveSnapshot } from '@/lib/cloudflare/liveCache';
 import { subscribeTopic } from '@/lib/cloudflare/realtime';
-import { dataService, demoMatchday, subscribeLocalStore } from '@/lib/supabase/dataService';
+import { demoMatchday, subscribeLocalStore } from '@/lib/supabase/dataService';
+import { getMatchLineups, lineupsAvailable } from './lineupApi';
 import type { LiveAction } from './clock';
 import type { Lineup, LiveMatch } from './contract';
 import type { EventBody, EventResult, LiveActionResult, RefereeBoard, RefereeLink, RefereeSummary } from './refereeTypes';
@@ -84,16 +85,15 @@ export const liveApi = {
   },
 
   /**
-   * The match's lineups when the captains set them (lineup module: GET /api/matches/:id/lineups, or
-   * dataService.getMatchLineups in the demo). Null when there are none or the module is absent.
+   * The match's lineups when the captains set them (lineup module, src/lib/matchday/lineupApi.ts:
+   * the Worker on Cloudflare, the local store in the demo). Null when there are none or the
+   * module is unavailable (Supabase, an old Worker).
    */
   async lineups(matchId: string, home: string | null, away: string | null): Promise<MatchLineups | null> {
+    if (!lineupsAvailable) return null;
     try {
-      if (CLOUD) return normaliseLineups(await get<unknown>(`/api/matches/${enc(matchId)}/lineups`), home, away);
-      const fn = (dataService as unknown as { getMatchLineups?: (id: string) => Promise<unknown> }).getMatchLineups;
-      return fn ? normaliseLineups(await fn.call(dataService, matchId), home, away) : null;
-    } catch (e) {
-      if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.status === 403)) return null;
+      return normaliseLineups(await getMatchLineups(matchId), home, away);
+    } catch {
       return null;
     }
   },

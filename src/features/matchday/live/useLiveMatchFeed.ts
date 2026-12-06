@@ -6,13 +6,18 @@ import { EMPTY_FEED_MEMORY, liveMatchFromBoard, mergeFeed, withLineups, type Boa
 export interface LiveMatchFeedInput {
   /**
    * The referee's live snapshot: `useLiveMatches(tournamentId).liveMatches`
-   * (src/lib/matchday/liveApi.ts). TODO(merge): pass it from TournamentLiveScreen and the captain
-   * page. `undefined` / `null` = not wired: the feed falls back to `matches`.
+   * (src/lib/matchday/liveApi.ts; lineups included). `undefined` / `null` = not wired: the feed
+   * falls back to `matches`.
    */
   liveMatches?: LiveMatch[] | null;
+  /**
+   * The live snapshot is still loading: the feed is null (no board, nothing diffed yet), so the
+   * first real snapshot is the one marked seen and a reload mid-match never replays its events.
+   */
+  loading?: boolean;
   /** The dashboard's compact matches (useTournamentLive().matches): status and score only. */
   matches?: BoardMatch[] | null;
-  /** Lineups by match id from the lineup work (`useMatchLineups`). TODO(merge): pass them when wired. */
+  /** Lineups by match id merged over the snapshot's (the snapshot already carries them). */
   lineups?: Record<string, { home: Lineup | null; away: Lineup | null }> | null;
 }
 
@@ -29,8 +34,8 @@ export function liveMatchFeedOf({ liveMatches, matches, lineups }: LiveMatchFeed
  * Thin adapter between the live match data and the live match screen: on-air matches, plus a
  * match that just finished held on screen for FINISHED_HOLD_MS (re-renders when the hold ends).
  */
-export function useLiveMatchFeed(input: LiveMatchFeedInput): LiveMatch[] {
-  const { liveMatches, matches, lineups } = input;
+export function useLiveMatchFeed(input: LiveMatchFeedInput): LiveMatch[] | null {
+  const { liveMatches, matches, lineups, loading = false } = input;
   const incoming = useMemo(() => liveMatchFeedOf({ liveMatches, matches, lineups }), [liveMatches, matches, lineups]);
   const memory = useRef<FeedMemory>(EMPTY_FEED_MEMORY);
   const [tick, setTick] = useState(0);
@@ -47,7 +52,7 @@ export function useLiveMatchFeed(input: LiveMatchFeedInput): LiveMatch[] {
     const t = window.setTimeout(() => setTick(x => x + 1), Math.max(50, nextEnd - Date.now() + 20));
     return () => window.clearTimeout(t);
   }, [nextEnd]);
-  return out;
+  return loading ? null : out;
 }
 
 type AuctionLike = { teams: Team[]; auctionPlayers?: { player_id: string; winning_team_id?: string | null; player?: { id: string; full_name: string; nickname?: string | null; photo_url?: string | null; player_number?: number | null } }[] };

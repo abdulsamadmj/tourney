@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { Match, Player, Team } from '../../../src/types/database.types';
-import type { Lineup, MatchLineups } from '../../../src/lib/matchday/contract';
+import type { Lineup, LiveMatch, MatchLineups } from '../../../src/lib/matchday/contract';
 import { addTeamWithCaptain, anon, createTournament, signUp, type Client } from './harness';
 
 type ErrorBody = { error: string; code: string; details?: { field?: string } };
@@ -164,5 +164,34 @@ describe('lineups: read and lock', () => {
     const fixed = await w.owner.request<Lineup>('PUT', url, { starters: spots(w.homePlayers, 4) });
     expect(fixed.status).toBe(200);
     expect(fixed.body.starters).toHaveLength(4);
+  });
+});
+
+describe('lineups: on the live matches (worker/matchday/load.ts)', () => {
+  it('a live match carries both lineups (squad players only) in /live-matches and /matches/:id/live', async () => {
+    const w = await world('live');
+    const home = { starters: spots(w.homePlayers, 3), bench: [w.homePlayers[4].id], captain_player_id: w.homePlayers[0].id, shape: null };
+    expect((await w.home.captain.request('PUT', `/api/matches/${w.match.id}/lineups/${w.home.team.id}`, home)).status).toBe(200);
+    // Before kick-off nothing is live.
+    expect((await w.owner.get<LiveMatch[]>(`/api/tournaments/${w.T}/live-matches`)).body).toEqual([]);
+    const start = await w.owner.post(`/api/matches/${w.match.id}/live`, { action: 'start' });
+    expect(start.status, JSON.stringify(start.body)).toBe(200);
+    const list = await w.owner.get<LiveMatch[]>(`/api/tournaments/${w.T}/live-matches`);
+    expect(list.status).toBe(200);
+    const live = list.body.find(m => m.match_id === w.match.id)!;
+    expect(live.lineups.home?.starters.map(s => s.player_id)).toEqual(home.starters.map(s => s.player_id));
+    expect(live.lineups.home?.captain_player_id).toBe(w.homePlayers[0].id);
+    expect(live.lineups.away).toBeNull();
+    // The admin sets the away side mid-match: the live match shows it.
+    expect((await w.owner.request('PUT', `/api/matches/${w.match.id}/lineups/${w.away.team.id}`, { starters: spots(w.awayPlayers, 2), bench: [] })).status).toBe(200);
+    const one = await w.owner.get<LiveMatch>(`/api/matches/${w.match.id}/live`);
+    expect(one.body.lineups.away?.starters.map(s => s.player_id)).toEqual(w.awayPlayers.map(p => p.id));
+    // A player who left the squad drops off the live lineup.
+    const gone = w.homePlayers[1];
+    const del = await w.owner.request('PATCH', `/api/players/${gone.id}`, { team_id: null });
+    if (del.status === 200) {
+      const after = (await w.owner.get<LiveMatch>(`/api/matches/${w.match.id}/live`)).body;
+      expect(after.lineups.home?.starters.map(s => s.player_id)).not.toContain(gone.id);
+    }
   });
 });
