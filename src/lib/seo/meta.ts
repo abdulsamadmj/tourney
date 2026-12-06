@@ -333,6 +333,7 @@ const ADMIN_SECTIONS: Record<string, string> = {
   captains: 'Captains',
   members: 'Co-admins',
   storage: 'Storage',
+  funding: 'Funding',
   soundboard: 'Soundboard',
 };
 
@@ -428,6 +429,10 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
           : `Follow the ${name} player auction live: every bid, signing and squad as it happens.`;
         alt = `${name} live auction`;
       }
+      break;
+    case 'fund':
+      section = 'Fund';
+      description = `Support ${name}: the goal, the total raised so far and every verified contribution.`;
       break;
     case 'wrapped':
       kind = 'wrapped';

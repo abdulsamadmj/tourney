@@ -59,6 +59,7 @@ import { MatchDetailsPage } from '@/features/matches/MatchDetailsPage';
 import { StandingsPage } from '@/features/standings/StandingsPage';
 import { PublicTeamsPage } from '@/features/public/PublicTeamsPage';
 import { PublicTeamDetailsPage } from '@/features/public/PublicTeamDetailsPage';
+import { FundPage } from '@/features/funding/FundPage';
 
 // Admin Pages
 import { AdminOverview } from '@/features/admin/AdminOverview';
@@ -73,6 +74,7 @@ import { AdminFixturesPage } from '@/features/fixtures/AdminFixturesPage';
 import { AdminMatchScorerPage } from '@/features/matches/AdminMatchScorerPage';
 import { CaptainProvisioningPage } from '@/features/admin/CaptainProvisioningPage';
 import { SoundboardConsole } from '@/features/soundboard/SoundboardConsole';
+import { AdminFundingPage } from '@/features/funding/AdminFundingPage';
 
 // Captain Pages
 import { CaptainOverview } from '@/features/captain/CaptainOverview';
@@ -201,6 +203,7 @@ export const App: React.FC = () => {
                   <Route path="standings" element={<StandingsPage />} />
                   <Route path="teams" element={<PublicTeamsPage />} />
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
+                  <Route path="fund" element={<FundPage />} />
                 </Route>
 
                 {/* Soundboard console: organisers only, full screen in its own tab (no admin rail) */}
@@ -234,6 +237,7 @@ export const App: React.FC = () => {
                   <Route path="captains" element={<CaptainProvisioningPage />} />
                   <Route path="members" element={<MembersPage />} />
                   <Route path="storage" element={<StoragePage />} />
+                  <Route path="funding" element={<AdminFundingPage />} />
                 </Route>
 
                 {/* Captains of this tournament */}

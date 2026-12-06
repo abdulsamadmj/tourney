@@ -25,6 +25,22 @@ interface Env {
   CRED_KEK_V1?: string;
   CRED_KEK_V2?: string;
   /**
+   * Funding (worker/routes/funding.ts, docs/cloudflare/FUNDING.md). WhatsApp Cloud API: a System User
+   * access token with whatsapp_business_messaging, the Meta app secret (checks X-Hub-Signature-256)
+   * and the verify token typed into the webhook setup. Unset: /api/webhooks/whatsapp answers 503.
+   */
+  WA_ACCESS_TOKEN?: string;
+  WA_APP_SECRET?: string;
+  WA_VERIFY_TOKEN?: string;
+  /**
+   * Telegram bot that sends organisers the claims: the BotFather token, the secret_token given to
+   * setWebhook (checked on every update) and the bot's username for the t.me link. Unset: no
+   * notifications, /api/webhooks/telegram answers 503.
+   */
+  TG_BOT_TOKEN?: string;
+  TG_WEBHOOK_SECRET?: string;
+  TG_BOT_USERNAME?: string;
+  /**
    * Tests only: 'on' maps `<label>.loop<port>.storage-fake.dev` storage endpoints to a fake S3
    * server on 127.0.0.1 (worker/storage/loopback.ts). Honoured only when the request host is
    * localhost. Never set in wrangler.jsonc.
