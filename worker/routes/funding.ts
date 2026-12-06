@@ -538,6 +538,8 @@ interface ClaimInput {
   profileName: string | null;
   /** Cloud API number it reached (enables the thank-you reply); null for the read-only bridge. */
   phoneNumberId: string | null;
+  /** Bridge only: the chat to send the thank-you to (WhatsApp JID). */
+  replyTo?: string | null;
   loadProof: (() => Promise<Proof>) | null;
   /** What was read off the screenshot (local bridge: Claude on the organiser's machine). */
   read?: ScreenshotRead | null;
@@ -644,10 +646,10 @@ async function ingestClaim(env: Env, s: SettingsRow, input: ClaimInput): Promise
     }
     const row = await db
       .prepare(
-        `INSERT INTO donations (tournament_id, utr, dup_utr, amount_paise, display_name, sender, phone_number_id, screenshot_key, message)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+        `INSERT INTO donations (tournament_id, utr, dup_utr, amount_paise, display_name, sender, phone_number_id, screenshot_key, message, reply_to)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
-      .bind(s.tournament_id, u, dup, amount, askedName ?? publicName(profileName), from, phoneNumberId, screenshotKey, message)
+      .bind(s.tournament_id, u, dup, amount, askedName ?? publicName(profileName), from, phoneNumberId, screenshotKey, message, input.replyTo ?? null)
       .first<DonationRow>();
     return row!;
   };
@@ -679,6 +681,8 @@ interface BridgeMessage {
   media?: { mime?: string; data?: string } | null;
   /** What Claude read off the screenshot on the organiser's machine (tools/wa-listener). */
   read?: unknown;
+  /** The chat's JID ('<number>@s.whatsapp.net' or '<id>@lid'), for the thank-you reply. */
+  jid?: string | null;
 }
 
 /**
@@ -722,6 +726,7 @@ export async function bridgeWebhook(c: Ctx): Promise<Response> {
       phoneNumberId: null,
       loadProof: media ? async () => proofFromBytes(base64Bytes(media.data!), media.mime ?? '') : null,
       read: screenshotReadOf(m.read),
+      replyTo: typeof m.jid === 'string' && /^[0-9]{5,30}@(s\.whatsapp\.net|lid)$/.test(m.jid) ? m.jid : null,
     });
   } catch (e) {
     // Let the listener retry: forget the event id.
@@ -729,6 +734,61 @@ export async function bridgeWebhook(c: Ctx): Promise<Response> {
     throw e;
   }
   return json({ ok: true });
+}
+
+/** Thank-yous older than this are not sent any more (a listener that was off for days stays quiet). */
+const THANKS_MAX_AGE_HOURS = 72;
+
+/** The bridge's shared secret check, for the outbox routes. */
+async function bridgeAuthorised(c: Ctx): Promise<boolean> {
+  const token = c.env.WA_BRIDGE_TOKEN;
+  return !!token && (await sameSecret(c.request.headers.get('x-bridge-token') ?? '', token));
+}
+
+/**
+ * GET /api/webhooks/bridge/outbox?account=<digits>: thank-you messages for the listener to send.
+ * Confirmed bridge claims (no Cloud API number) of the tournament collecting on that WhatsApp
+ * account that were never thanked, decided in the last 72 h. The listener sends each one and
+ * reports it with POST .../outbox/:donationId, so a reply goes out at most once.
+ */
+export async function bridgeOutbox(c: Ctx): Promise<Response> {
+  if (!(await bridgeAuthorised(c))) return new Response('Forbidden', { status: 403 });
+  const account = (c.url.searchParams.get('account') ?? '').replace(/\D/g, '');
+  if (!account) return json({ error: 'account is required', code: 'bad_request' }, 400);
+  const since = new Date(Date.now() - THANKS_MAX_AGE_HOURS * 3_600_000).toISOString();
+  const { results } = await c.env.DB.prepare(
+    `SELECT d.id, d.sender, d.reply_to, d.amount_paise, d.display_name, t.name AS tournament, t.slug
+       FROM donations d
+       JOIN funding_settings s ON s.tournament_id = d.tournament_id
+       JOIN tournaments t ON t.id = d.tournament_id
+      WHERE s.enabled = 1 AND replace(s.whatsapp_display, '+', '') = ?
+        AND d.status = 'confirmed' AND d.thanked_at IS NULL AND d.phone_number_id IS NULL
+        AND d.amount_paise IS NOT NULL AND d.decided_at > ?
+      ORDER BY d.decided_at LIMIT 20`,
+  )
+    .bind(account, since)
+    .all<{ id: number; sender: string; reply_to: string | null; amount_paise: number; display_name: string; tournament: string; slug: string }>();
+  const origin = c.env.BETTER_AUTH_URL || c.url.origin;
+  return json({
+    messages: results.map(r => ({
+      id: r.id,
+      to: r.reply_to ?? `${r.sender}@s.whatsapp.net`,
+      text: thanksText(r.amount_paise, r.tournament, r.display_name, `${origin}/t/${r.slug}/fund`),
+    })),
+  });
+}
+
+/** POST /api/webhooks/bridge/outbox/:donationId: the listener sent the thank-you. */
+export async function bridgeOutboxSent(c: Ctx, p: Record<string, string>): Promise<Response> {
+  if (!(await bridgeAuthorised(c))) return new Response('Forbidden', { status: 403 });
+  await c.env.DB.prepare('UPDATE donations SET thanked_at = ? WHERE id = ? AND thanked_at IS NULL').bind(nowIso(), Number(p.donationId)).run();
+  return json({ ok: true });
+}
+
+/** "✅ Received ₹500 for SpaceBar Cup. Thank you, Rahul! It's on the fund page now: <url>" */
+export function thanksText(amountPaise: number, tournament: string, name: string, url: string): string {
+  const who = name && name !== 'Anonymous' ? `, ${name.split(' ')[0]}` : '';
+  return `✅ Received ${formatRupees(amountPaise)} for ${tournament}. Thank you${who}! It's on the fund page now: ${url}`;
 }
 
 function base64Bytes(b64: string): ArrayBuffer {

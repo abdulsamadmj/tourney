@@ -2,9 +2,10 @@
  * Read-only WhatsApp listener for the fund page (docs/cloudflare/FUNDING.md, "Local listener").
  *
  * Links to the organiser's WhatsApp (Business app or personal) as a linked device, like WhatsApp
- * Web, and forwards possible payment claims to the Worker's POST /api/webhooks/bridge. It never
- * sends anything on WhatsApp: no messages, no read receipts, no "online" presence (so the phone
- * keeps its notifications). Only direct messages that contain a 12-digit UTR or an image / PDF
+ * Web, and forwards possible payment claims to the Worker's POST /api/webhooks/bridge. The only
+ * thing it ever sends is one thank-you per confirmed payment, in the donor's own chat (from GET
+ * /api/webhooks/bridge/outbox, every 30 s; off with "sendThanks": false in config.json). No read
+ * receipts, no "online" presence (so the phone keeps its notifications). Only direct messages that contain a 12-digit UTR or an image / PDF
  * leave this machine; every other chat is ignored here.
  *
  * Unofficial (Baileys): against WhatsApp's terms, small risk of the number being restricted.
@@ -194,6 +195,8 @@ async function handle(sock, msg) {
     from: senderNumber(key),
     text,
     profile_name: msg.pushName ?? null,
+    // The chat itself, so the thank-you reaches donors whose number WhatsApp hides (LIDs).
+    jid,
     media,
     read,
   };
@@ -203,6 +206,36 @@ async function handle(sock, msg) {
 }
 
 let qrOpened = false;
+const THANKS_EVERY_MS = 30_000;
+const gaveUp = new Map(); // donation id -> failed sends this run
+let outboxTimer = null;
+
+/** Send the queued thank-yous: one message per confirmed payment, a few seconds apart. */
+async function sendThanks(sock) {
+  if (config.sendThanks === false || !sock.user) return;
+  const base = config.workerUrl.replace(/\/+$/, '');
+  let messages = [];
+  try {
+    const res = await fetch(`${base}/api/webhooks/bridge/outbox?account=${digits(sock.user.id)}`, { headers: { 'x-bridge-token': config.token } });
+    if (!res.ok) return log('outbox_failed', { status: res.status });
+    ({ messages } = await res.json());
+  } catch (e) {
+    return log('outbox_failed', { message: String(e) });
+  }
+  for (const m of messages) {
+    if ((gaveUp.get(m.id) ?? 0) >= 3) continue;
+    try {
+      await sock.sendMessage(m.to, { text: m.text });
+      await fetch(`${base}/api/webhooks/bridge/outbox/${m.id}`, { method: 'POST', headers: { 'x-bridge-token': config.token } });
+      log('thanks_sent', { donation: m.id });
+    } catch (e) {
+      gaveUp.set(m.id, (gaveUp.get(m.id) ?? 0) + 1);
+      log('thanks_failed', { donation: m.id, message: String(e) });
+    }
+    // Human-ish pacing between messages.
+    await new Promise(r => setTimeout(r, 3000 + Math.random() * 4000));
+  }
+}
 
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -239,10 +272,13 @@ async function start() {
       }
     }
     if (connection === 'open') {
+      clearInterval(outboxTimer);
+      outboxTimer = setInterval(() => sendThanks(sock).catch(e => log('thanks_loop_failed', { message: String(e) })), THANKS_EVERY_MS);
       if (existsSync(QR_FILE)) writeFileSync(QR_FILE, '<!doctype html><meta charset="utf-8"><body style="font:16px system-ui;padding:24px"><h2>Linked ✓</h2><p>You can close this page.</p>');
       log('linked', { account: digits(sock.user?.id), endpoint: ENDPOINT });
     }
     if (connection === 'close') {
+      clearInterval(outboxTimer);
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         log('logged_out', { hint: `Unlinked from the phone. Delete ${AUTH_DIR} and start again to scan a new QR.` });
