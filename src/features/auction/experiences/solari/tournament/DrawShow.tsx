@@ -131,7 +131,7 @@ export const SolariDrawShow: React.FC<SolariDrawShowProps> = props => {
 
   // The name: hunting until open, then landing left to right.
   const name = nameOf(team, 16);
-  const lock = useLock(opened && !reduced, name.length, 42);
+  const lock = useLock(opened && !reduced, name.length, forced ? 26 : 42);
   const hunting = !reduced && !flying && (!opened || lock < name.length);
   const slow = step === 'pick';
   useEffect(() => {
@@ -293,7 +293,7 @@ export const SolariDrawShow: React.FC<SolariDrawShowProps> = props => {
         }
         transition={fly ? { duration: 0.5, ease: [0.55, 0, 0.25, 1] } : reduced ? { duration: 0.15, ease: 'linear' } : { duration: 0.26, ease: [0.3, 0.2, 0.6, 1] }}
       >
-        <TCrest team={team} size={Math.round(s.crest * 0.92)} />
+        <TCrest team={team} size={Math.round(s.crest * 0.92)} box />
       </motion.div>
     </div>
   );

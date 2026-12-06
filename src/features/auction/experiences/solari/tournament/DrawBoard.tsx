@@ -16,7 +16,7 @@ export const SftHead: React.FC<{ variant: 'stage' | 'phone'; title: string; chil
   const t = useStationClock();
   return (
     <>
-      <header className="sft-head" style={{ padding: phone ? '0 14px' : '0 2.2vw' }}>
+      <header className="sft-head" style={{ padding: phone ? '12px 14px' : '0 2.2vw' }}>
         <span style={{ fontSize: phone ? Math.min(30, Math.floor(300 / Math.max(8, title.length))) : 'min(4.6vh, 56px)' }}>
           <FlapRow text={title} length={title.length} stagger={30} steps={4} weight={7} ink={AMBER} label={title} />
         </span>
@@ -76,7 +76,7 @@ const GroupDrawBoard: React.FC<StageBoardProps & { state: GroupDrawState }> = ({
   const fresh = useFreshKeys(slots);
   const left = m.pots.reduce((n, p) => n + p.length, 0);
   const allIds = [...m.groups.flatMap(g => g.slots), ...m.pots.flat()].filter(Boolean) as string[];
-  const L = nameTiles(allIds.map(id => teamsById[id]), 8, phone ? 14 : 16);
+  const L = nameTiles(allIds.map(id => teamsById[id]), 8, 16);
   const cols = phone ? 1 : Math.min(m.groups.length, 3);
   const nextText = m.next ? `GROUP ${m.next.name}` : 'COMPLETE';
 
@@ -189,7 +189,7 @@ const KnockoutDrawBoard: React.FC<StageBoardProps & { state: KnockoutDrawState }
     slots[`${t.code}-away`] = t.away?.team_id ?? null;
   }
   const fresh = useFreshKeys(slots);
-  const L = nameTiles(Object.values(state.qualifiers).map(id => teamsById[id]), 8, phone ? 14 : 16);
+  const L = nameTiles(Object.values(state.qualifiers).map(id => teamsById[id]), 8, 16);
   const potIds = (pot: string[]) => pot.map(s => state.qualifiers[s]).filter(Boolean);
   const tagsOf = (pot: string[]) => Object.fromEntries(pot.map(s => [state.qualifiers[s], s]));
   const nextText = m.next ? `${m.next.tie} ${m.next.side === 'home' ? 'HOME' : 'AWAY'}` : 'COMPLETE';
@@ -226,7 +226,7 @@ const KnockoutDrawBoard: React.FC<StageBoardProps & { state: KnockoutDrawState }
             const font = phone ? fitTiles(tiesW, L, 24, extra - 2.6 + 0.4) : Math.floor(Math.min(fromH, fitTiles(tiesW, L, 9 * vh, extra)));
             const rowH = phone ? font * 2 : Math.min(font * 2.3, (h - pad * 2) / units);
             const potFont = phone ? 16 : Math.max(14, Math.min(3 * vh, font * 0.6));
-            const grid = phone ? `${font * 1.25}px minmax(0,1fr) ${font * 1.4}px` : `${font * 2.6}px ${font * 1.25}px ${tilesW(L) * font}px ${font * 1.6}px`;
+            const grid = phone ? `${font * 1.25}px minmax(0,1fr) ${font * 1.6}px` : `${font * 2.6}px ${font * 1.25}px ${tilesW(L) * font}px ${font * 1.6}px`;
             return (
               <div
                 className="sft-grid"
@@ -261,7 +261,7 @@ const KnockoutDrawBoard: React.FC<StageBoardProps & { state: KnockoutDrawState }
                               <TCrest team={team} size={Math.round(font * 1.15)} anchor />
                               <FlapRow text={team ? nameOf(team, L) : ''} length={L} stagger={35} steps={5} weight={7} ink={entry && entry.team_id === myTeamId ? AMBER : undefined} label={team ? team.name : `${tieName(t.code)} ${side}`} />
                               <span className="sf-plain sft-muted" style={{ fontSize: font * 0.75, textAlign: 'right' }}>
-                                {entry ? entry.slot : phone ? (side === 'home' ? 'H' : 'A') : ''}
+                                {entry ? entry.slot : phone ? <Silk style={{ fontSize: 11 }}>{side === 'home' ? 'Home' : 'Away'}</Silk> : ''}
                               </span>
                             </div>
                           );
