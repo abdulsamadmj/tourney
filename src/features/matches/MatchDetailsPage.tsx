@@ -3,13 +3,16 @@ import { useParams, Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { ArrowLeft } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Match, MatchEventType, Team, TeamMember } from '@/types/database.types';
+import type { MatchEventType, Team, TeamMember } from '@/types/database.types';
 import { Scoreboard, kickoffLabel, stageLabel } from '@/components/ui/Scoreboard';
 import { Panel } from '@/components/ui/Panel';
 import { Crest } from '@/components/ui/Crest';
 import { Tag, PositionBadge, type TagTone } from '@/components/ui/Badge';
 import { PageLoader } from '@/components/ui/Loader';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { codeTitle, pensLabel, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
+import { outcomeLine } from '@/features/tournament/bracket/results';
+
 
 const EVENT_LABEL: Record<MatchEventType, { label: string; tone: TagTone }> = {
   goal: { label: 'Goal', tone: 'ink' },
@@ -20,14 +23,14 @@ const EVENT_LABEL: Record<MatchEventType, { label: string; tone: TagTone }> = {
   substitution: { label: 'Sub', tone: 'muted' },
 };
 
-const Roster: React.FC<{ team?: Team; members: TeamMember[] }> = ({ team, members }) => (
+const Roster: React.FC<{ team?: Team; members: TeamMember[]; placeholder: string }> = ({ team, members, placeholder }) => (
   <Panel
     padded={false}
     slab={team?.primary_color}
     title={
       <span className="flex items-center gap-2.5 normal-case tracking-normal">
-        <Crest team={team} size={22} />
-        <span className="font-body font-semibold text-[13px] truncate">{team?.name ?? 'TBD'}</span>
+        {team && <Crest team={team} size={22} />}
+        <span className="font-body font-semibold text-[13px] truncate">{team?.name ?? placeholder}</span>
       </span>
     }
     actions={<span className="tabular-nums">{members.length} players</span>}
@@ -45,7 +48,7 @@ const Roster: React.FC<{ team?: Team; members: TeamMember[] }> = ({ team, member
         ))}
       </ul>
     ) : (
-      <p className="px-4 py-8 text-sm text-muted text-center">Squad not announced yet.</p>
+      <p className="px-4 py-8 text-sm text-muted text-center">{team ? 'Squad not announced yet.' : 'Decided by an earlier match.'}</p>
     )}
   </Panel>
 );
@@ -53,7 +56,8 @@ const Roster: React.FC<{ team?: Team; members: TeamMember[] }> = ({ team, member
 export const MatchDetailsPage: React.FC = () => {
   const path = useTournamentPath();
   const { matchId } = useParams<{ matchId: string }>();
-  const [match, setMatch] = useState<Match | null>(null);
+  const [match, setMatch] = useState<FormatMatch | null>(null);
+  const [all, setAll] = useState<FormatMatch[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -68,7 +72,8 @@ export const MatchDetailsPage: React.FC = () => {
         dataService.getTeams(tournament.id),
       ]);
       if (alive) {
-        setMatch(matches.find(m => m.id === matchId) || null);
+        setMatch((matches.find(m => m.id === matchId) as FormatMatch | undefined) ?? null);
+        setAll(matches as FormatMatch[]);
         setTeams(teamsData);
       }
       return tournament.id;
@@ -105,6 +110,8 @@ export const MatchDetailsPage: React.FC = () => {
   const homeSquad = squadOf(match.home_team, match.home_team_id);
   const awaySquad = squadOf(match.away_team, match.away_team_id);
   const events = [...(match.events ?? [])].sort((a, b) => a.minute - b.minute);
+  const outcome = outcomeLine(match, all);
+  const pens = pensLabel(match);
 
   return (
     <Stagger className="flex flex-col gap-6 lg:gap-8">
@@ -113,8 +120,8 @@ export const MatchDetailsPage: React.FC = () => {
           <ArrowLeft /> Fixtures
         </Link>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1 tf-label tabular-nums">
-          <span className="text-ink">{stageLabel(match.stage)}</span>
-          <span>Match {match.match_number}</span>
+          <span className="text-ink">{codeTitle(match.code) ?? stageLabel(match.stage)}</span>
+          <span>{match.code ?? `Match ${match.match_number}`}</span>
           <span>{match.venue}</span>
           <span>Kick-off {kickoffLabel(match)}</span>
         </div>
@@ -123,6 +130,11 @@ export const MatchDetailsPage: React.FC = () => {
       <Reveal>
         <section className="tf-panel p-4 sm:p-6 lg:p-8">
           <Scoreboard match={match} size="hero" showLink={false} />
+          {(outcome || pens) && (
+            <p className="mt-4 border-t border-line pt-3 text-sm text-ink" data-testid="match-outcome">
+              {outcome ?? pens}
+            </p>
+          )}
         </section>
       </Reveal>
 
@@ -171,8 +183,8 @@ export const MatchDetailsPage: React.FC = () => {
         </Panel>
 
         <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-6">
-          <Roster team={match.home_team} members={homeSquad} />
-          <Roster team={match.away_team} members={awaySquad} />
+          <Roster team={match.home_team} members={homeSquad} placeholder={sideName(match, 'home')} />
+          <Roster team={match.away_team} members={awaySquad} placeholder={sideName(match, 'away')} />
         </div>
       </Reveal>
     </Stagger>
