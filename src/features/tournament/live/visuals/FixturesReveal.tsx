@@ -63,6 +63,9 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
   const mountT = useRef(t);
   const key = `${kind}@${startedAt}`;
   const over = t >= plan.end || model.cards.length === 0;
+  // Already over when this screen arrived: nothing to show. Over while watching: the last frame
+  // stays until the parent removes it (its exit fades to the board underneath).
+  const missed = mountT.current >= plan.end || model.cards.length === 0;
   const { on: sound } = useSfxState();
   const { dark, light } = useShowInk();
 
@@ -84,21 +87,20 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
     return () => setRoundsBusy(busy, false);
   }, [key, over]);
 
-  const s = fxStateAt(plan, t);
-  const mine = myFixtures(model, myTeamId);
+  const at = fxStateAt(plan, t);
+  const s: FxState = at.phase === 'done' ? { ...at, phase: 'outro' } : at;
+  const mine = useMemo(() => myFixtures(model, myTeamId), [model, myTeamId]);
   const mineIds = useMemo(() => new Set(mine.map(c => c.id)), [mine]);
   const card = s.card ? (model.cards.find(c => c.id === s.card!.id) ?? null) : null;
 
-  // Sounds and haptics per beat (only beats that happen while this screen watches).
+  // Sounds and haptics per beat, from the beat this screen arrived at (claimed once per key).
   const cueKey = s.phase === 'card' ? `${s.card!.id}:${s.step}` : `${s.phase}:${s.beat}`;
   useEffect(() => {
     if (over) return;
-    const live = t >= mountT.current - 250 || t < 200;
-    if (!live && s.phase !== 'outro') return;
     const opts = { sound, vibrate: variant === 'phone', mine: false };
     if (s.phase === 'intro' && t < 600) playFixturesCue('intro', key, opts);
     else if (s.phase === 'title') playFixturesCue('title', `${key}:${s.beat}`, opts);
-    else if (s.phase === 'outro' && (live || reduced)) playFixturesCue('outro', key, { ...opts, mine: mine.length > 0 });
+    else if (s.phase === 'outro') playFixturesCue('outro', key, { ...opts, mine: mine.length > 0 });
     else if (s.phase === 'card' && card && s.step) {
       const isMine = mineIds.has(card.id);
       playFixturesCue(s.step, `${key}:${card.id}`, { ...opts, mine: isMine });
@@ -106,7 +108,7 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
     }
   }, [cueKey, over]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (over) return null;
+  if (missed) return null;
 
   const style = { '--rd-dark': dark, '--rd-light': light, '--fx-cols': Math.min(MAX_COLS, Math.max(1, model.beats.length)) } as React.CSSProperties;
   const beat = s.beat >= 0 ? model.beats[s.beat] : null;
