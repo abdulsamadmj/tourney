@@ -76,3 +76,21 @@ minute with stoppage, live actions), `events.ts` (kinds, validation, score, own 
   `refereeTournaments`, bundle `viewer.referee`.
 - Client: `src/lib/matchday/liveApi.ts` (both backends), `useLiveMatches(tournamentId)` /
   `useMatchClock(clock)` in `src/lib/matchday/useLiveMatches.ts`. Demo: `?as=referee`.
+
+## Wiring (integration)
+- Screens: `TournamentLiveScreen` (big screen) and `CaptainAuctionBiddingPage` (captain phone) feed
+  `useLiveMatchFeed({ liveMatches: useLiveMatches(id).liveMatches, loading })`; the feed is null while
+  the first snapshot loads, so the moment queue marks the first real snapshot as seen (a reload never
+  replays). The referee console reads lineups from the live match too.
+- `LiveMatch.lineups`: the Worker fills them in `loadLiveMatches` (one extra batch, squad-filtered like
+  `GET /lineups`, empty before 0015); the demo in `demoReferee.ts`. A lineup save notifies `matches`,
+  which rebuilds the snapshot.
+- One clock: the live screen's `features/matchday/live/clock.ts` reads minutes and stoppage through
+  the engine's `readClock` (base minute from the clock); timeline minutes read `data.stoppage`;
+  shoot-out events show "Pens".
+- Moments: kick-off / half time / full time are deduped per period (`planMoments`).
+- Narration: the fixtures / knockout stage lines are said as the fixtures reveal starts
+  (TournamentStage, `fixturesNarration`), after the draw's last pick reveals; replays too.
+- Demo: the fast-forward fills the squads before the draws and types results in (never live, so they
+  stay off the live board); the seeded tournament's fixtures get default lineups
+  (`src/lib/matchday/demoLineups.ts`); demo player stats use the lineups.
