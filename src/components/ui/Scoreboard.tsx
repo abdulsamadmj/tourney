@@ -87,6 +87,9 @@ const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string
 
 const teamName = (t: Team | undefined, fallback: string) => t?.name ?? fallback;
 
+/** Room of a crest for a side not known yet (no empty box drawn). */
+const TbdSlot: React.FC = () => <span aria-hidden className="shrink-0" style={{ width: 'var(--sb-crest)', height: 'var(--sb-crest)' }} />;
+
 /** Match code ("G-A-1", "SF1") when the format engine set one, else the match number. */
 const codeOf = (match: Match) => (match as FormatMatch).code ?? `#${match.match_number}`;
 
@@ -166,11 +169,11 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
         </span>
         <span className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink text-right">{homeName}</span>
-          <Crest team={home} name={home?.name ?? 'TBD'} size="var(--sb-crest)" />
+          {home ? <Crest team={home} name={home.name} size="var(--sb-crest)" /> : <TbdSlot />}
         </span>
         <ScoreBox match={match} className="h-8 w-16" digitClass="text-[19px]" timeClass="text-[12px]" showPens={false} />
         <span className="flex items-center gap-1.5 sm:gap-2 min-w-0 pr-2 sm:pr-3">
-          <Crest team={away} name={away?.name ?? 'TBD'} size="var(--sb-crest)" />
+          {away ? <Crest team={away} name={away.name} size="var(--sb-crest)" /> : <TbdSlot />}
           <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink">{awayName}</span>
         </span>
       </div>
@@ -213,7 +216,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
             className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-0 px-3 sm:px-4 py-3 [--sb-crest:28px] sm:[--sb-crest:40px]"
             style={{ boxShadow: `inset 4px 0 0 ${home?.primary_color ?? 'var(--line)'}` }}
           >
-            <Crest team={home} name={home?.name ?? 'TBD'} size="var(--sb-crest)" />
+            {home ? <Crest team={home} name={home.name} size="var(--sb-crest)" /> : <TbdSlot />}
             <span className="min-w-0">
               <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
                 {homeName}
@@ -237,7 +240,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
               </span>
               <span className="tf-label !text-[9.5px] block mt-1.5">Away</span>
             </span>
-            <Crest team={away} name={away?.name ?? 'TBD'} size="var(--sb-crest)" />
+            {away ? <Crest team={away} name={away.name} size="var(--sb-crest)" /> : <TbdSlot />}
           </div>
         </div>
         <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2 border-t border-line">
