@@ -116,6 +116,42 @@ export interface Lineup {
   updated_by: string | null;
 }
 
+/** PUT /api/matches/:id/lineups/:teamId body (the whole lineup; fewer starters than players_on_field is fine). */
+export interface LineupInput {
+  starters: LineupSpot[];
+  bench: string[];
+  captain_player_id: string | null;
+  shape: string | null;
+}
+
+/** A squad player as the lineup screens show them (never a phone number). */
+export interface LineupPlayer {
+  id: string;
+  team_id: string;
+  name: string;
+  nickname: string | null;
+  photo_url: string | null;
+  position: string | null;
+  jersey_number: number | null;
+}
+
+/**
+ * GET /api/matches/:id/lineups (public, the tournament's visibility). `players` holds both squads
+ * (lineups only name players still in their team's squad). `locked`: the match is over, only
+ * admins may still change a lineup.
+ */
+export interface MatchLineups {
+  match_id: string;
+  status: string;
+  locked: boolean;
+  players_on_field: number;
+  home_team_id: string | null;
+  away_team_id: string | null;
+  home: Lineup | null;
+  away: Lineup | null;
+  players: Record<string, LineupPlayer>;
+}
+
 /* ------------------------------------------------------------------ roles
  * referee: a tournament-level role an admin grants with a private sign-in link (like captain links;
  *          table tournament_referees). Referees control any match of that tournament: status, clock,

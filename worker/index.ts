@@ -20,6 +20,7 @@ import * as duplicate from './routes/duplicate';
 import * as funding from './routes/funding';
 import * as google from './routes/google';
 import * as imports from './routes/imports';
+import * as lineups from './routes/lineups';
 import * as matches from './routes/matches';
 import * as media from './routes/media';
 import * as members from './routes/members';
@@ -211,6 +212,9 @@ route('PATCH', '/api/matches/:id/score', matches.setScore);
 route('PATCH', '/api/matches/:id/schedule', matches.setSchedule);
 route('POST', '/api/matches/:id/events', matches.addEvent);
 route('POST', '/api/matches/:id/finalize', matches.finalize);
+// Captain lineups (worker/routes/lineups.ts): public read, the team's captain or an admin writes
+route('GET', '/api/matches/:id/lineups', lineups.get);
+route('PUT', '/api/matches/:id/lineups/:teamId', lineups.put);
 
 /**
  * Cookie auth + same-origin app: refuse state-changing requests from other sites.
