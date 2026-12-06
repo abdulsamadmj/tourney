@@ -67,6 +67,8 @@
 /* team rows and placeholders */
 .tv-slot-crest { display: inline-grid; place-items: center; flex: none; }
 .tv-ph-crest { display: inline-block; flex: none; border: 2px dashed var(--line); border-radius: var(--radius-sm); opacity: 0.8; }
+/* Fixed-width crest slot: names line up whatever the logo's shape; no box when the team is unknown. */
+.tv-crest-slot { display: inline-flex; flex: none; align-items: center; justify-content: center; }
 
 /* ---------------------------------------------------------------- draw board */
 .tv-draw-main {

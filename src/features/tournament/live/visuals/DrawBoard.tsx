@@ -4,7 +4,7 @@ import type { GroupDrawState, KnockoutDrawState, KnockoutTie, StageBoardProps } 
 import { useViewport } from '@/features/auction/rounds/shared';
 import '@/features/auction/rounds/rounds.css';
 import './tournament.css';
-import { Crest, boardAttrs, useFreshKeys, type TeamsById } from './shared';
+import { CrestSlot, boardAttrs, useFreshKeys, type TeamsById } from './shared';
 import { groupBoardOf, isGroupDraw, isKnockoutDraw, knockoutBoardOf, slotText, tieName } from './model';
 
 /** Crest edge (px) for a board row: viewport based on the big screen, fixed on a phone. */
@@ -71,9 +71,7 @@ const GroupDrawBoard: React.FC<StageBoardProps & { state: GroupDrawState }> = ({
                       data-mine={id && id === myTeamId ? '' : undefined}
                     >
                       <span className="tv-pos rd-display">{i + 1}</span>
-                      <span className="tv-slot-crest" data-slot-crest="" style={{ minWidth: crest, height: crest }}>
-                        {team && <Crest team={team} size={crest} />}
-                      </span>
+                      <CrestSlot className="tv-slot-crest" data-slot-crest="" team={team} size={crest} />
                       <span className="tv-slot-name rd-display">{team ? team.name : `${g.name}${i + 1}`}</span>
                     </li>
                   );
@@ -117,7 +115,7 @@ const PotList: React.FC<{ ids: string[]; teamsById: TeamsById; myTeamId?: string
         const team = teamsById[id];
         return (
           <motion.li key={id} layout data-mine={id === myTeamId ? '' : undefined} exit={{ opacity: 0, scale: 0.6 }}>
-            <Crest team={team} size={size} />
+            <CrestSlot team={team} size={size} />
             <span className="tv-pot-name rd-display">{team?.name ?? 'Team'}</span>
             {labels?.[id] && <span className="tv-pot-slot rd-label">{labels[id]}</span>}
           </motion.li>
@@ -253,9 +251,7 @@ const TieSide: React.FC<{
       data-next={next ? '' : undefined}
       data-mine={entry && entry.team_id === myTeamId ? '' : undefined}
     >
-      <span className="tv-slot-crest" data-slot-crest="" style={{ minWidth: size, height: size }}>
-        {team && <Crest team={team} size={size} />}
-      </span>
+      <CrestSlot className="tv-slot-crest" data-slot-crest="" team={team} size={size} />
       <span className="tv-side-name rd-display">{team ? team.name : side === 'home' ? 'Group winner' : 'Runner-up'}</span>
       <span className="tv-side-slot rd-label">{entry ? slotText(entry.slot) : side === 'home' ? 'Home' : 'Away'}</span>
     </div>

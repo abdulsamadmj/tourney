@@ -74,9 +74,11 @@ export const StandingsPage: React.FC = () => {
   const note = tiebreakNote(format.tiebreakers);
 
   const eyebrow =
-    format.type === 'league'
+    stage === 'completed'
+      ? 'Tournament complete'
+      : format.type === 'league'
       ? `League · ${played} of ${groupMatches.length} played`
-      : stage === 'knockout' || stage === 'completed' || knockoutStarted
+      : stage === 'knockout' || knockoutStarted
         ? 'Knockout stage'
         : groupMatches.length
           ? `Group stage · ${played} of ${groupMatches.length} played`

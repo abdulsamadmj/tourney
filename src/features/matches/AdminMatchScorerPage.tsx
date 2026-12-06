@@ -379,8 +379,14 @@ export const AdminMatchScorerPage: React.FC = () => {
                 decider={format.knockoutDecider}
                 home={homePens}
                 away={awayPens}
-                onHome={setHomePens}
-                onAway={setAwayPens}
+                onHome={v => {
+                  setHomePens(v);
+                  setFinalizeProblem(null);
+                }}
+                onAway={v => {
+                  setAwayPens(v);
+                  setFinalizeProblem(null);
+                }}
                 problem={finalizeProblem}
               />
             )}

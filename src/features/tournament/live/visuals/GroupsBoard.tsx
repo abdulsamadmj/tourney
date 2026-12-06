@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import type { StageBoardProps } from '@/lib/tournament/format/contract';
 import '@/features/auction/rounds/rounds.css';
 import './tournament.css';
-import { Crest, boardAttrs } from './shared';
+import { CrestSlot, boardAttrs } from './shared';
 import { useBoardCrest } from './DrawBoard';
 import { MatchLine } from './Matches';
 import { firstRoundWord, matchBuckets, tableOf } from './model';
@@ -78,7 +78,7 @@ export const SharedGroupsBoard: React.FC<StageBoardProps> = ({ variant, stage, g
                           <td className="tv-c-rank rd-display">{r.rank}</td>
                           <td className="tv-c-team">
                             <span className="tv-row-team">
-                              <Crest team={team} size={crest} />
+                              <CrestSlot team={team} size={crest} />
                               <span className="tv-row-name rd-display">{team?.name ?? 'Team'}</span>
                             </span>
                           </td>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Crest, type TeamsById } from './shared';
+import { CrestSlot, type TeamsById } from './shared';
 import { kickOff, matchWinner, slotText, tieName, type BoardMatch } from './model';
 
 /** One match line: kick-off · pitch, home v away (crest + name, or the placeholder), the score and pens. */
@@ -28,7 +28,7 @@ export const MatchLine: React.FC<{ m: BoardMatch; teamsById: TeamsById; myTeamId
       </span>
       <span className="tv-m-team" data-side="home" data-win={win && win === m.home_team_id ? '' : undefined}>
         <span className="tv-m-name rd-display">{home?.name ?? slotText(m.home_source)}</span>
-        {home ? <Crest team={home} size={crest} /> : <span className="tv-ph-crest" style={{ width: crest, height: crest }} aria-hidden />}
+        <CrestSlot team={home} size={crest} />
       </span>
       <span className="tv-m-score rd-display">
         {played ? (
@@ -47,7 +47,7 @@ export const MatchLine: React.FC<{ m: BoardMatch; teamsById: TeamsById; myTeamId
         )}
       </span>
       <span className="tv-m-team" data-side="away" data-win={win && win === m.away_team_id ? '' : undefined}>
-        {away ? <Crest team={away} size={crest} /> : <span className="tv-ph-crest" style={{ width: crest, height: crest }} aria-hidden />}
+        <CrestSlot team={away} size={crest} />
         <span className="tv-m-name rd-display">{away?.name ?? slotText(m.away_source)}</span>
       </span>
     </li>

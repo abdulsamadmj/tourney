@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import type { StageBoardProps } from '@/lib/tournament/format/contract';
 import '@/features/auction/rounds/rounds.css';
 import './tournament.css';
-import { Crest, boardAttrs, type TeamsById } from './shared';
+import { CrestSlot, boardAttrs, type TeamsById } from './shared';
 import { useBoardCrest } from './DrawBoard';
 import { bracketOf, kickOff, matchBuckets, matchWinner, slotText, tieName, type BoardMatch } from './model';
 
@@ -105,7 +105,7 @@ const BracketCard: React.FC<{ m: BoardMatch; teamsById: TeamsById; myTeamId?: st
         data-lose={win && id && win !== id ? '' : undefined}
         data-mine={id && id === myTeamId ? '' : undefined}
       >
-        {team ? <Crest team={team} size={crest} /> : <span className="tv-ph-crest" style={{ width: crest, height: crest }} aria-hidden />}
+        <CrestSlot team={team} size={crest} />
         <span className="tv-bm-name rd-display" data-ph={team ? undefined : ''}>
           {team?.name ?? slotText(src)}
         </span>

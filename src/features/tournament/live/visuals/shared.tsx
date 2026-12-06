@@ -26,6 +26,22 @@ export const Crest: React.FC<{ team: TeamLike | null | undefined; size: number; 
 );
 
 /**
+ * A crest in a fixed-width slot (room for a wide wordmark, 1.6 x the size), centred, so the names
+ * beside crests line up in a list whatever each logo's shape. Empty (no box) for a team not known
+ * yet. Extra props (e.g. `data-slot-crest`) go on the slot.
+ */
+export const CrestSlot: React.FC<{ team: TeamLike | null | undefined; size: number; className?: string } & Record<`data-${string}`, string | undefined>> = ({
+  team,
+  size,
+  className = '',
+  ...rest
+}) => (
+  <span className={`tv-crest-slot ${className}`} style={{ width: Math.round(size * 1.6), height: size }} aria-hidden={team ? undefined : true} {...rest}>
+    {team ? <Crest team={team} size={size} /> : null}
+  </span>
+);
+
+/**
  * Keys whose value just became non-null (a slot filled, a team placed), for a short "arrived" pop.
  * The first render marks nothing (a reload never pops the whole board).
  */
