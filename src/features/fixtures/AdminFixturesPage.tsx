@@ -11,6 +11,7 @@ import { useTournamentLive } from '@/features/tournament/live/useTournamentLive'
 import { FixtureList } from '@/features/tournament/bracket/FixtureList';
 import { codeTitle, formatSummary, resolveFormat, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 import { fromLocalInput, toLocalInput, updateMatchSchedule } from '@/features/tournament/admin/matchSchedule';
+import { LineupLink } from '@/features/matchday/lineup/LineupLink';
 
 /** Pitch names of the format (default "Turf n"). */
 function pitchNames(pitches: number, names?: string[]): string[] {
@@ -248,8 +249,10 @@ export const AdminFixturesPage: React.FC = () => {
         matches={matches}
         groups={live.groups}
         league={format.type === 'league'}
-        aside={m =>
-          m.status === 'completed' ? null : (
+        aside={m => (
+          <div className="flex items-center gap-1.5">
+          <LineupLink match={m} sub={`/admin/matches/${m.id}/lineup`} compact />
+          {m.status === 'completed' ? null : (
             <button
               type="button"
               className="tf-btn tf-btn-quiet tf-btn-sm !h-9 !px-2"
@@ -260,8 +263,9 @@ export const AdminFixturesPage: React.FC = () => {
             >
               <Pencil className="h-4 w-4" />
             </button>
-          )
-        }
+          )}
+          </div>
+        )}
         empty={
           format.type === 'league' ? (
             'No fixtures yet. Generate the league fixtures above.'
