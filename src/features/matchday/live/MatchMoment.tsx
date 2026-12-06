@@ -218,6 +218,9 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const tally = e && kind !== 'own_goal' ? scorerTally(m, e) : 0;
     const assist = e?.assist_player_id ? players[e.assist_player_id]?.name ?? null : null;
     const word = kind === 'own_goal' ? 'Own goal' : 'Goal';
+    // An own goal's scorer wears the other side's colours.
+    const scorerTeam = kind === 'own_goal' ? teamOf(teams, e?.team_id === m.home_team_id ? m.away_team_id : m.home_team_id) : team;
+    const facePaint = kind === 'own_goal' ? paintOf(scorerTeam ? asTeam(scorerTeam) : null, dark) : paint;
     return (
       <motion.div className="rd-show lm-show lm-goal" {...common} aria-label={`${word}: ${team?.name ?? ''} ${s.home}–${s.away}`}>
         <div className="rd-layer rd-vignette" />
@@ -239,7 +242,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
           )}
           <Big text={word} phase={phase} reduced={reduced} className="lm-goal-word" />
           <motion.div className="lm-scorer" initial={reduced ? false : { y: 30, opacity: 0 }} animate={phase === 'in' ? { y: 30, opacity: 0 } : { y: 0, opacity: 1 }} transition={{ delay: reduced ? 0 : 0.25, duration: 0.35 }}>
-            <PlayerFace player={player} size={variant === 'phone' ? 64 : 110} fill={paint.second} ink={paint.fill} className="lm-scorer-face" />
+            <PlayerFace player={player} size={variant === 'phone' ? 64 : 110} fill={facePaint.second} ink={facePaint.fill} className="lm-scorer-face" />
             <span className="lm-scorer-txt">
               <b className="rd-display">
                 {player?.name ?? team?.name ?? 'Goal'}

@@ -187,6 +187,7 @@
   z-index: 5;
 }
 .lm-kicker { color: color-mix(in srgb, var(--rd-light, var(--ink)) 78%, transparent); }
+.lm-show .lm-kicker, .lm-ov .lm-kicker { font-size: clamp(13px, 2.4vh, 30px); }
 .lm-which { color: color-mix(in srgb, var(--rd-light, var(--ink)) 70%, transparent); border: 1px solid currentColor; padding: 0.3em 0.8em; border-radius: 999px; }
 .lm-big { margin: 0; display: flex; justify-content: center; font-size: clamp(64px, 19vh, 260px); color: var(--rd-light); text-shadow: 0 0 6vh color-mix(in srgb, var(--rd-glow) 70%, transparent), 0 0.8vh 0 rgb(0 0 0 / 0.35); white-space: nowrap; }
 .lm-big span { display: inline-block; }
@@ -275,7 +276,14 @@
   user-select: none;
 }
 .lm-ov[data-variant='phone'] { z-index: 90; }
-.lm-dim { position: absolute; inset: 0; background: radial-gradient(ellipse 80% 70% at 50% 50%, color-mix(in srgb, var(--rd-dark) 72%, transparent), color-mix(in srgb, var(--rd-dark) 92%, #000)); }
+.lm-dim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 50%, color-mix(in srgb, var(--rd-glow) 16%, transparent), transparent 70%),
+    radial-gradient(ellipse 80% 70% at 50% 50%, color-mix(in srgb, var(--rd-dark) 90%, transparent), color-mix(in srgb, var(--rd-dark) 97%, #000));
+  backdrop-filter: blur(6px);
+}
 .lm-ov-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(10px, 2vh, 28px); padding: 4vh 4vw; text-align: center; }
 
 /* cards */
@@ -395,3 +403,9 @@
 @media (prefers-reduced-motion: reduce) {
   .lm-rays, .lm-ev[data-fresh], .lm-nums [data-pop], .lm-so-kick[data-fresh] { animation: none !important; }
 }
+
+/* split view: names wrap to two lines rather than cut */
+.lm-score[data-compact] .lm-team-name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1; }
+/* phone: labels on the shows stay readable without crowding */
+.lm-show[data-variant='phone'] .lm-kicker, .lm-ov[data-variant='phone'] .lm-kicker { font-size: 13px; }
+.lm-show[data-variant='phone'] .lm-fo-scorers { font-size: 11px; letter-spacing: 0.08em; }
