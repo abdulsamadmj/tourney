@@ -26,6 +26,7 @@ export type OgAuctionState = 'before' | 'live' | 'after';
 
 /** The public fund (migrations/0012_funding.sql): confirmed contributions only. */
 export interface OgFund {
+  /** Confirmed contributions plus breakdown items a sponsor covers. */
   raisedPaise: number;
   goalRupees: number;
   donors: number;

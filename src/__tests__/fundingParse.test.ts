@@ -72,3 +72,25 @@ describe('display', () => {
     expect(upiPayLink('spacebar@okaxis', 'Space Bar', 'Fund')).toBe('upi://pay?pa=spacebar%40okaxis&cu=INR&tn=Fund&pn=Space%20Bar');
   });
 });
+
+describe('breakdown', () => {
+  it('validates items, totals the goal and counts sponsored items as raised', async () => {
+    const { parseBreakdown, breakdownGoal, sponsoredRupees, breakdownOf } = await import('@/lib/funding/breakdown');
+    const items = parseBreakdown([
+      { label: 'First aid', amount_rupees: 500, covered_by: 'Tinkerspace' },
+      { label: 'Trophies', amount_rupees: 2000, covered_by: 'Tinkerspace' },
+      { label: 'Badminton', amount_rupees: 4000, covered_by: '' },
+      { label: ' Football ', amount_rupees: 6000 },
+    ]);
+    expect(Array.isArray(items)).toBe(true);
+    if (!Array.isArray(items)) return;
+    expect(items[3]).toEqual({ label: 'Football', amount_rupees: 6000, covered_by: null });
+    expect(breakdownGoal(items)).toBe(12_500);
+    expect(sponsoredRupees(items)).toBe(2_500);
+    expect(breakdownOf(JSON.stringify(items))).toEqual(items);
+    expect(breakdownOf('not json')).toEqual([]);
+    expect(parseBreakdown([{ label: '', amount_rupees: 5 }])).toHaveProperty('error');
+    expect(parseBreakdown([{ label: 'X', amount_rupees: 0 }])).toHaveProperty('error');
+    expect(parseBreakdown([{ label: 'X', amount_rupees: 2.5 }])).toHaveProperty('error');
+  });
+});

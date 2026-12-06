@@ -15,7 +15,7 @@ const row: OgTournamentRow = {
   id: 't1', name: 'Secret Cup', slug: 's', is_public: 0, disabled_at: null, description: 'x', logo_url: '/media/x.png', venue_name: 'V',
   venue_address: 'A', tournament_date: '2026-01-01', start_time: null, end_time: null, status: 'draft', extra_settings: null,
   auction_status: null, auction_phase: null, team_count: 2, sold_count: 0, bid_count: 0,
-  fund_enabled: null, fund_goal_rupees: null, fund_raised_paise: null, fund_donors: null,
+  fund_enabled: null, fund_goal_rupees: null, fund_sponsored_paise: null, fund_raised_paise: null, fund_donors: null,
 };
 
 function facts(over: Partial<OgTournamentRow> = {}, o: { theme?: string | null; wrapped?: boolean; stored?: OgMap } = {}): OgFacts {

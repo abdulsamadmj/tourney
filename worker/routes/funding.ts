@@ -30,6 +30,7 @@ import {
   publicName,
   type OrganiserEdit,
 } from '../../src/lib/funding/parse';
+import { breakdownGoal, breakdownOf, parseBreakdown, sponsoredRupees } from '../../src/lib/funding/breakdown';
 import { requireTournamentRole, visibleTournament, type Ctx } from '../context';
 import { ogRenderer } from '../og/stub';
 import { purgeTournamentMeta } from '../pages';
@@ -68,6 +69,8 @@ interface SettingsRow {
   wa_phone_number_id: string | null;
   tg_chat_id: string | null;
   tg_link_code: string | null;
+  /** JSON FundItem[] (src/lib/funding/breakdown.ts), 0013. */
+  breakdown: string | null;
   updated_at: string;
 }
 
@@ -137,9 +140,13 @@ export async function publicFunding(c: Ctx, p: Record<string, string>): Promise<
       .bind(t.id, PUBLIC_PROOFS),
   ]);
   const sum = (totals.results[0] ?? {}) as { raised_paise: number; donors: number; pending: number };
+  const items = breakdownOf(s.breakdown);
   const response = json({
     enabled: true,
     goal_rupees: s.goal_rupees,
+    // What the goal is made of; items a sponsor covers count as raised (sponsored_paise).
+    breakdown: items,
+    sponsored_paise: sponsoredRupees(items) * 100,
     upi_id: s.upi_id,
     payee_name: s.payee_name,
     whatsapp_display: s.whatsapp_display,
@@ -170,6 +177,7 @@ function adminSettings(env: Env, s: SettingsRow | null) {
     payee_name: s?.payee_name ?? null,
     whatsapp_display: s?.whatsapp_display ?? null,
     note: s?.note ?? null,
+    breakdown: breakdownOf(s?.breakdown),
     wa_phone_number_id: s?.wa_phone_number_id ?? null,
     telegram: {
       linked: !!s?.tg_chat_id,
@@ -215,7 +223,10 @@ export async function saveSettings(c: Ctx, p: Record<string, string>): Promise<R
   requireTournamentRole(c, p.id, 'admin');
   const body = await readJson(c.request);
   if (typeof body.enabled !== 'boolean') throw badRequest('enabled must be true or false');
-  const goal = int(body, 'goal_rupees', { required: true, min: 0, max: 100_000_000 })!;
+  const items = parseBreakdown(body.breakdown);
+  if ('error' in items) throw badRequest(items.error);
+  // With a breakdown the goal is its total; otherwise the organiser's own figure.
+  const goal = items.length ? breakdownGoal(items) : int(body, 'goal_rupees', { required: true, min: 0, max: 100_000_000 })!;
   const upi = str(body, 'upi_id', { max: 256 })?.trim() || null;
   if (upi && !UPI_ID_RE.test(upi)) throw badRequest('upi_id is not a UPI ID (name@bank)');
   const payee = str(body, 'payee_name', { max: 100 })?.trim() || null;
@@ -226,12 +237,12 @@ export async function saveSettings(c: Ctx, p: Record<string, string>): Promise<R
   if (phoneId && !/^\d{5,30}$/.test(phoneId)) throw badRequest('wa_phone_number_id is the numeric Phone number ID from Meta');
   try {
     await c.env.DB.prepare(
-      `INSERT INTO funding_settings (tournament_id, enabled, goal_rupees, upi_id, payee_name, whatsapp_display, note, wa_phone_number_id, updated_at)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+      `INSERT INTO funding_settings (tournament_id, enabled, goal_rupees, upi_id, payee_name, whatsapp_display, note, wa_phone_number_id, breakdown, updated_at)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
        ON CONFLICT (tournament_id) DO UPDATE SET enabled = ?2, goal_rupees = ?3, upi_id = ?4, payee_name = ?5,
-         whatsapp_display = ?6, note = ?7, wa_phone_number_id = ?8, updated_at = ?9`,
+         whatsapp_display = ?6, note = ?7, wa_phone_number_id = ?8, breakdown = ?9, updated_at = ?10`,
     )
-      .bind(p.id, body.enabled ? 1 : 0, goal, upi, payee, wa, note, phoneId, nowIso())
+      .bind(p.id, body.enabled ? 1 : 0, goal, upi, payee, wa, note, phoneId, items.length ? JSON.stringify(items) : null, nowIso())
       .run();
   } catch (e) {
     if (isUniqueError(e)) throw conflict('That WhatsApp phone number ID is already used by another tournament.');

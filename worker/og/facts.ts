@@ -38,6 +38,8 @@ export interface OgTournamentRow {
   /** funding_settings.enabled (null: never set up). */
   fund_enabled: number | null;
   fund_goal_rupees: number | null;
+  /** Breakdown items a sponsor covers (counted as raised), in paise. */
+  fund_sponsored_paise: number | null;
   fund_raised_paise: number | null;
   fund_donors: number | null;
 }
@@ -60,6 +62,8 @@ const TOURNAMENT_SQL = `SELECT t.id, t.name, t.slug, t.is_public, t.disabled_at,
         (SELECT COUNT(*) FROM auction_players WHERE tournament_id = t.id AND status = 'sold') AS sold_count,
         (SELECT COUNT(*) FROM bids WHERE auction_id = a.id) AS bid_count,
         f.enabled AS fund_enabled, f.goal_rupees AS fund_goal_rupees,
+        (SELECT COALESCE(SUM(json_extract(value, '$.amount_rupees')), 0) FROM json_each(COALESCE(f.breakdown, '[]'))
+          WHERE json_extract(value, '$.covered_by') IS NOT NULL) * 100 AS fund_sponsored_paise,
         (SELECT COALESCE(SUM(amount_paise), 0) FROM donations WHERE tournament_id = t.id AND status = 'confirmed') AS fund_raised_paise,
         (SELECT COUNT(*) FROM donations WHERE tournament_id = t.id AND status = 'confirmed') AS fund_donors
    FROM tournaments t
@@ -119,7 +123,7 @@ export async function loadOgFacts(db: D1Database, by: { slug: string } | { id: s
     auction: row.auction_status ? { status: row.auction_status, phase: row.auction_phase } : null,
     wrapped,
     fund: row.fund_enabled
-      ? { raisedPaise: row.fund_raised_paise ?? 0, goalRupees: row.fund_goal_rupees ?? 0, donors: row.fund_donors ?? 0 }
+      ? { raisedPaise: (row.fund_raised_paise ?? 0) + (row.fund_sponsored_paise ?? 0), goalRupees: row.fund_goal_rupees ?? 0, donors: row.fund_donors ?? 0 }
       : null,
   });
   return { row, visible, data, wrappedLoaded: wrappedLoaded || !hasAuctionData(row), stored: ogMapOf(extra.og) };

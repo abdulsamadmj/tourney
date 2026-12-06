@@ -4,6 +4,7 @@
  */
 import { BACKEND } from '@/lib/backend';
 import { NotSupported } from '@/lib/tournament/errors';
+import type { FundItem } from '@/lib/funding/breakdown';
 import { api, get, patch, post } from './api';
 
 export const fundingAvailable = BACKEND === 'cloudflare';
@@ -29,10 +30,14 @@ export type PublicFunding =
   | {
       enabled: true;
       goal_rupees: number;
+      breakdown: FundItem[];
+      /** Breakdown items a sponsor covers; counted as raised. */
+      sponsored_paise: number;
       upi_id: string | null;
       payee_name: string | null;
       whatsapp_display: string | null;
       note: string | null;
+      /** Confirmed contributions only. */
       raised_paise: number;
       donors: number;
       pending: number;
@@ -46,6 +51,7 @@ export interface FundingSettings {
   payee_name: string | null;
   whatsapp_display: string | null;
   note: string | null;
+  breakdown: FundItem[];
   wa_phone_number_id: string | null;
   telegram: { linked: boolean; bot_username: string | null; link_code: string | null };
   platform: { whatsapp: boolean; telegram: boolean };

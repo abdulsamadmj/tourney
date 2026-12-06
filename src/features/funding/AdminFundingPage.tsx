@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, ExternalLink, Image, RotateCcw, Save, Send, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Image, Plus, RotateCcw, Save, Send, Trash2, X } from 'lucide-react';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import {
   decideDonation,
@@ -16,6 +16,7 @@ import {
   type SettingsInput,
 } from '@/lib/cloudflare/funding';
 import { formatRupees } from '@/lib/funding/parse';
+import { breakdownGoal, sponsoredRupees, FUND_ITEMS_MAX, type FundItem } from '@/lib/funding/breakdown';
 import { Button } from '@/components/ui/Button';
 import { PageLoader } from '@/components/ui/Loader';
 import { Panel } from '@/components/ui/Panel';
@@ -39,6 +40,7 @@ const toInput = (s: FundingSettings): SettingsInput => ({
   payee_name: s.payee_name,
   whatsapp_display: s.whatsapp_display,
   note: s.note,
+  breakdown: s.breakdown,
   wa_phone_number_id: s.wa_phone_number_id,
 });
 
@@ -92,9 +94,37 @@ export const AdminFundingPage: React.FC = () => {
   const confirmedPaise = donations.filter(d => d.status === 'confirmed').reduce((n, d) => n + (d.amount_paise ?? 0), 0);
   const tg = settings.telegram;
   const tgLink = tg.link_code && tg.bot_username ? `https://t.me/${tg.bot_username}?start=${tg.link_code}` : null;
+  const publicUrl = `${window.location.origin}${path('/fund')}`;
+  const items = form.breakdown;
+  const setItem = (i: number, patch: Partial<FundItem>) => set('breakdown', items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publicUrl);
+      toast.success('Link copied', publicUrl);
+    } catch {
+      toast.info('Copy this link', publicUrl);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
+      <Panel title="Public fund page" actions={settings.enabled ? <Tag tone="good">Live</Tag> : <Tag tone="warn">Off</Tag>}>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <a href={publicUrl} target="_blank" rel="noreferrer" className="font-mono text-sm underline break-all min-w-0 flex-1">
+            {publicUrl}
+          </a>
+          <div className="flex gap-2 shrink-0">
+            <Button size="sm" variant="secondary" onClick={copyLink}>
+              <Copy className="w-4 h-4" /> Copy link
+            </Button>
+            <a href={publicUrl} target="_blank" rel="noreferrer" className="tf-btn tf-btn-sm inline-flex items-center gap-1.5">
+              <ExternalLink className="w-4 h-4" /> Open
+            </a>
+          </div>
+        </div>
+        {!settings.enabled && <p className="mt-2 text-xs text-muted">Tick “Collect contributions” below and save to make it public.</p>}
+      </Panel>
+
       {(!settings.platform.whatsapp || !settings.platform.telegram) && (
         <Panel>
           <p className="text-sm">
@@ -107,14 +137,7 @@ export const AdminFundingPage: React.FC = () => {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
-        <Panel
-          title="Fund page"
-          actions={
-            <a href={path('/fund')} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline">
-              Open <ExternalLink className="w-3.5 h-3.5" />
-            </a>
-          }
-        >
+        <Panel title="Fund settings">
           <form
             className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3.5"
             onSubmit={e => {
@@ -131,13 +154,14 @@ export const AdminFundingPage: React.FC = () => {
               <input type="checkbox" checked={form.enabled} onChange={e => set('enabled', e.target.checked)} />
               <span>Collect contributions (shows the public fund page)</span>
             </label>
-            <Field label="Goal (₹)">
+            <Field label="Goal (₹)" hint={items.length ? 'The total of the breakdown below.' : undefined}>
               <input
                 type="number"
                 min={0}
                 step={1}
                 className="tf-input w-full tabular-nums"
-                value={form.goal_rupees}
+                disabled={items.length > 0}
+                value={items.length ? breakdownGoal(items) : form.goal_rupees}
                 onChange={e => set('goal_rupees', Math.max(0, Math.floor(Number(e.target.value) || 0)))}
               />
             </Field>
@@ -153,6 +177,48 @@ export const AdminFundingPage: React.FC = () => {
             <Field label="WhatsApp phone number ID" hint="From Meta (WhatsApp Manager → API setup). Routes incoming claims to this tournament." className="sm:col-span-2">
               <input className="tf-input w-full font-mono" value={form.wa_phone_number_id ?? ''} onChange={e => set('wa_phone_number_id', e.target.value || null)} />
             </Field>
+            <div className="sm:col-span-2 flex flex-col gap-2">
+              <span className="tf-label">Breakdown (shown on the page)</span>
+              {items.map((item, i) => (
+                <div key={i} className="grid grid-cols-[1fr_7rem_9rem_auto] gap-2 items-center">
+                  <input className="tf-input w-full" placeholder="Item, e.g. Football" value={item.label} onChange={e => setItem(i, { label: e.target.value })} />
+                  <input
+                    className="tf-input w-full tabular-nums"
+                    type="number"
+                    min={1}
+                    placeholder="₹"
+                    value={item.amount_rupees || ''}
+                    onChange={e => setItem(i, { amount_rupees: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                  />
+                  <input
+                    className="tf-input w-full"
+                    placeholder="Covered by (sponsor)"
+                    value={item.covered_by ?? ''}
+                    onChange={e => setItem(i, { covered_by: e.target.value || null })}
+                  />
+                  <button type="button" className="tf-btn tf-btn-sm tf-btn-quiet !px-2" aria-label={`Remove ${item.label || 'item'}`} onClick={() => set('breakdown', items.filter((_, j) => j !== i))}>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="quiet"
+                  disabled={items.length >= FUND_ITEMS_MAX}
+                  onClick={() => set('breakdown', [...items, { label: '', amount_rupees: 0, covered_by: null }])}
+                >
+                  <Plus className="w-4 h-4" /> Add item
+                </Button>
+                {items.length > 0 && (
+                  <span className="text-xs text-muted">
+                    Goal {formatRupees(breakdownGoal(items) * 100)}
+                    {sponsoredRupees(items) > 0 && ` · ${formatRupees(sponsoredRupees(items) * 100)} covered by sponsors, counted as raised`}
+                  </span>
+                )}
+              </div>
+            </div>
             <Field label="Note on the page" className="sm:col-span-2">
               <textarea rows={3} className="tf-input w-full" value={form.note ?? ''} onChange={e => set('note', e.target.value || null)} />
             </Field>
