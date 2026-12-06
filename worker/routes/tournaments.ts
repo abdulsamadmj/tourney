@@ -35,7 +35,7 @@ import { storedSoundsProblem } from './soundboard';
 import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '../../src/lib/tournament/wrappedSettings';
 import { storedTrackProblem } from './wrapped';
 import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
-import { FORMAT_SETTINGS_KEY, formatProblems, legacyFormatColumns, mergeStoredFormat, parseStoredFormat, resolveFormat } from '../../src/lib/tournament/format/resolve';
+import { FORMAT_SETTINGS_KEY, planFormatSave } from '../../src/lib/tournament/format/resolve';
 import type { StoredFormat } from '../../src/lib/tournament/format/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
@@ -309,12 +309,9 @@ export async function standings(c: Ctx, p: Record<string, string>): Promise<Resp
   return json(await getStandings(c.env.DB, p.id));
 }
 
-/** Format fields that cannot change once the group draw has started. */
-const FORMAT_STRUCTURE = ['type', 'groups', 'legs', 'seeding', 'manualPots'] as const;
-
 /**
- * What a settings save writes for the format: the merged, validated stored format (null = back to
- * the default) and the points columns, or null when neither the format nor the points change.
+ * What a settings save writes for the format (src/lib/tournament/format/resolve.ts planFormatSave):
+ * the merged, validated stored format (null = back to the default) and the legacy columns.
  */
 async function planFormatWrite(
   db: D1Database,
@@ -336,43 +333,21 @@ async function planFormatWrite(
   } catch {
     extraNow = {};
   }
-  const current = (extraNow[FORMAT_SETTINGS_KEY] as StoredFormat | undefined) ?? null;
-  const columns = {
-    points_win: (values.points_win as number | undefined) ?? (row.points_win as number),
-    points_draw: (values.points_draw as number | undefined) ?? (row.points_draw as number),
-    points_loss: (values.points_loss as number | undefined) ?? (row.points_loss as number),
-  };
-  let next: Record<string, unknown> | null;
-  if (patch === undefined) {
-    // Points columns only: keep a stored format's points in step.
-    if (!current?.points) return null;
-    next = { ...current, points: { win: columns.points_win, draw: columns.points_draw, loss: columns.points_loss } };
-  } else {
-    next = patch === null ? null : mergeStoredFormat(current, patch);
-    if (next && pointsTouched && !(patch && 'points' in patch)) next.points = { win: columns.points_win, draw: columns.points_draw, loss: columns.points_loss };
-  }
-  let stored: StoredFormat | null = null;
-  if (next) {
-    const parsed = parseStoredFormat(next);
-    if (!parsed.ok) throw new HttpError(400, parsed.error, 'invalid_format');
-    stored = parsed.value;
-    const problems = formatProblems(resolveFormat(stored, columns));
-    if (problems.length) throw new HttpError(400, problems.join(' '), 'invalid_format');
-  }
-  const stage = ((flowRow.results as { stage: string }[])[0]?.stage ?? 'setup') as string;
-  if (stage !== 'setup') {
-    const before = resolveFormat(current, columns);
-    const after = resolveFormat(stored, columns);
-    const changed = FORMAT_STRUCTURE.filter(k => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
-    if (changed.length) {
-      throw new HttpError(409, `The draw has started: ${changed.join(', ')} can no longer change (reset the draw first).`, 'format_locked');
-    }
-  }
-  const resolved = resolveFormat(stored, columns);
-  if (patch === undefined) return { stored, points: { points_win: resolved.points.win, points_draw: resolved.points.draw, points_loss: resolved.points.loss } };
-  // A format save writes every legacy column (format, num_groups, teams_advancing_per_group, points, tie_breaker_rules).
-  const legacy = legacyFormatColumns(resolved);
-  return { stored, points: { ...legacy, tie_breaker_rules: JSON.stringify(legacy.tie_breaker_rules) } };
+  const plan = planFormatSave({
+    current: (extraNow[FORMAT_SETTINGS_KEY] as StoredFormat | undefined) ?? null,
+    patch,
+    columns: {
+      points_win: (values.points_win as number | undefined) ?? (row.points_win as number),
+      points_draw: (values.points_draw as number | undefined) ?? (row.points_draw as number),
+      points_loss: (values.points_loss as number | undefined) ?? (row.points_loss as number),
+    },
+    pointsTouched,
+    stage: (flowRow.results as { stage: string }[])[0]?.stage ?? null,
+  });
+  if (!plan) return null;
+  if (!plan.ok) throw new HttpError(plan.status, plan.message, plan.code);
+  const { tie_breaker_rules, ...rest } = plan.columns;
+  return { stored: plan.stored, points: { ...rest, ...(tie_breaker_rules ? { tie_breaker_rules: JSON.stringify(tie_breaker_rules) } : {}) } as Record<string, string | number> };
 }
 
 // ---------------------------------------------------------------- teams

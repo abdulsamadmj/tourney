@@ -4,13 +4,9 @@
  * belong to the same tournament (422 `bad_reference`). Writes notify `matches`.
  */
 import type { Match, MatchEvent } from '../../src/types/database.types';
-import type { FormatConfig, FormatType } from '../../src/lib/tournament/format/contract';
-import { autoGroupPicks, startGroupDraw } from '../../src/lib/tournament/format/groupDraw';
-import { autoKnockoutPicks, startKnockoutDraw } from '../../src/lib/tournament/format/knockoutDraw';
-import { finalizeOutcome, knockoutQualifiers, stageAfterFinalize, type FlowChange, type NewMatch } from '../../src/lib/tournament/format/flow';
-import { generateGroupFixtures, generateKnockoutMatches } from '../../src/lib/tournament/format/fixtures';
-import { formatProblems, groupLetter } from '../../src/lib/tournament/format/resolve';
-import { cryptoRng, shuffle } from '../../src/lib/tournament/format/rng';
+import type { FormatConfig } from '../../src/lib/tournament/format/contract';
+import { finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat } from '../../src/lib/tournament/format/flow';
+import { cryptoRng } from '../../src/lib/tournament/format/rng';
 import { notify, requireTournamentRole, requireUser, visibleTournament, type Ctx } from '../context';
 import { findSettings, listMatches } from '../db/queries';
 import { HttpError, badRequest, conflict, id, int, json, notFound, nowIso, readJson, str } from '../http';
@@ -102,8 +98,6 @@ export async function createMatch(c: Ctx): Promise<Response> {
   return json(decodeRow<Match>('matches', row!), 201);
 }
 
-const LEGACY_FORMAT: Record<Format, FormatType> = { round_robin: 'league', group_knockout: 'groups_knockout', straight_knockout: 'knockout' };
-
 /**
  * POST /api/tournaments/:id/fixtures/generate {format, start, match_duration_minutes, break_minutes, venue}
  * One-shot fixtures with the format engine (no live draw): the tournament's format (settings
@@ -136,43 +130,14 @@ export async function generate(c: Ctx, p: Record<string, string>): Promise<Respo
   const names = data.format.schedule.pitchNames?.length ? [venue, ...data.format.schedule.pitchNames.slice(1)] : [venue];
   const format: FormatConfig = {
     ...data.format,
-    type: LEGACY_FORMAT[legacy],
+    type: typeOfLegacyFormat(legacy),
     schedule: { ...data.format.schedule, start: start.toISOString(), matchMinutes: duration, breakMinutes, pitchNames: names },
   };
-  const problems = formatProblems(format, data.teams.length);
-  if (problems.length) throw badRequest(problems.join(' '));
 
   const now = nowIso();
-  const newId = () => crypto.randomUUID();
-  const withIds = (planned: ReturnType<typeof generateGroupFixtures>): NewMatch[] => {
-    const ids = new Map(planned.map(m => [m.code, newId()]));
-    return planned.map(m => ({
-      ...m,
-      id: ids.get(m.code)!,
-      next_match_id: m.next_code ? ids.get(m.next_code) ?? null : null,
-      loser_next_match_id: m.loser_next_code ? ids.get(m.loser_next_code) ?? null : null,
-    }));
-  };
-  const lots = shuffle(data.teams.map(t => t.id), cryptoRng);
-  const changes: FlowChange[] = [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'delete_groups' }];
-  if (format.type === 'knockout') {
-    const draw = autoKnockoutPicks(startKnockoutDraw(knockoutQualifiers({ ...data, format }), format, cryptoRng, { now }), cryptoRng, {
-      startAt: Date.parse(now),
-      stepMs: 0,
-    }).state;
-    changes.push({ type: 'insert_matches', matches: withIds(generateKnockoutMatches(draw, format, start)) }, { type: 'flow', stage: 'knockout', draw_state: draw, lots });
-  } else {
-    const count = format.type === 'league' ? 1 : format.groups;
-    const groups = Array.from({ length: count }, (_, i) => ({ id: newId(), name: format.type === 'league' ? 'League' : `Group ${groupLetter(i)}`, order_index: i + 1 }));
-    const { state, picks } = autoGroupPicks(startGroupDraw(data.teams, format, cryptoRng, { groups, now }), cryptoRng, { startAt: Date.parse(now), stepMs: 0 });
-    const board = groups.map(g => ({ id: g.id, name: g.name, teams: picks.filter(x => x.group_id === g.id).map(x => ({ team_id: x.team_id, position: x.position })) }));
-    changes.push(
-      { type: 'insert_groups', groups },
-      ...picks.map(x => ({ type: 'insert_group_team' as const, group_id: x.group_id, team_id: x.team_id, position: x.position, pot: x.pot })),
-      { type: 'insert_matches', matches: withIds(generateGroupFixtures(board, format, start)) },
-      { type: 'flow', stage: format.type === 'league' ? 'league' : 'group_stage', draw_state: state, lots },
-    );
-  }
+  const r = generateInstantly(data, format, start, { rng: cryptoRng, now, by: c.session?.actor.userId ?? null, newId: () => crypto.randomUUID() });
+  if (!r.ok) throw new HttpError(r.error.status, r.error.message, r.error.code);
+  const changes = r.changes;
   await db.batch(changesToStatements(db, p.id, changes, now));
   notify(c, p.id, 'matches', 'fixtures_generated');
   return json(await listMatches(db, { tournamentId: p.id }), 201);

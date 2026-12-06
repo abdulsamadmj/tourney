@@ -297,3 +297,55 @@ export function legacyFormatColumns(f: FormatConfig): LegacyFormatColumns {
     tie_breaker_rules: [...f.tiebreakers],
   };
 }
+
+/** Format fields that cannot change once the group draw has started. */
+export const FORMAT_STRUCTURE = ['type', 'groups', 'legs', 'seeding', 'manualPots'] as const;
+
+export type FormatSavePlan =
+  | { ok: true; stored: StoredFormat | null; columns: Partial<Omit<LegacyFormatColumns, 'tie_breaker_rules'>> & { tie_breaker_rules?: string[] } }
+  | { ok: false; status: number; code: string; message: string };
+
+/**
+ * A settings save that touches the format (`patch`: merge patch of extra_settings.format, null =
+ * back to the default; undefined = not sent) or the points columns. Returns the stored format to
+ * write whole and the legacy columns to write, or null when neither changes. Same rules on the
+ * Worker and in the demo store: strict validation (400 invalid_format), structure locked once the
+ * draw started (409 format_locked), a format save writes every legacy column, a points-only save
+ * updates a stored format's points.
+ */
+export function planFormatSave(input: {
+  current: StoredFormat | null;
+  patch: Record<string, unknown> | null | undefined;
+  columns: { points_win: number; points_draw: number; points_loss: number };
+  pointsTouched: boolean;
+  stage: string | null;
+}): FormatSavePlan | null {
+  const { current, patch, columns, pointsTouched } = input;
+  if (patch === undefined && !pointsTouched) return null;
+  const pts = { win: columns.points_win, draw: columns.points_draw, loss: columns.points_loss };
+  let next: Record<string, unknown> | null;
+  if (patch === undefined) {
+    if (!current?.points) return null;
+    next = { ...current, points: pts };
+  } else {
+    next = patch === null ? null : mergeStoredFormat(current, patch);
+    if (next && pointsTouched && !(patch && 'points' in patch)) next.points = pts;
+  }
+  let stored: StoredFormat | null = null;
+  if (next) {
+    const parsed = parseStoredFormat(next);
+    if (!parsed.ok) return { ok: false, status: 400, code: 'invalid_format', message: parsed.error };
+    stored = parsed.value;
+    const problems = formatProblems(resolveFormat(stored, columns));
+    if (problems.length) return { ok: false, status: 400, code: 'invalid_format', message: problems.join(' ') };
+  }
+  if ((input.stage ?? 'setup') !== 'setup') {
+    const before = resolveFormat(current, columns);
+    const after = resolveFormat(stored, columns);
+    const changed = FORMAT_STRUCTURE.filter(k => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+    if (changed.length) return { ok: false, status: 409, code: 'format_locked', message: `The draw has started: ${changed.join(', ')} can no longer change (reset the draw first).` };
+  }
+  const resolved = resolveFormat(stored, columns);
+  if (patch === undefined) return { ok: true, stored, columns: { points_win: resolved.points.win, points_draw: resolved.points.draw, points_loss: resolved.points.loss } };
+  return { ok: true, stored, columns: legacyFormatColumns(resolved) };
+}

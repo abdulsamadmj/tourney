@@ -335,3 +335,44 @@ export function stageAfterFinalize(stage: TournamentStage | null, m: { id: strin
   if (stage === 'league' && matches.filter(x => x.stage === 'group' && x.id !== m.id).every(x => x.status === 'completed')) return 'completed';
   return null;
 }
+
+// ---------------------------------------------------------------- one-shot fixtures (legacy generator)
+
+/**
+ * Fixtures in one go, no live draw (POST /api/tournaments/:id/fixtures/generate and the demo's
+ * generator): groups (or the league table, or a straight knockout bracket) drawn instantly and
+ * fairly, fixtures scheduled from `start`, the flow moved on as if a live draw had just finished.
+ * The caller checks that no match is live or completed.
+ */
+export function generateInstantly(d: FlowData, format: FormatConfig, start: Date, ctx: FlowCtx): FlowResult {
+  if (d.teams.length < 2) return fail(400, 'not_enough_teams', 'Need at least 2 teams to generate fixtures');
+  const problems = formatProblems(format, d.teams.length);
+  if (problems.length) return fail(400, 'invalid_format', problems.join(' '));
+  const lots = shuffle(d.teams.map(t => t.id), ctx.rng);
+  const changes: FlowChange[] = [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'delete_groups' }];
+  const fd: FlowData = { ...d, format, flow: d.flow ? { ...d.flow, lots } : null };
+  if (format.type === 'knockout') {
+    const draw = autoKnockoutPicks(startKnockoutDraw(knockoutQualifiers(fd), format, ctx.rng, { now: ctx.now }), ctx.rng, { startAt: Date.parse(ctx.now), stepMs: 0 }).state;
+    const matches = withIds(generateKnockoutMatches(draw, format, start), ctx.newId);
+    changes.push({ type: 'insert_matches', matches }, { type: 'flow', stage: 'knockout', draw_state: draw, lots });
+    return { ok: true, changes, data: { success: true, stage: 'knockout', matches: matches.length } };
+  }
+  const league = format.type === 'league';
+  const count = league ? 1 : format.groups;
+  const groups = Array.from({ length: count }, (_, i) => ({ id: ctx.newId(), name: league ? 'League' : `Group ${groupLetter(i)}`, order_index: i + 1 }));
+  const { state } = autoGroupPicks(startGroupDraw(d.teams, format, ctx.rng, { groups, now: ctx.now }), ctx.rng, { startAt: Date.parse(ctx.now), stepMs: 0 });
+  const matches = withIds(generateGroupFixtures(groupsFromDraw(state), format, start, { league }), ctx.newId);
+  const stage: TournamentStage = league ? 'league' : 'group_stage';
+  changes.push(
+    { type: 'insert_groups', groups },
+    ...state.picks.map(groupTeamInsert),
+    { type: 'insert_matches', matches },
+    { type: 'flow', stage, draw_state: state, lots },
+  );
+  return { ok: true, changes, data: { success: true, stage, matches: matches.length } };
+}
+
+/** The format type of the legacy `format` setting (fixtures generator, settings column). */
+export function typeOfLegacyFormat(legacy: string): FormatConfig['type'] {
+  return legacy === 'round_robin' ? 'league' : legacy === 'straight_knockout' ? 'knockout' : 'groups_knockout';
+}
