@@ -106,20 +106,26 @@ const PotList: React.FC<{ ids: string[]; teamsById: TeamsById; myTeamId?: string
   myTeamId,
   size,
   labels,
-}) => (
-  <ul className="tv-pot-list">
-    {ids.map(id => {
-      const team = teamsById[id];
-      return (
-        <motion.li key={id} layout data-mine={id === myTeamId ? '' : undefined} exit={{ opacity: 0, scale: 0.6 }}>
-          <Crest team={team} size={size} />
-          <span className="tv-pot-name rd-display">{team?.name ?? 'Team'}</span>
-          {labels?.[id] && <span className="tv-pot-slot rd-label">{labels[id]}</span>}
-        </motion.li>
-      );
-    })}
-  </ul>
-);
+}) => {
+  // A stable order (by slot, else by name): a ball put back while its reveal plays, or an undo,
+  // never reshuffles the list.
+  const name = (id: string) => teamsById[id]?.name ?? '';
+  const sorted = [...ids].sort((a, b) => (labels ? (labels[a] ?? '').localeCompare(labels[b] ?? '') : 0) || name(a).localeCompare(name(b)) || a.localeCompare(b));
+  return (
+    <ul className="tv-pot-list">
+      {sorted.map(id => {
+        const team = teamsById[id];
+        return (
+          <motion.li key={id} layout data-mine={id === myTeamId ? '' : undefined} exit={{ opacity: 0, scale: 0.6 }}>
+            <Crest team={team} size={size} />
+            <span className="tv-pot-name rd-display">{team?.name ?? 'Team'}</span>
+            {labels?.[id] && <span className="tv-pot-slot rd-label">{labels[id]}</span>}
+          </motion.li>
+        );
+      })}
+    </ul>
+  );
+};
 
 const KnockoutDrawBoard: React.FC<StageBoardProps & { state: KnockoutDrawState }> = ({ variant, state, teamsById, myTeamId, format }) => {
   const m = knockoutBoardOf(state);
