@@ -38,6 +38,7 @@ describe('the owner format over HTTP: group draw -> fixtures -> results -> knock
 
     // Admin only; kind required; no knockout draw before the group stage.
     expect((await cmd(cap.captain, T, 'draw_start', { kind: 'group' })).status).toBe(403);
+    expect((await cmd(owner, T, 'celebrate', { action: 'play' })).body.code).toBe('wrong_stage');
     expect((await cmd(owner, T, 'draw_start', {})).status).toBe(400);
     const early = await cmd(owner, T, 'draw_start', { kind: 'knockout' });
     expect([early.status, early.body.code]).toEqual([409, 'wrong_stage']);
@@ -176,6 +177,22 @@ describe('the owner format over HTTP: group draw -> fixtures -> results -> knock
     expect(live.matches.find(m => m.code === 'F')).toMatchObject({ status: 'completed', winner_team_id: by('SF2').home_team_id });
     // Nothing more to draw.
     expect((await cmd(owner, T, 'draw_start', { kind: 'knockout' })).body.code).toBe('matches_played');
+
+    // The final whistle started the Road to the Final on every screen.
+    const at0 = live.flow?.celebrate_at;
+    expect(typeof at0).toBe('string');
+    expect(Math.abs(Date.parse(at0!) - Date.now())).toBeLessThan(60_000);
+    // Admin only; action checked; replay = a new timestamp; skip = the board at rest.
+    expect((await cmd(cap.captain, T, 'celebrate', { action: 'play' })).status).toBe(403);
+    expect((await cmd(owner, T, 'celebrate', { action: 'dance' })).status).toBe(400);
+    await new Promise(r => setTimeout(r, 15));
+    const replay = await cmd(owner, T, 'celebrate', { action: 'play' });
+    expect(replay.status, JSON.stringify(replay.body)).toBe(200);
+    const at1 = (await flow(owner, T)).flow?.celebrate_at;
+    expect(at1).toBe(replay.body.celebrate_at);
+    expect(Date.parse(at1!)).toBeGreaterThan(Date.parse(at0!));
+    expect((await cmd(owner, T, 'celebrate', { action: 'skip' })).body).toMatchObject({ celebrate_at: null });
+    expect((await flow(owner, T)).flow).toMatchObject({ stage: 'completed', celebrate_at: null });
   });
 });
 

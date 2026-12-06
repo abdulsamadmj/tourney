@@ -7,13 +7,19 @@
  *   ?scene=group_draw|group_stage|knockout_draw|knockout|completed   &step=<n>
  *   &variant=stage|phone   &team=<team id> (phone: own team)   &theme=<id>   &motion=reduce
  *   &ui=0 (no panel, for screenshots)   &play=1 (reveal the next pick on load)
+ * Champions (scene=completed): &road=1 plays the Road to the Final on load, &at=<ms> starts it that
+ * far in (a beat), &pens=1 makes the final a shoot-out, &squad=<n> the parade's size (0 = none).
+ * The panel has Play / Skip, a button per beat and a timeline scrubber;
+ * window.__roadJump(ms) jumps there (scripted screenshots).
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTheme } from '@/theme/ThemeProvider';
 import { usePrefersReducedMotion } from '@/features/auction/live/useReducedMotion';
 import { SoundToggle } from '@/lib/sfx';
-import { MOCK_GROUP_DRAW_PICKS, MOCK_SCENES, MOCK_TEAMS, mockLive, type MockScene } from '../mock';
+import { MOCK_GROUP_DRAW_PICKS, MOCK_SCENES, MOCK_TEAMS, mockLive, mockSquads, type MockScene } from '../mock';
 import { TournamentStage } from './TournamentStage';
+import { beatAt, roadPlan, roadStoryOf } from './road';
+import { setStagePaused, stageNow } from '@/features/auction/live/stageClock';
 
 const MAX_STEP: Record<MockScene, number> = { group_draw: MOCK_GROUP_DRAW_PICKS, group_stage: 12, knockout_draw: 4, knockout: 2, completed: 0 };
 const SCENE_LABEL: Record<MockScene, string> = {
@@ -59,7 +65,47 @@ export const TournamentDevPreview: React.FC = () => {
   const ui = param('ui') !== '0';
   const [nonce, setNonce] = useState(0);
 
-  const live = useMemo(() => mockLive(scene, step, now), [scene, step, now]);
+  const pens = param('pens') === '1';
+  const squadSize = param('squad') === null ? 10 : Math.max(0, Number(param('squad')) || 0);
+  const squads = useMemo(() => mockSquads(squadSize), [squadSize]);
+  // The celebration's start (flow.celebrate_at) in the champions scene: Play / a beat / the scrubber.
+  const [celebrateAt, setCelebrateAt] = useState<string | null>(() =>
+    initialScene === 'completed' && param('road') === '1' ? new Date(Date.now() - (Number(param('at')) || 0)).toISOString() : null,
+  );
+  const base = useMemo(() => mockLive(scene, step, now), [scene, step, now]);
+  const live = useMemo(() => {
+    if (scene !== 'completed') return base;
+    const matches = pens
+      ? base.matches.map(m => (m.code === 'F' ? { ...m, home_score: 2, away_score: 2, home_pens: 4, away_pens: 5 } : m))
+      : base.matches;
+    return { ...base, matches, flow: base.flow ? { ...base.flow, celebrate_at: celebrateAt } : base.flow };
+  }, [base, scene, pens, celebrateAt]);
+  const roadInfo = useMemo(() => {
+    if (scene !== 'completed') return null;
+    const story = roadStoryOf(live);
+    if (!story) return null;
+    const champ = squads[story.champion] ?? [];
+    return roadPlan(story, champ.length, reduced);
+  }, [scene, live, squads, reduced]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!celebrateAt) return;
+    const t = window.setInterval(() => setTick(x => x + 1), 250);
+    return () => window.clearInterval(t);
+  }, [celebrateAt]);
+  const roadT = celebrateAt ? stageNow() - Date.parse(celebrateAt) : null;
+  void tick;
+  const jump = useCallback((ms: number | null) => {
+    // Stage time (the scripted screenshots pause it), which is the wall clock otherwise.
+    setCelebrateAt(ms === null ? null : new Date(stageNow() - ms).toISOString());
+    setParams({ road: ms === null ? null : '1', at: ms === null ? null : String(Math.round(ms)) });
+  }, []);
+  useEffect(() => {
+    const w = window as unknown as { __roadJump?: (ms: number | null) => void; __roadPlan?: unknown; __roadPause?: (p: boolean) => void };
+    w.__roadJump = jump;
+    w.__roadPause = setStagePaused;
+    w.__roadPlan = roadInfo;
+  }, [jump, roadInfo]);
   const drawScene = scene === 'group_draw' || scene === 'knockout_draw';
   const max = MAX_STEP[scene];
 
@@ -104,7 +150,7 @@ export const TournamentDevPreview: React.FC = () => {
   return (
     <div className="h-dvh w-full overflow-hidden bg-bg text-ink" data-screen="tournament-preview">
       {/* `key`: a scene change starts a fresh dashboard (a reload: nothing replays). */}
-      <TournamentStage key={`${scene}:${nonce}`} variant={variant} live={live} teamsById={live.teamsById} myTeamId={team} reducedMotion={reduced} />
+      <TournamentStage key={`${scene}:${nonce}`} variant={variant} live={live} teamsById={live.teamsById} myTeamId={team} reducedMotion={reduced} squads={squads} />
 
       {ui && (
         <div
@@ -158,6 +204,40 @@ export const TournamentDevPreview: React.FC = () => {
                   <button type="button" className="px-2 py-1 border border-line rounded-card-sm" onClick={() => go(scene, 0)}>
                     Reset
                   </button>
+                </div>
+              )}
+              {scene === 'completed' && roadInfo && (
+                <div className="flex flex-col gap-1" data-road-panel="">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button type="button" className="px-2 py-1 border rounded-card-sm bg-accent text-accent-ink border-accent" onClick={() => jump(0)} data-testid="road-play">
+                      Play road to the final ▶
+                    </button>
+                    <button type="button" className="px-2 py-1 border border-line rounded-card-sm" onClick={() => jump(null)}>
+                      Skip to champions
+                    </button>
+                    <span className="px-1 tabular-nums">
+                      {roadT !== null && roadT < roadInfo.total
+                        ? `${(roadT / 1000).toFixed(1)} / ${(roadInfo.total / 1000).toFixed(1)} s · ${beatAt(roadInfo, roadT)?.kind ?? ''}`
+                        : `${(roadInfo.total / 1000).toFixed(1)} s`}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {roadInfo.beats.map((b, i) => (
+                      <button key={i} type="button" className="px-1.5 py-0.5 border border-line rounded-card-sm" onClick={() => jump(b.start)}>
+                        {b.kind}
+                        {b.kind === 'match' || b.kind === 'tie' ? ` ${b.index + 1}` : ''}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={roadInfo.total}
+                    step={100}
+                    value={roadT !== null ? Math.min(roadInfo.total, Math.max(0, roadT)) : 0}
+                    onChange={e => jump(Number(e.target.value))}
+                    aria-label="Road to the final timeline"
+                  />
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2">

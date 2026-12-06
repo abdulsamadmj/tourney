@@ -105,7 +105,11 @@ export async function fastForwardDemo(target: FastForwardTarget, opts: FastForwa
       const n = await playMatches(id(), 'knockout', target === 'knockout' ? (opts.knockoutResults ?? 0) : Infinity, random);
       if (target === 'knockout') return { ok: true, message: `Knockout: ${n} result${n === 1 ? '' : 's'} in` };
     }
-    return { ok: true, message: (await stageOf(id())) === 'completed' ? 'Tournament complete: champions crowned' : 'Done' };
+    if ((await stageOf(id())) !== 'completed') return { ok: true, message: 'Done' };
+    // Every open screen plays the Road to the Final (the final whistle starts it too; this also
+    // replays it when the tournament was already complete).
+    await dataService.celebrateCommand(id(), 'play');
+    return { ok: true, message: 'Tournament complete: the road to the final is playing' };
   } catch (e) {
     return { ok: false, message: (e as Error).message };
   }

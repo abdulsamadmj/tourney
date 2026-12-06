@@ -352,6 +352,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     stage: text({ enum: TOURNAMENT_STAGES }),
     draw_state: { type: 'json', nullable: true },
     lots: { type: 'json', nullable: true },
+    celebrate_at: nts(),
     updated_at: ts(),
   },
   email_tokens: {

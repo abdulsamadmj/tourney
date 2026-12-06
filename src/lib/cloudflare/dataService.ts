@@ -44,7 +44,7 @@ import type { RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
 import { anyLiveSnapshot, getLiveSnapshot, liveSnapshotForAuction } from './liveCache';
-import type { DrawOp, StoredFormat } from '@/lib/tournament/format/contract';
+import type { CelebrateAction, DrawOp, StoredFormat } from '@/lib/tournament/format/contract';
 import type { TournamentLiveData } from '@/lib/tournament/format/live';
 
 const enc = encodeURIComponent;
@@ -361,6 +361,9 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async drawCommand(tournamentId: string, op: DrawOp, body: { kind?: 'group' | 'knockout' } = {}) {
       return post<Record<string, unknown>>(`/api/tournaments/${enc(tournamentId)}/auction/${op}`, op === 'draw_start' ? { kind: body.kind } : {});
+    },
+    async celebrateCommand(tournamentId: string, action: CelebrateAction) {
+      return post<Record<string, unknown>>(`/api/tournaments/${enc(tournamentId)}/auction/celebrate`, { action });
     },
     async saveTournamentFormat(tournamentId: string, format: StoredFormat | null) {
       return patch<TournamentSettings>(`/api/tournaments/${enc(tournamentId)}/settings`, { extra_settings: { format } });

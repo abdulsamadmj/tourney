@@ -55,10 +55,11 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 /**
  * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise
  *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end | undo_sale
- *   | assign_player | draw_start | draw_next | draw_auto | draw_undo | draw_end | draw_reset; round_start..undo_sale:
+ *   | assign_player | draw_start | draw_next | draw_auto | draw_undo | draw_end | draw_reset | celebrate; round_start..undo_sale:
  *   docs/design/ROUNDS_AND_REVEAL.md; assign_player puts a player on a team directly, no auction, see
  *   AuctionRoom.assignPlayer; draw_*: the live group / knockout draws, docs/design/TOURNAMENT_FORMAT.md section 4,
- *   draw_start takes { kind: 'group' | 'knockout' })
+ *   draw_start takes { kind: 'group' | 'knockout' }; celebrate { action: 'play' | 'skip' } replays the Road to the Final
+ *   on every screen or skips to the champions board, stage completed only)
  * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
  * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
  * AuctionRoom validates and writes, one command at a time.
@@ -148,6 +149,12 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
     case 'draw_reset':
       cmd = { op: p.op };
       break;
+    case 'celebrate': {
+      const action = body.action;
+      if (action !== 'play' && action !== 'skip') throw badRequest("action must be 'play' or 'skip'");
+      cmd = { op: 'celebrate', action };
+      break;
+    }
     default:
       throw badRequest('Unknown auction command');
   }

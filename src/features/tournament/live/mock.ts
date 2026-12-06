@@ -11,10 +11,12 @@ import {
   type GroupDrawState,
   type KnockoutDrawPick,
   type KnockoutDrawState,
+  type RoadSquadPlayer,
   type StageBoardProps,
   type TournamentLive,
   type TournamentStage,
 } from '@/lib/tournament/format/contract';
+import { INITIAL_PLAYERS } from '@/lib/demo/seed';
 
 export interface MockTeam {
   id: string;
@@ -376,4 +378,21 @@ export function mockLive(scene: MockScene, step = 0, now = Date.now()): Tourname
     groupStageComplete: !inDraw && scene !== 'group_stage',
     teamsById: mockTeamsById,
   };
+}
+
+/**
+ * Squads for the Road to the Final's parade in the previews: 10 players a team (captain first), the
+ * demo seed's players and photos, cycled.
+ */
+export function mockSquads(size = 10): Record<string, RoadSquadPlayer[]> {
+  const pool = INITIAL_PLAYERS;
+  return Object.fromEntries(
+    MOCK_TEAMS.map((t, ti) => [
+      t.id,
+      Array.from({ length: size }, (_, i) => {
+        const p = pool[(ti * size + i) % pool.length];
+        return { id: `${t.id}-p${i}`, full_name: p.full_name, nickname: null, photo_url: p.photo_url, position: p.position, captain: i === 0 };
+      }),
+    ]),
+  );
 }

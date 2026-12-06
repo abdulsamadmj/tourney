@@ -5,6 +5,8 @@ export { SharedDrawBoard } from './DrawBoard';
 export { SharedGroupsBoard } from './GroupsBoard';
 export { SharedBracketBoard } from './BracketBoard';
 export { SharedChampionsBoard } from './ChampionsBoard';
+export { SharedRoadToFinal } from './RoadToFinal';
+export { roadStoryOf, roadPlan, beatAt, roadElapsed, type RoadStory, type RoadPlan, type Beat as RoadBeat } from './road';
 export { Crest, asTeam, type TeamLike, type TeamsById } from './shared';
 export * from './model';
 export { drawPlan, DRAW_STEPS, type DrawStep } from './timing';

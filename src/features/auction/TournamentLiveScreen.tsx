@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { TournamentLive } from '@/lib/tournament/format/contract';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { TournamentStage } from '@/features/tournament/live/visuals';
+import { useRoadSquads } from '@/features/tournament/live/useRoadSquads';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { SoundToggle, SoundUnlockHint } from '@/lib/sfx';
@@ -29,6 +30,8 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   // Reveals mark themselves busy (rounds/busy.ts): a new deploy waits for the board.
   useDeployReload(() => true);
   const phone = variant === 'phone';
+  // The champions' squad for the Road to the Final's parade (players fetched once it is completed).
+  const squads = useRoadSquads(live, tournament.flow?.stage === 'completed');
 
   return (
     <div
@@ -36,7 +39,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
       data-screen="tournament-live"
       data-stage={tournament.flow?.stage ?? 'setup'}
     >
-      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} />
+      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} />
 
       {!kiosk && (
         <Link

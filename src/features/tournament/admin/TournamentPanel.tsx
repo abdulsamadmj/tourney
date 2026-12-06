@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Dices, FastForward, Flag, RotateCcw, Trophy, Undo2 } from 'lucide-react';
+import { Check, Dices, FastForward, Flag, Play, RotateCcw, SkipForward, Trophy, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import type { DrawOp, FormatConfig, GroupDrawState, KnockoutDrawState, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
 import { ConsoleButton } from '@/features/auction/console/HoldButton';
 import { TeamCrest } from '@/features/auction/console/TeamCrest';
-import { drawCommand, saveFormat } from '../live/commands';
+import { celebrateCommand, drawCommand, saveFormat } from '../live/commands';
+import { beatAt, roadPlan, roadStoryOf, MAX_PARADE, ROAD_MAX_MS, type Beat, type RoadStory } from '../live/visuals/road';
 import { currentStepIndex, errorText, formatSummary, groupSizes, sourceLabel, stageSteps } from '../bracket/labels';
 import { drawProgress, groupBoard, lastPickText, playedOf } from './drawProgress';
 import { isAutopilotEnabled, isDemoMode, onAutopilotChange, setAutopilotEnabled } from '@/lib/demo/auctionSimulator';
@@ -32,7 +33,7 @@ function stopDemoAutopilot() {
   if (isDemoMode() && isAutopilotEnabled()) setAutopilotEnabled(false);
 }
 
-type TeamLike = { id: string; name: string; logo_url?: string | null; primary_color: string; secondary_color: string };
+type TeamLike = { id: string; name: string; logo_url?: string | null; primary_color: string; secondary_color: string; members?: readonly unknown[] };
 
 const Label: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
   <p className={`font-mono text-[10px] uppercase tracking-widest text-muted ${className}`}>{children}</p>
@@ -105,6 +106,18 @@ export const TournamentPanel: React.FC<{
     } catch (err) {
       setProblem(errorText(err));
       setConfirm(null);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCelebrate = async (action: 'play' | 'skip') => {
+    try {
+      setBusy(true);
+      setProblem(null);
+      await celebrateCommand(tournamentId, action);
+    } catch (err) {
+      setProblem(errorText(err));
     } finally {
       setBusy(false);
     }
@@ -319,13 +332,16 @@ export const TournamentPanel: React.FC<{
     );
   } else {
     body = (
-      <div className="flex min-w-0 items-center gap-4" data-testid="champions">
-        {champion ? <TeamCrest team={champion} size={64} /> : <Trophy className="h-12 w-12 text-accent" aria-hidden />}
-        <div className="min-w-0">
-          <Label>Champions</Label>
-          <p className="mt-1 truncate font-display text-[clamp(24px,4.4vh,44px)] font-bold uppercase leading-[0.95]">{champion?.name ?? 'Tournament complete'}</p>
+      <>
+        <div className="flex min-w-0 items-center gap-4" data-testid="champions">
+          {champion ? <TeamCrest team={champion} size={64} /> : <Trophy className="h-12 w-12 text-accent" aria-hidden />}
+          <div className="min-w-0">
+            <Label>Champions</Label>
+            <p className="mt-1 truncate font-display text-[clamp(24px,4.4vh,44px)] font-bold uppercase leading-[0.95]">{champion?.name ?? 'Tournament complete'}</p>
+          </div>
         </div>
-      </div>
+        <CelebrationControls live={live} teamsById={teamsById} busy={busy} onRun={action => void runCelebrate(action)} />
+      </>
     );
   }
 
@@ -397,6 +413,105 @@ export const TournamentPanel: React.FC<{
         </div>
       </Modal>
     </section>
+  );
+};
+
+/** The beat on the screens, in words ("Group A · Matchday 2"). */
+function beatWords(b: Beat, story: RoadStory): string {
+  switch (b.kind) {
+    case 'open':
+      return 'Cold open';
+    case 'draw':
+      return 'The draw';
+    case 'match':
+      return story.matches[b.index]?.label ?? 'Group match';
+    case 'table':
+      return story.table?.name ? `${story.table.name} table` : 'The table';
+    case 'tie':
+      return story.ties[b.index]?.label ?? 'Knockout';
+    case 'final':
+      return 'The final';
+    case 'champions':
+      return 'Champions!';
+    case 'squad':
+      return 'Team photo';
+  }
+}
+
+/**
+ * Completed stage: the Road to the Final on every screen (big screen and captain phones, synced by
+ * flow.celebrate_at): Play / Replay, Skip to champions, and which beat the screens are on.
+ */
+const CelebrationControls: React.FC<{ live: TournamentLive; teamsById: Record<string, TeamLike>; busy: boolean; onRun: (a: 'play' | 'skip') => void }> = ({
+  live,
+  teamsById,
+  busy,
+  onRun,
+}) => {
+  const story = React.useMemo(() => roadStoryOf(live), [live]);
+  const squad = story ? Math.min(MAX_PARADE, teamsById[story.champion]?.members?.length ?? 0) : 0;
+  const plan = React.useMemo(() => (story ? roadPlan(story, squad, false) : null), [story, squad]);
+  const at = live.flow?.celebrate_at ? Date.parse(live.flow.celebrate_at) : NaN;
+  const [now, setNow] = useState(() => Date.now());
+  const elapsed = Number.isFinite(at) ? now - at : Infinity;
+  const playing = Boolean(plan) && elapsed >= 0 && elapsed < Math.min(ROAD_MAX_MS, plan?.total ?? 0);
+  useEffect(() => {
+    if (!playing && !(Number.isFinite(at) && Date.now() - at < 2000)) return;
+    const t = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, [playing, at]);
+  if (!story || !plan) return null;
+  const beat = playing ? beatAt(plan, Math.max(0, elapsed)) : null;
+  return (
+    <div className="flex flex-col gap-2 border-t border-line pt-3" data-testid="road-controls">
+      <div className="min-w-0">
+        <Label>Road to the Final · on every screen</Label>
+        <p className="mt-1 text-sm" data-testid="road-status" data-playing={playing ? '' : undefined}>
+          {beat ? (
+            <>
+              <span className="tf-live mr-2">Playing</span>
+              <b>{beatWords(beat, story)}</b>{' '}
+              <span className="tabular-nums text-muted">
+                {Math.floor(elapsed / 1000)} / {Math.round(plan.total / 1000)} s
+              </span>
+            </>
+          ) : (
+            <span className="text-muted">Screens show the champions board ({Math.round(plan.total / 1000)} s sequence).</span>
+          )}
+        </p>
+      </div>
+      <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-2">
+        <ConsoleButton
+          tone={playing ? 'quiet' : 'accent'}
+          label={
+            <span className="inline-flex items-center gap-2">
+              <Play className="h-4 w-4 shrink-0" />
+              {Number.isFinite(at) || playing ? 'Replay' : 'Play road to the final'}
+            </span>
+          }
+          sub="restarts on every screen"
+          disabled={busy}
+          onClick={() => onRun('play')}
+          className="!h-14"
+          labelClass={btnLabel}
+          data-testid="road-play"
+        />
+        <ConsoleButton
+          label={
+            <span className="inline-flex items-center gap-1.5">
+              <SkipForward className="h-4 w-4 shrink-0" />
+              Skip to champions
+            </span>
+          }
+          sub="the board at rest"
+          disabled={busy || !playing}
+          onClick={() => onRun('skip')}
+          className="!h-14"
+          labelClass={btnLabel}
+          data-testid="road-skip"
+        />
+      </div>
+    </div>
   );
 };
 

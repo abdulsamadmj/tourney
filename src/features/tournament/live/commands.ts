@@ -1,4 +1,4 @@
-import type { DrawOp, StoredFormat } from '@/lib/tournament/format/contract';
+import type { CelebrateAction, DrawOp, StoredFormat } from '@/lib/tournament/format/contract';
 import { dataService } from '@/lib/supabase/dataService';
 
 /**
@@ -31,4 +31,9 @@ export async function saveFormat(tournamentId: string, format: StoredFormat): Pr
 /** Finalise a match result, with penalties for a level knockout match. */
 export async function finalizeMatchResult(matchId: string, result: { home_score: number; away_score: number; home_pens?: number | null; away_pens?: number | null }): Promise<void> {
   await dataService.finalizeMatchResult(matchId, result);
+}
+
+/** The Road to the Final (completed stage): replay it on every screen, or skip to the champions board. */
+export async function celebrateCommand(tournamentId: string, action: CelebrateAction): Promise<void> {
+  await dataService.celebrateCommand(tournamentId, action);
 }

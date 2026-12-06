@@ -36,6 +36,7 @@ import { ChevronUp, Users } from 'lucide-react';
 import { useOptionalTournament } from '@/features/tournament/TournamentContext';
 import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
 import { TournamentStage, isTournamentScreenStage } from '@/features/tournament/live/visuals';
+import { roadSquadsOf } from '@/features/tournament/live/useRoadSquads';
 
 /** Quick raises as multiples of bid_increment (spec 0.6: +10 / +20 / +50 at increment 10). */
 const RAISES = [1, 2, 5] as const;
@@ -88,7 +89,9 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   // Randomiser round / squad reveal (docs/design/ROUNDS_AND_REVEAL.md). Hooks run before the early returns.
   const phase = phaseOf(live.auction);
   const feed = useRandomiserFeed(live);
-  const lookup = usePlayerLookup(live, phase === 'squad_reveal' || phase === 'done');
+  const lookup = usePlayerLookup(live, phase === 'squad_reveal' || phase === 'done' || tournamentStage === 'completed');
+  // The champions' squad for the Road to the Final's parade.
+  const roadSquads = React.useMemo(() => (tournamentStage === 'completed' ? roadSquadsOf(live.teams, lookup) : undefined), [tournamentStage, live.teams, lookup]);
   const sound = useSfxState().on;
   const pack = React.useMemo(() => resolveSfxPack(experience.sfx), [experience.sfx]);
   const rules = bidRules(live.settings);
@@ -138,7 +141,7 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     // then a compact groups board / bracket / champions. The auction UI is unchanged during setup.
     view = (
       <div className="relative h-full min-h-0 w-full" data-testid="captain-tournament">
-        <TournamentStage variant="phone" live={tournamentLive} teamsById={live.teamsById} myTeamId={myTeam.id} reducedMotion={reducedMotion} />
+        <TournamentStage variant="phone" live={tournamentLive} teamsById={live.teamsById} myTeamId={myTeam.id} reducedMotion={reducedMotion} squads={roadSquads} />
       </div>
     );
   } else if (phase === 'randomiser') {

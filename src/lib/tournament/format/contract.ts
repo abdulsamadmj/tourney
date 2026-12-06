@@ -203,7 +203,15 @@ export interface TournamentFlow {
   /** Additive (engine): the recorded drawing of lots (team ids, best first), made once with
    *  fairShuffle at the group draw start; the `lots` tiebreaker reads it so it never changes. */
   lots?: string[] | null;
+  /** Additive (celebration): when the "Road to the Final" was (re)started, ISO time. Set when the
+   *  final (or the last league match) is finalised and by the admin's `celebrate {action:'play'}`;
+   *  null after `celebrate {action:'skip'}` (screens show the champions board at rest). Screens play
+   *  the sequence from this moment, so a late joiner lands on the right beat. */
+  celebrate_at?: string | null;
 }
+
+/** `celebrate` op actions: replay the Road to the Final on every screen, or skip to the champions board. */
+export type CelebrateAction = 'play' | 'skip';
 
 /* ------------------------------------------------------------------ server commands
  * POST /api/tournaments/:id/auction/:op (same AuctionRoom queue as the auction; admin only):
@@ -221,6 +229,9 @@ export interface TournamentFlow {
  *                                                knockout. Refused until every pick is made.
  *   draw_reset   {}                              group draw only, before any group match is played:
  *                                                clears groups, fixtures and the draw.
+ *   celebrate    { action: 'play' | 'skip' }     stage completed only: play = celebrate_at now (every
+ *                                                screen restarts the Road to the Final), skip =
+ *                                                celebrate_at null (the champions board at rest).
  * Match results: POST /api/matches/:id/finalize gains { home_pens?, away_pens? } for a level
  * knockout match (decider = penalties): winner -> next match slot, loser -> loser_next match slot
  * (third place). When the last group match is finalised the stage stays group_stage; the admin
@@ -287,6 +298,10 @@ export interface StageBoardProps {
  *  GroupsBoard        group stage: tables (qualifying places marked), live / next / recent matches.
  *  BracketBoard       knockout: semis -> final (+ third place), placeholders until teams known, scores.
  *  ChampionsBoard     completed: the winner lockup, runner-up, third.
+ *  RoadToFinal        completed, while a celebration plays (flow.celebrate_at): the champion's whole
+ *                     journey (draw, group results, table, knockout ties, the final, the squad), then
+ *                     the champions board. Driven by `startedAt` (late joiners jump in); calls onDone
+ *                     when over (at once when mounted after its end).
  */
 export interface TournamentVisuals {
   GroupDrawReveal?: React.FC<DrawVisualProps>;
@@ -295,6 +310,26 @@ export interface TournamentVisuals {
   GroupsBoard?: React.FC<StageBoardProps>;
   BracketBoard?: React.FC<StageBoardProps>;
   ChampionsBoard?: React.FC<StageBoardProps>;
+  RoadToFinal?: React.FC<RoadToFinalProps>;
+}
+
+/** A player of the champions' squad for the parade (no ratings). */
+export interface RoadSquadPlayer {
+  id: string;
+  full_name: string;
+  nickname?: string | null;
+  photo_url?: string | null;
+  position?: string | null;
+  captain: boolean;
+}
+
+export interface RoadToFinalProps extends StageBoardProps {
+  /** flow.celebrate_at as epoch ms (server time). */
+  startedAt: number;
+  /** Every team's squad (captain first) by team id; the champion's is paraded (missing = no parade). */
+  squads: Record<string, RoadSquadPlayer[]>;
+  /** The sequence is over (the screen shows the champions board). */
+  onDone?: () => void;
 }
 
 /* ------------------------------------------------------------------ client data + commands
