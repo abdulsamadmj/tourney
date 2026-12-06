@@ -22,7 +22,7 @@ import type {
   TournamentGroup,
   GroupTeam,
 } from '@/types/database.types';
-import type { DrawOp, StoredFormat, TournamentFlow } from '@/lib/tournament/format/contract';
+import type { DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
 import { drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
 import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
 import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
@@ -394,9 +394,9 @@ export function subscribeLocalStore(onUpdate: () => void): () => void {
  * The demo autopilot, simulator and DemoDock always drive the seeded tournament, whichever
  * tournament the tab shows (section 5). Demo backend only.
  */
-export function seededDemoTournament(): { tournament: Tournament; settings: TournamentSettings } {
+export function seededDemoTournament(): { tournament: Tournament; settings: TournamentSettings; stage: TournamentStage } {
   const s = localStore.seeded;
-  return { tournament: s.tournament, settings: s.settings };
+  return { tournament: s.tournament, settings: s.settings, stage: s.flow?.stage ?? 'setup' };
 }
 
 /** Error of the offline demo store, shaped like the Worker's ApiError (`status`, `code`). */

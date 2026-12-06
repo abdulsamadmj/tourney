@@ -20,9 +20,19 @@ const left = (t: Team) => (t.wallet ? t.wallet.allocated_tokens - t.wallet.spent
 
 /** The seeded tournament and its auction (never the active slug's tournament). */
 async function context() {
-  const { tournament, settings } = seededDemoTournament();
+  const { tournament, settings, stage } = seededDemoTournament();
   const auction = await dataService.getAuctionSession(tournament.id);
-  return { tournament, settings, auction };
+  return { tournament, settings, auction, stage };
+}
+
+/**
+ * The autopilot stands down once the auction is over: the admin finished it, or the tournament has
+ * moved on to the draws and matches (it must never put a player back in the ring or reseed then).
+ */
+export function autopilotShouldWait(c: { stage: string; auction: { phase?: string | null; status?: string | null } | null }): boolean {
+  if (c.stage !== 'setup') return true;
+  if (!c.auction) return false;
+  return (c.auction.phase ?? 'auction') !== 'auction' || c.auction.status === 'completed';
 }
 
 export interface SimResult {
@@ -449,10 +459,12 @@ async function loop(token: number) {
       await sleep(2000);
       continue;
     }
-    const { tournament, auction } = await context();
+    const c = await context();
+    const { tournament, auction } = c;
     if (!alive()) return;
-    // The randomiser round, squad reveal and done belong to the admin: the autopilot waits.
-    if (auction && (auction.phase ?? 'auction') !== 'auction') {
+    // The randomiser round, squad reveal, done, a finished auction and the tournament stages
+    // (draws, matches) belong to the admin: the autopilot waits.
+    if (autopilotShouldWait(c)) {
       await sleep(2000);
       continue;
     }
@@ -461,6 +473,7 @@ async function loop(token: number) {
     }
 
     if (!auction?.current_player_id) {
+      if (autopilotShouldWait(await context())) continue; // the admin moved on meanwhile
       const pool = await dataService.getAuctionPlayers(tournament.id);
       if (!pool.some(ap => ap.status === 'upcoming')) {
         dataService.resetDemoData({ seededOnly: true }); // reseed the demo tournament (created ones stay): player 1 is back in the ring

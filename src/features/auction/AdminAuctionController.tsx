@@ -70,16 +70,18 @@ export const AdminAuctionController: React.FC = () => {
   const reveal = squadRevealState(auction);
   const lookup = usePlayerLookup(live, false);
 
-  // Tournament panel (group / knockout draws): a tab beside the ring / rounds column once the
-  // auction is done or the tournament has moved on; it is the default tab then.
+  // Tournament panel (group / knockout draws): a tab beside the ring / rounds column, always there
+  // so the admin can see what comes next; it is the default tab once the auction is over (rounds
+  // done or finished with the Finish hold) or the tournament has moved on.
   const ctx = useOptionalTournament();
   const tournamentId = ctx?.tournament.id ?? auction?.tournament_id;
   const tLiveRaw = useTournamentLive(tournamentId);
   const tLive = { ...tLiveRaw, format: resolveFormat(tLiveRaw, ctx?.settings ?? settings) };
   const tStage = tLive.flow?.stage ?? 'setup';
-  const showTournament = phase === 'done' || tStage !== 'setup';
+  const auctionOver = phase === 'done' || auction?.status === 'completed';
+  const showTournament = Boolean(tournamentId);
   const [midTab, setMidTab] = useState<'auto' | 'main' | 'tournament'>('auto');
-  const midShown: 'main' | 'tournament' = !showTournament ? 'main' : midTab === 'auto' ? (inAuction ? 'main' : 'tournament') : midTab;
+  const midShown: 'main' | 'tournament' = !showTournament ? 'main' : midTab === 'auto' ? (auctionOver || tStage !== 'setup' ? 'tournament' : 'main') : midTab;
   const tPathOf = (sub: string) => (ctx ? ctx.path(sub) : sub);
   // The next player is a fair random draw (made by the server), never a fixed queue order.
   const poolLeft = live.upcoming.length;
@@ -557,7 +559,7 @@ export const AdminAuctionController: React.FC = () => {
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col [&>section]:min-h-0 [&>section]:flex-1">
       {midShown === 'tournament' && tournamentId ? (
-        <TournamentPanel tournamentId={tournamentId} live={tLive} teams={live.teams} path={tPathOf} auctionRunning={phase !== 'done'} />
+        <TournamentPanel tournamentId={tournamentId} live={tLive} teams={live.teams} path={tPathOf} auctionRunning={!auctionOver} ringBusy={Boolean(player)} />
       ) : inAuction ? (
         <RingColumn
           live={live}

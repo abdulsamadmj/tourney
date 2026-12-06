@@ -201,16 +201,21 @@ const ERROR_TEXT: Record<string, string> = {
   nothing_to_undo: 'There is no pick to undo.',
   matches_played: 'A match has been played: the draw can no longer be reset.',
   not_enough_teams: 'Add more teams first.',
-  auction_running: 'Finish the auction first.',
+  auction_running: 'Finish the auction first (no player in the ring, rounds ended).',
   wrong_stage: 'That is not possible at this stage.',
   penalties_required: 'The match is level: enter the penalty shoot-out score.',
   penalties_level: 'A shoot-out cannot end level.',
 };
 
+/** Codes whose server message says exactly what to do (which stage, what is in the way): shown as is. */
+const SERVER_SAYS_BEST = new Set(['auction_running', 'wrong_stage', 'matches_played', 'invalid_format']);
+
 /** A friendly line for a command error (known server codes mapped; else the message). */
 export function errorText(err: unknown): string {
   const e = err as { code?: unknown; message?: unknown } | null;
   const code = typeof e?.code === 'string' ? e.code : null;
+  const serverMsg = typeof e?.message === 'string' ? e.message.trim() : '';
+  if (code && SERVER_SAYS_BEST.has(code) && serverMsg.length > 12 && !serverMsg.includes(code)) return serverMsg;
   if (code && ERROR_TEXT[code]) return ERROR_TEXT[code];
   const msg = typeof e?.message === 'string' ? e.message : String(err);
   const hit = Object.keys(ERROR_TEXT).find(k => msg.includes(k));

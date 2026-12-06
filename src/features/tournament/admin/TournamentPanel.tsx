@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Dices, FastForward, Flag, RotateCcw, Trophy, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
@@ -9,6 +9,28 @@ import { TeamCrest } from '@/features/auction/console/TeamCrest';
 import { drawCommand } from '../live/commands';
 import { currentStepIndex, errorText, formatSummary, groupSizes, sourceLabel, stageSteps } from '../bracket/labels';
 import { drawProgress, groupBoard, lastPickText, playedOf } from './drawProgress';
+import { isAutopilotEnabled, isDemoMode, onAutopilotChange, setAutopilotEnabled } from '@/lib/demo/auctionSimulator';
+
+/** Demo only: the shared auction autopilot is switched on (in any tab). */
+function useDemoAutopilot(): boolean {
+  const [on, setOn] = useState(() => isDemoMode() && isAutopilotEnabled());
+  useEffect(() => {
+    if (!isDemoMode()) return;
+    const sync = () => setOn(isAutopilotEnabled());
+    window.addEventListener('storage', sync);
+    const off = onAutopilotChange(sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      off();
+    };
+  }, []);
+  return on;
+}
+
+/** Demo: the admin takes over from the auction autopilot (it would keep putting players in the ring). */
+function stopDemoAutopilot() {
+  if (isDemoMode() && isAutopilotEnabled()) setAutopilotEnabled(false);
+}
 
 type TeamLike = { id: string; name: string; logo_url?: string | null; primary_color: string; secondary_color: string };
 
@@ -54,10 +76,13 @@ export const TournamentPanel: React.FC<{
   path: (sub: string) => string;
   /** The auction is still running (the group draw waits for it). */
   auctionRunning?: boolean;
-}> = ({ tournamentId, live, teams, path, auctionRunning = false }) => {
+  /** A player is in the auction ring: the group draw is refused until they are sold or unsold. */
+  ringBusy?: boolean;
+}> = ({ tournamentId, live, teams, path, auctionRunning = false, ringBusy = false }) => {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<null | 'finish' | 'reset'>(null);
+  const autopilot = useDemoAutopilot();
   const teamsById = Object.fromEntries(teams.map(t => [t.id, t]));
   const nameOf = (id: string) => teamsById[id]?.name ?? 'Team';
   const { format } = live;
@@ -71,6 +96,7 @@ export const TournamentPanel: React.FC<{
     try {
       setBusy(true);
       setProblem(null);
+      if (op === 'draw_start') stopDemoAutopilot();
       await drawCommand(tournamentId, op, body);
       setConfirm(null);
     } catch (err) {
@@ -111,14 +137,29 @@ export const TournamentPanel: React.FC<{
                 Start {first} draw
               </span>
             }
-            sub={auctionRunning ? 'after the auction' : first === 'group' ? `${teams.length} teams into ${format.groups} groups, live on the big screen` : modeText}
-            disabled={busy || teams.length < 2}
+            sub={ringBusy ? 'a player is in the ring' : auctionRunning ? 'the auction is still open' : first === 'group' ? `${teams.length} teams into ${format.groups} groups, live on the big screen` : modeText}
+            disabled={busy || teams.length < 2 || ringBusy}
             onClick={() => void run('draw_start', { kind: first })}
             className="!h-16 shrink-0"
             labelClass={btnLabel}
             data-testid="draw-start"
           />
-        ) : (
+        ) : null}
+        {first && autopilot && (
+          <p className="text-sm text-muted" data-testid="draw-autopilot">
+            The demo autopilot is running the auction.{' '}
+            <button type="button" className="font-semibold text-ink underline underline-offset-4" onClick={stopDemoAutopilot} data-testid="autopilot-stop">
+              Stop it
+            </button>{' '}
+            to take over.
+          </p>
+        )}
+        {first && ringBusy && (
+          <p className="text-sm text-muted" data-testid="draw-blocked">
+            A player is still in the auction ring. Sell them or mark them unsold on the In ring tab, then start the draw.
+          </p>
+        )}
+        {!first && (
           <p className="text-sm">
             Generate the league fixtures on the{' '}
             <Link to={path('/admin/fixtures')} className="underline underline-offset-4">
