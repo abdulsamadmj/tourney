@@ -9,3 +9,6 @@ export { numberWords } from './numbers';
 export { rankVoices, pickVoice, voiceScore, MALE_VOICE_ORDER, type VoiceLike } from './voices';
 export { useAnnouncer, useAnnouncerState, SOLD_DELAY_MS, type UseAnnouncerOptions } from './useAnnouncer';
 export { NarratorToggle, TEST_LINE, type NarratorToggleProps } from './NarratorToggle';
+export * from './matchScript';
+export { narrationFor, eventMoment, statusMoment, emitNarration, onNarration, cleanNote, pensAfter, type TournamentNarration, type NarrationNames, type PlannedLine } from './matchNarration';
+export { useMatchNarration, type UseMatchNarrationOptions } from './useMatchNarration';

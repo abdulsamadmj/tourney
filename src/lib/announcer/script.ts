@@ -18,6 +18,7 @@
  */
 import type { CalloutId, Cue, CueData, CueForm, IntensityLevel } from '@/features/auction/live/intensity';
 import { numberWords } from './numbers';
+import type { MatchMomentId } from './matchScript';
 
 export type PositionCode = 'GK' | 'DEF' | 'MID' | 'FWD' | 'ALL_ROUNDER' | string;
 
@@ -441,7 +442,8 @@ export interface Line {
    * can be rendered ahead. Lines without "|" are one part.
    */
   parts: string[];
-  moment: ScriptMoment;
+  /** The moment it was built for (auction script, or the match-day script: matchScript.ts). */
+  moment: ScriptMoment | MatchMomentId;
   /** Delivery speed (1 = normal). */
   speed: number;
   /** Short form from parts that are usually rendered already (sold: "Sold!" + the price). */
