@@ -157,7 +157,7 @@
   --badge-max-w: 100%;
   --badge-max-h: 100%;
   /* the champion hidden: a black shape with a rim of light */
-  filter: blur(0.5vh) brightness(0) drop-shadow(0 0 1px color-mix(in srgb, var(--accent) 90%, #fff)) drop-shadow(0 0 1.5px color-mix(in srgb, var(--accent) 80%, #fff));
+  filter: blur(0.9vh) brightness(0) drop-shadow(0 0 1px color-mix(in srgb, var(--accent) 90%, #fff)) drop-shadow(0 0 1.5px color-mix(in srgb, var(--accent) 80%, #fff));
 }
 .rf-sil-crest[data-badge-shape='wide'] { width: 150%; --badge-max-w: 150%; }
 /* a back light behind the hidden champion */
