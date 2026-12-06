@@ -41,6 +41,11 @@ interface Env {
   TG_WEBHOOK_SECRET?: string;
   TG_BOT_USERNAME?: string;
   /**
+   * Shared secret of the read-only linked-device listener (tools/wa-listener) that posts WhatsApp
+   * messages to /api/webhooks/bridge instead of the Cloud API. Unset: the bridge answers 503.
+   */
+  WA_BRIDGE_TOKEN?: string;
+  /**
    * Tests only: 'on' maps `<label>.loop<port>.storage-fake.dev` storage endpoints to a fake S3
    * server on 127.0.0.1 (worker/storage/loopback.ts). Honoured only when the request host is
    * localhost. Never set in wrangler.jsonc.

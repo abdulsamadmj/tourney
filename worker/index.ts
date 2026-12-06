@@ -196,6 +196,7 @@ route('GET', '/api/tournaments/:id/funding/donations/:donationId/screenshot', fu
 route('GET', '/api/webhooks/whatsapp', funding.whatsappVerify);
 route('POST', '/api/webhooks/whatsapp', funding.whatsappWebhook);
 route('POST', '/api/webhooks/telegram', funding.telegramWebhook);
+route('POST', '/api/webhooks/bridge', funding.bridgeWebhook);
 
 // Fixtures and matches
 route('GET', '/api/tournaments/:id/matches', matches.matches);

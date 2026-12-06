@@ -34,6 +34,7 @@ import { requireTournamentRole, visibleTournament, type Ctx } from '../context';
 import { badRequest, conflict, json, notFound, nowIso, readJson, str, int, HttpError } from '../http';
 import {
   downloadWhatsAppMedia,
+  proofFromBytes,
   sendWhatsAppText,
   tgAnswer,
   tgEscape,
@@ -491,19 +492,40 @@ async function handleClaimMessage(env: Env, s: SettingsRow, m: WaMessage, profil
   else if (m.type === 'image' && m.image) [media, text] = [m.image, m.image.caption ?? ''];
   else if (m.type === 'document' && m.document && /^(image\/|application\/pdf)/.test(m.document.mime_type ?? '')) [media, text] = [m.document, m.document.caption ?? ''];
   else return;
+  await ingestClaim(env, s, {
+    from: m.from,
+    text,
+    profileName,
+    phoneNumberId,
+    loadProof: media ? () => downloadWhatsAppMedia(env, media.id) : null,
+  });
+}
 
+/** One incoming WhatsApp message, from the Cloud API webhook or the local bridge. */
+interface ClaimInput {
+  /** Donor's WhatsApp number, digits only. */
+  from: string;
+  text: string;
+  profileName: string | null;
+  /** Cloud API number it reached (enables the thank-you reply); null for the read-only bridge. */
+  phoneNumberId: string | null;
+  loadProof: (() => Promise<Proof>) | null;
+}
+
+async function ingestClaim(env: Env, s: SettingsRow, input: ClaimInput): Promise<void> {
+  const { from, text, profileName, phoneNumberId } = input;
   const utr = parseUtr(text);
   // Ordinary chat on the business number: not a payment claim.
-  if (!utr && !media) return;
+  if (!utr && !input.loadProof) return;
   const amount = parseAmount(text);
   const askedName = parseName(text);
   const db = env.DB;
 
   let proof: Proof | null = null;
   let screenshotKey: string | null = null;
-  if (media) {
+  if (input.loadProof) {
     try {
-      proof = await downloadWhatsAppMedia(env, media.id);
+      proof = await input.loadProof();
       screenshotKey = `private/funding/${s.tournament_id}/${crypto.randomUUID()}.${proof.ext}`;
       await env.MEDIA.put(screenshotKey, proof.bytes, { httpMetadata: { contentType: proof.contentType } });
     } catch (e) {
@@ -520,7 +542,7 @@ async function handleClaimMessage(env: Env, s: SettingsRow, m: WaMessage, profil
       `SELECT * FROM donations WHERE tournament_id = ? AND sender = ? AND status = 'pending' AND created_at > ?
         ORDER BY id DESC LIMIT 1`,
     )
-    .bind(s.tournament_id, m.from, since)
+    .bind(s.tournament_id, from, since)
     .first<DonationRow>();
   const mergeable = open && !(utr && open.utr && open.utr !== utr) && !(screenshotKey && open.screenshot_key);
 
@@ -556,7 +578,7 @@ async function handleClaimMessage(env: Env, s: SettingsRow, m: WaMessage, profil
         `INSERT INTO donations (tournament_id, utr, dup_utr, amount_paise, display_name, sender, phone_number_id, screenshot_key, message)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
       )
-      .bind(s.tournament_id, u, dup, amount, askedName ?? publicName(profileName), m.from, phoneNumberId, screenshotKey, message)
+      .bind(s.tournament_id, u, dup, amount, askedName ?? publicName(profileName), from, phoneNumberId, screenshotKey, message)
       .first<DonationRow>();
     return row!;
   };
@@ -571,6 +593,88 @@ async function handleClaimMessage(env: Env, s: SettingsRow, m: WaMessage, profil
   }
   log('funding_claim', { tournament_id: s.tournament_id, donation: d.id, merged: !!mergeable, utr: !!d.utr, dup: !!d.dup_utr, proof: !!screenshotKey });
   await notifyOrganiser(env, s, d, mergeable ? 'Claim updated' : 'New payment claim', proof);
+}
+
+// Local WhatsApp bridge -------------------------------------------------------------------
+
+/** Base64 screenshots up to PROOF_MAX_BYTES plus JSON overhead. */
+const BRIDGE_MAX_BODY = 8 * 1024 * 1024;
+
+interface BridgeMessage {
+  /** The linked WhatsApp account's own number, digits only: matched against funding_settings.whatsapp_display. */
+  account?: string;
+  id?: string;
+  from?: string;
+  text?: string;
+  profile_name?: string | null;
+  media?: { mime?: string; data?: string } | null;
+}
+
+/**
+ * POST /api/webhooks/bridge: one message from the read-only linked-device listener on the
+ * organiser's machine (tools/wa-listener). It already dropped everything that is not a direct
+ * message with a UTR or an image / PDF. Authenticated with WA_BRIDGE_TOKEN (X-Bridge-Token).
+ * Answers after the claim is stored, so the listener can retry a failure.
+ */
+export async function bridgeWebhook(c: Ctx): Promise<Response> {
+  const token = c.env.WA_BRIDGE_TOKEN;
+  if (!token) return new Response('Not configured', { status: 503 });
+  const given = c.request.headers.get('x-bridge-token') ?? '';
+  if (!(await sameSecret(given, token))) return new Response('Forbidden', { status: 403 });
+  if (Number(c.request.headers.get('content-length') ?? '0') > BRIDGE_MAX_BODY) return new Response('Too large', { status: 413 });
+  const raw = await c.request.text();
+  if (raw.length > BRIDGE_MAX_BODY) return new Response('Too large', { status: 413 });
+  let m: BridgeMessage;
+  try {
+    m = JSON.parse(raw) as BridgeMessage;
+  } catch {
+    return new Response('Bad JSON', { status: 400 });
+  }
+  const account = (m.account ?? '').replace(/\D/g, '');
+  const from = (m.from ?? '').replace(/\D/g, '');
+  if (!account || !from || !m.id || m.id.length > 200) return json({ error: 'account, from and id are required', code: 'bad_request' }, 400);
+
+  const s = await c.env.DB.prepare("SELECT * FROM funding_settings WHERE enabled = 1 AND replace(whatsapp_display, '+', '') = ?")
+    .bind(account)
+    .first<SettingsRow>();
+  if (!s) return json({ error: 'No tournament collects on this WhatsApp number (Admin → Funding: WhatsApp number).', code: 'unknown_account' }, 404);
+
+  const fresh = await c.env.DB.prepare('INSERT OR IGNORE INTO funding_events (id) VALUES (?)').bind(`bridge:${m.id}`).run();
+  if (!fresh.meta.changes) return json({ ok: true, duplicate: true });
+
+  const media = m.media?.data ? m.media : null;
+  try {
+    await ingestClaim(c.env, s, {
+      from,
+      text: (m.text ?? '').slice(0, 4000),
+      profileName: m.profile_name ?? null,
+      phoneNumberId: null,
+      loadProof: media ? async () => proofFromBytes(base64Bytes(media.data!), media.mime ?? '') : null,
+    });
+  } catch (e) {
+    // Let the listener retry: forget the event id.
+    await c.env.DB.prepare('DELETE FROM funding_events WHERE id = ?').bind(`bridge:${m.id}`).run();
+    throw e;
+  }
+  return json({ ok: true });
+}
+
+function base64Bytes(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+/** Constant-time comparison via HMAC digests (equal length whatever the input). */
+async function sameSecret(a: string, b: string): Promise<boolean> {
+  const key = await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const [x, y] = await Promise.all([a, b].map(v => crypto.subtle.sign('HMAC', key, new TextEncoder().encode(v))));
+  const ua = new Uint8Array(x);
+  const ub = new Uint8Array(y);
+  let diff = 0;
+  for (let i = 0; i < ua.length; i++) diff |= ua[i] ^ ub[i];
+  return diff === 0;
 }
 
 // Telegram webhook -----------------------------------------------------------------------

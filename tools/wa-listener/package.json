@@ -1,0 +1,19 @@
+{
+  "name": "tourney-wa-listener",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Read-only WhatsApp linked device that forwards payment claims to the Tourney Worker (docs/cloudflare/FUNDING.md)",
+  "type": "module",
+  "main": "listener.mjs",
+  "scripts": {
+    "start": "node listener.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.1.0",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

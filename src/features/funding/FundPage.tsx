@@ -118,6 +118,7 @@ export const FundPage: React.FC = () => {
             {data.upi_id && (
               <div className="shrink-0 self-center rounded-lg overflow-hidden">
                 <QrCode value={upiPayLink(data.upi_id, data.payee_name, `${tournament.name} fund`)} size={176} title={`Pay ${data.upi_id} with any UPI app`} />
+                <p className="mt-2 text-center text-xs text-muted">Scan with GPay, PhonePe, Paytm or any UPI app</p>
               </div>
             )}
             <ol className="flex flex-col gap-3 text-sm list-decimal pl-5">

@@ -77,6 +77,30 @@ using the phone app; a plain personal WhatsApp account cannot.
    to the app. Meta's WhatsApp Business Tools MCP (`whatsapp_biz_configure_webhooks`,
    `whatsapp_biz_subscribe_webhook`) can do this from Claude Code.
 
+### 3b. Or: the local read-only listener (no Meta app)
+
+Instead of the Cloud API, `tools/wa-listener` links to the organiser's WhatsApp (Business app or
+personal) as a linked device, like WhatsApp Web, and posts possible claims to
+`POST /api/webhooks/bridge`. The phone keeps working normally.
+
+- Read-only: it sends no messages, no read receipts and no "online" presence, so the phone keeps
+  its notifications. Donors get no automatic thank-you on this path.
+- Only direct messages with a 12-digit UTR or an image / PDF leave the machine.
+- Unofficial (Baileys): against WhatsApp's terms, with a small risk of the number being restricted.
+- The machine must be on; messages that arrive while it is off are picked up when it reconnects.
+- Claims go to the tournament whose **WhatsApp number for proofs** (Admin → Funding) is the
+  linked account's number.
+
+```
+npx wrangler secret put WA_BRIDGE_TOKEN        # random, e.g. openssl rand -hex 32
+cd tools/wa-listener && npm install
+# %USERPROFILE%\.spacebar-wa\config.json:
+#   { "workerUrl": "https://tourney.samadmj4.workers.dev", "token": "<WA_BRIDGE_TOKEN>" }
+npm start                                       # scan qr.png: WhatsApp > Linked devices > Link a device
+```
+
+Unlink from the phone (Linked devices) or delete `%USERPROFILE%\.spacebar-wa\auth` to stop it.
+
 ### 4. Deploy
 
 ```

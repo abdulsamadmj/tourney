@@ -35,6 +35,15 @@ export async function validMetaSignature(raw: string, header: string | null, app
   return diff === 0;
 }
 
+/** A proof uploaded by the local bridge: only the screenshot types, at most PROOF_MAX_BYTES. */
+export function proofFromBytes(bytes: ArrayBuffer, mime: string): Proof {
+  const contentType = mime.split(';')[0].trim().toLowerCase();
+  const ext = PROOF_TYPES[contentType];
+  if (!ext) throw new Error(`unsupported proof type ${contentType}`);
+  if (bytes.byteLength > PROOF_MAX_BYTES) throw new Error('proof too large');
+  return { bytes, contentType, ext };
+}
+
 /** Download a WhatsApp media object (two steps: look up its URL, then fetch it with the token). */
 export async function downloadWhatsAppMedia(env: Env, mediaId: string): Promise<Proof> {
   const auth = { authorization: `Bearer ${env.WA_ACCESS_TOKEN}` };
