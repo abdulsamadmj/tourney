@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { claimOnce } from '@/lib/sfx/once';
 import type { LiveMatch } from '@/lib/matchday/contract';
-import type { TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
+import type { MatchAnnouncerFlavour, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
 import type { PlayersById } from '@/features/matchday/live/model';
 import { firstRoundWord, podiumOf } from '@/features/tournament/live/visuals/model';
 import { announcerEngine } from './engine';
@@ -22,7 +22,7 @@ export interface UseMatchNarrationOptions {
   /** Voice tuning from the theme (`experience.announcer`: rate / pitch). */
   voice?: { rate?: number; pitch?: number } | null;
   /** The theme's match-day script overrides (`TournamentVisuals.matchAnnouncer`). */
-  flavour?: Partial<MatchScript> | null;
+  flavour?: Partial<MatchScript> | MatchAnnouncerFlavour | null;
 }
 
 /** Delays so a stage line lands with its screen (the board settles first). */
@@ -41,7 +41,7 @@ const isGroupCode = (code: string | null) => !code || /^(G|L)-/i.test(code);
 export function useMatchNarration(o: UseMatchNarrationOptions): void {
   const ctx = o.context ?? 'screen';
   const engine = announcerEngine();
-  const script = useMemo(() => resolveMatchScript(o.flavour), [o.flavour]);
+  const script = useMemo(() => resolveMatchScript(o.flavour as Partial<MatchScript> | null | undefined), [o.flavour]);
   const picker = useMemo(() => new RecentPicker(), []);
   const names = useRef<NarrationNames>({ teams: o.teamsById, players: o.players });
   names.current = { teams: o.teamsById, players: o.players };

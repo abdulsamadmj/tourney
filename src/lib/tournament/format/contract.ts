@@ -1,6 +1,6 @@
 import type React from 'react';
-import type { LiveMatch } from '@/lib/matchday/contract';
-import type { MatchScript } from '@/lib/announcer/matchScript';
+// Relative (the Worker's tsconfig has no `@/` alias); pure types only.
+import type { LiveMatch } from '../../matchday/contract';
 /**
  * Tournament format engine + live draw: shared contract (docs/design/TOURNAMENT_FORMAT.md).
  *
@@ -317,8 +317,14 @@ export interface TournamentVisuals {
   BracketBoard?: React.FC<StageBoardProps>;
   ChampionsBoard?: React.FC<StageBoardProps>;
   LiveMatchBoard?: React.FC<LiveMatchBoardProps>;
-  matchAnnouncer?: Partial<MatchScript>;
+  matchAnnouncer?: MatchAnnouncerFlavour;
 }
+
+/**
+ * Match-day narration overrides: moment id (src/lib/announcer/matchScript.ts MatchMomentId) -> a
+ * function of that moment's context returning line variants. A `Partial<MatchScript>` fits.
+ */
+export type MatchAnnouncerFlavour = { [moment: string]: ((ctx: never) => string[]) | undefined };
 
 /* ------------------------------------------------------------------ client data + commands
  * src/features/tournament/live/useTournamentLive.ts and commands.ts (owned by the engine agent;
