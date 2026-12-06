@@ -130,7 +130,7 @@ export function eventMinute(clock: MatchClock, nowMs: number, cfg?: ClockConfig)
 
 // ---------------------------------------------------------------- live actions
 
-/** The clock-related state of a match row (matches columns of migration 0014). */
+/** The clock-related state of a match row (matches columns of migration 0015). */
 export interface LiveState {
   status: string;
   phase: 'playing' | 'break' | null;

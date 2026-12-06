@@ -16,7 +16,7 @@ import { MatchLineupsSection } from '@/features/matchday/lineup/MatchLineupsSect
 import { EVENT_LABELS } from '@/lib/matchday/events';
 
 
-/** Tags of the common kinds; every other kind (referee console, 0014) uses EVENT_LABELS. */
+/** Tags of the common kinds; every other kind (referee console, 0015) uses EVENT_LABELS. */
 const EVENT_LABEL: Partial<Record<MatchEventType, { label: string; tone: TagTone }>> = {
   goal: { label: 'Goal', tone: 'ink' },
   penalty_goal: { label: 'Penalty', tone: 'ink' },

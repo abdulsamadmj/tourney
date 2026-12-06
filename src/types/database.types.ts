@@ -16,7 +16,7 @@ export type RegistrationStatus = 'pre_registered' | 'auction_pool' | 'withdrawn'
 export type AuctionPlayerStatus = 'upcoming' | 'in_ring' | 'sold' | 'unsold' | 'passed';
 export type MatchStatus = 'scheduled' | 'live' | 'completed' | 'postponed' | 'cancelled';
 export type MatchStage = 'group' | 'quarter_final' | 'semi_final' | 'third_place' | 'final';
-/** match_events.event_type: every MatchEventKind since migration 0014 (src/lib/matchday/contract.ts). */
+/** match_events.event_type: every MatchEventKind since migration 0015 (src/lib/matchday/contract.ts). */
 export type MatchEventType = MatchEventKind;
 export type TournamentFormat = 'round_robin' | 'group_knockout' | 'straight_knockout';
 
@@ -285,7 +285,7 @@ export interface TournamentGroup {
   teams?: Team[];
 }
 
-/** Row of group_teams (position / pot: migration 0013, set by the live group draw). */
+/** Row of group_teams (position / pot: migration 0014, set by the live group draw). */
 export interface GroupTeam {
   id: string;
   group_id: string;
@@ -311,7 +311,7 @@ export interface Match {
   is_knockout: boolean;
   next_match_id: string | null;
   next_match_slot: 'home' | 'away' | null;
-  /** Migration 0013 (src/lib/tournament/format/contract.ts MatchFormatFields); absent on older rows. */
+  /** Migration 0014 (src/lib/tournament/format/contract.ts MatchFormatFields); absent on older rows. */
   code?: string | null;
   round?: number | null;
   home_source?: string | null;
@@ -324,7 +324,7 @@ export interface Match {
   started_at: string | null;
   completed_at: string | null;
   /**
-   * Migration 0014: the referee's clock (src/lib/matchday/contract.ts MatchClock, rules in
+   * Migration 0015: the referee's clock (src/lib/matchday/contract.ts MatchClock, rules in
    * src/lib/matchday/clock.ts). A match at half time is status 'live' with live_phase 'break'.
    * Absent on older rows and other backends.
    */
@@ -347,7 +347,7 @@ export interface MatchEvent {
   id: string;
   match_id: string;
   /**
-   * The team the event belongs to; null for neutral events (kick-off, half time, a note; 0014).
+   * The team the event belongs to; null for neutral events (kick-off, half time, a note; 0015).
    * Own goal: the team of the player who scored it (the goal counts for the other side). The
    * referee API's MatchEventRecord names the credited team instead (src/lib/matchday/events.ts).
    */
@@ -357,7 +357,7 @@ export interface MatchEvent {
   event_type: MatchEventType;
   minute: number;
   description: string | null;
-  /** Migration 0014 (absent on older backends). */
+  /** Migration 0015 (absent on older backends). */
   player_in_id?: string | null;
   period?: number | null;
   note?: string | null;
@@ -387,5 +387,5 @@ export interface StandingsRow {
   points: number;
 }
 
-/** match_lineups (migration 0015) as the API returns it; the shapes live in the match-day contract. */
+/** match_lineups (migration 0016) as the API returns it; the shapes live in the match-day contract. */
 export type { Lineup as MatchLineup, LineupSpot, MatchLineups } from '../lib/matchday/contract';

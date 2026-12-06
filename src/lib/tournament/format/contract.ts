@@ -107,7 +107,7 @@ export type StoredFormat = Partial<FormatConfig>;
 
 /**
  * Where the tournament is, after the auction phases (auctions.phase keeps auction / randomiser /
- * squad_reveal / done). Stored in table tournament_flow (migration 0013), one row per tournament.
+ * squad_reveal / done). Stored in table tournament_flow (migration 0014), one row per tournament.
  */
 export type TournamentStage =
   | 'setup' // before / during the auction
@@ -250,7 +250,7 @@ export type CelebrateAction = 'play' | 'skip';
  * matches (compact) - so the tournament dashboard and captain phones update live.
  * ------------------------------------------------------------------ */
 
-/** Match columns added by migration 0013 (all nullable / defaulted, additive). */
+/** Match columns added by migration 0014 (all nullable / defaulted, additive). */
 export interface MatchFormatFields {
   /** Short code: "G-A-1" (group A, match 1), "SF1", "SF2", "3P", "F", "QF1", "R1-3" (league round). */
   code: string | null;

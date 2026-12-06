@@ -7,7 +7,7 @@ import type { Match, MatchStage } from '@/types/database.types';
 import type { FormatConfig, FormatType, MatchFormatFields, SlotLabel, StoredFormat, Tiebreaker, TournamentStage } from '@/lib/tournament/format/contract';
 import { OWNER_FORMAT } from '@/lib/tournament/format/contract';
 
-/** A match row with the format columns of migration 0013 (present once the engine lands). */
+/** A match row with the format columns of migration 0014 (present once the engine lands). */
 export type FormatMatch = Match & Partial<MatchFormatFields>;
 
 const ORDINAL = ['', 'Winner', 'Runner-up', '3rd', '4th', '5th', '6th'];

@@ -113,9 +113,9 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
   } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
-  // A profile-less invite-link account is a player (0016): who they are, for the player home.
+  // A profile-less invite-link account is a player (0017): who they are, for the player home.
   const player = profile ? null : await playerSessionInfo(db, userId);
-  // A referee account (kind 'captain' without a tournament, 0014): its tournaments. Asked only for
+  // A referee account (kind 'captain' without a tournament, 0015): its tournaments. Asked only for
   // such accounts, so nobody else's session depends on the referee table.
   const refereeTournaments =
     isCaptain && !captainTournament
@@ -253,7 +253,7 @@ export async function invite(c: Ctx): Promise<Response> {
           auction_live: number;
         }>()
     : null;
-  // No profile: a player link (0016 player_accounts), or nothing usable.
+  // No profile: a player link (0017 player_accounts), or nothing usable.
   const player = row && !row.role ? await findPlayerLink(db, row.user_id) : null;
   const state = !row || row.disabled === 1 || (!row.role && !player) ? 'invalid' : inviteState(row, Date.now());
   if (!row || state !== 'active') {
@@ -272,7 +272,7 @@ export async function invite(c: Ctx): Promise<Response> {
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
   const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
-  // A referee link (0014): the referee console of the referee's tournament.
+  // A referee link (0015): the referee console of the referee's tournament.
   const refereeSlug =
     row.role === 'captain' && !row.tournament_slug
       ? ((await db

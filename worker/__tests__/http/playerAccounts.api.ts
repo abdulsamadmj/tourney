@@ -1,5 +1,5 @@
 /**
- * Player module (migrations/0016_player_accounts.sql, worker/routes/players.ts): sign-in links the
+ * Player module (migrations/0017_player_accounts.sql, worker/routes/players.ts): sign-in links the
  * admin copies from the Players page, the player's own photo (the ONLY thing a player can change),
  * the player role refused by every admin and captain route, and the public match stats.
  */

@@ -1,6 +1,6 @@
 /**
  * Who may run a match (docs/design/MATCHDAY.md, roles): the tournament's owner, its co-admins,
- * platform admins, and its active referees (tournament_referees, 0014). A referee account is an
+ * platform admins, and its active referees (tournament_referees, 0015). A referee account is an
  * auth user with a profiles row of kind 'captain' and NO tournament, so every other check in the app
  * (tournamentRole, scopedActor, captain routes, admin routes) gives it nothing; only the routes that
  * call these helpers let it in.

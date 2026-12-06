@@ -15,9 +15,9 @@ Types: `src/lib/matchday/contract.ts`. Builds on the tournament format work
 ## Ownership
 | area | files |
 |---|---|
-| Referee + live match engine | `migrations/0014_match_live.sql`, match live/clock/event routes, AuctionRoom snapshot `liveMatches`, demo store parity, referee invite links, `src/features/referee/**`, `src/lib/matchday/clock.ts`, `src/lib/matchday/events.ts` |
-| Captain lineups | `migrations/0015_lineups.sql`, lineup routes, `src/features/matchday/lineup/**` (LineupPitch, LineupEditor), captain pages |
-| Player module | `migrations/0016_player_accounts.sql`, player links + photo route, `src/features/player/**`, player stats (`src/lib/matchday/stats.ts`), public player page |
+| Referee + live match engine | `migrations/0015_match_live.sql`, match live/clock/event routes, AuctionRoom snapshot `liveMatches`, demo store parity, referee invite links, `src/features/referee/**`, `src/lib/matchday/clock.ts`, `src/lib/matchday/events.ts` |
+| Captain lineups | `migrations/0016_lineups.sql`, lineup routes, `src/features/matchday/lineup/**` (LineupPitch, LineupEditor), captain pages |
+| Player module | `migrations/0017_player_accounts.sql`, player links + photo route, `src/features/player/**`, player stats (`src/lib/matchday/stats.ts`), public player page |
 | Live match screen + narration | `src/features/matchday/live/**` (big screen + phone live match board), `src/lib/announcer` match script, dashboard wiring |
 | Fixture reveal | `src/features/tournament/live/visuals/FixturesReveal*` + theme hooks |
 
@@ -53,7 +53,7 @@ plays it over the groups board / bracket on the big screen and captain phones.
 ## Referee engine (built)
 Rules are pure and shared by the Worker and the offline demo: `src/lib/matchday/clock.ts` (periods,
 minute with stoppage, live actions), `events.ts` (kinds, validation, score, own goals, shoot-out),
-`live.ts` (LiveMatch). Migration `0014_match_live.sql`.
+`live.ts` (LiveMatch). Migration `0015_match_live.sql`.
 
 - `POST /api/matches/:id/live {action}`: `start | pause | resume | half_time | second_half |
   extra_time | shootout | end | reopen`. `end` finalises like `POST /finalize` (a level knockout match
@@ -83,7 +83,7 @@ minute with stoppage, live actions), `events.ts` (kinds, validation, score, own 
   the first snapshot loads, so the moment queue marks the first real snapshot as seen (a reload never
   replays). The referee console reads lineups from the live match too.
 - `LiveMatch.lineups`: the Worker fills them in `loadLiveMatches` (one extra batch, squad-filtered like
-  `GET /lineups`, empty before 0015); the demo in `demoReferee.ts`. A lineup save notifies `matches`,
+  `GET /lineups`, empty before 0016); the demo in `demoReferee.ts`. A lineup save notifies `matches`,
   which rebuilds the snapshot.
 - One clock: the live screen's `features/matchday/live/clock.ts` reads minutes and stoppage through
   the engine's `readClock` (base minute from the clock); timeline minutes read `data.stoppage`;

@@ -127,7 +127,7 @@ export async function getTournament(c: Ctx): Promise<Response> {
   if (!tournament) throw notFound('Tournament not found or private');
   // Disabled by the platform: 403 tournament_disabled for its members, 404 for the public.
   const hidden = viewError(c, tournament);
-  // A referee of this tournament (0014; worker/matchday/access.ts) also sees it while it is private.
+  // A referee of this tournament (0015; worker/matchday/access.ts) also sees it while it is private.
   const referee = mayBeReferee(c) && !tournament.disabled_at ? await isReferee(c.env.DB, c.session!.actor.userId, tournament.id) : false;
   if (hidden && !(referee && hidden.code === 'not_found')) throw hidden.code === 'not_found' ? notFound('Tournament not found or private') : hidden;
   const settings = await findSettings(c.env.DB, tournament.id);

@@ -46,11 +46,11 @@ export type TableName =
   | 'member_invites'
   | 'rate_events'
   | 'email_tokens'
-  // 0013_tournament_format.sql (D1 only)
+  // 0014_tournament_format.sql (D1 only)
   | 'tournament_flow'
-  // 0014_match_live.sql (D1 only)
+  // 0015_match_live.sql (D1 only)
   | 'tournament_referees'
-  // 0015_lineups.sql (D1 only)
+  // 0016_lineups.sql (D1 only)
   | 'match_lineups';
 
 /** Tables added by the multi-tenant migration. They do not exist in the old Supabase project. */
@@ -74,16 +74,16 @@ export const AUCTION_PHASE = ['auction', 'randomiser', 'squad_reveal', 'done'] a
 export const AUCTION_PLAYER_STATUS = ['upcoming', 'in_ring', 'sold', 'unsold', 'passed'] as const;
 export const MATCH_STATUS = ['scheduled', 'live', 'completed', 'postponed', 'cancelled'] as const;
 export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'] as const;
-/** match_events.event_type: every MatchEventKind (0014; src/lib/matchday/contract.ts). The first six are 0001's. */
+/** match_events.event_type: every MatchEventKind (0015; src/lib/matchday/contract.ts). The first six are 0001's. */
 export const MATCH_EVENT_TYPE = [
   'goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution',
   'kickoff', 'half_time', 'full_time', 'penalty_miss', 'second_yellow', 'save', 'chance', 'woodwork',
   'foul', 'corner', 'offside', 'injury', 'shootout_kick', 'pause', 'resume', 'custom',
 ] as const;
-/** matches.live_phase (0014). */
+/** matches.live_phase (0015). */
 export const LIVE_PHASES = ['playing', 'break'] as const;
 export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
-/** tournament_flow.stage (0013; src/lib/tournament/format/contract.ts TournamentStage). */
+/** tournament_flow.stage (0014; src/lib/tournament/format/contract.ts TournamentStage). */
 export const TOURNAMENT_STAGES = ['setup', 'group_draw', 'group_stage', 'knockout_draw', 'knockout', 'league', 'completed'] as const;
 export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
 export const TOURNAMENT_ROLES = ['owner', 'admin'] as const;
@@ -285,7 +285,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     id: text(),
     group_id: ref('tournament_groups'),
     team_id: ref('teams'),
-    // 0013_tournament_format.sql: draw position in the group (A1..A4) and the pot drawn from
+    // 0014_tournament_format.sql: draw position in the group (A1..A4) and the pot drawn from
     position: nint({ min: 1 }),
     pot: nint({ min: 1 }),
   },
@@ -306,7 +306,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     is_knockout: bool(),
     next_match_id: ref('matches', true),
     next_match_slot: ntext({ enum: ['home', 'away'] }),
-    // 0013_tournament_format.sql (src/lib/tournament/format/contract.ts MatchFormatFields)
+    // 0014_tournament_format.sql (src/lib/tournament/format/contract.ts MatchFormatFields)
     code: ntext(),
     round: nint({ min: 1 }),
     home_source: ntext(),
@@ -318,7 +318,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     current_minute: nint({ min: 0 }),
     started_at: nts(),
     completed_at: nts(),
-    // 0014_match_live.sql (src/lib/matchday/contract.ts MatchClock)
+    // 0015_match_live.sql (src/lib/matchday/contract.ts MatchClock)
     clock_period: nint({ min: 1, max: 5 }),
     clock_running: bool(),
     clock_started_at: nts(),
@@ -332,14 +332,14 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
   match_events: {
     id: text(),
     match_id: ref('matches'),
-    // Nullable since 0014 (neutral events: kick-off, half time, notes).
+    // Nullable since 0015 (neutral events: kick-off, half time, notes).
     team_id: ref('teams', true),
     player_id: ref('players', true),
     assist_player_id: ref('players', true),
     event_type: text({ enum: MATCH_EVENT_TYPE }),
     minute: int({ min: 0 }),
     description: ntext(),
-    // 0014_match_live.sql
+    // 0015_match_live.sql
     player_in_id: ref('players', true),
     period: nint({ min: 1, max: 5 }),
     note: ntext(),
@@ -382,7 +382,7 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     celebrate_at: nts(),
     updated_at: ts(),
   },
-  // 0015_lineups.sql: starters [{player_id, x, y}], bench [player_id] (src/lib/matchday/contract.ts Lineup)
+  // 0016_lineups.sql: starters [{player_id, x, y}], bench [player_id] (src/lib/matchday/contract.ts Lineup)
   match_lineups: {
     match_id: ref('matches'),
     team_id: ref('teams'),

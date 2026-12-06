@@ -8,7 +8,7 @@
  * A tournament disabled by the platform (tournaments.disabled_at) is invisible (404) to everyone but a
  * platform admin, and its members get 403 `tournament_disabled` (AUTH_PLATFORM_PLAN.md 3.4).
  * profiles.role is only the account kind ('admin' = organiser account, 'captain' = invite-link
- * account); it grants nothing by itself. A player account (0016, Actor role 'player') has no
+ * account); it grants nothing by itself. A player account (0017, Actor role 'player') has no
  * profile and no tournament role: it can read its tournament (isPlayerOf) and change its own photo.
  */
 import type { SessionInfo, Actor, TournamentRole } from './auth/session';
@@ -124,7 +124,7 @@ export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'> & { disa
 }
 
 /**
- * A player account of this tournament (0016 player_accounts). Read access only: a player sees their
+ * A player account of this tournament (0017 player_accounts). Read access only: a player sees their
  * private tournament like the public sees a public one, and has no EffectiveRole (tournamentRole is
  * null), so no write route, phone scope or AuctionRoom actor ever accepts them.
  */

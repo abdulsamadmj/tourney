@@ -23,7 +23,7 @@ export const BA_COOKIE = 'tf.session_token';
 export const BA_COOKIE_SECURE = `__Secure-${BA_COOKIE}`;
 
 /**
- * Account kind: profiles.role, or 'player' for a player account (0016 player_accounts: an auth user
+ * Account kind: profiles.role, or 'player' for a player account (0017 player_accounts: an auth user
  * with no profile, linked to one players row). 'player' matches no `role === 'admin' | 'captain'`
  * check anywhere, so it grants nothing beyond worker/routes/players.ts.
  */
@@ -361,8 +361,8 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
 }
 
 /**
- * The player a profile-less account is (player_accounts, 0016), with its tournament and whether the
- * platform disabled that tournament. Null when there is no link, or before 0016 is applied (the
+ * The player a profile-less account is (player_accounts, 0017), with its tournament and whether the
+ * platform disabled that tournament. Null when there is no link, or before 0017 is applied (the
  * table is missing: captains and organisers never get here, so they are unaffected either way).
  */
 export async function findPlayerLink(

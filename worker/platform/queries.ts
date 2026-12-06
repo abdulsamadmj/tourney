@@ -288,7 +288,7 @@ export interface UserSqlRow {
   providers: string | null;
   owned_count: number;
   co_admin_count: number;
-  /** 0016 player link account / 0014 referee account (USER_SELECT). */
+  /** 0017 player link account / 0015 referee account (USER_SELECT). */
   is_player?: number | null;
   is_referee?: number | null;
 }

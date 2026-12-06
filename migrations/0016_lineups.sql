@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Captain lineups (docs/design/MATCHDAY.md; types in src/lib/matchday/contract.ts Lineup).
--- Additive only: one new table. Safe on a live database with data; does not depend on 0014.
+-- Additive only: one new table. Safe on a live database with data; does not depend on 0015.
 --
 -- One row per team per match, written whole by PUT /api/matches/:id/lineups/:teamId (that team's
 -- captain or a tournament admin; worker/routes/lineups.ts). Players are placed freely on a vertical

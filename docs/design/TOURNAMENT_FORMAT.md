@@ -51,7 +51,7 @@ Unknown teams show their source label (`1A`, `W:SF1`, `L:SF2`).
 
 ## 3. Stage flow
 
-`tournament_flow.stage` (migration 0013): `setup` → `group_draw` → `group_stage` → `knockout_draw` →
+`tournament_flow.stage` (migration 0014): `setup` → `group_draw` → `group_stage` → `knockout_draw` →
 `knockout` → `completed` (league: `setup` → `league` → `completed`; knockout only: `setup` →
 `knockout_draw` → `knockout`). The auction phases (`auctions.phase`) are unchanged and run inside
 `setup`.

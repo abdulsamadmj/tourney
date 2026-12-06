@@ -1,5 +1,5 @@
 /**
- * Captain lineups (docs/design/MATCHDAY.md, migrations/0015_lineups.sql).
+ * Captain lineups (docs/design/MATCHDAY.md, migrations/0016_lineups.sql).
  *
  *   GET /api/matches/:id/lineups           both teams' lineups + both squads (MatchLineups); the
  *                                          tournament's visibility, nothing private (no phones)

@@ -62,7 +62,7 @@ export async function flow(c: Ctx, p: Record<string, string>): Promise<Response>
 const MATCH_CREATE_FIELDS = [
   'group_id', 'home_team_id', 'away_team_id', 'stage', 'match_number', 'scheduled_at', 'status', 'venue',
   'is_knockout', 'next_match_id', 'next_match_slot',
-  // 0013 (MatchFormatFields)
+  // 0014 (MatchFormatFields)
   'code', 'round', 'home_source', 'away_source', 'loser_next_match_id', 'loser_next_match_slot',
 ] as const;
 
