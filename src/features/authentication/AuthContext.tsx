@@ -51,8 +51,24 @@ const DEMO_COADMIN_PROFILE: Profile = {
 };
 
 /** Demo roles: `?as=`, the saved `tinker_demo_role`, and switchDemoRole(). */
-export type DemoRole = UserRole | 'coadmin' | 'spectator';
-const DEMO_ROLES: readonly string[] = ['admin', 'coadmin', 'captain', 'spectator'];
+export type DemoRole = UserRole | 'coadmin' | 'spectator' | 'referee';
+const DEMO_ROLES: readonly string[] = ['admin', 'coadmin', 'captain', 'spectator', 'referee'];
+
+/**
+ * Demo referee (`?as=referee`, docs/design/MATCHDAY.md): like a referee link account, kind 'captain'
+ * with no tournament; referees the seeded tournament (src/lib/supabase/dataService.ts legacyViewer).
+ */
+const DEMO_REFEREE_PROFILE: Profile = {
+  id: '00000000-0000-0000-0000-000000000002',
+  display_name: 'Demo Referee',
+  email: null,
+  avatar_url: null,
+  role: 'captain',
+  phone: null,
+  tournament_id: null,
+  created_at: new Date().toISOString(),
+  updated_at: new Date().toISOString(),
+};
 
 const DEMO_CAPTAIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -94,6 +110,8 @@ interface AuthContextType {
   memberships: Membership[];
   /** The tournament a captain account belongs to. */
   captainTournament: { id: string; slug: string; name: string } | null;
+  /** Tournaments a referee account referees (its sign-in link; demo `?as=referee`). Empty otherwise. */
+  refereeTournaments: { id: string; slug: string; name: string }[];
   /** Platform configuration (sign-up mode, default tournament, limits, Google). */
   config: AppConfig;
   /** Set while a platform admin views the app as another user (read-only). Null otherwise. */
@@ -144,6 +162,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [captainTeam, setCaptainTeam] = useState<Team | null>(null);
   const [workerMemberships, setWorkerMemberships] = useState<Membership[]>([]);
   const [workerCaptainTournament, setWorkerCaptainTournament] = useState<SessionPayload['captainTournament']>(null);
+  const [workerRefereeTournaments, setWorkerRefereeTournaments] = useState<NonNullable<SessionPayload['refereeTournaments']>>([]);
   const [remoteConfig, setRemoteConfig] = useState<AppConfig | null>(null);
   const [impersonation, setImpersonation] = useState<ImpersonationInfo | null>(null);
   const [supabaseMemberships, setSupabaseMemberships] = useState<Membership[]>([]);
@@ -181,6 +200,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setProfile(signedIn ? s.profile : null);
     setCaptainTeam(captain ? s.captainTeam : null);
     setWorkerCaptainTournament(captain ? (s.captainTournament ?? null) : null);
+    setWorkerRefereeTournaments(signedIn ? (s.refereeTournaments ?? []) : []);
     setWorkerMemberships(signedIn && !captain ? (s.memberships ?? []) : []);
     setImpersonation(signedIn ? (s.impersonation ?? null) : null);
     if (s.config) setRemoteConfig(s.config);
@@ -244,6 +264,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const saved = asParam && DEMO_ROLES.includes(asParam) ? asParam : localStorage.getItem('tinker_demo_role');
       if (saved === 'captain') {
         setProfile(DEMO_CAPTAIN_PROFILE);
+      } else if (saved === 'referee') {
+        setProfile(DEMO_REFEREE_PROFILE);
       } else if (saved === 'coadmin') {
         setProfile(DEMO_COADMIN_PROFILE);
       } else if (saved === 'spectator') {
@@ -402,6 +424,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCaptainTeam(null);
     setWorkerMemberships([]);
     setWorkerCaptainTournament(null);
+    setWorkerRefereeTournaments([]);
     setImpersonation(null);
     setSupabaseMemberships([]);
     if (DEMO_ACTIVE) localStorage.removeItem('tinker_demo_role');
@@ -419,6 +442,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else if (newRole === 'captain') {
       setProfile(DEMO_CAPTAIN_PROFILE);
       localStorage.setItem('tinker_demo_role', 'captain');
+    } else if (newRole === 'referee') {
+      setProfile(DEMO_REFEREE_PROFILE);
+      setCaptainTeam(null);
+      localStorage.setItem('tinker_demo_role', 'referee');
     } else {
       setProfile(null);
       setCaptainTeam(null);
@@ -428,7 +455,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const role = profile?.role ?? null;
   const isOrganiser = role === 'admin';
-  const isCaptain = role === 'captain';
+  const demoReferee = !CLOUDFLARE && profile?.id === DEMO_REFEREE_PROFILE.id;
+  const isCaptain = role === 'captain' && !demoReferee;
   const isDemoMode = DEMO_ACTIVE && !isConfigured;
   const offlineDemo = !isConfigured; // demo store (with or without role switching)
 
@@ -443,6 +471,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             email: profile.email,
             // Demo co-admin: admin (not owner) of every demo tournament.
             ...(profile.id === DEMO_COADMIN_PROFILE.id ? { tournamentRole: 'admin' as const } : {}),
+            // Demo referee: referees the seeded tournament, no captain or admin rights.
+            ...(profile.id === DEMO_REFEREE_PROFILE.id ? { referee: true } : {}),
           }
         : null,
     );
@@ -462,6 +492,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     : offlineDemo && isCaptain
       ? DEMO_CAPTAIN_TOURNAMENT
       : null; // Supabase: one tournament, reached through config.default_tournament_slug
+  const refereeTournaments = CLOUDFLARE ? workerRefereeTournaments : demoReferee ? [DEMO_CAPTAIN_TOURNAMENT] : [];
   const config: AppConfig = offlineDemo ? DEMO_CONFIG : (remoteConfig ?? FALLBACK_CONFIG);
   // Phase 2 account facts exist on the Cloudflare session only; elsewhere they are false.
   const accountFacts = CLOUDFLARE ? (user as Partial<NonNullable<SessionPayload['user']>> | null) : null;
@@ -478,6 +509,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role,
         memberships,
         captainTournament,
+        refereeTournaments,
         config,
         impersonation: CLOUDFLARE ? impersonation : null,
         isPlatformAdmin,

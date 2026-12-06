@@ -58,6 +58,8 @@ import {
   TIMER_SECONDS_MIN,
 } from '@/lib/tournament/limits';
 import { allocateRandomly, fairShuffle } from '@/lib/auction/randomiser';
+import { createDemoMatchday } from '@/lib/matchday/demoReferee';
+import { clockConfig } from '@/lib/matchday/clock';
 import { buildWrapped } from '@/lib/auction/wrapped';
 import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '@/lib/tournament/wrappedSettings';
 import { buildReplayTimeline, type ReplayTimeline } from '@/lib/auction/replay';
@@ -631,6 +633,8 @@ export interface LegacyAccount {
    * cannot change the link or visibility, delete, or create.
    */
   tournamentRole?: TournamentRole;
+  /** Demo referee (`?as=referee`): referees the seeded tournament only (docs/design/MATCHDAY.md). */
+  referee?: boolean;
 }
 
 let legacyAccount: LegacyAccount | null = null;
@@ -650,6 +654,7 @@ async function legacyViewer(tournamentId: string): Promise<TournamentViewer> {
   if (!legacyAccount) return { role: null, team_id: null };
   const organiserRole = demoTournamentRole();
   if (organiserRole) return { role: organiserRole, team_id: null };
+  if (legacyAccount.referee) return tournamentId === DEFAULT_TOURNAMENT_ID ? { role: null, team_id: null, referee: true } : { role: null, team_id: null };
   if (isSupabaseConfigured()) {
     const { data } = await supabase
       .from('teams')
@@ -1237,6 +1242,24 @@ function demoFinalize(
   }
   if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now };
 }
+
+/**
+ * The offline demo's referee API (docs/design/MATCHDAY.md): same rules and shapes as
+ * worker/routes/referee.ts (src/lib/matchday/demoReferee.ts). The demo admins run every tournament;
+ * the demo referee (`?as=referee`) the seeded one.
+ */
+export const demoMatchday = createDemoMatchday<LocalSlice>({
+  slice: id => localStore.slice(id),
+  sliceWithMatch: matchId => localStore.sliceWith(x => x.matches.some(m => m.id === matchId)),
+  save: s => localStore.saveToStorage(s),
+  role: tid => (demoTournamentRole() ? 'admin' : legacyAccount?.referee && tid === DEFAULT_TOURNAMENT_ID ? 'referee' : null),
+  finalize: (s, id, home, away, pens) => demoFinalize(s, id, home, away, pens),
+  clockConfig: s =>
+    clockConfig({ matchMinutes: demoFormat(s).schedule.matchMinutes, halfMinutes: s.settings.half_duration_minutes, settingsMatchMinutes: s.settings.match_duration_minutes }),
+  error: (status, code, message) => new LocalDemoError(status, code, message),
+  newId: prefix => rowId(prefix),
+  origin: () => (typeof window !== 'undefined' ? window.location.origin : ''),
+});
 
 /** A team with its squad (members[].player), for match rows (the scorer lists them). */
 function demoSquad(s: LocalSlice, teamId: string | null): Team | undefined {
