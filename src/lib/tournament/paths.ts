@@ -21,7 +21,7 @@ export function tPath(slug: string, sub?: string): string {
 }
 
 /** First path segments of the old flat routes, each now under `/t/:slug`. */
-export const LEGACY_SECTIONS = ['auction', 'fixtures', 'standings', 'teams', 'matches', 'admin', 'captain'] as const;
+export const LEGACY_SECTIONS = ['auction', 'live', 'fixtures', 'standings', 'teams', 'matches', 'admin', 'captain'] as const;
 
 /** Whether `pathname` is one of the old flat tournament routes. */
 export function isLegacyPath(pathname: string): boolean {

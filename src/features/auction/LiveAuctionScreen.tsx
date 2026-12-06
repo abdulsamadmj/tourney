@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTheme } from '@/theme/ThemeProvider';
 import { DemoDock } from '@/lib/demo/DemoDock';
@@ -25,6 +25,9 @@ import { CommentaryCredit } from './CommentaryCredit';
 import { RoundsStage, phaseOf, useDeployReload } from './rounds';
 import { useSoundboardSfx } from './useSoundboardSfx';
 import { WRAPPED_LINK_H, WrappedLink, WrappedQrBadge, wrappedAsLink, wrappedQrPlacement } from './wrapped/WrappedLinks';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { isTournamentScreenStage } from '@/features/tournament/live/visuals';
+import { TournamentLiveScreen } from './TournamentLiveScreen';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -196,10 +199,30 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
   );
 };
 
-/** Public full-viewport auction screen (/auction): the stage, fed by the live auction. */
+/**
+ * The tournament dashboard (big screen, `/t/:slug/live`), public. The screen follows the
+ * tournament: while it is in `setup` (tournament_flow.stage) the auction stage as always (auction,
+ * randomiser round, squad reveal by auctions.phase); from the group draw on, the tournament screens
+ * (live draws, groups board, bracket, champions: TournamentLiveScreen).
+ */
 export const LiveAuctionScreen: React.FC = () => {
   const live = useLiveAuction();
-  return <LiveAuctionStage live={live} />;
+  const tournamentId = useOptionalTournament()?.tournament.id;
+  const tournament = useTournamentLive(tournamentId);
+  const stage = tournament.flow?.stage ?? 'setup';
+  // Until the tournament's stage is known the auction stage shows its loader (never a flash of the
+  // auction floor before the draw).
+  const waiting = !live.loading && tournament.loading;
+  const auctionLive = useMemo(() => (waiting ? { ...live, loading: true } : live), [live, waiting]);
+  if (!live.loading && !tournament.loading && isTournamentScreenStage(stage)) return <TournamentLiveScreen live={live} tournament={tournament} />;
+  return <LiveAuctionStage live={auctionLive} />;
+};
+
+/** The old big-screen URL `/t/:slug/auction` (shared links, kiosks): to `/t/:slug/live`, query string and hash kept. */
+export const AuctionToLiveRedirect: React.FC = () => {
+  const location = useLocation();
+  const path = useTournamentPath();
+  return <Navigate to={`${path('/live')}${location.search}${location.hash}`} replace state={location.state} />;
 };
 
 export default LiveAuctionScreen;

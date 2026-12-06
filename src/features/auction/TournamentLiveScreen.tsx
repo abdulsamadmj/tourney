@@ -1,0 +1,75 @@
+import React from 'react';
+import { Link } from 'react-router-dom';
+import type { TournamentLive } from '@/lib/tournament/format/contract';
+import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { TournamentStage } from '@/features/tournament/live/visuals';
+import { DemoDock } from '@/lib/demo/DemoDock';
+import { PUBLIC_DEMO } from '@/lib/demoFlags';
+import { SoundToggle, SoundUnlockHint } from '@/lib/sfx';
+import { useBadgePreload, useKiosk, usePrefersReducedMotion, useStageSize, type LiveAuctionState } from './live';
+import { roundsVariantOf } from './live/useStageSize';
+import { useDeployReload } from './rounds';
+import { useChromeActive } from './LiveAuctionScreen';
+
+/**
+ * The tournament dashboard after the auction (big screen, `/t/:slug/live`): the live draws, the
+ * groups board, the bracket and the champions (TournamentStage), with the stage's chrome: a sound
+ * toggle on pointer activity (kiosk: the first-gesture hint), the reload on a new deploy while no
+ * reveal is playing, the demo badge / dock and a tiny link home. Portrait screens get the phone
+ * layout. Teams (names, colours, logos) come from the live auction snapshot.
+ */
+export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament: TournamentLive }> = ({ live, tournament }) => {
+  const path = useTournamentPath();
+  useBadgePreload(live.teams);
+  const reducedMotion = usePrefersReducedMotion();
+  const kiosk = useKiosk();
+  const chrome = useChromeActive();
+  const size = useStageSize();
+  const variant = roundsVariantOf(size.width, size.height);
+  // Reveals mark themselves busy (rounds/busy.ts): a new deploy waits for the board.
+  useDeployReload(() => true);
+  const phone = variant === 'phone';
+
+  return (
+    <div
+      className="relative h-dvh w-full overflow-hidden bg-bg text-ink font-body"
+      data-screen="tournament-live"
+      data-stage={tournament.flow?.stage ?? 'setup'}
+    >
+      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} />
+
+      {!kiosk && (
+        <Link
+          to={path()}
+          className="absolute top-0 left-0 z-[70] px-2 py-1 text-[10px] font-mono text-muted opacity-0 hover:opacity-100 focus-visible:opacity-100 hover:text-ink bg-bg"
+          aria-label="Back to home"
+        >
+          ← home
+        </Link>
+      )}
+      {kiosk ? (
+        <SoundUnlockHint />
+      ) : (
+        <div
+          className={`absolute right-2 top-2 z-[70] flex items-center gap-1.5 transition-opacity duration-300 hover:opacity-100 focus-within:opacity-100 ${chrome ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+          style={phone ? { top: 'calc(0.5rem + env(safe-area-inset-top, 0px))', right: 'calc(0.5rem + env(safe-area-inset-right, 0px))' } : undefined}
+          data-chrome="sound"
+        >
+          <SoundToggle size={phone ? 44 : 26} />
+        </div>
+      )}
+      {PUBLIC_DEMO && (
+        <span
+          className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
+          data-demo-badge=""
+          aria-label="Demo: simulated tournament"
+        >
+          Demo
+        </span>
+      )}
+      <DemoDock hideToggle={kiosk} />
+    </div>
+  );
+};
+
+export default TournamentLiveScreen;

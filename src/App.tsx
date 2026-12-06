@@ -16,6 +16,8 @@ const WrappedPage = React.lazy(() => import('@/features/auction/wrapped/WrappedP
 const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/WrappedDevPreview'));
 /** Dev-only preview of the link preview cards (`/dev/og?kind=&theme=`), same builds as `/dev/wrapped`. */
 const OgDevPreview = React.lazy(() => import('@/features/og/OgDevPreview'));
+/** Dev-only preview of the tournament dashboard screens (`/dev/tournament`), same builds as `/dev/wrapped`. */
+const TournamentDevPreview = React.lazy(() => import('@/features/tournament/live/visuals/TournamentDevPreview'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
 const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
@@ -53,7 +55,7 @@ import { PlatformAuditPage } from '@/features/platform/PlatformAuditPage';
 
 // Public tournament pages
 import { HomePage } from '@/features/public/HomePage';
-import { LiveAuctionScreen } from '@/features/auction/LiveAuctionScreen';
+import { LiveAuctionScreen, AuctionToLiveRedirect } from '@/features/auction/LiveAuctionScreen';
 import { PublicFixturesPage } from '@/features/fixtures/PublicFixturesPage';
 import { MatchDetailsPage } from '@/features/matches/MatchDetailsPage';
 import { StandingsPage } from '@/features/standings/StandingsPage';
@@ -97,7 +99,7 @@ const PublicLayout: React.FC = () => {
 };
 
 /** Pre-multi-tenant paths (a splat also matches the bare path): each redirects to the same sub-path under /t/<slug>. */
-const LEGACY_PATHS = ['/auction', '/fixtures', '/standings', '/teams/*', '/matches/*', '/admin/*', '/captain/*'];
+const LEGACY_PATHS = ['/auction', '/live', '/fixtures', '/standings', '/teams/*', '/matches/*', '/admin/*', '/captain/*'];
 
 /**
  * Route map (docs/design/MULTI_TENANT.md section 4.1). Everything inside a tournament lives under
@@ -124,6 +126,16 @@ export const App: React.FC = () => {
                   element={
                     <React.Suspense fallback={null}>
                       <OgDevPreview />
+                    </React.Suspense>
+                  }
+                />
+              )}
+              {WRAPPED_DEV && (
+                <Route
+                  path="/dev/tournament"
+                  element={
+                    <React.Suspense fallback={null}>
+                      <TournamentDevPreview />
                     </React.Suspense>
                   }
                 />
@@ -175,8 +187,10 @@ export const App: React.FC = () => {
 
               {/* One tournament */}
               <Route path="/t/:slug" element={<TournamentProvider />}>
-                {/* Full-viewport live auction stage (no site navbar/footer) */}
-                <Route path="auction" element={<LiveAuctionScreen />} />
+                {/* Tournament dashboard: full-viewport big screen (auction, rounds, draws, matches; no site chrome) */}
+                <Route path="live" element={<LiveAuctionScreen />} />
+                {/* The old big-screen URL (shared links, kiosks): to /live, query string and hash kept */}
+                <Route path="auction" element={<AuctionToLiveRedirect />} />
                 {/* Auction Wrapped story (public like the big screen, no site chrome) */}
                 <Route
                   path="wrapped"
