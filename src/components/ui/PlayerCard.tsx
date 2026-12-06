@@ -10,7 +10,14 @@ interface PlayerCardProps {
   price?: number | null;
   teamName?: string;
   badgeLabel?: string;
-  onClick?: () => void;
+  /** Makes the card a button (role, tab stop, Enter / Space). Gets the card element. */
+  onClick?: (card: HTMLElement) => void;
+  /** With onClick: the popup the card opens (`aria-haspopup`), e.g. 'dialog'. */
+  hasPopup?: 'dialog';
+  /** Accessible name when the card is a button (default: its text). */
+  ariaLabel?: string;
+  /** Extra data attributes for the card element (e.g. `data-player-card`). */
+  dataAttrs?: Record<`data-${string}`, string>;
   isCompact?: boolean;
   /** Team for the crest and the photo tint (optional; falls back to `teamName`). */
   team?: TeamLike | null;
@@ -18,6 +25,22 @@ interface PlayerCardProps {
   fullColor?: boolean;
   className?: string;
 }
+
+/**
+ * Enter / Space handler for a `role="button"` element (a native <button> needs none). Keys pressed
+ * on a control nested inside (a link, a button) are left to that control.
+ */
+export function activateOnKey(onActivate: (el: HTMLElement) => void) {
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      onActivate(e.currentTarget);
+    }
+  };
+}
+
+const FOCUS_RING = 'outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
 
 function initials(name: string) {
   return name
@@ -61,6 +84,9 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
   teamName,
   badgeLabel,
   onClick,
+  hasPopup,
+  ariaLabel,
+  dataAttrs,
   isCompact = false,
   team,
   fullColor,
@@ -73,13 +99,11 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
     ? {
         role: 'button' as const,
         tabIndex: 0,
-        onClick,
-        onKeyDown: (e: React.KeyboardEvent) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onClick();
-          }
-        },
+        'aria-haspopup': hasPopup,
+        'aria-label': ariaLabel,
+        onClick: (e: React.MouseEvent<HTMLElement>) => onClick(e.currentTarget),
+        onKeyDown: activateOnKey(onClick),
+        ...dataAttrs,
       }
     : {};
 
@@ -87,7 +111,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
     return (
       <div
         {...interactive}
-        className={`tf-player-card !flex-row items-center gap-3 p-2 pr-3 ${onClick ? 'cursor-pointer hover:bg-surface-2' : ''} ${className}`}
+        className={`tf-player-card !flex-row items-center gap-3 p-2 pr-3 ${onClick ? `cursor-pointer hover:bg-surface-2 ${FOCUS_RING}` : ''} ${className}`}
       >
         <PlayerPhoto player={player} fill={fill} fullColor={fullColor} className="w-11 h-11 shrink-0 !m-0" />
         <div className="flex-1 min-w-0">
@@ -110,7 +134,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
   }
 
   return (
-    <article {...interactive} className={`tf-player-card group ${onClick ? 'cursor-pointer' : ''} ${className}`}>
+    <article {...interactive} className={`tf-player-card group ${onClick ? `cursor-pointer ${FOCUS_RING}` : ''} ${className}`}>
       <div className="relative">
         <PlayerPhoto
           player={player}

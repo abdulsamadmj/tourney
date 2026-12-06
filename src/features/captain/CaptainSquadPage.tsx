@@ -6,6 +6,7 @@ import { PlayerCard } from '@/components/ui/PlayerCard';
 import { AlertCircle } from 'lucide-react';
 import { WhatsAppButton } from '@/components/ui/WhatsAppButton';
 import { useSquadPhones } from './useSquadPhones';
+import { PlayerDetailsDialog, toEntries, usePlayerDetails } from './PlayerDetailsDialog';
 
 export const CaptainSquadPage: React.FC = () => {
   const { profile } = useAuth();
@@ -38,7 +39,16 @@ export const CaptainSquadPage: React.FC = () => {
 
   // WhatsApp buttons: phones of this captain's own squad only (see useSquadPhones).
   const squadIds = useMemo(() => (team?.members ?? []).map(m => m.player_id), [team]);
-  const phones = useSquadPhones(team?.tournament_id, squadIds);
+  const fetchedPhones = useSquadPhones(team?.tournament_id, squadIds);
+  // The team itself may already carry its own players' phones (same Worker scope); the players
+  // list wins when both have one.
+  const phones = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const m of team?.members ?? []) if (m.player?.phone) out[m.player_id] = m.player.phone;
+    return { ...out, ...fetchedPhones };
+  }, [team, fetchedPhones]);
+  const entries = useMemo(() => toEntries(team?.members ?? []), [team]);
+  const details = usePlayerDetails(entries);
 
   if (loading) {
     return (
@@ -100,27 +110,38 @@ export const CaptainSquadPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Squad grid */}
+      {/* Squad grid: a card opens the player's details; its WhatsApp button opens the chat. */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-        {members.map((member) => (
-          <div key={member.id} className="relative">
-            {member.player && (
-              <>
-                <PlayerCard
-                  player={member.player}
-                  badgeLabel={member.assignment_type.replace('_', ' ')}
-                  price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
-                />
-                <WhatsAppButton
-                  phone={phones[member.player_id] ?? member.player.phone}
-                  name={member.player.full_name}
-                  className="absolute right-2.5 top-2.5 z-10 shadow-sm"
-                />
-              </>
-            )}
+        {entries.map((entry, i) => (
+          <div key={entry.member.id} className="relative">
+            <PlayerCard
+              player={entry.player}
+              badgeLabel={entry.member.assignment_type.replace('_', ' ')}
+              price={entry.member.acquisition_price > 0 ? entry.member.acquisition_price : undefined}
+              onClick={el => details.open(i, el)}
+              hasPopup="dialog"
+              ariaLabel={`${entry.player.full_name}: details`}
+              dataAttrs={{ 'data-player-card': entry.player.id, 'data-testid': 'squad-player-card' }}
+              className="h-full"
+            />
+            <WhatsAppButton
+              phone={phones[entry.player.id]}
+              name={entry.player.full_name}
+              className="absolute right-2.5 top-2.5 z-10 shadow-sm"
+            />
           </div>
         ))}
       </div>
+
+      <PlayerDetailsDialog
+        entries={entries}
+        index={details.index}
+        onIndexChange={details.setIndex}
+        onClose={details.close}
+        team={team}
+        phones={phones}
+        ownSquad
+      />
 
       {members.length === 0 && (
         <div className="tf-panel py-16 text-center text-muted text-sm">No squad members assigned yet.</div>

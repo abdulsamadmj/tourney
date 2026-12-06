@@ -29,7 +29,7 @@ export const LiveIndicator: React.FC<{ label?: React.ReactNode; className?: stri
   <span className={`tf-live ${className}`}>{label}</span>
 );
 
-const POSITION_LABELS: Record<PlayerPosition, string> = {
+export const POSITION_LABELS: Record<PlayerPosition, string> = {
   GK: 'Goalkeeper',
   DEF: 'Defender',
   MID: 'Midfielder',

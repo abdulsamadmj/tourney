@@ -11,6 +11,7 @@ import { PlayerPhoto } from './PlayerPhoto';
 import { TeamCrest, useTeamPaint } from './TeamCrest';
 import { WhatsAppButton } from '@/components/ui/WhatsAppButton';
 import { useSquadPhones } from '@/features/captain/useSquadPhones';
+import { PlayerDetailsDialog, toEntries, usePlayerDetails } from '@/features/captain/PlayerDetailsDialog';
 import {
   acquisitionLabel,
   captainRoundMode,
@@ -467,6 +468,13 @@ export const CaptainFinalSquad: React.FC<{
   const squadIds = useMemo(() => members.map(m => m.player_id), [members]);
   const phones = useSquadPhones(myTeam.tournament_id, squadIds);
   const spent = members.reduce((s, m) => s + (m.assignment_type === 'auction_acquired' ? m.acquisition_price : 0), 0);
+  // Row -> player details. Randomiser picks and sale times come from the live snapshot.
+  const entries = useMemo(() => {
+    const soldAt = new Map(live.auctionPlayers.map(ap => [ap.player_id, ap.auctioned_at]));
+    return toEntries(members, m => ({ randomised: randomIds.has(m.player_id), auctionedAt: soldAt.get(m.player_id) ?? null }));
+  }, [members, randomIds, live.auctionPlayers]);
+  const details = usePlayerDetails(entries);
+  const entryIndex = useMemo(() => new Map(entries.map((e, i) => [e.member.id, i])), [entries]);
   return (
     <div
       className="relative isolate grid h-full max-h-[calc(100dvh-var(--tf-topbar-h,56px))] min-h-0 w-full min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-2 overflow-hidden p-2 font-body text-ink sm:p-3 lg:p-4"
@@ -482,20 +490,49 @@ export const CaptainFinalSquad: React.FC<{
           </span>
         </header>
         <ol className="grid min-h-0 flex-1 auto-rows-min content-start overflow-y-auto lg:grid-cols-2">
-          {members.map(m => (
-            <li key={m.id} className="flex items-center gap-3 border-b border-line px-3 py-1.5">
-              <PlayerPhoto player={m.player} className="h-11 w-9 shrink-0 rounded-[3px] text-[10px]" />
-              <div className="min-w-0 flex-1 leading-tight">
-                <p className="truncate font-display text-[15px] font-bold">{m.player?.full_name ?? 'Player'}</p>
-                <p className="font-mono text-[10.5px] text-muted">{m.player?.position ?? ''}</p>
-              </div>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted">{acquisitionLabel(m, randomIds)}</span>
-              <WhatsAppButton phone={phones[m.player_id]} name={m.player?.full_name ?? 'player'} />
-            </li>
-          ))}
+          {members.map(m => {
+            const i = entryIndex.get(m.id);
+            const row = (
+              <>
+                <PlayerPhoto player={m.player} className="h-11 w-9 shrink-0 rounded-[3px] text-[10px]" />
+                <div className="min-w-0 flex-1 leading-tight">
+                  <p className="truncate font-display text-[15px] font-bold">{m.player?.full_name ?? 'Player'}</p>
+                  <p className="font-mono text-[10.5px] text-muted">{m.player?.position ?? ''}</p>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted">{acquisitionLabel(m, randomIds)}</span>
+              </>
+            );
+            return (
+              <li key={m.id} className="flex items-center gap-2 border-b border-line pr-3">
+                {i === undefined ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pl-3">{row}</div>
+                ) : (
+                  <button
+                    type="button"
+                    {...details.trigger(i)}
+                    aria-label={`${m.player?.full_name ?? 'Player'}: details`}
+                    data-testid="final-squad-player"
+                    className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pl-3 text-left outline-none transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+                  >
+                    {row}
+                  </button>
+                )}
+                <WhatsAppButton phone={phones[m.player_id]} name={m.player?.full_name ?? 'player'} />
+              </li>
+            );
+          })}
           {members.length === 0 && <li className="px-3 py-4 font-mono text-xs text-muted">No players yet</li>}
         </ol>
       </section>
+      <PlayerDetailsDialog
+        entries={entries}
+        index={details.index}
+        onIndexChange={details.setIndex}
+        onClose={details.close}
+        team={myTeam}
+        phones={phones}
+        ownSquad
+      />
     </div>
   );
 };

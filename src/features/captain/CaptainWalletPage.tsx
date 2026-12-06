@@ -1,8 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team } from '@/types/database.types';
 import { AlertCircle } from 'lucide-react';
+import { useSquadPhones } from './useSquadPhones';
+import { PlayerDetailsDialog, toEntries, usePlayerDetails } from './PlayerDetailsDialog';
 
 export const CaptainWalletPage: React.FC = () => {
   const { profile } = useAuth();
@@ -32,6 +34,20 @@ export const CaptainWalletPage: React.FC = () => {
     };
     fetchWallet();
   }, [profile]);
+
+  // Ledger rows open the player's details (phones: this captain's own squad only, as on My Squad).
+  const entries = useMemo(
+    () => toEntries((team?.members ?? []).filter(m => m.assignment_type === 'auction_acquired')),
+    [team],
+  );
+  const details = usePlayerDetails(entries);
+  const entryIds = useMemo(() => entries.map(e => e.player.id), [entries]);
+  const fetchedPhones = useSquadPhones(team?.tournament_id, entryIds);
+  const phones = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const e of entries) if (e.player.phone) out[e.player.id] = e.player.phone;
+    return { ...out, ...fetchedPhones };
+  }, [entries, fetchedPhones]);
 
   if (loading) {
     return (
@@ -124,9 +140,24 @@ export const CaptainWalletPage: React.FC = () => {
               </tr>
             </thead>
             <tbody>
-              {acquiredPlayers.map((member) => (
+              {acquiredPlayers.map((member) => {
+                const i = entries.findIndex(e => e.member.id === member.id);
+                return (
                 <tr key={member.id} className="border-t border-line">
-                  <td className="px-5 py-3 font-bold text-ink">Acquired: {member.player?.full_name}</td>
+                  <td className="px-5 py-3 font-bold text-ink">
+                    {i < 0 ? (
+                      <>Acquired: {member.player?.full_name}</>
+                    ) : (
+                      <button
+                        type="button"
+                        {...details.trigger(i)}
+                        data-testid="wallet-player"
+                        className="text-left font-bold text-ink underline decoration-line decoration-2 underline-offset-4 hover:decoration-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                      >
+                        Acquired: {member.player?.full_name}
+                      </button>
+                    )}
+                  </td>
                   <td className="py-3 text-muted text-xs font-mono">
                     Position: {member.player?.position} • Rating: {member.player?.rating} OVR
                   </td>
@@ -135,7 +166,8 @@ export const CaptainWalletPage: React.FC = () => {
                     <span className="block text-[10px] text-muted uppercase font-mono">Auction Sale</span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         ) : (
@@ -144,6 +176,16 @@ export const CaptainWalletPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      <PlayerDetailsDialog
+        entries={entries}
+        index={details.index}
+        onIndexChange={details.setIndex}
+        onClose={details.close}
+        team={team}
+        phones={phones}
+        ownSquad
+      />
     </div>
   );
 };

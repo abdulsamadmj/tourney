@@ -584,6 +584,22 @@
     font-size: 12.5px;
   }
 
+  /* WhatsApp action (player details dialog): WhatsApp green (WHATSAPP_GREEN) with dark ink on
+     every theme, in the theme's own button shape. !important beats each theme's button fills and
+     hover/active states; Deadline Day paints its sheared plate on ::before, so only that is filled. */
+  .tf-btn.tf-btn-wa {
+    background: #25d366 !important;
+    border-color: #25d366 !important;
+    color: #0b141a !important;
+  }
+  :where([data-theme='deadline-day']) .tf-btn.tf-btn-wa {
+    background: transparent !important;
+  }
+  .tf-btn.tf-btn-wa::before {
+    background: #25d366 !important;
+    box-shadow: none !important;
+  }
+
   /* Segmented control (filters): buttons with .tf-seg-btn and aria-pressed. */
   .tf-seg {
     display: inline-flex;

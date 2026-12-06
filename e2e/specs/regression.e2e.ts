@@ -435,8 +435,108 @@ describe('automation and the unsold-player randomiser', () => {
     await waitFor('done', () => latest(adminFrames)?.auction?.phase === 'done');
     await screen.locator('[data-squads-board]').waitFor({ timeout: 15_000 });
     await screen.screenshot({ path: `${ctx.out}/squads-board.png` });
+
+    // Done: the captain console lists the final squad; a row opens the player details dialog.
+    const withSquad = await waitFor('a captain console with a final squad', async () => {
+      for (const c of captains) if (await c.page.getByTestId('final-squad-player').count()) return c.page;
+      return null;
+    }, 15_000);
+    const row = withSquad.getByTestId('final-squad-player').first();
+    assert.equal(await row.getAttribute('aria-haspopup'), 'dialog');
+    const rowName = ((await row.locator('p').first().textContent()) ?? '').trim();
+    await row.click();
+    const dialog = withSquad.getByRole('dialog');
+    await dialog.waitFor();
+    assert.equal(((await dialog.locator('h2').textContent()) ?? '').trim(), rowName);
+    assert.match((await dialog.getByTestId('player-details-joined').textContent()) ?? '', /Randomiser pick \(free\)|Bought at auction for \d+ TKN/);
+    assert.doesNotMatch((await dialog.textContent()) ?? '', /\bOVR\b|rating/i);
+    await withSquad.waitForTimeout(400);
+    await withSquad.screenshot({ path: `${ctx.out}/final-squad-dialog-phone.png` });
+    await withSquad.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await row.evaluate((el: Element) => el === document.activeElement), true, 'focus back on the row');
+
     await admin.getByTestId('back-to-auction').click();
     await waitFor('live auction again', () => latest(adminFrames)?.auction?.phase === 'auction');
+  });
+
+  it('captain squad page: a card opens the player details (keyboard too); its WhatsApp button only opens the chat', async () => {
+    // A captain whose squad has players after the rounds.
+    let page: Page | null = null;
+    for (const c of captains) {
+      await c.page.goto(`${WEB}${T('/captain/squad')}`);
+      await c.page.locator('h1').first().waitFor();
+      await c.page.waitForTimeout(300);
+      if (await c.page.getByTestId('squad-player-card').count()) {
+        page = c.page;
+        break;
+      }
+    }
+    assert.ok(page, 'a captain with squad players');
+    const p = page as Page;
+    const card = p.getByTestId('squad-player-card').first();
+    const playerId = (await card.getAttribute('data-player-card'))!;
+    assert.equal(await card.getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(await card.getAttribute('role'), 'button');
+
+    // The organiser adds the player's phone: this captain's own squad, so the card and the dialog get it.
+    const set = await pageFetch<{ phone: string }>(admin, 'PATCH', `/api/players/${playerId}`, { phone: '98765 00000' });
+    assert.equal(set.status, 200);
+    await p.context().route('https://wa.me/**', (route: any) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>wa stub</title>' }));
+    await p.reload();
+    await card.waitFor();
+    const cardBox = p.locator(`[data-player-card="${playerId}"]`).locator('..');
+    const cardWa = cardBox.getByTestId('whatsapp-link');
+    await cardWa.waitFor();
+
+    // The card's WhatsApp button opens the chat and not the dialog.
+    const opened = p.context().waitForEvent('page');
+    await cardWa.click();
+    const chat = await opened;
+    await chat.waitForURL(/^https:\/\/wa\.me\//);
+    await chat.close();
+    assert.equal(await p.getByRole('dialog').count(), 0, 'WhatsApp did not open the dialog');
+
+    // Keyboard: focus the card, Enter opens; Escape closes and focus returns to the card.
+    await card.focus();
+    await p.keyboard.press('Enter');
+    const dialog = p.getByRole('dialog');
+    await dialog.waitFor();
+    assert.match((await dialog.getByTestId('player-details-whatsapp').getAttribute('href')) ?? '', /^https:\/\/wa\.me\/\d+$/);
+    assert.match((await dialog.getByTestId('player-details-call').getAttribute('href')) ?? '', /^tel:\+\d+$/);
+    assert.doesNotMatch((await dialog.textContent()) ?? '', /\bOVR\b|rating/i);
+    await p.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await card.evaluate((el: Element) => el === document.activeElement), true, 'focus back on the card');
+
+    // Space opens it too; × closes. A click opens it; a backdrop tap closes.
+    await card.focus();
+    await p.keyboard.press(' ');
+    await dialog.waitFor();
+    await dialog.getByTestId('player-details-close').click();
+    await dialog.waitFor({ state: 'detached' });
+    await card.click();
+    await dialog.waitFor();
+    await p.getByTestId('player-details-backdrop').click({ position: { x: 10, y: 10 } });
+    await dialog.waitFor({ state: 'detached' });
+
+    // Screenshots: phone and desktop in three themes (the ?theme= tab preview).
+    for (const theme of ['deadline-day', 'matchday-press', 'solari']) {
+      for (const [label, viewport] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]] as const) {
+        await p.setViewportSize(viewport);
+        await p.goto(`${WEB}${T('/captain/squad')}?theme=${theme}`);
+        const c = p.locator(`[data-player-card="${playerId}"]`);
+        await c.waitFor();
+        await c.click();
+        await dialog.waitFor();
+        await dialog.getByTestId('player-details-whatsapp').waitFor();
+        await p.waitForTimeout(500);
+        await p.screenshot({ path: `${ctx.out}/captain-dialog-${theme}-${label}.png` });
+        await p.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+      }
+    }
+    await p.setViewportSize({ width: 390, height: 844 });
   });
 
   it('no unexpected page errors (automation and randomiser)', () => {
