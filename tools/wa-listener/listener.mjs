@@ -150,8 +150,9 @@ async function start() {
     browser: Browsers.windows('Desktop'),
     // Read-only and quiet: the phone stays the "online" device and keeps its notifications.
     markOnlineOnConnect: false,
+    // Default recent-history sync stays on: Baileys needs it for LID <-> phone mappings. Old messages
+    // never reach the Worker: handle() skips anything at or before `since`.
     syncFullHistory: false,
-    shouldSyncHistoryMessage: () => false,
     generateHighQualityLinkPreview: false,
   });
   sock.ev.on('creds.update', saveCreds);
