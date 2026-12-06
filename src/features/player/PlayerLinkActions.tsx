@@ -15,7 +15,7 @@ import { QrCode } from '@/lib/qr/QrCodeSvg';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { playerLinksApi, type PlayerLink, type PlayerLinkStatus } from '@/lib/matchday/playerApi';
 import { formatPhone, whatsappUrl } from '@/lib/phone';
-import { openPendingTab } from '@/features/admin/CaptainLink';
+import { copyPendingText, openPendingTab } from '@/features/admin/CaptainLink';
 import type { Player, Team } from '@/types/database.types';
 
 /** "Hi Asha, here is your player link for Tourney Cup (Mavericks FC): <url> ..." (pure; the link is a secret: never log it). */
@@ -134,28 +134,31 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const message = (url: string) => playerLinkMessage({ playerName: player.full_name, tournamentName: tournament.name, teamName: team?.name, url });
 
-  const make = async (): Promise<PlayerLink | null> => {
-    if (link) return link;
-    setBusy('make');
+  /** Copies in the click's own gesture (a pending ClipboardItem: Safari), making the link first if needed. */
+  const copy = async () => {
+    let linkError: Error | null = null;
+    const pending = link
+      ? Promise.resolve(link)
+      : links.get(player, team?.name ?? null).then(
+          l => {
+            setLink(l);
+            return l;
+          },
+          (e: Error) => {
+            linkError = e;
+            throw e;
+          },
+        );
+    setBusy(link ? null : 'make');
     try {
-      const l = await links.get(player, team?.name ?? null);
-      setLink(l);
-      return l;
+      await copyPendingText(pending.then(l => l.url));
+      success('Login link copied', `Send it to ${player.full_name} privately.`);
     } catch (e) {
-      error('Could not make the link', (e as Error).message);
-      return null;
+      if (linkError) error('Could not make the link', (linkError as Error).message);
+      else error('Copy failed', 'Select the link and copy it by hand.');
     } finally {
       setBusy(null);
     }
-  };
-
-  const copy = async () => {
-    const l = await make();
-    if (!l) return;
-    navigator.clipboard
-      .writeText(l.url)
-      .then(() => success('Login link copied', `Send it to ${player.full_name} privately.`))
-      .catch(() => error('Copy failed', 'Select the link and copy it by hand.'));
   };
 
   const whatsapp = async () => {
