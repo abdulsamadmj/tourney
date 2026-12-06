@@ -650,3 +650,4 @@
 @media (prefers-reduced-motion: reduce) {
   .dr-bowl[data-on], .dr-ball-sm, .dr-ball-hero, .tv-paper > i { animation: none; }
 }
+.tv-board[data-variant='stage'] .tv-ko-main .tv-pots { align-self: center; }

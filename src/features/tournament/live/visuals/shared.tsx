@@ -31,6 +31,7 @@ export const Crest: React.FC<{ team: TeamLike | null | undefined; size: number; 
  */
 export function useFreshKeys(values: Record<string, string | null | undefined>, ms = 1100): Set<string> {
   const prev = useRef<Record<string, string | null | undefined> | null>(null);
+  const timers = useRef<number[]>([]);
   const [fresh, setFresh] = useState<Set<string>>(() => new Set());
   const sig = JSON.stringify(values);
   useEffect(() => {
@@ -40,9 +41,10 @@ export function useFreshKeys(values: Record<string, string | null | undefined>, 
     const add = Object.keys(values).filter(k => values[k] && values[k] !== before[k]);
     if (!add.length) return;
     setFresh(s => new Set([...s, ...add]));
-    const t = window.setTimeout(() => setFresh(s => new Set([...s].filter(k => !add.includes(k)))), ms);
-    return () => window.clearTimeout(t);
+    // Each pop clears itself (a later change never cancels an earlier one's timer).
+    timers.current.push(window.setTimeout(() => setFresh(s => new Set([...s].filter(k => !add.includes(k)))), ms));
   }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => timers.current.forEach(t => window.clearTimeout(t)), []);
   return fresh;
 }
 
