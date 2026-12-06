@@ -26,6 +26,7 @@ import * as members from './routes/members';
 import * as narration from './routes/narration';
 import * as og from './routes/og';
 import * as platform from './routes/platform';
+import * as playerRoutes from './routes/players';
 import * as recovery from './routes/recovery';
 import * as replay from './routes/replay';
 import * as soundboard from './routes/soundboard';
@@ -130,6 +131,13 @@ route('POST', '/api/players', t.createPlayer);
 route('PATCH', '/api/players/:id', t.updatePlayer);
 route('DELETE', '/api/players/:id', t.deletePlayer);
 route('POST', '/api/media/:bucket', media.upload);
+
+// Player module (worker/routes/players.ts): sign-in links (admin), the player's own photo, match stats
+route('GET', '/api/admin/player-links', playerRoutes.links);
+route('POST', '/api/admin/players/:id/login-link', playerRoutes.shareLink);
+route('DELETE', '/api/admin/players/:id/login-link', playerRoutes.revokeLink);
+route('POST', '/api/player/photo', playerRoutes.photo);
+route('GET', '/api/tournaments/:id/player-stats', playerRoutes.stats);
 
 // Bring-your-own storage (WP-S): owner changes, co-admins read
 route('GET', '/api/tournaments/:id/storage', storage.get);

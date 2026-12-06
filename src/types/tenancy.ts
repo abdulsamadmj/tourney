@@ -102,6 +102,21 @@ export interface SessionPayload {
   captainTournament: { id: string; slug: string; name: string } | null;
   memberships: Membership[];
   config: AppConfig;
+  /**
+   * A player account (migration 0016, player_accounts): the player they are and their tournament.
+   * Such an account has no profile (`profile` null) and no tournament role; it may only change its
+   * own photo. Absent or null for everyone else (and on the demo / Supabase backends).
+   */
+  player?: PlayerSession | null;
+}
+
+/** SessionPayload.player: who a signed-in player account is. */
+export interface PlayerSession {
+  player_id: string;
+  full_name: string;
+  photo_url: string | null;
+  team_id: string | null;
+  tournament: { id: string; slug: string; name: string };
 }
 
 /**

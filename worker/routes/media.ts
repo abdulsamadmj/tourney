@@ -308,6 +308,18 @@ export async function upload(c: Ctx, p: Record<string, string>): Promise<Respons
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(tournamentId)) throw badRequest('tournament_id is required');
   const actor = requireTournamentRole(c, tournamentId, 'admin');
   if (!(MEDIA_BUCKETS as readonly string[]).includes(p.bucket)) throw badRequest(`bucket must be one of ${MEDIA_BUCKETS.join(', ')}`);
+  return storeImage(c, p.bucket, tournamentId, actor.userId);
+}
+
+/**
+ * Stores the request body as an image of `tournamentId` in `bucket` (the checks, quota and backend
+ * choice described at the top). The caller has already authorised the upload: POST /api/media/:bucket
+ * (owner / co-admin) and POST /api/player/photo (a player, their own photo only).
+ * Answers 201 {key, url, backend, fallback}.
+ */
+export async function storeImage(c: Ctx, bucket: string, tournamentId: string, userId: string): Promise<Response> {
+  const actor = { userId };
+  const p = { bucket };
   // Everything that can be refused without the body is refused before a byte is read: the headers,
   // where the file would go, the quota and the bucket's credentials. Then the body is read once,
   // straight into the backend, with nothing waiting in between (a body left sitting while the

@@ -22,11 +22,18 @@ export const SESSION_COOKIE = 'tf_session';
 export const BA_COOKIE = 'tf.session_token';
 export const BA_COOKIE_SECURE = `__Secure-${BA_COOKIE}`;
 
+/**
+ * Account kind: profiles.role, or 'player' for a player account (0016 player_accounts: an auth user
+ * with no profile, linked to one players row). 'player' matches no `role === 'admin' | 'captain'`
+ * check anywhere, so it grants nothing beyond worker/routes/players.ts.
+ */
+export type ActorRole = UserRole | 'player';
+
 export interface Actor {
   userId: string;
   email: string;
-  /** Account kind (profiles.role). NOT an authorisation decision outside scopedActor(). */
-  role: UserRole;
+  /** Account kind (profiles.role, or 'player'). NOT an authorisation decision outside scopedActor(). */
+  role: ActorRole;
   displayName: string;
   /** auth_users.platform_role === 'admin': acts as owner of every tournament, opens /platform. */
   isPlatformAdmin: boolean;
@@ -39,6 +46,8 @@ export interface Actor {
    * (tournaments.disabled_at). context.ts answers 403 tournament_disabled for them.
    */
   disabledTournaments?: string[];
+  /** Player accounts only: the players row they are and its tournament (player_accounts). */
+  player?: { playerId: string; tournamentId: string } | null;
 }
 
 export interface SessionInfo {
@@ -273,7 +282,7 @@ const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u
               WHERE t.disabled_at IS NOT NULL
                 AND (t.id = p.tournament_id OR t.id IN (SELECT m2.tournament_id FROM tournament_members m2 WHERE m2.user_id = u.id))) AS disabled_tournaments`;
 
-function toActor(row: ActorRow, role: UserRole, displayName: string): Actor {
+function toActor(row: ActorRow, role: ActorRole, displayName: string): Actor {
   return {
     userId: row.user_id,
     email: row.email,
@@ -351,7 +360,32 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
   };
 }
 
-/** Branch 2: tf_session -> sessions (captains, organiser sessions from before phase 2). */
+/**
+ * The player a profile-less account is (player_accounts, 0016), with its tournament and whether the
+ * platform disabled that tournament. Null when there is no link, or before 0016 is applied (the
+ * table is missing: captains and organisers never get here, so they are unaffected either way).
+ */
+export async function findPlayerLink(
+  db: D1Database,
+  userId: string,
+): Promise<{ player_id: string; tournament_id: string; full_name: string; tournament_disabled: number } | null> {
+  try {
+    return await db
+      .prepare(
+        `SELECT a.player_id, a.tournament_id, pl.full_name, (t.disabled_at IS NOT NULL) AS tournament_disabled
+           FROM player_accounts a
+           JOIN players pl ON pl.id = a.player_id
+           JOIN tournaments t ON t.id = a.tournament_id
+          WHERE a.user_id = ?`,
+      )
+      .bind(userId)
+      .first();
+  } catch {
+    return null;
+  }
+}
+
+/** Branch 2: tf_session -> sessions (captains, player accounts, organiser sessions from before phase 2). */
 async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionContext): Promise<SessionInfo | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
@@ -360,12 +394,15 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
     `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS}
        FROM sessions s
        JOIN auth_users u ON u.id = s.user_id
-       JOIN profiles p ON p.id = u.id
+       LEFT JOIN profiles p ON p.id = u.id
       WHERE s.id = ?`,
   )
     .bind(sessionId)
     .first<LegacyRow>();
-  if (!row || !row.role) return null;
+  if (!row) return null;
+  // No profile: only a player account (an invite-link account linked in player_accounts) may sign in.
+  const player = row.role ? null : isPlaceholderEmail(row.email) ? await findPlayerLink(env.DB, row.user_id) : null;
+  if (!row.role && !player) return null;
   const now = Date.now();
   if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now)) {
     await later(ctx, env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run());
@@ -375,12 +412,18 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
     const touch = env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(new Date(now).toISOString(), sessionId).run();
     if (ctx) ctx.waitUntil(touch);
   }
+  if (player) {
+    const actor = toActor(row, 'player', player.full_name);
+    actor.player = { playerId: player.player_id, tournamentId: player.tournament_id };
+    actor.disabledTournaments = player.tournament_disabled ? [player.tournament_id] : [];
+    return { sessionId, kind: 'legacy', impersonatedBy: null, expiresAt: row.expires_at, actor };
+  }
   return {
     sessionId,
     kind: 'legacy',
     impersonatedBy: null,
     expiresAt: row.expires_at,
-    actor: toActor(row, row.role, row.display_name ?? ''),
+    actor: toActor(row, row.role!, row.display_name ?? ''),
   };
 }
 

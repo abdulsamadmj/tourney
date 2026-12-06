@@ -8,7 +8,8 @@
  * A tournament disabled by the platform (tournaments.disabled_at) is invisible (404) to everyone but a
  * platform admin, and its members get 403 `tournament_disabled` (AUTH_PLATFORM_PLAN.md 3.4).
  * profiles.role is only the account kind ('admin' = organiser account, 'captain' = invite-link
- * account); it grants nothing by itself.
+ * account); it grants nothing by itself. A player account (0016, Actor role 'player') has no
+ * profile and no tournament role: it can read its tournament (isPlayerOf) and change its own photo.
  */
 import type { SessionInfo, Actor, TournamentRole } from './auth/session';
 import { HttpError, forbidden, notFound, unauthorized } from './http';
@@ -119,7 +120,17 @@ export async function requireRowRole(
 /** Same rule as visibleTournament for an already loaded row. A disabled tournament: platform admins only. */
 export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'> & { disabled_at?: string | null }): boolean {
   if (t.disabled_at) return !!c.session?.actor.isPlatformAdmin;
-  return t.is_public || tournamentRole(c, t.id) !== null;
+  return t.is_public || tournamentRole(c, t.id) !== null || isPlayerOf(c, t.id);
+}
+
+/**
+ * A player account of this tournament (0016 player_accounts). Read access only: a player sees their
+ * private tournament like the public sees a public one, and has no EffectiveRole (tournamentRole is
+ * null), so no write route, phone scope or AuctionRoom actor ever accepts them.
+ */
+export function isPlayerOf(c: Pick<Ctx, 'session'>, tournamentId: string): boolean {
+  const a = c.session?.actor;
+  return a?.role === 'player' && a.player?.tournamentId === tournamentId;
 }
 
 /**

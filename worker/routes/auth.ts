@@ -16,9 +16,11 @@ import {
   createSession,
   destroyOrganiserSession,
   destroySession,
+  findPlayerLink,
   sessionCookie,
   ttlDays,
 } from '../auth/session';
+import { playerLanding, playerSessionInfo } from './players';
 import { SETTINGS_SQL, getSettings, parseSettingRows, signupModeVar, stricterMode } from '../platform/settings';
 import type { PlatformSettings } from '../../src/types/platform';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
@@ -111,6 +113,8 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
   } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
+  // A profile-less invite-link account is a player (0016): who they are, for the player home.
+  const player = profile ? null : await playerSessionInfo(db, userId);
   return {
     user: {
       id: userId,
@@ -127,8 +131,9 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
     profile,
     captainTeam: isCaptain ? captainTeam : null,
     captainTournament: isCaptain ? captainTournament : null,
-    memberships: isCaptain ? [] : (extra[2].results as unknown as Membership[]),
+    memberships: isCaptain || player ? [] : (extra[2].results as unknown as Membership[]),
     config: buildAppConfig(c, settings),
+    player,
   };
 }
 
@@ -216,7 +221,7 @@ export async function invite(c: Ctx): Promise<Response> {
           `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role,
                   t.slug AS tournament_slug,
                   EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = t.id AND a.status = 'active') AS auction_live
-             FROM invites i JOIN auth_users u ON u.id = i.user_id JOIN profiles p ON p.id = u.id
+             FROM invites i JOIN auth_users u ON u.id = i.user_id LEFT JOIN profiles p ON p.id = u.id
              LEFT JOIN tournaments t ON t.id = p.tournament_id
             WHERE i.token_hash = ?`,
         )
@@ -228,12 +233,14 @@ export async function invite(c: Ctx): Promise<Response> {
           revoked_at: string | null;
           email: string;
           disabled: number;
-          role: string;
+          role: string | null;
           tournament_slug: string | null;
           auction_live: number;
         }>()
     : null;
-  const state = !row || row.disabled === 1 ? 'invalid' : inviteState(row, Date.now());
+  // No profile: a player link (0016 player_accounts), or nothing usable.
+  const player = row && !row.role ? await findPlayerLink(db, row.user_id) : null;
+  const state = !row || row.disabled === 1 || (!row.role && !player) ? 'invalid' : inviteState(row, Date.now());
   if (!row || state !== 'active') {
     await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(INVITE_FAIL_KEY, ip, new Date().toISOString()).run();
     throw new HttpError(401, INVITE_ERRORS[state === 'active' ? 'invalid' : state], `invite_${state === 'active' ? 'invalid' : state}`);
@@ -250,7 +257,7 @@ export async function invite(c: Ctx): Promise<Response> {
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
   const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
-  const redirect = inviteLanding(row.role, row.tournament_slug, row.auction_live === 1);
+  const redirect = player ? await playerLanding(db, player.tournament_id) : inviteLanding(row.role ?? undefined, row.tournament_slug, row.auction_live === 1);
   if (isForm) {
     cookies.set('location', redirect);
     cookies.set('cache-control', 'no-store');
