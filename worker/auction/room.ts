@@ -558,11 +558,12 @@ export class AuctionRoom extends DurableObject<Env> {
         this.storedTournamentId = tournamentId;
       }
       const db = this.env.DB;
-      const [auctionRes, poolRes] = await db.batch([
+      const [auctionRes, poolRes, flowRes] = await db.batch([
         db.prepare(`SELECT ${AUTOMATION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
         db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
+        db.prepare(`SELECT stage FROM tournament_flow WHERE tournament_id = ?`).bind(tournamentId),
       ]);
-      const next = nextAutoAction(first<AutomationFields>(auctionRes), first<{ n: number }>(poolRes)?.n ?? 0);
+      const next = nextAutoAction(first<AutomationFields>(auctionRes), first<{ n: number }>(poolRes)?.n ?? 0, first<{ stage: string }>(flowRes)?.stage);
       if (next) await this.ctx.storage.setAlarm(Math.max(next.at, Date.now() + 50));
       else await this.ctx.storage.deleteAlarm();
     } catch (e) {
@@ -581,12 +582,13 @@ export class AuctionRoom extends DurableObject<Env> {
 
   private async autoStep(tournamentId: string): Promise<void> {
     const db = this.env.DB;
-    const [auctionRes, poolRes] = await db.batch([
+    const [auctionRes, poolRes, flowRes] = await db.batch([
       db.prepare(`SELECT ${AUTOMATION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
       db.prepare(`SELECT COUNT(*) AS n FROM auction_players WHERE tournament_id = ? AND status = 'upcoming'`).bind(tournamentId),
+      db.prepare(`SELECT stage FROM tournament_flow WHERE tournament_id = ?`).bind(tournamentId),
     ]);
     const auction = first<AutomationFields>(auctionRes);
-    const next = nextAutoAction(auction, first<{ n: number }>(poolRes)?.n ?? 0);
+    const next = nextAutoAction(auction, first<{ n: number }>(poolRes)?.n ?? 0, first<{ stage: string }>(flowRes)?.stage);
     // A bid (clock reset), pause or manual action since the alarm was set: just reschedule.
     if (!next || !auction || next.at > Date.now() + 25) return this.schedule(tournamentId);
     const cmd: AuctionCommand =

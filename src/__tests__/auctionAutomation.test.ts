@@ -49,6 +49,10 @@ describe('nextAutoAction', () => {
     expect(nextAutoAction(empty, 0)).toBeNull();
     expect(nextAutoAction({ ...empty, auto_draw: false }, 4)).toBeNull();
     expect(nextAutoAction({ ...empty, auto_draw: 1, auto_sell: 0 }, 4)?.kind).toBe('draw');
+    // The tournament has moved on (group draw, matches): no more automatic draws.
+    expect(nextAutoAction(empty, 4, 'setup')?.kind).toBe('draw');
+    expect(nextAutoAction(empty, 4, null)?.kind).toBe('draw');
+    for (const stage of ['group_draw', 'group_stage', 'knockout_draw', 'knockout', 'completed']) expect(nextAutoAction(empty, 4, stage)).toBeNull();
   });
 });
 

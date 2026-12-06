@@ -52,7 +52,7 @@ export type AutoAction = { kind: 'sell' | 'unsold' | 'draw'; at: number };
  * Only while the auction is active and in the live-auction phase: paused / pending / completed, the
  * randomiser round, the squad reveal and done never act.
  */
-export function nextAutoAction(a: AutomationFields | null, poolLeft: number): AutoAction | null {
+export function nextAutoAction(a: AutomationFields | null, poolLeft: number, tournamentStage?: string | null): AutoAction | null {
   if (!a || a.status !== 'active') return null;
   if (a.phase && a.phase !== 'auction') return null;
   if (a.current_player_id) {
@@ -61,7 +61,8 @@ export function nextAutoAction(a: AutomationFields | null, poolLeft: number): Au
     if (ends == null) return null;
     return { kind: a.current_bidder_team_id ? 'sell' : 'unsold', at: ends + AUTO_SELL_GRACE_MS };
   }
-  if (!a.auto_draw || poolLeft <= 0) return null;
+  // Auto draw stops once the tournament has moved on to the draws and matches (tournament_flow).
+  if (!a.auto_draw || poolLeft <= 0 || (tournamentStage && tournamentStage !== 'setup')) return null;
   const since = Date.parse(a.updated_at);
   return { kind: 'draw', at: (Number.isFinite(since) ? since : 0) + AUTO_DRAW_GAP_MS };
 }

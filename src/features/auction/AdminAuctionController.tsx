@@ -629,6 +629,7 @@ export const AdminAuctionController: React.FC = () => {
         onTogglePause={() => void handleTogglePause()}
         onRefresh={() => void live.refresh()}
         onAutomation={flags => void handleAutomation(flags)}
+        tournamentStage={tStage}
       />
     </div>
   );
@@ -1287,9 +1288,9 @@ const TeamsColumn: React.FC<{
 /* ======================================================================================== */
 
 /** "Next automatic step in Ns", ticking. */
-const AutoNext: React.FC<{ auction: Auction; poolLeft: number }> = ({ auction, poolLeft }) => {
+const AutoNext: React.FC<{ auction: Auction; poolLeft: number; stage: string }> = ({ auction, poolLeft, stage }) => {
   const [now, setNow] = useState(() => Date.now());
-  const next = nextAutoAction(auction, poolLeft);
+  const next = nextAutoAction(auction, poolLeft, stage);
   useEffect(() => {
     if (!next) return;
     const id = window.setInterval(() => setNow(Date.now()), 250);
@@ -1315,7 +1316,8 @@ const SessionPanel: React.FC<{
   onTogglePause: () => void;
   onRefresh: () => void;
   onAutomation: (flags: { auto_sell?: boolean; auto_draw?: boolean }) => void;
-}> = ({ live, auction, canPause, accentResume, finishHold, finishDisabled, onTogglePause, onRefresh, onAutomation }) => {
+  tournamentStage: string;
+}> = ({ live, auction, canPause, accentResume, finishHold, finishDisabled, onTogglePause, onRefresh, onAutomation, tournamentStage }) => {
   const spent = live.sold.reduce((s, ap) => s + (ap.final_price ?? 0), 0);
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Session state">
@@ -1364,7 +1366,7 @@ const SessionPanel: React.FC<{
               );
             })}
             <span className="ml-auto truncate">
-              <AutoNext auction={auction} poolLeft={live.upcoming.length} />
+              <AutoNext auction={auction} poolLeft={live.upcoming.length} stage={tournamentStage} />
             </span>
           </div>
         )}
