@@ -550,6 +550,9 @@ describe('automation and the unsold-player randomiser', () => {
     await sheet.getByTestId('signed-sheet-close').click();
     await sheet.waitFor({ state: 'detached' });
 
+    // After the reveal the console opens on the Tournament tab (group draw next); the Squads tab
+    // still holds "Back to the auction".
+    await admin.getByTestId('tab-main').click();
     await admin.getByTestId('back-to-auction').click();
     await waitFor('live auction again', () => latest(adminFrames)?.auction?.phase === 'auction');
   });
