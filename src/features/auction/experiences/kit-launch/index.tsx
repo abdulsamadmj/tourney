@@ -8,6 +8,7 @@ import { KitNominatedIntro } from './NominatedIntro';
 import { kitLaunchSfx } from './sfx';
 import { kitLaunchRounds } from './rounds';
 import { kitLaunchWrapped } from './wrapped';
+import { kitLaunchTournament } from './tournament';
 
 /** Kit Launch: a studio-white campaign poster. One photo, one number, one colour (DIRECTIONS_V2.md section 5). */
 const kitLaunch: AuctionExperience = {
@@ -30,6 +31,7 @@ const kitLaunch: AuctionExperience = {
   sfx: kitLaunchSfx,
   rounds: kitLaunchRounds,
   wrapped: kitLaunchWrapped,
+  tournament: kitLaunchTournament,
 };
 
 export default kitLaunch;
