@@ -135,7 +135,8 @@ describe('tournament pages', () => {
     ['/t/kochi-cup/teams', 'Teams · Kochi Cup 2026', 'tournament.png?v=abc123', true],
     ['/t/kochi-cup/teams/t1', 'Team · Kochi Cup 2026', 'tournament.png?v=abc123', true],
     ['/t/kochi-cup/matches/m1', 'Match · Kochi Cup 2026', 'tournament.png?v=abc123', true],
-    ['/t/kochi-cup/auction', 'Live auction · Kochi Cup 2026', 'auction.png?v=0', true],
+    ['/t/kochi-cup/live', 'Live dashboard · Kochi Cup 2026', 'auction.png?v=0', true],
+    ['/t/kochi-cup/auction', 'Live dashboard · Kochi Cup 2026', 'auction.png?v=0', true],
     ['/t/kochi-cup/wrapped', 'Auction Wrapped · Kochi Cup 2026', 'wrapped.png?v=w9', true],
     ['/t/kochi-cup/replay', 'Auction replay · Kochi Cup 2026', 'replay.png?v=0', true],
     ['/t/kochi-cup/admin', 'Admin · Kochi Cup 2026', 'tournament.png?v=abc123', false],
@@ -154,13 +155,15 @@ describe('tournament pages', () => {
     expect(m.description.length).toBeGreaterThan(20);
   });
 
-  it('auction: results once completed, "live now" while running', () => {
-    expect(resolveMeta('/t/kochi-cup/auction', cup({ auctionStatus: 'completed', soldCount: 24 }))).toMatchObject({
-      title: 'Auction results · Kochi Cup 2026',
-      description: 'Every signing from the Kochi Cup 2026 player auction. 24 players sold.',
+  it('live dashboard: stage-neutral title, "live now" while the auction runs, the old /auction URL shares the canonical', () => {
+    expect(resolveMeta('/t/kochi-cup/live', cup({ auctionStatus: 'completed', soldCount: 24 }))).toMatchObject({
+      title: 'Live dashboard · Kochi Cup 2026',
+      canonicalPath: '/t/kochi-cup/live',
     });
-    expect(resolveMeta('/t/kochi-cup/auction', cup({ auctionPhase: 'done' })).title).toBe('Auction results · Kochi Cup 2026');
-    expect(resolveMeta('/t/kochi-cup/auction', cup({ auctionStatus: 'active' })).description).toContain('live now');
+    expect(resolveMeta('/t/kochi-cup/live', cup({ auctionStatus: 'completed', soldCount: 24 })).description).toContain('24 players signed');
+    expect(resolveMeta('/t/kochi-cup/live', cup({ auctionPhase: 'done' })).description).toContain('the draws');
+    expect(resolveMeta('/t/kochi-cup/live', cup({ auctionStatus: 'active' })).description).toContain('live now');
+    expect(resolveMeta('/t/kochi-cup/auction', cup({ auctionStatus: 'active' }))).toMatchObject({ title: 'Live dashboard · Kochi Cup 2026', canonicalPath: '/t/kochi-cup/live' });
     expect(resolveMeta('/t/kochi-cup', cup({ auctionStatus: 'paused' })).description).toContain('Auction live now');
   });
 
@@ -307,7 +310,7 @@ describe('robots.txt and sitemap.xml', () => {
     expect(txt).toContain('Sitemap: https://tourney.example/sitemap.xml');
   });
 
-  it('sitemap: home, legal, each public tournament with auction, wrapped when sold, replay when finished', () => {
+  it('sitemap: home, legal, each public tournament with its live dashboard, wrapped when sold, replay when finished', () => {
     const entries = sitemapEntries([
       { slug: 'a', updatedAt: '2026-11-01T10:00:00Z', auctionStatus: 'pending', hasSales: false },
       { slug: 'b', updatedAt: '2026-11-02T10:00:00Z', auctionStatus: 'active', hasSales: true },
@@ -315,9 +318,9 @@ describe('robots.txt and sitemap.xml', () => {
     ]);
     expect(entries.map(e => e.path)).toEqual([
       '/', '/privacy', '/terms',
-      '/t/a', '/t/a/auction',
-      '/t/b', '/t/b/auction', '/t/b/wrapped',
-      '/t/c', '/t/c/auction', '/t/c/wrapped', '/t/c/replay',
+      '/t/a', '/t/a/live',
+      '/t/b', '/t/b/live', '/t/b/wrapped',
+      '/t/c', '/t/c/live', '/t/c/wrapped', '/t/c/replay',
     ]);
     const xml = sitemapXml(ORIGIN, entries);
     expect(xml).toMatch(/^<\?xml version="1.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www.sitemaps.org\/schemas\/sitemap\/0.9">/);

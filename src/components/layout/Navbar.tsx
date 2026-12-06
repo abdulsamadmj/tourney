@@ -9,7 +9,7 @@ import { useTournamentState } from './useTournamentState';
 
 export const PUBLIC_LINKS = [
   { label: 'Overview', path: '/' },
-  { label: 'Auction', path: '/auction' },
+  { label: 'Live', path: '/live' },
   { label: 'Fixtures', path: '/fixtures' },
   { label: 'Standings', path: '/standings' },
   { label: 'Teams', path: '/teams' },
@@ -25,7 +25,7 @@ export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) =
   );
 };
 
-/** Public top nav (`tf-nav`, 56px): wordmark, five links, LIVE on Auction, theme picker (tournament admins only), auth. */
+/** Public top nav (`tf-nav`, 56px): wordmark, five links ("Live" = the tournament dashboard, NOW while the auction runs), theme picker (tournament admins only), auth. */
 export const Navbar: React.FC = () => {
   const { profile, isOrganiser, signOut } = useAuth();
   const tournament = useOptionalTournament();
@@ -93,7 +93,7 @@ export const Navbar: React.FC = () => {
               aria-current={isActive(link.path) ? 'page' : undefined}
             >
               {link.label}
-              {link.path === '/auction' && auctionLive && <span className="tf-live">Live</span>}
+              {link.path === '/live' && auctionLive && <span className="tf-live">Now</span>}
             </Link>
           ))}
         </nav>
@@ -110,7 +110,7 @@ export const Navbar: React.FC = () => {
 
         <div className="ml-auto flex lg:hidden items-center gap-3">
           {tournament && auctionLive && (
-            <Link to={path('/auction')} className="tf-live" aria-label="Auction is live">
+            <Link to={path('/live')} className="tf-live" aria-label="The auction is live now">
               Live
             </Link>
           )}
@@ -146,7 +146,7 @@ export const Navbar: React.FC = () => {
                   aria-current={isActive(link.path) ? 'page' : undefined}
                 >
                   {link.label}
-                  {link.path === '/auction' && auctionLive && <span className="tf-live">Live</span>}
+                  {link.path === '/live' && auctionLive && <span className="tf-live">Now</span>}
                 </Link>
               ))}
             </nav>

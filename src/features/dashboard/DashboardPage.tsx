@@ -68,8 +68,8 @@ const TournamentCard: React.FC<{ t: TournamentSummary & { partial?: true } }> = 
         <Link to={tPath(t.slug)} className={buttonClass('quiet', 'sm')} aria-label={`Public page of ${t.name}`}>
           Public page
         </Link>
-        <Link to={tPath(t.slug, '/auction')} className={buttonClass('quiet', 'sm')} aria-label={`Auction screen of ${t.name}`}>
-          Auction
+        <Link to={tPath(t.slug, '/live')} className={buttonClass('quiet', 'sm')} aria-label={`Live dashboard of ${t.name}`}>
+          Live
         </Link>
         {(t.sold_count ?? 0) > 0 && (
           <Link to={tPath(t.slug, '/wrapped')} className={buttonClass('quiet', 'sm')} aria-label={`Auction Wrapped of ${t.name}`} data-wrapped-link="">

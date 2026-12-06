@@ -145,7 +145,7 @@ describe('two organisers, two tournaments, at the same time', () => {
       const { page } = await newPage(`${s.tag} spectator`, { width: 1280, height: 720 });
       s.spectatorFrames = captureFrames(page);
       s.spectator = page;
-      await page.goto(`${WEB}/t/${s.slug}/auction?theme=deadline-day`);
+      await page.goto(`${WEB}/t/${s.slug}/live?theme=deadline-day`);
       await page.locator('[data-screen="live-auction"]').waitFor();
     }
     await Promise.all(
@@ -301,7 +301,7 @@ describe('security spot checks', () => {
     const { page: anon } = await newPage('anonymous');
     await anon.goto(`${WEB}/t/${slug}`);
     await anon.getByTestId('tournament-not-found').waitFor();
-    await anon.goto(`${WEB}/t/${slug}/auction`);
+    await anon.goto(`${WEB}/t/${slug}/live`);
     await anon.getByTestId('tournament-not-found').waitFor();
     assert.equal((await pageFetch(anon, 'GET', `/api/tournament?slug=${slug}`)).status, 404);
     await anon.goto(`${WEB}/`);

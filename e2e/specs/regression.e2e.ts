@@ -47,7 +47,9 @@ describe('legacy URLs and links', () => {
   it('signed out: old public paths redirect to the default tournament, keeping the query', async () => {
     const page = await newPage('anon');
     for (const [from, to] of [
-      ['/auction?theme=solari', `${T('/auction')}?theme=solari`],
+      // The old big-screen URL: to the tournament dashboard (/live), query kept.
+      ['/auction?theme=solari', `${T('/live')}?theme=solari`],
+      [`${T('/auction')}?kiosk=1`, `${T('/live')}?kiosk=1`],
       ['/fixtures', T('/fixtures')],
       ['/standings', T('/standings')],
       ['/teams', T('/teams')],
@@ -73,7 +75,7 @@ describe('legacy URLs and links', () => {
     const me = (await pageFetch<{ memberships: { slug: string; role: string }[]; user: { is_platform_admin: boolean } }>(admin, 'GET', '/api/auth/me')).body;
     assert.deepEqual(me.memberships.map(m => [m.slug, m.role]), [[SLUG, 'owner']]);
     assert.equal(me.user.is_platform_admin, true);
-    for (const [from, to] of [['/admin/teams', T('/admin/teams')], ['/admin', T('/admin')], ['/auction', T('/auction')]]) {
+    for (const [from, to] of [['/admin/teams', T('/admin/teams')], ['/admin', T('/admin')], ['/auction', T('/live')]]) {
       await admin.goto(`${WEB}${from}`);
       await waitFor(`${from} -> ${to}`, () => pathOf(admin) === to);
     }
@@ -237,17 +239,17 @@ describe('captain link from the auction console', () => {
 });
 
 describe('big screen link from the auction console', () => {
-  it('links to the public auction page, which opens without signing in', async () => {
+  it('links to the tournament dashboard (/live), which opens without signing in', async () => {
     await admin.getByTestId('big-screen-button').click();
     const url = await admin.getByTestId('big-screen-url').inputValue();
-    assert.equal(url, `${WEB}${T('/auction')}`);
+    assert.equal(url, `${WEB}${T('/live')}`);
     await admin.keyboard.press('Escape');
     await admin.getByRole('dialog').waitFor({ state: 'detached' });
 
     const screen = await newPage('big screen', { width: 1920, height: 1080 });
     await screen.goto(url);
     await screen.locator('[data-screen="live-auction"]').waitFor();
-    assert.equal(pathOf(screen), T('/auction'));
+    assert.equal(pathOf(screen), T('/live'));
   });
 });
 
@@ -341,7 +343,7 @@ describe('stage themes, "Last lot", narrator and SFX', () => {
   it('all 8 themes render the stage with the player in the ring and the "Last lot" card', async () => {
     const page = await newPage('themes', { width: 1600, height: 900 });
     for (const theme of THEMES) {
-      await page.goto(`${WEB}${T('/auction')}?theme=${theme}&narrate=0&sfx=0`);
+      await page.goto(`${WEB}${T('/live')}?theme=${theme}&narrate=0&sfx=0`);
       await page.locator('[data-screen="live-auction"]').waitFor();
       const text: string = await waitFor(
         `${theme}: stage shows ${inRing!.name} and the last lot`,
@@ -380,7 +382,7 @@ describe('stage themes, "Last lot", narrator and SFX', () => {
     });
     const page = errors.watch(await context.newPage(), 'narrator');
     const frames = captureFrames(page);
-    await page.goto(`${WEB}${T('/auction')}?theme=deadline-day&narrlog=1`);
+    await page.goto(`${WEB}${T('/live')}?theme=deadline-day&narrlog=1`);
     await page.locator('[data-screen="live-auction"]').waitFor();
     // Chrome speaks and plays only after a user gesture on the page.
     await page.mouse.click(640, 360);
@@ -457,7 +459,7 @@ describe('automation and the unsold-player randomiser', () => {
 
   it('randomiser round: the captain on turn opens a pack; big screen and phone play it; admin opens on behalf, ends', async () => {
     screen = await newPage('big screen rounds', { width: 1920, height: 1080 });
-    await screen.goto(`${WEB}${T('/auction')}?theme=deadline-day&narrate=0&sfx=0`);
+    await screen.goto(`${WEB}${T('/live')}?theme=deadline-day&narrate=0&sfx=0`);
     await screen.locator('[data-screen="live-auction"]').waitFor();
 
     const unsoldIds = latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'unsold').map(p => p.player_id);

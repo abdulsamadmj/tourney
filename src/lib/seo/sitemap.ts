@@ -45,14 +45,14 @@ export interface SitemapEntry {
   lastmod?: string;
 }
 
-/** `/`, the legal pages, and per public tournament: its page, the auction, Wrapped once a player sold, the replay once finished. */
+/** `/`, the legal pages, and per public tournament: its page, the tournament dashboard (`/live`), Wrapped once a player sold, the replay once finished. */
 export function sitemapEntries(tournaments: readonly SitemapTournament[]): SitemapEntry[] {
   const entries: SitemapEntry[] = [{ path: '/' }, { path: '/privacy' }, { path: '/terms' }];
   for (const t of tournaments) {
     const base = `/t/${encodeURIComponent(t.slug)}`;
     const lastmod = /^\d{4}-\d{2}-\d{2}/.test(t.updatedAt ?? '') ? (t.updatedAt as string).slice(0, 10) : undefined;
     const finished = t.auctionStatus === 'completed' || t.auctionPhase === 'done';
-    entries.push({ path: base, lastmod }, { path: `${base}/auction`, lastmod });
+    entries.push({ path: base, lastmod }, { path: `${base}/live`, lastmod });
     if (t.hasSales) entries.push({ path: `${base}/wrapped`, lastmod });
     if (finished) entries.push({ path: `${base}/replay`, lastmod });
   }

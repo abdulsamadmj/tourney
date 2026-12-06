@@ -145,7 +145,7 @@ Web Audio synthesis (no files), unlocks on the first click / key, persists in lo
 `tinker_sfx`, and `?sfx=0` mutes a page load. Never play sounds from your components: the host
 handles dedupe (StrictMode, remounts), burst throttling and muting.
 
-UI: `/auction` shows a 26px `<SoundToggle />` in the top-right corner (8px inset) for ~3s after
+UI: the big screen (`/t/:slug/live`) shows a 26px `<SoundToggle />` in the top-right corner (8px inset) for ~3s after
 pointer or key activity (hidden otherwise, and replaced by a "click anywhere for sound" hint in
 `?kiosk=1`); the DemoDock and the captain console header have one too. It may briefly cover your
 top-right corner while the mouse moves.
@@ -194,7 +194,7 @@ are wired by the screens; experiences don't call them.
 ## Narrator (auctioneer voice)
 
 Every experience also gets an **energetic auctioneer voice** for free (`src/lib/announcer/`).
-`useAnnouncer(live, experience, { context })` is mounted once per page: `/auction`
+`useAnnouncer(live, experience, { context })` is mounted once per page: `/live`
 (`context: 'screen'`, **on** by default) and the captain console (`'console'`, **off** by default,
 toggle in the team strip). The admin console never narrates. It reads the same event stream as
 the sound.
@@ -246,7 +246,7 @@ countdown calls never speak over a ceremony; only the visible tab (the last one 
 Don't speak from your components.
 
 Controls: the mic button next to the speaker (`<NarratorToggle />`, same size as the
-SoundToggle, on the `/auction` chrome, the DemoDock and the captain console). Click toggles the
+SoundToggle, on the big screen (`/live`) chrome, the DemoDock and the captain console). Click toggles the
 narrator (persisted; off stops speech and pre-rendering at once); a ring shows the model download;
 hover / long-press opens the popover: status ("Neural · Kokoro · WebGPU", "Narrator voice
 loading… 42%", browser fallback, or why it is silent), neural voice picker, neural on/off,
@@ -427,7 +427,7 @@ strips and chrome first.
 
 Check with the viewport matrix (11 sizes, 2 bids each; page scroll / viewport overflow = FAIL,
 clipped text = warn):
-`node <scratchpad>/shot/viewport-matrix.mjs "http://127.0.0.1:5291/auction?theme=<id>" <outdir>`
+`node <scratchpad>/shot/viewport-matrix.mjs "http://127.0.0.1:5291/t/<slug>/live?theme=<id>" <outdir>`
 
 ## Tokens
 
@@ -461,7 +461,7 @@ preferred).
 ## Testing
 
 ```
-http://127.0.0.1:5291/auction?theme=<id>&autopilot=1&dock=1
+http://127.0.0.1:5291/t/<slug>/live?theme=<id>&autopilot=1&dock=1
 ```
 
 - `?theme=<id>` previews a theme in this tab only (never stored, nobody else sees it).

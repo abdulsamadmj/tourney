@@ -9,7 +9,7 @@
  *   finished it becomes the accent (primary) button.
  * - Replay (History icon + label): the auction replay (`/t/:slug/replay`) in a new tab, once the
  *   auction is finished (and made a real sale).
- * - Big screen (MonitorPlay icon): the dialog with the public auction page's link and QR code.
+ * - Big screen (MonitorPlay icon): the dialog with the tournament dashboard's link and QR code.
  * - Soundboard (AudioLines icon): the soundboard console in a new tab.
  */
 import React, { useEffect, useState } from 'react';
@@ -83,7 +83,7 @@ export const ConsoleTopbarActions: React.FC<{ wrapped?: ConsoleWrappedState }> =
           <button
             type="button"
             onClick={() => setBigScreen(true)}
-            title="Big screen: link and QR code of the public auction page"
+            title="Big screen: link and QR code of the tournament dashboard"
             aria-label="Big screen"
             data-testid="big-screen-button"
             className="tf-btn tf-btn-quiet tf-btn-sm !px-2"
@@ -110,13 +110,13 @@ export const ConsoleTopbarActions: React.FC<{ wrapped?: ConsoleWrappedState }> =
 };
 
 /**
- * The public auction page for the venue's big screen (no sign-in): copy, share, open, or scan
- * the QR code from the screen's computer.
+ * The tournament dashboard for the venue's big screen (`/t/:slug/live`, no sign-in: the auction,
+ * the draws and the matches): copy, share, open, or scan the QR code from the screen's computer.
  */
 export const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { success, error } = useToast();
   const path = useTournamentPath();
-  const url = typeof window === 'undefined' ? path('/auction') : `${window.location.origin}${path('/auction')}`;
+  const url = typeof window === 'undefined' ? path('/live') : `${window.location.origin}${path('/live')}`;
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const copy = () =>
     navigator.clipboard
@@ -137,7 +137,7 @@ export const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> =
               Copy
             </Button>
             {canShare && (
-              <Button size="sm" variant="secondary" onClick={() => navigator.share({ title: 'Live auction', url }).catch(() => {})}>
+              <Button size="sm" variant="secondary" onClick={() => navigator.share({ title: 'Tournament dashboard', url }).catch(() => {})}>
                 <Share2 className="w-4 h-4" />
                 Share
               </Button>
@@ -148,7 +148,8 @@ export const BigScreenDialog: React.FC<{ open: boolean; onClose: () => void }> =
             </a>
           </div>
           <p className="text-xs text-muted">
-            The public auction page: no sign-in, safe to show anyone. Open it on the big-screen computer and make it full screen
+            The tournament dashboard: the auction, the draws and the matches, live. No sign-in, safe to show anyone. Open it on the
+            big-screen computer and make it full screen
             (F11, or Ctrl+Cmd+F on a Mac). Click the page once so the narrator and sounds can play.
           </p>
         </div>

@@ -28,8 +28,9 @@ const SITEMAP_LIMIT = 5000;
 /** Cached form: only what the resolver may use. A private / disabled / unknown slug caches `{ visible: false }`. */
 type CachedMeta = SeoTournament | { slug: string; visible: false };
 
-/** Route sections whose image needs the Wrapped stats (the auction results line, wrapped, replay). */
-const WRAPPED_SECTIONS = new Set(['auction', 'wrapped', 'replay']);
+/** Route sections whose image needs the Wrapped stats (the auction results line, wrapped, replay; `live` is the
+ *  tournament dashboard, `/auction` its old URL). */
+const WRAPPED_SECTIONS = new Set(['live', 'auction', 'wrapped', 'replay']);
 
 /**
  * The tournament's facts (worker/og/facts.ts) as the resolver's input. Private or disabled: nothing

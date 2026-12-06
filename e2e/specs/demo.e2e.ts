@@ -1,6 +1,6 @@
 /**
  * Public demo build (npm run build:demo, served by `vite preview`), section 8.3 part 3: `/` lands on
- * the demo tournament, the autopilot runs on /t/<seed>/auction, /dashboard lists it, a second
+ * the demo tournament, the autopilot runs on /t/<seed>/live, /dashboard lists it, a second
  * tournament can be created offline without disturbing the autopilot, the co-admin role button
  * works, and reset restores the seed.
  */
@@ -61,9 +61,9 @@ describe('public demo build', () => {
     await waitFor('redirect to the seed tournament', () => pathOf(page) === `/t/${SEED}`);
   });
 
-  it('the autopilot runs on /t/<seed>/auction', async () => {
+  it('the autopilot runs on /t/<seed>/live', async () => {
     stage = errors.watch(await context.newPage(), 'stage');
-    await stage.goto(`${DEMO}/t/${SEED}/auction`);
+    await stage.goto(`${DEMO}/t/${SEED}/live`);
     await stage.locator('[data-screen="live-auction"]').waitFor();
     await stage.locator('[data-demo-badge]').waitFor();
     const start = await seedBids(stage);

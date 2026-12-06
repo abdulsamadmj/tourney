@@ -246,7 +246,7 @@ export const RailLayout: React.FC<RailLayoutProps> = ({ items, area, identity })
               </span>
             )}
             {auctionStatus === 'active' && (
-              <Link to={path(items.find(i => i.auction)?.path ?? '/auction')} aria-label="Auction live">
+              <Link to={path(items.find(i => i.auction)?.path ?? '/live')} aria-label="Auction live">
                 <LiveIndicator
                   label={
                     <>

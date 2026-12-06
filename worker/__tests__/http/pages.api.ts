@@ -112,10 +112,15 @@ describe('page metadata', () => {
     expect(canonical(html)).toBe(`${BASE}/t/${pub.slug}/wrapped`);
   });
 
-  it('GET /t/<public>/auction and /admin: auction image; admin noindex without JSON-LD', async () => {
-    const auction = tags((await page(`/t/${pub.slug}/auction`)).html);
-    expect(auction['og:title']).toMatch(/^Live auction · /);
+  it('GET /t/<public>/live (and the old /auction) and /admin: auction image; admin noindex without JSON-LD', async () => {
+    const live = await page(`/t/${pub.slug}/live`);
+    const auction = tags(live.html);
+    expect(auction['og:title']).toMatch(/^Live dashboard · /);
     expect(auction['og:image']).toMatch(new RegExp(`^${BASE}/og/t/${pub.slug}/auction\\.png\\?v=[0-9a-f]{16}$`));
+    expect(canonical(live.html)).toBe(`${BASE}/t/${pub.slug}/live`);
+    const old = await page(`/t/${pub.slug}/auction`);
+    expect(tags(old.html)['og:title']).toMatch(/^Live dashboard · /);
+    expect(canonical(old.html)).toBe(`${BASE}/t/${pub.slug}/live`);
     const { res, html } = await page(`/t/${pub.slug}/admin/teams`);
     expect(tags(html).robots).toBe('noindex, nofollow');
     expect(res.headers.get('x-robots-tag')).toBe('noindex, nofollow');
@@ -170,7 +175,7 @@ describe('page metadata', () => {
     expect(res.headers.get('content-type')).toContain('application/xml');
     expect(html).toContain(`<loc>${BASE}/</loc>`);
     expect(html).toContain(`<loc>${BASE}/t/${pub.slug}</loc>`);
-    expect(html).toContain(`<loc>${BASE}/t/${pub.slug}/auction</loc>`);
+    expect(html).toContain(`<loc>${BASE}/t/${pub.slug}/live</loc>`);
     expect(html).not.toContain(`${pub.slug}/wrapped`); // no sales yet
     expect(html).not.toContain(priv.slug);
   });

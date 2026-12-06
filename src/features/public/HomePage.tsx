@@ -1,6 +1,9 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import type { DrawState } from '@/lib/tournament/format/contract';
+import { drawTotal, isGroupDraw, isGroupPick, slotText, tieName } from '@/features/tournament/live/visuals/model';
 import { ArrowRight, History } from 'lucide-react';
 import { dataService } from '@/lib/supabase/dataService';
 import type { Tournament, TournamentSettings, Match, Team, StandingsRow } from '@/types/database.types';
@@ -80,7 +83,7 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
           )}
           <span className="tf-label hidden sm:inline tabular-nums">{live.sold.length} sold</span>
         </div>
-        <Link to={path('/auction')} className={buttonClass('primary', 'sm')}>
+        <Link to={path('/live')} className={buttonClass('primary', 'sm')}>
           Watch live <ArrowRight />
         </Link>
       </div>
@@ -151,6 +154,51 @@ const AuctionHero: React.FC<{ live: ReturnType<typeof useLiveAuction> }> = ({ li
   );
 };
 
+/* ------------------------------------------------------------------ draw hero */
+
+/** A live group / knockout draw: the latest ball (team, slot) and a link to the tournament dashboard. */
+const DrawHero: React.FC<{ state: DrawState; teamsById: Record<string, Team> }> = ({ state, teamsById }) => {
+  const path = useTournamentPath();
+  const group = isGroupDraw(state);
+  const picks = [...state.picks].sort((a, b) => b.seq - a.seq);
+  const last = picks[0] ?? null;
+  const team = last ? teamsById[last.team_id] ?? null : null;
+  const total = drawTotal(state);
+  const slot = last ? (isGroupPick(last) ? `Group ${last.group_name} · position ${last.position}` : `${tieName(last.tie)} · ${last.side}`) : null;
+  return (
+    <section className="tf-panel overflow-hidden" aria-label={group ? 'Group draw' : 'Knockout draw'} data-draw-hero="">
+      <div className="flex items-center justify-between gap-3 px-4 sm:px-5 h-12 border-b border-line">
+        <div className="flex items-center gap-4 min-w-0">
+          {state.done ? <Tag tone="good">Draw complete</Tag> : <LiveIndicator label={group ? 'Group draw live' : 'Knockout draw live'} />}
+          <span className="tf-label tabular-nums whitespace-nowrap">
+            {state.picks.length} / {total} drawn
+          </span>
+        </div>
+        <Link to={path('/live')} className={buttonClass('primary', 'sm')}>
+          Watch live <ArrowRight />
+        </Link>
+      </div>
+      <div className="p-5 sm:p-8 flex flex-col gap-3">
+        <span className="tf-label">{last ? 'Latest ball' : 'The draw is on'}</span>
+        {last && team ? (
+          <div className="flex items-center gap-4 min-w-0">
+            <Crest team={team} size={56} />
+            <div className="min-w-0">
+              <h2 className="tf-display text-[clamp(30px,4.6vw,64px)] [overflow-wrap:anywhere]">{team.name}</h2>
+              <div className="tf-label text-ink">
+                {slot}
+                {!isGroupPick(last) && <span className="text-muted"> · {slotText(last.slot)}</span>}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <h2 className="tf-display text-[clamp(30px,4.6vw,64px)]">Waiting for the first ball</h2>
+        )}
+      </div>
+    </section>
+  );
+};
+
 /* ----------------------------------------------------------------- match hero */
 
 const MatchHero: React.FC<{ match: Match }> = ({ match }) => {
@@ -204,10 +252,17 @@ const WrappedBanner: React.FC<{ replay?: boolean }> = ({ replay = false }) => {
   );
 };
 
-/** Auction hero when the auction is running, otherwise the live / next / latest match. */
+/**
+ * Stage-aware hero: the auction while it runs, a live draw (group / knockout) while one is on,
+ * otherwise the live / next / latest match.
+ */
 const HomeHero = memo<{ featured: Match | null }>(({ featured }) => {
   const live = useLiveAuction({ bidLimit: 20 });
+  const tournament = useTournamentLive(useOptionalTournament()?.tournament.id);
   if (live.loading) return <div className="tf-panel h-[300px] md:h-[390px]" aria-busy="true" />;
+  const stage = tournament.flow?.stage ?? 'setup';
+  const draw = tournament.flow?.draw_state ?? null;
+  if ((stage === 'group_draw' || stage === 'knockout_draw') && draw) return <DrawHero state={draw} teamsById={live.teamsById} />;
   const status = live.auction?.status;
   if (status === 'active' || status === 'paused') return <AuctionHero live={live} />;
   const wrapped = hasRealSale(live.auctionPlayers) ? <WrappedBanner replay={auctionFinished(live.auction)} /> : null;

@@ -391,6 +391,7 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
   let alt = `${name} on ${SITE_NAME}`;
   let index = indexable;
   let titleOverride: string | null = null;
+  let canonical = canonicalPath;
 
   switch (route.section) {
     case '':
@@ -417,19 +418,23 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
       section = 'Match';
       description = `Live score and events of a match at ${name}.`;
       break;
+    case 'live':
     case 'auction':
+      // The tournament dashboard (big screen): the auction, then the draws and the matches. The old
+      // /auction URL redirects there and shares its canonical.
       kind = 'auction';
-      if (auctionFinished(t)) {
-        section = 'Auction results';
-        const sold = typeof t.soldCount === 'number' && t.soldCount > 0 ? ` ${t.soldCount} players sold.` : '';
-        description = `Every signing from the ${name} player auction.${sold}`;
-        alt = `${name} auction results`;
-      } else {
-        section = 'Live auction';
-        description = auctionLive(t)
-          ? `The ${name} player auction is live now: follow every bid and signing as it happens.`
-          : `Follow the ${name} player auction live: every bid, signing and squad as it happens.`;
+      section = 'Live dashboard';
+      if (route.section === 'auction') canonical = `/t/${route.slug}/live`;
+      if (auctionLive(t)) {
+        description = `The ${name} player auction is live now: follow every bid and signing on the tournament dashboard.`;
         alt = `${name} live auction`;
+      } else if (auctionFinished(t)) {
+        const sold = typeof t.soldCount === 'number' && t.soldCount > 0 ? ` ${t.soldCount} players signed in the auction.` : '';
+        description = `Follow ${name} live on the big screen: the draws, the group tables, the knockout rounds and every result.${sold}`;
+        alt = `${name} tournament dashboard`;
+      } else {
+        description = `Follow ${name} live: the player auction, the draws and the matches, as they happen.`;
+        alt = `${name} tournament dashboard`;
       }
       break;
     case 'fund':
@@ -482,12 +487,12 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
   return {
     title,
     description,
-    canonicalPath,
+    canonicalPath: canonical,
     image,
     index,
     themeColor: (t.theme && THEME_COLORS[t.theme]) || SITE_THEME_COLOR,
     icon: t.logoUrl?.trim() || null,
-    jsonLd: publicPage ? sportsEvent(t, canonicalPath, image.url) : null,
+    jsonLd: publicPage ? sportsEvent(t, canonical, image.url) : null,
   };
 }
 
