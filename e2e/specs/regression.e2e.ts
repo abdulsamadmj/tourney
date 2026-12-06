@@ -124,6 +124,88 @@ describe('live auction on the existing tournament', () => {
     const upcoming = latest(adminFrames)!.auctionPlayers.filter(p => p.status === 'upcoming').length;
     assert.equal(upcoming, ctx.prod.players.length - 3);
   });
+
+  it('mid-auction a captain opens their signed players: the player just won, its details, then all teams', async () => {
+    // The second captain placed the last bid on the first lot, so their team bought it.
+    const soldRow = latest(adminFrames)!.auctionPlayers.find(p => p.player_id === sold!.id)!;
+    const winner = soldRow.winning_team_id!;
+    const p = captains[1].page;
+    const chip = p.getByTestId('squad-chip');
+    await chip.waitFor();
+    assert.equal(await p.getByTestId('signed-side').count(), 0, 'no side panel on a phone');
+    await chip.click();
+    const sheet = p.getByTestId('signed-sheet');
+    await sheet.waitFor();
+    // The live lot stays named on top of the sheet.
+    await waitFor('the sheet names the lot in the ring', async () => ((await sheet.getByTestId('signed-sheet-lot').textContent()) ?? '').includes(inRing!.name));
+    const row = sheet.getByTestId('signed-player').filter({ hasText: sold!.name });
+    await row.waitFor();
+    assert.match((await row.textContent()) ?? '', new RegExp(`${soldRow.final_price} tkn`));
+    assert.match((await sheet.getByTestId('signed-summary').textContent()) ?? '', /\d+\/\d+\s*Squad/);
+    assert.doesNotMatch((await sheet.textContent()) ?? '', /\bOVR\b|rating/i);
+    await p.waitForTimeout(400);
+    await p.screenshot({ path: `${ctx.out}/signed-sheet-phone.png` });
+
+    // The row opens the player details dialog; Escape closes the dialog and keeps the sheet.
+    await row.click();
+    const dialog = p.getByRole('dialog', { name: sold!.name });
+    await dialog.waitFor();
+    assert.match((await dialog.getByTestId('player-details-joined').textContent()) ?? '', new RegExp(`Bought at auction for ${soldRow.final_price} TKN`));
+    await dialog.getByTestId('player-details-contact').waitFor();
+    await p.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert.equal(await sheet.isVisible(), true, 'the sheet stays open');
+
+    // All teams: every team, the winner with the player; other teams' players open without a phone.
+    await sheet.getByTestId('squad-tab-all').click();
+    const teams = sheet.getByTestId('all-teams-team');
+    await waitFor('every team listed', async () => (await teams.count()) === latest(adminFrames)!.teams.length);
+    const winnerSection = sheet.locator(`[data-testid="all-teams-team"][data-team-id="${winner}"]`);
+    await winnerSection.getByText(sold!.name).waitFor();
+    assert.equal(await teams.first().getAttribute('data-team-id'), winner, 'own team first');
+    const otherRow = sheet.locator(`[data-testid="all-teams-team"]:not([data-team-id="${winner}"]) [data-testid="signed-player"]`).first();
+    if (await otherRow.count()) {
+      await otherRow.click();
+      const d = p.getByRole('dialog').filter({ has: p.getByTestId('player-details') });
+      await d.waitFor();
+      assert.equal(await d.getByTestId('player-details-contact').count(), 0, 'no contact block for another team');
+      await p.keyboard.press('Escape');
+      await d.waitFor({ state: 'detached' });
+    }
+    await p.screenshot({ path: `${ctx.out}/signed-all-teams-phone.png` });
+    await sheet.getByTestId('signed-sheet-close').click();
+    await sheet.waitFor({ state: 'detached' });
+    // The bid button is back in reach.
+    await p.getByRole('button', { name: /^Bid \d+ tokens$/ }).waitFor();
+
+    // Screenshots: phone sheet and desktop side panel in three themes (a second tab of the same captain).
+    const shot = errors.watch(await p.context().newPage(), 'captain signed shots');
+    for (const theme of ['deadline-day', 'matchday-press', 'solari']) {
+      await shot.setViewportSize({ width: 1440, height: 900 });
+      await shot.goto(`${WEB}${T('/captain/auction')}?theme=${theme}&narrate=0&sfx=0`);
+      const side = shot.getByTestId('signed-side');
+      await side.getByTestId('signed-player').filter({ hasText: sold!.name }).waitFor();
+      assert.equal(await shot.getByTestId('squad-chip').count(), 0, 'no chip next to the side panel');
+      await shot.waitForTimeout(500);
+      await shot.screenshot({ path: `${ctx.out}/signed-${theme}-desktop.png` });
+      await side.getByTestId('squad-tab-all').click();
+      await side.getByTestId('all-teams-team').first().waitFor();
+      await shot.screenshot({ path: `${ctx.out}/signed-${theme}-desktop-all.png` });
+      await side.getByTestId('squad-tab-mine').click();
+
+      await shot.setViewportSize({ width: 390, height: 844 });
+      await shot.getByTestId('squad-chip').click();
+      const s = shot.getByTestId('signed-sheet');
+      await s.getByTestId('signed-player').filter({ hasText: sold!.name }).waitFor();
+      await shot.waitForTimeout(500);
+      await shot.screenshot({ path: `${ctx.out}/signed-${theme}-phone.png` });
+      await s.getByTestId('signed-sheet-close').click();
+      await s.waitFor({ state: 'detached' });
+      await shot.waitForTimeout(200);
+      await shot.screenshot({ path: `${ctx.out}/signed-${theme}-phone-console.png` });
+    }
+    await shot.close();
+  });
 });
 
 describe('captain link from the auction console', () => {
@@ -455,6 +537,16 @@ describe('automation and the unsold-player randomiser', () => {
     await withSquad.keyboard.press('Escape');
     await dialog.waitFor({ state: 'detached' });
     assert.equal(await row.evaluate((el: Element) => el === document.activeElement), true, 'focus back on the row');
+
+    // The final screen lists the squad already: its strip opens all teams only (no second squad list).
+    await withSquad.getByTestId('teams-chip').click();
+    const sheet = withSquad.getByTestId('signed-sheet');
+    await sheet.getByTestId('all-teams-team').first().waitFor();
+    assert.equal(await sheet.getByTestId('squad-tab-mine').count(), 0, 'no "My squad" tab on the final screen');
+    await withSquad.waitForTimeout(400);
+    await withSquad.screenshot({ path: `${ctx.out}/signed-final-all-teams-phone.png` });
+    await sheet.getByTestId('signed-sheet-close').click();
+    await sheet.waitFor({ state: 'detached' });
 
     await admin.getByTestId('back-to-auction').click();
     await waitFor('live auction again', () => latest(adminFrames)?.auction?.phase === 'auction');

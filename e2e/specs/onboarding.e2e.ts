@@ -334,6 +334,8 @@ describe('co-admin', () => {
     });
     await B.admin.goto(`${WEB}/dashboard`);
     await B.admin.getByTestId('dashboard-page').waitFor();
+    // The cards arrive after the page shell: wait for all three before reading them.
+    await waitFor('three tournament cards', async () => (await B.admin.getByTestId('tournament-card').count()) === 3);
     const slugs: string[] = await B.admin.getByTestId('tournament-card').evaluateAll((els: Element[]) => els.map(e => e.getAttribute('data-slug')!));
     assert.deepEqual([...slugs].sort(), [A.slug, B.slug, `bravo-private-${run}`].sort());
 

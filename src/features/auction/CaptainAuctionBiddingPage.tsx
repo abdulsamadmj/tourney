@@ -31,6 +31,8 @@ import { bidRules, minNextBid, nameScale, tkn, type BidRules } from './console/f
 import { phaseOf, randomiserState, squadRevealState } from './rounds/contract';
 import { CaptainFinalSquad, CaptainRandomiserView, CaptainSquadRevealView, RoundsPickOverlay } from './console/CaptainRounds';
 import { usePlayerLookup, useRandomiserFeed } from './console/useRounds';
+import { SignedPlayers, SignedPlayersSheet, useFreshSignings, type SquadTab } from './console/SignedPlayers';
+import { ChevronUp, Users } from 'lucide-react';
 
 /** Quick raises as multiples of bid_increment (spec 0.6: +10 / +20 / +50 at increment 10). */
 const RAISES = [1, 2, 5] as const;
@@ -83,6 +85,22 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const pack = React.useMemo(() => resolveSfxPack(experience.sfx), [experience.sfx]);
   const rules = bidRules(live.settings);
 
+  // Signed players (console/SignedPlayers.tsx): a side panel from 900 px wide (not on short
+  // landscape phones), else a bottom sheet from the team strip's chip. New signings flash.
+  const stage = useStageSize();
+  const side = stage.width >= 900 && !stage.short;
+  const [sheet, setSheet] = useState(false);
+  const [tab, setTab] = useState<SquadTab>('mine');
+  const fresh = useFreshSignings(live.teams, !live.loading);
+  useEffect(() => {
+    if (side) setSheet(false);
+  }, [side]);
+  const openSquad = useCallback((t: SquadTab) => {
+    setTab(t);
+    setSheet(true);
+  }, []);
+  const closeSheet = useCallback(() => setSheet(false), []);
+
   if (live.loading) return <ConsoleMessage title="Connecting to the auction ring" spinner />;
   if (!live.auction) return <ConsoleMessage title="No auction session" body="The tournament has no auction yet. This screen goes live when the admin opens one." />;
   if (!myTeam) {
@@ -94,8 +112,16 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     );
   }
 
+  // The final screen already lists the squad: there the panel / sheet shows "All teams" only.
+  const allOnly = phase === 'done';
+  const myFresh = (myTeam.members ?? []).some(m => fresh.has(m.player_id));
+  const squadAction: SquadAction | undefined = side
+    ? undefined
+    : allOnly
+      ? { kind: 'teams', open: () => openSquad('all') }
+      : { kind: 'squad', open: () => openSquad('mine'), fresh: myFresh };
   const strip = (
-    <TeamStrip team={myTeam} remaining={walletLeft(myTeam, 1000)} members={memberCount(myTeam)} rules={rules} lead={false} />
+    <TeamStrip team={myTeam} remaining={walletLeft(myTeam, 1000)} members={memberCount(myTeam)} rules={rules} lead={false} squad={squadAction} />
   );
   const reveal = squadRevealState(live.auction);
   let view: React.ReactNode;
@@ -127,6 +153,7 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
         rules={rules}
         reducedMotion={reducedMotion}
         sfx={experience.sfx}
+        squad={squadAction}
         onBidPlaced={amount => success('Bid Placed!', `Your team is now leading with ${amount} tokens.`)}
         onBidFailed={(title, msg) => error(title, msg)}
         overlays={<AuctionOverlayHost experience={experience} live={live} compact contained reducedMotion={reducedMotion} intensity={intensity} />}
@@ -134,9 +161,24 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     );
   }
 
+  const listProps = { live, myTeam, maxSquad: rules.maxSquad, lookup, fresh, tab, onTab: setTab, allOnly };
+
   return (
-    <div className="relative h-full min-h-0 w-full min-w-0">
-      {view}
+    <div className="relative flex h-full min-h-0 w-full min-w-0">
+      <div className="relative h-full min-h-0 min-w-0 flex-1">
+        {/* No chip over the phone reveal: that show is each team's squad, and the list is back right after. */}
+        {view}
+      </div>
+      {side && (
+        <aside
+          className="h-full max-h-[calc(100dvh-var(--tf-topbar-h,56px))] w-[300px] shrink-0 py-3 pr-3 lg:py-4 lg:pr-4 xl:w-[340px]"
+          aria-label="Signed players"
+          data-testid="signed-side"
+        >
+          <SignedPlayers {...listProps} className="tf-panel h-full overflow-hidden" />
+        </aside>
+      )}
+      {!side && <SignedPlayersSheet {...listProps} open={sheet} onClose={closeSheet} />}
       {/* New randomiser picks: my pack opening, or the sold-to style card for other teams. Above every phase's view. */}
       <RoundsPickOverlay
         live={live}
@@ -167,9 +209,11 @@ interface ConsoleProps {
   onBidPlaced: (amount: number) => void;
   onBidFailed: (title: string, message: string) => void;
   overlays: React.ReactNode;
+  /** The team strip's signed-players chip (phones). */
+  squad?: SquadAction;
 }
 
-const BiddingConsole: React.FC<ConsoleProps> = ({ live, auction, myTeam, rules, reducedMotion, sfx, onBidPlaced, onBidFailed, overlays }) => {
+const BiddingConsole: React.FC<ConsoleProps> = ({ live, auction, myTeam, rules, reducedMotion, sfx, onBidPlaced, onBidFailed, overlays, squad }) => {
   const pack = React.useMemo(() => resolveSfxPack(sfx), [sfx]);
   const player = live.currentPlayer;
   const leader = live.currentBidderTeam;
@@ -318,6 +362,7 @@ const BiddingConsole: React.FC<ConsoleProps> = ({ live, auction, myTeam, rules, 
         members={members}
         rules={rules}
         lead={state === 'lead'}
+        squad={squad}
         className={wideShort ? 'col-span-2 !min-h-[40px] h-10' : 'row-start-1 lg:col-span-2'}
       />
 
@@ -442,14 +487,18 @@ function hintFor(state: ConsoleState, rules: BidRules, slotsLeft: number): strin
 
 /* ---- pieces ---------------------------------------------------------------------------- */
 
+/** What the strip's squad figure does on a phone: open my signed players, or (final screen) all teams. */
+type SquadAction = { kind: 'squad'; open: () => void; fresh?: boolean } | { kind: 'teams'; open: () => void };
+
 const TeamStrip: React.FC<{
   team: Team;
   remaining: number;
   members: number;
   rules: BidRules;
   lead: boolean;
+  squad?: SquadAction;
   className?: string;
-}> = ({ team, remaining, members, rules, lead, className = '' }) => {
+}> = ({ team, remaining, members, rules, lead, squad, className = '' }) => {
   const paint = useTeamPaint(team);
   return (
     <div className={`tf-panel relative isolate flex min-h-[48px] min-w-0 items-center gap-3 overflow-hidden px-3 lg:h-16 ${className}`}>
@@ -465,13 +514,28 @@ const TeamStrip: React.FC<{
         ) : (
           <>
             <p className="truncate font-display text-sm font-bold leading-tight">{team.name}</p>
-            <p className="font-mono text-[10px] uppercase tracking-widest text-muted">Captain console</p>
+            <p className="truncate font-mono text-[10px] uppercase tracking-widest text-muted">Captain console</p>
           </>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-4" style={lead && paint ? { color: paint.ink } : undefined}>
         <Stat value={tkn(remaining)} label="Tokens" muted={!lead} />
-        <Stat value={`${members}/${rules.maxSquad}`} label="Squad" muted={!lead} />
+        {squad?.kind === 'squad' ? (
+          <StatChip
+            value={`${members}/${rules.maxSquad}`}
+            label="Squad"
+            ariaLabel={`Signed players: ${members} of ${rules.maxSquad}`}
+            testId="squad-chip"
+            muted={!lead}
+            fresh={squad.fresh}
+            onOpen={squad.open}
+          />
+        ) : squad?.kind === 'teams' ? (
+          // Final screen: the squad (and its count) is listed below, so the figure opens all teams instead.
+          <StatChip value={<Users className="h-[1.1em] w-[1.1em]" aria-hidden />} label="Teams" ariaLabel="All teams" testId="teams-chip" muted={!lead} onOpen={squad.open} />
+        ) : (
+          <Stat value={`${members}/${rules.maxSquad}`} label="Squad" muted={!lead} />
+        )}
       </div>
       <NarratorToggle size={28} className="shrink-0" />
       <SoundToggle size={28} className="shrink-0" />
@@ -479,6 +543,37 @@ const TeamStrip: React.FC<{
     </div>
   );
 };
+
+/** A strip figure as a button (phones): opens the signed players sheet; flashes on a new signing. */
+const StatChip: React.FC<{
+  value: React.ReactNode;
+  label: string;
+  ariaLabel: string;
+  testId: string;
+  muted?: boolean;
+  fresh?: boolean;
+  onOpen: () => void;
+}> = ({ value, label, ariaLabel, testId, muted, fresh, onOpen }) => (
+  <button
+    type="button"
+    onClick={onOpen}
+    aria-haspopup="dialog"
+    aria-label={ariaLabel}
+    data-testid={testId}
+    data-fresh={fresh || undefined}
+    className="tf-stat -my-1 -mr-1 flex items-center gap-1 rounded-[6px] border py-1 pr-1 pl-2 leading-none transition-colors duration-300 active:scale-[0.96]"
+    style={{
+      borderColor: 'color-mix(in srgb, currentColor 28%, transparent)',
+      background: fresh ? 'color-mix(in srgb, var(--accent) 30%, transparent)' : undefined,
+    }}
+  >
+    <span className="flex flex-col items-end">
+      <span className="flex items-center font-mono text-base font-bold tabular-nums lg:text-lg">{value}</span>
+      <span className={`mt-0.5 font-mono text-[9px] uppercase tracking-widest ${muted ? 'text-muted' : 'opacity-75'}`}>{label}</span>
+    </span>
+    <ChevronUp className="h-3.5 w-3.5 opacity-60" aria-hidden />
+  </button>
+);
 
 const Stat: React.FC<{ value: React.ReactNode; label: string; muted?: boolean }> = ({ value, label, muted }) => (
   <div className="tf-stat flex flex-col items-end leading-none">
