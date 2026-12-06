@@ -6,7 +6,9 @@
  * real run would leave. Results are random but valid (a level knockout match gets a shoot-out).
  *
  * The draws are made in one go: screens already open jump to the new stage without replaying
- * the reveals (the stage has moved on by the time they reload).
+ * the pick reveals (the stage has moved on by the time they reload). The fixtures reveal does play
+ * once when the target stops right after a draw (`group_stage` or `knockout` with no results): it
+ * starts from the flow's change, like after a live draw_end (FixturesRevealModel fixturesCue).
  */
 import { dataService, seededDemoTournament } from '@/lib/supabase/dataService';
 import type { TournamentStage } from '@/lib/tournament/format/contract';
