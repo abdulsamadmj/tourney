@@ -89,8 +89,9 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   const tournamentLive = useTournamentLive(tournamentId);
   const tournamentStage = tournamentLive.flow?.stage ?? 'setup';
   // Match day: the compact live match view (own match first) and its narration (console: default OFF).
-  // The referee engine's live matches carry the clock, the events and both lineups.
-  const live$ = useLiveMatches(tournamentId);
+  // The referee engine's live matches carry the clock, the events and both lineups. Not during the
+  // auction (no fixtures yet): no live-match reloads on every bid.
+  const live$ = useLiveMatches(tournamentStage !== 'setup' ? tournamentId : undefined);
   const liveMatches = useLiveMatchFeed({ liveMatches: live$.liveMatches, matches: tournamentLive.matches, loading: live$.loading });
   const matchPlayers = useAuctionPlayers(live);
   useMatchNarration({ context: 'console', teamsById: live.teamsById, players: matchPlayers, tournament: tournamentLive, liveMatches: liveMatches ?? undefined });
