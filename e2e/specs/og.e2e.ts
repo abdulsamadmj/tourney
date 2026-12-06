@@ -128,7 +128,7 @@ describe('link preview images (drawn on the server)', () => {
     await admin.goto(`${WEB}/t/${SLUG}/admin/settings`);
     const panel = admin.getByTestId('settings-og');
     await panel.waitFor();
-    await waitFor('thumbnails of the served images', async () => (await panel.locator('img[src*="/og/t/"]').count()) === 4, 30_000, 500);
+    await waitFor('thumbnails of the served images', async () => (await panel.locator('img[src*="/og/t/"]').count()) === 5, 30_000, 500);
     await waitFor('tournament image up to date', async () => /Up to date/.test(await panel.innerText()), 60_000, 1000);
 
     const refresh = admin.waitForResponse((r: { url(): string; request(): { method(): string } }) => r.url().includes('/og/refresh') && r.request().method() === 'POST', { timeout: 90_000 });

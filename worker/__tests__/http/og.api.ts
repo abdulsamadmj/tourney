@@ -487,7 +487,7 @@ describe('server rendering: organiser endpoints', () => {
     expect((await B.get(`/api/tournaments/${id}/og`)).status).toBe(403);
     expect((await B.post(`/api/tournaments/${id}/og/refresh`, {})).status).toBe(403);
     const st = await statusOf(F, id);
-    expect(st.kinds.map(k => k.kind)).toEqual(['tournament', 'auction', 'wrapped', 'replay']);
+    expect(st.kinds.map(k => k.kind)).toEqual(['tournament', 'auction', 'wrapped', 'replay', 'fund']);
     const r = await F.post<Status & { results: { kind: string; ok: boolean }[]; done: boolean }>(`/api/tournaments/${id}/og/refresh`, { force: true });
     expect(r.status).toBe(200);
     expect(r.body.done).toBe(true);
