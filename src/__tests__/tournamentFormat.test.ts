@@ -277,6 +277,19 @@ describe('standings and tiebreakers', () => {
     expect(rows[0]).toMatchObject({ played: 2, won: 2, drawn: 0, lost: 0, gf: 3, ga: 0, gd: 3 });
   });
 
+  it('before any match the table is in draw order (no drawing of lots on a 0-0-0 table)', () => {
+    const rows = computeStandings([{ id: 'g', teams: ['d', 'b', 'a', 'c'].map(team_id => ({ team_id })) }], [], OWNER_FORMAT, { lots: ['a', 'b', 'c', 'd'] }).g;
+    expect(rows.map(r => [r.team_id, r.rank, r.qualifies])).toEqual([
+      ['d', 1, true],
+      ['b', 2, true],
+      ['a', 3, false],
+      ['c', 4, false],
+    ]);
+    // One result in: the table is ranked (lots split the teams still level).
+    const one = computeStandings([{ id: 'g', teams: ['d', 'b', 'a', 'c'].map(team_id => ({ team_id })) }], [done('c', 'a', 1, 0, 'g')], OWNER_FORMAT, { lots: ['a', 'b', 'c', 'd'] }).g;
+    expect(one.map(r => r.team_id)).toEqual(['c', 'b', 'd', 'a']);
+  });
+
   it('overall criteria decide before head-to-head', () => {
     // a, b, c: 1 W 1 L among themselves, 0-0 with d: all 4 pts; GD splits a (+2) off, GF splits b (2) from c (1).
     const tri = [done('a', 'b', 3, 0), done('b', 'c', 2, 0), done('c', 'a', 1, 0), done('a', 'd', 0, 0), done('b', 'd', 0, 0), done('c', 'd', 0, 0)];

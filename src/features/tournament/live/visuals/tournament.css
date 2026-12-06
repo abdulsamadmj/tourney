@@ -585,7 +585,9 @@
 .dr-shock { z-index: 1; }
 
 .dr-crest-wrap { position: relative; z-index: 4; width: 80%; height: 80%; display: grid; place-items: center; transform-origin: 50% 50%; }
-.dr-crest { width: 100%; height: 100%; font-size: calc(var(--dr-hero) * 0.3); }
+/* The badge's max box as lengths (a % max-height inside the grid resolves to nothing, and a tall
+   logo then grew past the hero and under the team name). */
+.dr-crest { width: 100%; height: 100%; font-size: calc(var(--dr-hero) * 0.3); --badge-max-w: calc(var(--dr-hero) * 0.8); --badge-max-h: calc(var(--dr-hero) * 0.8); }
 .dr-crest .tf-badge-img { filter: drop-shadow(0 1.5vh 3vh rgb(0 0 0 / 0.45)); }
 
 .dr-copy {

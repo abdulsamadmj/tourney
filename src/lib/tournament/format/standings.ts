@@ -155,7 +155,9 @@ export function groupStandings(
   opts: StandingsOptions = {},
 ): StandingRow[] {
   const overall = table(ids, matches, format.points);
-  return rankTeams(ids, matches, format, opts).map((id, i) => {
+  // Before a ball is kicked the table is in draw order (A1, A2, ...), not an arbitrary drawing of lots.
+  const nonePlayed = ids.every(id => overall.get(id)!.played === 0);
+  return (nonePlayed ? [...ids] : rankTeams(ids, matches, format, opts)).map((id, i) => {
     const l = overall.get(id)!;
     return { team_id: id, played: l.played, won: l.won, drawn: l.drawn, lost: l.lost, gf: l.gf, ga: l.ga, gd: l.gf - l.ga, points: l.points, rank: i + 1, qualifies: i < advance };
   });
