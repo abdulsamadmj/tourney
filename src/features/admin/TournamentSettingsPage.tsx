@@ -26,6 +26,10 @@ import { WrappedSettingsPanel } from '@/features/auction/wrapped/WrappedSettings
 import { OgPreviewsPanel } from '@/features/og/OgPreviewsPanel';
 import { ThemeSwitcher } from '@/theme/ThemeSwitcher';
 import { DuplicateTournamentDialog } from '@/features/dashboard/DuplicateTournamentDialog';
+import { FormatSection } from '@/features/tournament/admin/FormatSection';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { resolveFormat } from '@/features/tournament/bracket/labels';
+import type { Team } from '@/types/database.types';
 
 
 const Field: React.FC<{ label: string; hint?: string; className?: string; tall?: boolean; children: React.ReactNode }> = ({
@@ -110,6 +114,19 @@ function useReport() {
 // Not sent with the form: meta columns, and extra_settings (the stage theme lives there and is
 // saved on its own by the theme picker; a stale copy here would put back an older theme).
 const META_KEYS = ['id', 'tournament_id', 'created_at', 'updated_at', 'extra_settings'] as const;
+// Saved by the Format section (saveFormat keeps these columns in sync): never sent with the form,
+// so a stale copy here cannot undo a format change.
+const FORMAT_KEYS = [
+  'format',
+  'num_groups',
+  'teams_advancing_per_group',
+  'points_win',
+  'points_draw',
+  'points_loss',
+  'tie_breaker_rules',
+  'match_duration_minutes',
+  'default_time_between_matches_minutes',
+] as const;
 
 export const TournamentSettingsPage: React.FC = () => {
   const { success } = useToast();
@@ -124,6 +141,18 @@ export const TournamentSettingsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const reduce = useReducedMotion();
+  const tLive = useTournamentLive(ctxTournament.id);
+  const [teams, setTeams] = useState<Team[]>([]);
+  useEffect(() => {
+    let live = true;
+    dataService
+      .getTeams(ctxTournament.id)
+      .then((t) => live && setTeams(t))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [ctxTournament.id]);
 
   useEffect(() => {
     let live = true;
@@ -149,6 +178,7 @@ export const TournamentSettingsPage: React.FC = () => {
       const resetClamped = Math.min(BID_RESET_SECONDS_MAX, Math.max(BID_RESET_SECONDS_MIN, Math.round(reset) || BID_RESET_SECONDS_DEFAULT));
       const rules: Record<string, unknown> = { ...settings };
       for (const k of META_KEYS) delete rules[k];
+      for (const k of FORMAT_KEYS) delete rules[k];
       // Slug and visibility are owner-only and saved from their own panels.
       const details = {
         name: tournament.name,
@@ -323,42 +353,26 @@ export const TournamentSettingsPage: React.FC = () => {
             </div>
           </Panel>
 
-          {/* 4. Match Duration & Sequential Turf Scheduling */}
-          <Panel index="04" title="Single-Turf Match Timings & Format" delay={0.06} reduce={reduce}>
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-x-4 gap-y-3.5">
-              <NumField label="Match Duration (Minutes)" min="10" max="90" value={settings.match_duration_minutes} onChange={num('match_duration_minutes', 20)} />
+          {/* 4. Match halves (format, points and the schedule: the Format section below) */}
+          <Panel index="04" title="Match Halves" delay={0.06} reduce={reduce}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3.5">
               <NumField label="Half Duration (Minutes)" min="5" max="45" value={settings.half_duration_minutes} onChange={num('half_duration_minutes', 10)} />
-              <NumField label="Break / Interval (Minutes)" min="1" max="15" value={settings.break_duration_minutes} onChange={num('break_duration_minutes', 3)} />
-              <NumField
-                label="Gap Between Matches (Min)"
-                min="0"
-                max="30"
-                value={settings.default_time_between_matches_minutes}
-                onChange={num('default_time_between_matches_minutes', 10)}
-              />
-
-              <Field label="Tournament Structure" className="sm:col-span-4">
-                <select
-                  value={settings.format}
-                  onChange={(e) => setSettings({ ...settings, format: e.target.value as any })}
-                  className="tf-input w-full"
-                >
-                  <option value="group_knockout">Group Stage (2 Groups) followed by Semis & Final</option>
-                  <option value="round_robin">Single Round Robin (All teams play each other)</option>
-                  <option value="straight_knockout">Straight Knockout Tournament Bracket</option>
-                </select>
-              </Field>
-
-              <div className="grid grid-cols-3 gap-3 sm:col-span-4">
-                <NumField tall={false} label="Win Pts" value={settings.points_win} onChange={num('points_win', 3)} />
-                <NumField tall={false} label="Draw Pts" value={settings.points_draw} onChange={num('points_draw', 1)} />
-                <NumField tall={false} label="Loss Pts" value={settings.points_loss} onChange={num('points_loss', 0)} />
-              </div>
+              <NumField label="Half-time Break (Minutes)" min="1" max="15" value={settings.break_duration_minutes} onChange={num('break_duration_minutes', 3)} />
             </div>
+            <p className="mt-3 text-[11px] text-muted">Format, points, match length and kick-off times: Format & schedule below.</p>
           </Panel>
         </div>
       </div>
     </form>
+
+    <FormatSection
+      tournamentId={ctxTournament.id}
+      initial={resolveFormat(tLive, ctxSettings)}
+      stage={tLive.flow?.stage ?? 'setup'}
+      teams={teams}
+      settings={ctxSettings}
+      onSaved={reload}
+    />
 
     <section className="tf-panel" data-testid="settings-theme">
       <header className="tf-panel-head flex items-center justify-between gap-3">

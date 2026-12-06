@@ -4,6 +4,7 @@ import { MatchStatusBadge } from './Badge';
 import { Crest, useCrestColors } from './Crest';
 import { Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { pensLabel, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 
 interface ScoreboardProps {
   match: Match;
@@ -13,13 +14,15 @@ interface ScoreboardProps {
   /** compact: one dense row · default: broadcast scorebug · hero: display-scale scorebug. */
   size?: 'compact' | 'default' | 'hero';
   className?: string;
+  /** Replaces the stage label in the footer (e.g. "Group A"). */
+  meta?: string | null;
 }
 
 const STAGE_LABEL: Record<MatchStage, string> = {
   group: 'Group stage',
   quarter_final: 'Quarter-final',
   semi_final: 'Semi-final',
-  third_place: 'Third place',
+  third_place: 'Losers’ final',
   final: 'Final',
 };
 
@@ -49,13 +52,15 @@ const goalText = (e: MatchEvent) =>
   `${e.player?.full_name ?? 'Goal'} ${e.minute}'${e.event_type === 'penalty_goal' ? ' (P)' : e.event_type === 'own_goal' ? ' (OG)' : ''}`;
 
 /** Score box: ink plate normally, accent when live. Shows kick-off time before the match. */
-const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string; timeClass?: string }> = ({
+const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string; timeClass?: string; showPens?: boolean }> = ({
   match,
   className = '',
   digitClass = '',
   timeClass = '',
+  showPens = true,
 }) => {
   const live = match.status === 'live';
+  const pens = pensLabel(match as FormatMatch);
   const pre = match.status === 'scheduled' || match.status === 'postponed' || match.status === 'cancelled';
   return (
     <div
@@ -67,10 +72,13 @@ const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string
       {pre ? (
         <span className={`font-mono font-bold ${timeClass}`}>{kickoffLabel(match)}</span>
       ) : (
-        <span className={`font-display font-extrabold leading-none flex items-center gap-[0.18em] ${digitClass}`}>
-          <span>{match.home_score}</span>
-          <span className="opacity-50 font-normal">-</span>
-          <span>{match.away_score}</span>
+        <span className="flex flex-col items-center">
+          <span className={`font-display font-extrabold leading-none flex items-center gap-[0.18em] ${digitClass}`}>
+            <span>{match.home_score}</span>
+            <span className="opacity-50 font-normal">-</span>
+            <span>{match.away_score}</span>
+          </span>
+          {pens && showPens && <span className="mt-1 font-mono text-[10px] leading-none opacity-80" data-testid="score-pens">{pens}</span>}
         </span>
       )}
     </div>
@@ -78,6 +86,12 @@ const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string
 };
 
 const teamName = (t: Team | undefined, fallback: string) => t?.name ?? fallback;
+
+/** Room of a crest for a side not known yet (no empty box drawn). */
+const TbdSlot: React.FC = () => <span aria-hidden className="shrink-0" style={{ width: 'var(--sb-crest)', height: 'var(--sb-crest)' }} />;
+
+/** Match code ("G-A-1", "SF1") when the format engine set one, else the match number. */
+const codeOf = (match: Match) => (match as FormatMatch).code ?? `#${match.match_number}`;
 
 /**
  * Big club crest over a hero plate, on the panel ground rather than the team-colour plate: a
@@ -91,7 +105,7 @@ const HeroCrest: React.FC<{ team?: Team; side: 'home' | 'away' }> = ({ team, sid
 );
 
 /** Team plate for the hero bug: flat team fill, readable ink. */
-const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEvent[] }> = ({ team, side, goals }) => {
+const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEvent[]; placeholder?: string }> = ({ team, side, goals, placeholder }) => {
   const { fill, ink, edge } = useCrestColors(team?.primary_color, team?.secondary_color);
   const away = side === 'away';
   return (
@@ -105,7 +119,7 @@ const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEven
         }}
       >
         <span className="tf-display text-inherit text-[18px] [[data-theme=matchday-press]_&]:max-sm:text-[14px] [[data-theme=knockout]_&]:max-sm:text-[14px] [[data-theme=tinker]_&]:max-sm:text-[14px] sm:text-[clamp(28px,3.6vw,52px)] [[data-theme=matchday-press]_&]:sm:text-[clamp(24px,2.7vw,38px)] leading-[0.95] sm:line-clamp-2 [overflow-wrap:anywhere]">
-          {teamName(team, side === 'home' ? 'Home TBD' : 'Away TBD')}
+          {teamName(team, placeholder ?? (side === 'home' ? 'Home TBD' : 'Away TBD'))}
         </span>
       </div>
       {goals.length > 0 && (
@@ -119,13 +133,15 @@ const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEven
   );
 };
 
-export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false, showLink = true, size, className = '' }) => {
+export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false, showLink = true, size, className = '', meta }) => {
   const path = useTournamentPath();
   const variant = size ?? (isCompact ? 'compact' : 'default');
   const home = match.home_team;
   const away = match.away_team;
   const live = match.status === 'live';
   const { home: homeGoals, away: awayGoals } = goalsBySide(match);
+  const homeName = sideName(match as FormatMatch, 'home');
+  const awayName = sideName(match as FormatMatch, 'away');
 
   let content: React.ReactNode;
 
@@ -137,16 +153,28 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
         } ${className}`}
       >
         <span className="pl-2 sm:pl-3 font-mono text-[11px] text-muted tabular-nums">
-          {live ? <span className="tf-live">{match.current_minute ? `${match.current_minute}'` : 'Live'}</span> : match.status === 'completed' ? 'FT' : `#${match.match_number}`}
+          {live ? (
+            <span className="tf-live">{match.current_minute ? `${match.current_minute}'` : 'Live'}</span>
+          ) : match.status === 'completed' ? (
+            pensLabel(match as FormatMatch) ? (
+              <span title={pensLabel(match as FormatMatch) ?? undefined}>
+                FT<span className="block text-[9.5px]">pens</span>
+              </span>
+            ) : (
+              'FT'
+            )
+          ) : (
+            codeOf(match)
+          )}
         </span>
         <span className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
-          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink text-right">{teamName(home, 'TBD')}</span>
-          <Crest team={home} name={teamName(home, 'TBD')} size="var(--sb-crest)" />
+          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink text-right">{homeName}</span>
+          {home ? <Crest team={home} name={home.name} size="var(--sb-crest)" /> : <TbdSlot />}
         </span>
-        <ScoreBox match={match} className="h-8 w-16" digitClass="text-[19px]" timeClass="text-[12px]" />
+        <ScoreBox match={match} className="h-8 w-16" digitClass="text-[19px]" timeClass="text-[12px]" showPens={false} />
         <span className="flex items-center gap-1.5 sm:gap-2 min-w-0 pr-2 sm:pr-3">
-          <Crest team={away} name={teamName(away, 'TBD')} size="var(--sb-crest)" />
-          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink">{teamName(away, 'TBD')}</span>
+          {away ? <Crest team={away} name={away.name} size="var(--sb-crest)" /> : <TbdSlot />}
+          <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink">{awayName}</span>
         </span>
       </div>
     );
@@ -157,7 +185,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
           <div className="flex items-center gap-4 tf-label">
             <MatchStatusBadge status={match.status} minute={match.current_minute} />
             <span>{stageLabel(match.stage)}</span>
-            <span className="hidden sm:inline">Match {match.match_number}</span>
+            <span className="hidden sm:inline">{(match as FormatMatch).code ?? `Match ${match.match_number}`}</span>
             <span className="hidden sm:inline">{match.venue}</span>
           </div>
           {match.status === 'scheduled' && <span className="tf-label">Kick-off {kickoffLabel(match)}</span>}
@@ -166,14 +194,14 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
           <HeroCrest team={home} side="home" />
           <span aria-hidden />
           <HeroCrest team={away} side="away" />
-          <HeroPlate team={home} side="home" goals={homeGoals} />
+          <HeroPlate team={home} side="home" goals={homeGoals} placeholder={homeName} />
           <ScoreBox
             match={match}
             className="h-[72px] sm:h-[104px] min-w-[96px] sm:min-w-[208px] px-3 sm:px-6"
             digitClass="text-[44px] sm:text-[84px]"
             timeClass="text-[20px] sm:text-[40px]"
           />
-          <HeroPlate team={away} side="away" goals={awayGoals} />
+          <HeroPlate team={away} side="away" goals={awayGoals} placeholder={awayName} />
         </div>
       </div>
     );
@@ -188,10 +216,10 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
             className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-0 px-3 sm:px-4 py-3 [--sb-crest:28px] sm:[--sb-crest:40px]"
             style={{ boxShadow: `inset 4px 0 0 ${home?.primary_color ?? 'var(--line)'}` }}
           >
-            <Crest team={home} name={teamName(home, 'TBD')} size="var(--sb-crest)" />
+            {home ? <Crest team={home} name={home.name} size="var(--sb-crest)" /> : <TbdSlot />}
             <span className="min-w-0">
               <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
-                {teamName(home, 'TBD')}
+                {homeName}
               </span>
               <span className="tf-label !text-[9.5px] block mt-1.5">Home</span>
             </span>
@@ -208,17 +236,17 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
           >
             <span className="min-w-0">
               <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
-                {teamName(away, 'TBD')}
+                {awayName}
               </span>
               <span className="tf-label !text-[9.5px] block mt-1.5">Away</span>
             </span>
-            <Crest team={away} name={teamName(away, 'TBD')} size="var(--sb-crest)" />
+            {away ? <Crest team={away} name={away.name} size="var(--sb-crest)" /> : <TbdSlot />}
           </div>
         </div>
         <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2 border-t border-line">
           <div className="flex items-center gap-3 min-w-0 tf-label !text-[10px] overflow-hidden">
-            <span className="shrink-0">{stageLabel(match.stage)}</span>
-            <span className="shrink-0">#{match.match_number}</span>
+            <span className="shrink-0">{meta ?? stageLabel(match.stage)}</span>
+            <span className="shrink-0">{codeOf(match)}</span>
             <span className="truncate hidden sm:inline">{match.venue}</span>
             {(homeGoals.length > 0 || awayGoals.length > 0) && (
               <span className="truncate normal-case tracking-normal text-muted hidden md:inline">
@@ -239,7 +267,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
 
   if (showLink) {
     return (
-      <Link to={path(`/matches/${match.id}`)} className="block" aria-label={`${teamName(home, 'TBD')} v ${teamName(away, 'TBD')}`}>
+      <Link to={path(`/matches/${match.id}`)} className="block" aria-label={`${homeName} v ${awayName}`}>
         {content}
       </Link>
     );

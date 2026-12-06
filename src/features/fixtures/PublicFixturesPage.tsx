@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Match, MatchStage } from '@/types/database.types';
-import { Scoreboard, stageLabel } from '@/components/ui/Scoreboard';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { PageLoader } from '@/components/ui/Loader';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { FixtureList } from '@/features/tournament/bracket/FixtureList';
+import { resolveFormat, type FormatMatch } from '@/features/tournament/bracket/labels';
 
 type Filter = 'all' | 'live' | 'upcoming' | 'completed';
 
@@ -15,10 +17,11 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'completed', label: 'Results' },
 ];
 
-const STAGE_ORDER: MatchStage[] = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'];
-
 export const PublicFixturesPage: React.FC = () => {
-  const [matches, setMatches] = useState<Match[]>([]);
+  const { tournament, settings } = useTournament();
+  const live = useTournamentLive(tournament.id);
+  const format = resolveFormat(live, settings);
+  const [matches, setMatches] = useState<FormatMatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
 
@@ -26,9 +29,8 @@ export const PublicFixturesPage: React.FC = () => {
     let alive = true;
     let unsubscribe: (() => void) | undefined;
     const fetchMatches = async () => {
-      const { tournament } = await dataService.getTournament();
       const matchesData = await dataService.getMatches(tournament.id);
-      if (alive) setMatches(matchesData);
+      if (alive) setMatches(matchesData as FormatMatch[]);
       return tournament.id;
     };
     fetchMatches()
@@ -41,7 +43,7 @@ export const PublicFixturesPage: React.FC = () => {
       alive = false;
       unsubscribe?.();
     };
-  }, []);
+  }, [tournament.id]);
 
   const counts = useMemo(
     () => ({
@@ -53,24 +55,30 @@ export const PublicFixturesPage: React.FC = () => {
     [matches]
   );
 
-  const groups = useMemo(() => {
-    const filtered = matches
-      .filter(m => {
+  const filtered = useMemo(
+    () =>
+      matches.filter(m => {
         if (filter === 'live') return m.status === 'live';
         if (filter === 'upcoming') return m.status === 'scheduled';
         if (filter === 'completed') return m.status === 'completed';
         return true;
-      })
-      .sort((a, b) => a.match_number - b.match_number);
-    return STAGE_ORDER.map(stage => ({ stage, matches: filtered.filter(m => m.stage === stage) })).filter(g => g.matches.length);
-  }, [matches, filter]);
+      }),
+    [matches, filter]
+  );
+  const pitches = Math.max(1, format.schedule.pitches);
+  const empty =
+    matches.length === 0
+      ? format.type === 'groups_knockout'
+        ? 'Groups are drawn live: the fixtures appear here after the group draw.'
+        : 'No fixtures yet.'
+      : `No ${filter === 'all' ? '' : FILTERS.find(f => f.id === filter)?.label.toLowerCase()} matches right now.`;
 
   if (loading) return <PageLoader label="Loading schedule" />;
 
   return (
     <div className="flex flex-col gap-8">
       <PageHeader
-        eyebrow={`${counts.all} matches · single turf`}
+        eyebrow={`${counts.all} matches · ${pitches === 1 ? 'single turf' : `${pitches} pitches`}`}
         title="Fixtures"
         actions={
           <div className="tf-seg" role="group" aria-label="Filter matches">
@@ -91,25 +99,9 @@ export const PublicFixturesPage: React.FC = () => {
       />
 
       <Stagger key={filter} className="flex flex-col gap-8">
-        {groups.map(group => (
-          <Reveal as="section" key={group.stage} className="flex flex-col gap-3">
-            <h2 className="tf-label text-ink flex items-center gap-3">
-              {stageLabel(group.stage)}
-              <span className="h-px flex-1 bg-line" aria-hidden />
-              <span className="tabular-nums">{group.matches.length}</span>
-            </h2>
-            <div className="flex flex-col gap-3">
-              {group.matches.map(match => (
-                <Scoreboard key={match.id} match={match} />
-              ))}
-            </div>
-          </Reveal>
-        ))}
-        {groups.length === 0 && (
-          <Reveal className="tf-panel py-16 text-center text-sm text-muted">
-            No {filter === 'all' ? '' : FILTERS.find(f => f.id === filter)?.label.toLowerCase()} matches right now.
-          </Reveal>
-        )}
+        <Reveal>
+          <FixtureList matches={filtered} groups={live.groups} league={format.type === 'league'} empty={empty} />
+        </Reveal>
       </Stagger>
     </div>
   );

@@ -33,6 +33,10 @@ import {
 } from './console/AdminRounds';
 import { revealStartBlocker, roundStartBlocker, teamsWithOpenSlots } from './console/rounds';
 import { usePlayerLookup } from './console/useRounds';
+import { useOptionalTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { TournamentPanel } from '@/features/tournament/admin/TournamentPanel';
+import { resolveFormat } from '@/features/tournament/bracket/labels';
 
 type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
 
@@ -65,6 +69,18 @@ export const AdminAuctionController: React.FC = () => {
   const randomiser = randomiserState(auction);
   const reveal = squadRevealState(auction);
   const lookup = usePlayerLookup(live, false);
+
+  // Tournament panel (group / knockout draws): a tab beside the ring / rounds column once the
+  // auction is done or the tournament has moved on; it is the default tab then.
+  const ctx = useOptionalTournament();
+  const tournamentId = ctx?.tournament.id ?? auction?.tournament_id;
+  const tLiveRaw = useTournamentLive(tournamentId);
+  const tLive = { ...tLiveRaw, format: resolveFormat(tLiveRaw, ctx?.settings ?? settings) };
+  const tStage = tLive.flow?.stage ?? 'setup';
+  const showTournament = phase === 'done' || tStage !== 'setup';
+  const [midTab, setMidTab] = useState<'auto' | 'main' | 'tournament'>('auto');
+  const midShown: 'main' | 'tournament' = !showTournament ? 'main' : midTab === 'auto' ? (inAuction ? 'main' : 'tournament') : midTab;
+  const tPathOf = (sub: string) => (ctx ? ctx.path(sub) : sub);
   // The next player is a fair random draw (made by the server), never a fixed queue order.
   const poolLeft = live.upcoming.length;
   const timerExpired = live.timeLeft != null && live.timeLeft <= 0;
@@ -447,12 +463,17 @@ export const AdminAuctionController: React.FC = () => {
 
   if (live.loading || !auction) {
     return (
-      <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3">
+      <div className="flex h-full min-h-[50vh] flex-col items-center justify-center gap-3 p-3">
         <ConsoleTopbarActions />
         {live.loading && <div className="h-9 w-9 animate-spin rounded-full border-4 border-line border-t-accent" />}
         <p className="font-mono text-xs uppercase tracking-widest text-muted">
           {live.loading ? 'Connecting auction floor' : 'No auction session for this tournament'}
         </p>
+        {!live.loading && tournamentId && (
+          <div className="flex h-[min(36rem,80dvh)] w-full max-w-xl min-h-0 flex-col">
+            <TournamentPanel tournamentId={tournamentId} live={tLive} teams={live.teams} path={tPathOf} />
+          </div>
+        )}
       </div>
     );
   }
@@ -523,7 +544,21 @@ export const AdminAuctionController: React.FC = () => {
         onConfirm={handleUndoSale}
       />
 
-      {inAuction ? (
+      <div className="flex min-h-0 min-w-0 flex-col gap-2">
+      {showTournament && (
+        <div className="tf-seg shrink-0 self-start" role="group" aria-label="Console column" data-testid="console-tabs">
+          <button type="button" className="tf-seg-btn" aria-pressed={midShown === 'main'} onClick={() => setMidTab('main')} data-testid="tab-main">
+            {inAuction ? 'In ring' : phase === 'randomiser' ? 'Randomiser' : phase === 'squad_reveal' ? 'Squad reveal' : 'Squads'}
+          </button>
+          <button type="button" className="tf-seg-btn" aria-pressed={midShown === 'tournament'} onClick={() => setMidTab('tournament')} data-testid="tab-tournament">
+            Tournament
+          </button>
+        </div>
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col [&>section]:min-h-0 [&>section]:flex-1">
+      {midShown === 'tournament' && tournamentId ? (
+        <TournamentPanel tournamentId={tournamentId} live={tLive} teams={live.teams} path={tPathOf} auctionRunning={phase !== 'done'} />
+      ) : inAuction ? (
         <RingColumn
           live={live}
           auction={auction}
@@ -563,6 +598,8 @@ export const AdminAuctionController: React.FC = () => {
           actions={roundActions}
         />
       )}
+      </div>
+      </div>
 
       <TeamsColumn live={live} auction={auction} rules={rules} canAssign={canAssign} onAddPlayer={setAddToTeam} />
 

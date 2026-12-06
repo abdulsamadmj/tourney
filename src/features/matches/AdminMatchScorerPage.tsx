@@ -1,15 +1,36 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Match, Team, MatchEvent, Player } from '@/types/database.types';
+import type { Team, TeamMember } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { MatchStatusBadge } from '@/components/ui/Badge';
 import confetti from 'canvas-confetti';
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, CheckCircle, Plus, Minus, Clock, MapPin } from 'lucide-react';
-import { monogram } from '@/features/auction/live/teamIdentity';
-import { inkOn } from '@/components/ui/Crest';
+import { Crest } from '@/components/ui/Crest';
 import { usePrefersReducedMotion } from '@/features/auction/live/useReducedMotion';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { finalizeMatchResult } from '@/features/tournament/live/commands';
+import { codeTitle, errorText, resolveFormat, sideName, stageTitle, type FormatMatch } from '@/features/tournament/bracket/labels';
+import { progression, winnerSide } from '@/features/tournament/bracket/graph';
+import { isKnockoutFixture, parsePens } from '@/features/tournament/bracket/results';
+import type { KnockoutDecider } from '@/lib/tournament/format/contract';
+
+/**
+ * Finalise through the format engine (penalties, winner and loser moved on); until the engine is
+ * connected, the older finalise (winner moved on, pens not stored).
+ */
+async function finalizeResult(m: FormatMatch, pens: { home: number; away: number } | null) {
+  const result = { home_score: m.home_score, away_score: m.away_score, home_pens: pens?.home ?? null, away_pens: pens?.away ?? null };
+  try {
+    await finalizeMatchResult(m.id, result);
+  } catch (err) {
+    if (!/not implemented/i.test(err instanceof Error ? err.message : String(err))) throw err;
+    const winner = pens ? (pens.home > pens.away ? m.home_team_id : m.away_team_id) : undefined;
+    await dataService.finalizeMatch(m.id, m.home_score, m.away_score, winner ?? undefined);
+  }
+}
 
 /** Big scorebug digit: old number slides out, new one snaps in (transform + opacity only). */
 const ScoreDigit: React.FC<{ value: number; reduced: boolean }> = ({ value, reduced }) => (
@@ -30,9 +51,15 @@ const ScoreDigit: React.FC<{ value: number; reduced: boolean }> = ({ value, redu
 );
 
 export const AdminMatchScorerPage: React.FC = () => {
-  const { success, error, info } = useToast();
+  const { success, error } = useToast();
   const reducedMotion = usePrefersReducedMotion();
-  const [matches, setMatches] = useState<Match[]>([]);
+  const { tournament, settings } = useTournament();
+  const format = resolveFormat(useTournamentLive(tournament.id), settings);
+  const [matches, setMatches] = useState<FormatMatch[]>([]);
+  const [teams, setTeams] = useState<Team[]>([]);
+  const [homePens, setHomePens] = useState('');
+  const [awayPens, setAwayPens] = useState('');
+  const [finalizeProblem, setFinalizeProblem] = useState<string | null>(null);
   const [selectedMatchId, setSelectedMatchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -44,9 +71,9 @@ export const AdminMatchScorerPage: React.FC = () => {
 
   const loadMatches = useCallback(async () => {
     try {
-      const { tournament } = await dataService.getTournament();
-      const matchesData = await dataService.getMatches(tournament.id);
-      setMatches(matchesData);
+      const [matchesData, teamsData] = await Promise.all([dataService.getMatches(tournament.id), dataService.getTeams(tournament.id).catch(() => [] as Team[])]);
+      setMatches(matchesData as FormatMatch[]);
+      setTeams(teamsData);
 
       if (!selectedMatchId && matchesData.length > 0) {
         // default select first live or first scheduled
@@ -59,25 +86,30 @@ export const AdminMatchScorerPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [error, selectedMatchId]);
+  }, [error, selectedMatchId, tournament.id]);
 
   useEffect(() => {
     loadMatches();
 
     // Subscribe to realtime match changes
-    let unsubscribe: (() => void) | undefined;
-    dataService.getTournament().then(({ tournament }) => {
-      unsubscribe = dataService.subscribeLiveMatches(tournament.id, () => {
-        loadMatches();
-      });
+    const unsubscribe: (() => void) | undefined = dataService.subscribeLiveMatches(tournament.id, () => {
+      loadMatches();
     });
 
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [loadMatches]);
+  }, [loadMatches, tournament.id]);
 
   const currentMatch = matches.find((m) => m.id === selectedMatchId);
+  useEffect(() => {
+    setHomePens('');
+    setAwayPens('');
+    setFinalizeProblem(null);
+  }, [selectedMatchId]);
+  const knockout = currentMatch ? isKnockoutFixture(currentMatch) : false;
+  const level = currentMatch ? currentMatch.home_score === currentMatch.away_score : false;
+  const needsPens = knockout && level;
 
   // Score mutations
   const handleScoreChange = async (team: 'home' | 'away', delta: number) => {
@@ -99,7 +131,7 @@ export const AdminMatchScorerPage: React.FC = () => {
     try {
       setActionLoading(true);
       await dataService.updateMatchStatus(currentMatch.id, 'live');
-      success('Match Started', `${currentMatch.home_team?.name} vs ${currentMatch.away_team?.name} is now LIVE.`);
+      success('Match started', `${sideName(currentMatch, 'home')} v ${sideName(currentMatch, 'away')} is live.`);
       loadMatches();
     } catch (err: any) {
       error('Failed to start match', err.message);
@@ -123,13 +155,19 @@ export const AdminMatchScorerPage: React.FC = () => {
   // Finalize result (RPC)
   const handleFinalizeMatch = async () => {
     if (!currentMatch) return;
+    let pens: { home: number; away: number } | null = null;
+    if (needsPens) {
+      const parsed = parsePens(homePens, awayPens);
+      if ('problem' in parsed) {
+        setFinalizeProblem(parsed.problem);
+        return;
+      }
+      pens = parsed;
+    }
     try {
       setActionLoading(true);
-      await dataService.finalizeMatch(
-        currentMatch.id,
-        currentMatch.home_score,
-        currentMatch.away_score
-      );
+      setFinalizeProblem(null);
+      await finalizeResult(currentMatch, pens);
 
       confetti({
         particleCount: 100,
@@ -137,10 +175,10 @@ export const AdminMatchScorerPage: React.FC = () => {
         origin: { y: 0.6 },
       });
 
-      success('Match Finalized', `Full Time result confirmed (${currentMatch.home_score} - ${currentMatch.away_score}).`);
+      success('Full time', `Result confirmed (${currentMatch.home_score}-${currentMatch.away_score}${pens ? `, ${pens.home}-${pens.away} on penalties` : ''}).`);
       loadMatches();
-    } catch (err: any) {
-      error('Failed to finalize result', err.message);
+    } catch (err: unknown) {
+      setFinalizeProblem(errorText(err));
     } finally {
       setActionLoading(false);
     }
@@ -180,28 +218,25 @@ export const AdminMatchScorerPage: React.FC = () => {
     );
   }
 
-  const homeSquad = currentMatch?.home_team?.members || [];
-  const awaySquad = currentMatch?.away_team?.members || [];
+  // The match row may not embed the squads (or the server sends none): fall back to the teams list.
+  const squadOf = (team: Team | undefined, id: string | null | undefined): TeamMember[] =>
+    team?.members?.length ? team.members : teams.find((t) => t.id === id)?.members ?? [];
+  const homeSquad = currentMatch ? squadOf(currentMatch.home_team, currentMatch.home_team_id) : [];
+  const awaySquad = currentMatch ? squadOf(currentMatch.away_team, currentMatch.away_team_id) : [];
   const selectedTeamSquad = eventTeamId === currentMatch?.home_team_id ? homeSquad : awaySquad;
 
   const renderSide = (side: 'home' | 'away') => {
     if (!currentMatch) return null;
     const team = side === 'home' ? currentMatch.home_team : currentMatch.away_team;
     const score = side === 'home' ? currentMatch.home_score : currentMatch.away_score;
-    const fallback = side === 'home' ? 'H' : 'A';
     const label = side === 'home' ? 'Home Team' : 'Away Team';
     const color = team?.primary_color || 'var(--muted)';
     return (
       <div className="flex flex-col items-center gap-5 py-2">
         <div className="flex items-center gap-3 min-w-0 max-w-full">
-          <div
-            className="tf-crest w-14 h-14 shrink-0 overflow-hidden inline-flex items-center justify-center font-display font-bold text-xl"
-            style={{ background: color, color: inkOn(team?.primary_color) }}
-          >
-            {team ? monogram(team.name) : fallback}
-          </div>
+          {team ? <Crest team={team} size={56} /> : null}
           <div className="min-w-0">
-            <h3 className="text-lg sm:text-xl font-bold font-display text-ink truncate">{team?.name || 'TBD'}</h3>
+            <h3 className={`text-lg sm:text-xl font-bold font-display truncate ${team ? 'text-ink' : 'text-muted italic'}`}>{sideName(currentMatch, side)}</h3>
             <span className="text-[11px] text-muted uppercase tracking-widest font-mono">{label}</span>
           </div>
         </div>
@@ -252,7 +287,7 @@ export const AdminMatchScorerPage: React.FC = () => {
           >
             {matches.map((m) => (
               <option key={m.id} value={m.id}>
-                #{m.match_number} ({m.status.toUpperCase()}): {m.home_team?.name || 'TBD'} vs {m.away_team?.name || 'TBD'}
+                {m.code ?? `#${m.match_number}`} ({m.status.toUpperCase()}): {sideName(m, 'home')} v {sideName(m, 'away')}
               </option>
             ))}
           </select>
@@ -267,7 +302,7 @@ export const AdminMatchScorerPage: React.FC = () => {
             <div className="tf-panel-head flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-line">
               <div className="flex items-center gap-2 text-xs !p-0 !m-0 !bg-transparent !text-ink !border-0 !shadow-none !rounded-none">
                 <span className="font-bold font-display uppercase tracking-wider text-ink">
-                  {currentMatch.stage.replace('_', ' ')} • Match #{currentMatch.match_number}
+                  {codeTitle(currentMatch.code) ?? `${stageTitle(currentMatch.stage)} · Match #${currentMatch.match_number}`}
                 </span>
                 <span className="text-muted">•</span>
                 <span className="text-muted flex items-center gap-1">
@@ -275,7 +310,7 @@ export const AdminMatchScorerPage: React.FC = () => {
                   {currentMatch.venue}
                 </span>
                 {currentMatch.is_knockout && (
-                  <span className="tf-tag font-mono uppercase text-warn ml-2">Knockout Fixture</span>
+                  <span className="tf-tag font-mono uppercase text-warn ml-2">Knockout</span>
                 )}
               </div>
 
@@ -320,20 +355,41 @@ export const AdminMatchScorerPage: React.FC = () => {
                 )}
 
                 {currentMatch.status === 'live' && (
-                  <Button variant="danger" onClick={handleFinalizeMatch} isLoading={actionLoading}>
+                  <Button variant="danger" onClick={handleFinalizeMatch} isLoading={actionLoading} data-testid="finalize-match">
                     <CheckCircle className="w-4 h-4" />
-                    Finalize Full Time Result
+                    {needsPens ? 'Finalize with penalties' : 'Finalize full-time result'}
                   </Button>
                 )}
 
                 {currentMatch.status === 'completed' && (
                   <div className="flex items-center gap-2 text-xs font-mono text-ink font-semibold">
                     <CheckCircle className="w-4 h-4 text-good" />
-                    Result Finalized. Standings updated.
+                    Result finalized{currentMatch.home_pens != null && currentMatch.away_pens != null ? ` (${currentMatch.home_pens}–${currentMatch.away_pens} pens)` : ''}. Standings updated.
                   </div>
                 )}
               </div>
+              {knockout && currentMatch.status === 'live' && !needsPens && (
+                <p className="text-xs text-muted">Level at full time? {format.knockoutDecider === 'extra_time_then_penalties' ? 'Play a short extra time, then penalties.' : 'It goes straight to penalties.'}</p>
+              )}
             </div>
+
+            {needsPens && currentMatch.status === 'live' && (
+              <PenaltiesBox
+                match={currentMatch}
+                decider={format.knockoutDecider}
+                home={homePens}
+                away={awayPens}
+                onHome={setHomePens}
+                onAway={setAwayPens}
+                problem={finalizeProblem}
+              />
+            )}
+            {!needsPens && finalizeProblem && (
+              <p className="px-5 pb-4 text-xs text-bad" role="alert" data-testid="finalize-problem">
+                {finalizeProblem}
+              </p>
+            )}
+            {knockout && <Advances match={currentMatch} all={matches} homePens={homePens} awayPens={awayPens} />}
           </section>
 
           {/* GOAL LOGGER & EVENTS TIMELINE */}
@@ -372,6 +428,9 @@ export const AdminMatchScorerPage: React.FC = () => {
                   <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">
                     Goal Scorer (Optional)
                   </label>
+                  {eventTeamId && selectedTeamSquad.length === 0 && (
+                    <p className="text-[11px] text-muted mb-1">No squad list for this team: the goal is logged without a scorer.</p>
+                  )}
                   <select
                     value={eventPlayerId}
                     onChange={(e) => setEventPlayerId(e.target.value)}
@@ -380,7 +439,8 @@ export const AdminMatchScorerPage: React.FC = () => {
                     <option value="">Select Scorer from Squad</option>
                     {selectedTeamSquad.map((m) => (
                       <option key={m.player_id} value={m.player_id}>
-                        {m.player?.full_name} ({m.player?.position})
+                        {m.player?.full_name ?? 'Player'}
+                        {m.player?.position ? ` (${m.player.position})` : ''}
                       </option>
                     ))}
                   </select>
@@ -443,6 +503,72 @@ export const AdminMatchScorerPage: React.FC = () => {
       ) : (
         <div className="py-20 text-center text-muted text-sm">No matches found.</div>
       )}
+    </div>
+  );
+};
+
+/** Penalty shoot-out score for a level knockout match (required to finalise). */
+const PenaltiesBox: React.FC<{
+  match: FormatMatch;
+  decider: KnockoutDecider;
+  home: string;
+  away: string;
+  onHome: (v: string) => void;
+  onAway: (v: string) => void;
+  problem: string | null;
+}> = ({ match, decider, home, away, onHome, onAway, problem }) => (
+  <div className="mx-5 mb-4 border border-warn/60 bg-surface-2 p-4" data-testid="penalties-box">
+    <p className="text-sm font-semibold text-ink">Level at {match.home_score}–{match.away_score}: penalties</p>
+    <p className="text-xs text-muted mt-0.5">
+      {decider === 'extra_time_then_penalties' ? 'Still level after the short extra time? ' : ''}Enter the shoot-out score (5 each, then sudden death).
+    </p>
+    <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-3">
+      {(['home', 'away'] as const).map((side, i) => (
+        <React.Fragment key={side}>
+          {i === 1 && <span className="pb-2 font-mono text-muted">–</span>}
+          <label className="block min-w-0">
+            <span className="block truncate text-[11px] font-semibold uppercase tracking-wider text-muted mb-1">{sideName(match, side)}</span>
+            <input
+              type="number"
+              min="0"
+              max="99"
+              inputMode="numeric"
+              value={side === 'home' ? home : away}
+              onChange={(e) => (side === 'home' ? onHome : onAway)(e.target.value)}
+              className="tf-input w-full font-mono text-lg tabular-nums"
+              aria-label={`${sideName(match, side)} penalties`}
+              data-testid={`pens-${side}`}
+            />
+          </label>
+        </React.Fragment>
+      ))}
+    </div>
+    {problem && (
+      <p className="mt-2 text-xs text-bad" role="alert" data-testid="finalize-problem">
+        {problem}
+      </p>
+    )}
+  </div>
+);
+
+/** Where the winner and loser go (preview while live, the outcome once completed). */
+const Advances: React.FC<{ match: FormatMatch; all: FormatMatch[]; homePens: string; awayPens: string }> = ({ match, all, homePens, awayPens }) => {
+  const pens = parsePens(homePens, awayPens);
+  const probe: FormatMatch =
+    match.status !== 'completed' && match.home_score === match.away_score && !('problem' in pens) ? { ...match, home_pens: pens.home, away_pens: pens.away } : match;
+  const side = winnerSide(probe);
+  if (!side || match.status === 'scheduled') return null;
+  const other = side === 'home' ? 'away' : 'home';
+  const { winnerTo, loserTo } = progression(match, all);
+  const where = (m: FormatMatch | null) => (m ? codeTitle(m.code) ?? `match ${m.match_number}` : null);
+  const lines = [
+    winnerTo ? `${sideName(match, side)} go through to the ${where(winnerTo)?.replace(/^Final$/, 'final')}.` : match.stage === 'final' ? `${sideName(match, side)} are the champions.` : `${sideName(match, side)} win.`,
+    loserTo ? `${sideName(match, other)} play the ${where(loserTo)?.replace(/^Losers’ final$/, 'losers’ final')}.` : null,
+  ].filter(Boolean);
+  return (
+    <div className="px-5 pb-4 text-sm" data-testid="advances">
+      <span className="tf-label mr-2">{match.status === 'completed' ? 'Result' : 'If it ends like this'}</span>
+      <span className="text-ink">{lines.join(' ')}</span>
     </div>
   );
 };

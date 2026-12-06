@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
-import type { Match, Team } from '@/types/database.types';
-import { Scoreboard } from '@/components/ui/Scoreboard';
+import type { Team } from '@/types/database.types';
 import { AlertCircle } from 'lucide-react';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { FixtureList } from '@/features/tournament/bracket/FixtureList';
+import { resolveFormat, type FormatMatch } from '@/features/tournament/bracket/labels';
 
 export const CaptainFixturesPage: React.FC = () => {
   const { profile } = useAuth();
+  const { tournament: ctxTournament, settings } = useTournament();
+  const live = useTournamentLive(ctxTournament.id);
+  const format = resolveFormat(live, settings);
   const [team, setTeam] = useState<Team | null>(null);
-  const [matches, setMatches] = useState<Match[]>([]);
+  const [matches, setMatches] = useState<FormatMatch[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -33,7 +39,7 @@ export const CaptainFixturesPage: React.FC = () => {
         const filtered = allMatches.filter(
           (m) => m.home_team_id === myTeam.id || m.away_team_id === myTeam.id
         );
-        setMatches(filtered);
+        setMatches(filtered as FormatMatch[]);
       } catch (err: any) {
         console.error('Failed to load captain fixtures', err);
         setError(err?.message ?? 'Failed to load fixtures. Please try again.');
@@ -71,25 +77,16 @@ export const CaptainFixturesPage: React.FC = () => {
     <div className="space-y-6">
       {/* Header row */}
       <div>
-        <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">
-          {team.name} Match Schedule
-        </h1>
-        <p className="text-xs sm:text-sm text-muted mt-1">
-          Sequential fixtures, live scores, and progression stages for your club on Turf 1.
-        </p>
+        <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">{team.name} matches</h1>
+        <p className="text-xs sm:text-sm text-muted mt-1">Kick-off times, pitches and results for your club. Knockout matches appear once your place is known.</p>
       </div>
 
-      <div className="space-y-3">
-        {matches.map((m) => (
-          <Scoreboard key={m.id} match={m} />
-        ))}
-
-        {matches.length === 0 && (
-          <div className="tf-panel py-16 text-center text-muted text-sm">
-            No matches scheduled for your team yet.
-          </div>
-        )}
-      </div>
+      <FixtureList
+        matches={matches}
+        groups={live.groups}
+        league={format.type === 'league'}
+        empty={format.type === 'groups_knockout' && !live.groups.length ? 'Groups are drawn live: your fixtures appear after the group draw.' : 'No matches scheduled for your team yet.'}
+      />
     </div>
   );
 };
