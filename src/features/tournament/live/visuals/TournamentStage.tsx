@@ -9,6 +9,10 @@ import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawP
 import { inViewport } from './DrawReveal';
 import { useFixturesRevealCue } from './FixturesRevealCue';
 import type { TeamsById } from './shared';
+import type { LiveMatch } from '@/lib/matchday/contract';
+import { useLiveMatchLayer } from '@/features/matchday/live/useLiveMatchLayer';
+import { useDrawPickNarration } from '@/features/matchday/live/useDrawPickNarration';
+import type { PlayersById } from '@/features/matchday/live/model';
 
 interface QueuedPick {
   key: string;
@@ -56,6 +60,13 @@ export interface TournamentStageProps {
   reducedMotion: boolean;
   /** Squads by team id (captain first), for the Road to the Final's squad parade. */
   squads?: Record<string, RoadSquadPlayer[]>;
+  /**
+   * Live matches (useLiveMatchFeed): while one is on, the live match board replaces the stage
+   * board, and every new event plays its moment. Omitted: the stage boards only.
+   */
+  liveMatches?: LiveMatch[] | null;
+  /** Players by id for the live match board (names, photos, jersey numbers). */
+  players?: PlayersById;
 }
 
 export { ROAD_MAX_MS };
@@ -82,7 +93,7 @@ export const isTournamentScreenStage = (stage: string | null | undefined): boole
  * the active theme's version when it has one (useTournamentVisuals). Fills its parent (the big
  * screen gives it the viewport; the captain page its content area). Renders nothing in `setup`.
  */
-export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live, teamsById, myTeamId = null, reducedMotion, squads = NO_SQUADS }) => {
+export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live, teamsById, myTeamId = null, reducedMotion, squads = NO_SQUADS, liveMatches, players }) => {
   const V = useTournamentVisuals();
   const stage = live.flow?.stage ?? 'setup';
   const drawState = live.flow?.draw_state ?? null;
@@ -113,6 +124,9 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   // Once a draw is finished: the fixtures reveal over the groups board / bracket (FixturesReveal).
   const fixtures = useFixturesRevealCue(live, showDraw);
   const celebration = useCelebration(stage, live.flow?.celebrate_at);
+  // Match day: the live match board while a match is on, and each new event's moment over it.
+  const matchLayer = useLiveMatchLayer({ variant, liveMatches, loading: live.loading, teamsById, players, myTeamId, reducedMotion, visuals: V });
+  useDrawPickNarration(queue[0] ?? null, reducedMotion);
 
   if (live.loading || !isTournamentScreenStage(stage)) return null;
 
@@ -152,6 +166,8 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
         </AnimatePresence>
       </>
     );
+  } else if (matchLayer.board && stage !== 'completed') {
+    body = matchLayer.board;
   } else if (stage === 'group_stage' || stage === 'league') {
     body = <V.GroupsBoard {...props} />;
   } else if (stage === 'completed') {
@@ -172,7 +188,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   return (
     <div
       className="tv-stage"
-      data-tournament-stage={showDraw ? (state?.kind ?? stage) : stage}
+      data-tournament-stage={showDraw ? (state?.kind ?? stage) : matchLayer.board && stage !== 'completed' ? 'live_match' : stage}
       data-variant={variant}
       data-celebrating={stage === 'completed' && celebration.startedAt !== null ? '' : undefined}
     >
@@ -194,6 +210,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
           />
         )}
       </AnimatePresence>
+      {matchLayer.overlay}
     </div>
   );
 };

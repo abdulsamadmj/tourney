@@ -1,4 +1,6 @@
 import type React from 'react';
+// Relative (the Worker's tsconfig has no `@/` alias); pure types only.
+import type { LiveMatch } from '../../matchday/contract';
 /**
  * Tournament format engine + live draw: shared contract (docs/design/TOURNAMENT_FORMAT.md).
  *
@@ -298,6 +300,23 @@ export interface StageBoardProps {
 }
 
 /**
+ * Props of the live match board (docs/design/MATCHDAY.md): shown instead of the stage board while a
+ * match is live (one match full, two or more split), on the big screen and the captain phone.
+ */
+export interface LiveMatchBoardProps {
+  variant: 'stage' | 'phone';
+  /** On-air matches (plus one that just finished, held a while), the viewer's match first. */
+  matches: LiveMatch[];
+  teamsById: DrawVisualProps['teamsById'];
+  /** Players by id (names, photos, jersey numbers) for the lineups and the timeline. */
+  players: Record<string, { id: string; name: string; nickname?: string | null; photo_url?: string | null; jersey_number?: number | null; team_id?: string | null }>;
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+  /** `match_id:event_id` of the event whose moment is playing (highlighted on the timeline). */
+  freshEventKey?: string | null;
+}
+
+/**
  * Theme overrides for the tournament dashboard (all optional; shared design is the fallback):
  *  GroupDrawReveal    one group-draw pick: the drawn team revealed (ball / card), then flies into its
  *                     group slot with a hit; ~4 s; `still` skips to the end.
@@ -313,6 +332,8 @@ export interface StageBoardProps {
  *                     journey (draw, group results, table, knockout ties, the final, the squad), then
  *                     the champions board. Driven by `startedAt` (late joiners jump in); calls onDone
  *                     when over (at once when mounted after its end).
+ *  LiveMatchBoard     a match is live: scoreboard, lineups, event timeline (2+ live: split view).
+ *  matchAnnouncer     match-day narration overrides (src/lib/announcer/matchScript.ts moments).
  */
 export interface TournamentVisuals {
   GroupDrawReveal?: React.FC<DrawVisualProps>;
@@ -324,6 +345,8 @@ export interface TournamentVisuals {
   /** Additive (fixtures reveal). */
   FixturesReveal?: React.FC<FixturesRevealProps>;
   RoadToFinal?: React.FC<RoadToFinalProps>;
+  LiveMatchBoard?: React.FC<LiveMatchBoardProps>;
+  matchAnnouncer?: MatchAnnouncerFlavour;
 }
 
 /**
@@ -365,6 +388,12 @@ export interface RoadToFinalProps extends StageBoardProps {
   /** The sequence is over (the screen shows the champions board). */
   onDone?: () => void;
 }
+
+/**
+ * Match-day narration overrides: moment id (src/lib/announcer/matchScript.ts MatchMomentId) -> a
+ * function of that moment's context returning line variants. A `Partial<MatchScript>` fits.
+ */
+export type MatchAnnouncerFlavour = { [moment: string]: ((ctx: never) => string[]) | undefined };
 
 /* ------------------------------------------------------------------ client data + commands
  * src/features/tournament/live/useTournamentLive.ts and commands.ts (owned by the engine agent;

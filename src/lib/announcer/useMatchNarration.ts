@@ -1,0 +1,133 @@
+import { useEffect, useMemo, useRef } from 'react';
+import { claimOnce } from '@/lib/sfx/once';
+import type { LiveMatch } from '@/lib/matchday/contract';
+import type { MatchAnnouncerFlavour, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
+import type { PlayersById } from '@/features/matchday/live/model';
+import { firstRoundWord, podiumOf } from '@/features/tournament/live/visuals/model';
+import { announcerEngine } from './engine';
+import type { AnnouncerContext } from './prefs';
+import type { Line } from './script';
+import { RecentPicker, resolveMatchScript, scoreCtx, type MatchScript } from './matchScript';
+import { emitNarration, narrationFor, onNarration, type NarrationNames, type TournamentNarration } from './matchNarration';
+
+export interface UseMatchNarrationOptions {
+  /** 'screen' (the public dashboard; default ON) or 'console' (captain phone; default OFF). */
+  context?: AnnouncerContext;
+  teamsById: Record<string, { name: string } | undefined>;
+  players: PlayersById;
+  /** Tournament stage changes narrate the draws, the fixtures, the knockout stage and the champions. */
+  tournament?: Pick<TournamentLive, 'loading' | 'flow' | 'matches'> | null;
+  /** Live matches on screen: their likely lines are rendered ahead (neural voice). */
+  liveMatches?: LiveMatch[];
+  /** Voice tuning from the theme (`experience.announcer`: rate / pitch). */
+  voice?: { rate?: number; pitch?: number } | null;
+  /** The theme's match-day script overrides (`TournamentVisuals.matchAnnouncer`). */
+  flavour?: Partial<MatchScript> | MatchAnnouncerFlavour | null;
+}
+
+/** Delays so a stage line lands with its screen (the board settles first). */
+const STAGE_DELAY_MS = 900;
+
+const isGroupCode = (code: string | null) => !code || /^(G|L)-/i.test(code);
+
+/**
+ * The match-day narrator. Mount ONCE per page (TournamentLiveScreen, the captain phone): speaks every
+ * moment the screens emit as they play (emitNarration: match events at their overlay's impact,
+ * draw picks as the ball opens) and narrates tournament stage changes itself (a draw starting, the
+ * fixtures, the knockout stage, the champions). The first snapshot is never narrated (a reload says
+ * nothing); every line is claimed once; the narrator toggle, the admin's settings and the visible-tab
+ * rule apply as for the auction (the shared engine). Malayalam commentary stays off for match day.
+ */
+export function useMatchNarration(o: UseMatchNarrationOptions): void {
+  const ctx = o.context ?? 'screen';
+  const engine = announcerEngine();
+  const script = useMemo(() => resolveMatchScript(o.flavour as Partial<MatchScript> | null | undefined), [o.flavour]);
+  const picker = useMemo(() => new RecentPicker(), []);
+  const names = useRef<NarrationNames>({ teams: o.teamsById, players: o.players });
+  names.current = { teams: o.teamsById, players: o.players };
+  const scriptRef = useRef(script);
+  scriptRef.current = script;
+
+  useEffect(() => engine.attach(ctx), [engine, ctx]);
+  const rate = o.voice?.rate;
+  const pitch = o.voice?.pitch;
+  useEffect(() => {
+    if (rate != null || pitch != null) engine.setFlavour({ rate, pitch });
+  }, [engine, rate, pitch]);
+
+  // Moments the screens play.
+  useEffect(
+    () =>
+      onNarration(m => {
+        const planned = narrationFor(m, scriptRef.current, picker, names.current);
+        if (!planned || !claimOnce(`narr:${planned.key}`, 10 * 60_000)) return;
+        engine.say(planned.line as Line, planned.kind, planned.delayMs ? { delayMs: planned.delayMs } : undefined);
+      }),
+    [engine, picker],
+  );
+
+  // Tournament stage changes (never the first snapshot).
+  const t = o.tournament;
+  const stage: TournamentStage | null = t && !t.loading ? (t.flow?.stage ?? 'setup') : null;
+  const prevStage = useRef<TournamentStage | null>(null);
+  const tRef = useRef(t);
+  tRef.current = t;
+  useEffect(() => {
+    if (!stage) return;
+    const before = prevStage.current;
+    prevStage.current = stage;
+    const draw = tRef.current?.flow?.draw_state ?? null;
+    // The screen switches to the dashboard as a draw starts: a draw started moments ago with no ball
+    // drawn yet is still welcomed on the first snapshot (a reload later is not).
+    const justStarted = !!draw && draw.picks.length === 0 && Date.now() - (Date.parse(draw.started_at) || 0) < 20_000;
+    if (before === stage || (!before && !((stage === 'group_draw' || stage === 'knockout_draw') && justStarted))) return;
+    const matches = tRef.current?.matches ?? [];
+    let moment: TournamentNarration | null = null;
+    if (stage === 'group_draw' || stage === 'knockout_draw') moment = { kind: 'stage_start', stage };
+    else if (stage === 'group_stage' || stage === 'league') {
+      const own = matches.filter(m => isGroupCode(m.code) || m.stage === 'group');
+      const first = [...own].sort((a, b) => (Date.parse(a.scheduled_at ?? '') || Infinity) - (Date.parse(b.scheduled_at ?? '') || Infinity))[0] ?? null;
+      moment = { kind: 'fixtures_list', count: own.length, knockout: false, first: first ? { home_team_id: first.home_team_id, away_team_id: first.away_team_id } : null };
+    } else if (stage === 'knockout') {
+      const ko = matches.filter(m => !isGroupCode(m.code) && m.stage !== 'group');
+      const firstRound = ko.filter(m => m.home_team_id && m.away_team_id && m.code !== 'F' && m.code !== '3P');
+      const ties = (firstRound.length ? firstRound : ko).map(m => ({ home_team_id: m.home_team_id, away_team_id: m.away_team_id }));
+      moment = { kind: 'knockout_start', round: firstRoundWord(Math.max(2, ties.length * 2)), ties };
+    } else if (stage === 'completed') {
+      const champ = podiumOf(matches).champion;
+      if (champ) moment = { kind: 'champions', team_id: champ };
+    }
+    if (!moment) return;
+    const m = moment;
+    const timer = window.setTimeout(() => emitNarration(m), stage === 'completed' ? 1600 : STAGE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [stage]);
+
+  // Neural voice: render the shared exclamations and each live match's next-goal score lines ahead.
+  const sig = (o.liveMatches ?? []).map(m => `${m.match_id}:${m.home_score}-${m.away_score}:${m.status}`).join('|');
+  const liveRef = useRef(o.liveMatches);
+  liveRef.current = o.liveMatches;
+  useEffect(() => {
+    const list = liveRef.current ?? [];
+    if (!list.length) return;
+    const t0 = window.setTimeout(() => {
+      const parts = new Set<string>(['Goal!', 'Own goal!', "It's in!"]);
+      for (const m of list) {
+        const home = (m.home_team_id && names.current.teams[m.home_team_id]?.name) || null;
+        const away = (m.away_team_id && names.current.teams[m.away_team_id]?.name) || null;
+        if (!home || !away) continue;
+        for (const [h, a, team] of [
+          [m.home_score + 1, m.away_score, home],
+          [m.home_score, m.away_score + 1, away],
+        ] as const) {
+          const s = scoreCtx(home, away, h, a);
+          parts.add(s.level ? `Level at ${s.score}!` : `${team} lead ${s.score}.`);
+        }
+      }
+      const lines: Line[] = [...parts].map(p => ({ text: p, parts: [p], moment: 'goal', speed: 1.08 }));
+      for (const p of ['Half time!', 'Full time!', 'Red card!']) lines.push({ text: p, parts: [p], moment: 'fullTime', speed: 1 });
+      engine.prefetch(lines);
+    }, 1200);
+    return () => window.clearTimeout(t0);
+  }, [sig, engine]);
+}
