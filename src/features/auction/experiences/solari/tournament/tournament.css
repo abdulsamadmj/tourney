@@ -1,0 +1,223 @@
+/* ==========================================================================
+   SOLARI tournament dashboard: the live draws, the draw / groups / bracket / champions boards as
+   the station departures board. Theme rules hold: flaps only where data changes, double
+   hairlines, amber for the one thing that matters, no glow, no gradients, radius 2px at most.
+   Team logos bare (the crest tile handles [data-badge]). Sizes in px are set inline.
+   ========================================================================== */
+
+/* ---------------------------------------------------------------- the draw show */
+.sft-show {
+  position: fixed;
+  inset: 0;
+  z-index: 66;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 0.3s linear;
+}
+.sft-show[data-variant='phone'] { z-index: 90; }
+.sft-show > * { flex: none; min-width: 0; }
+.sft-show[data-fly] { background-color: transparent; }
+.sft-f { transition: opacity 0.28s linear; }
+.sft-show[data-fly] .sft-f { opacity: 0; }
+
+.sft-head-left { display: flex; align-items: center; gap: 1.4vw; min-width: 0; }
+.sft-head-right { display: flex; align-items: center; gap: 0.8em; }
+
+.sft-main {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+}
+.sft-main-phone {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  gap: 1.2vh;
+}
+.sft-phone-label { display: flex; align-items: center; justify-content: space-between; }
+.sft-col { display: flex; flex-direction: column; justify-content: center; gap: 3.4vh; min-width: 0; }
+.sft-block { display: flex; flex-direction: column; gap: 1.2vh; min-width: 0; }
+.sft-name-rows { display: flex; flex-direction: column; gap: 0.8vh; }
+.sft-sub { color: var(--sf-ink-dim); }
+.sft-kicker { color: var(--accent); transition: opacity 0.12s linear; }
+.sft-mine { color: var(--accent); letter-spacing: 0.12em; margin-left: auto; }
+.sft-slot { display: flex; align-items: center; gap: 0.5em; flex-wrap: wrap; }
+.sft-slot[data-phone] { flex-direction: column; align-items: flex-start; gap: 0.8vh; }
+.sft-status { display: flex; align-items: center; gap: 2vw; width: 100%; }
+.sft-show[data-variant='phone'] .sft-status { gap: 12px; }
+
+.sft-crest-box {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-self: center;
+}
+.sft-show[data-variant='phone'] .sft-crest-box { align-self: center; }
+.sft-crest-box > * { grid-area: 1 / 1; }
+.sft-crest-fly { display: grid; place-items: center; transform-origin: 50% 50%; will-change: transform; }
+.sft-drum { display: inline-flex; --tw: 0.78em; }
+
+/* the hit: the row the crest lands in flashes amber (soft-light, no glow) */
+.sft-hit {
+  position: fixed;
+  z-index: 67;
+  pointer-events: none;
+  background-color: var(--accent);
+  mix-blend-mode: soft-light;
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+/* ---------------------------------------------------------------- crests */
+.sft-crest { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 1; }
+.sft-crest > * { width: 1em; height: 1em; }
+/* an empty slot: a blank flap tile (no logo, so no enclosure rule applies) */
+.sft-crest[data-empty]::before {
+  content: '';
+  width: 0.78em;
+  height: 0.78em;
+  border-radius: 2px;
+  background-color: var(--flap);
+  box-shadow: inset 0 0.39em 0 color-mix(in srgb, var(--flap) 93%, #000), inset 0 calc(0.39em + 1px) 0 #000;
+}
+
+/* ---------------------------------------------------------------- boards */
+.sft-board {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sft-board > * { flex: none; min-width: 0; }
+.sft-board[data-variant='phone'] { overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.sft-board[data-hit] { animation: sft-jolt 0.36s steps(6, end) 1; }
+@keyframes sft-jolt {
+  0% { transform: translateY(0); }
+  20% { transform: translateY(3px); }
+  40% { transform: translateY(-2px); }
+  60% { transform: translateY(1px); }
+  100% { transform: translateY(0); }
+}
+.sft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2vw;
+  min-height: 9vh;
+}
+.sft-board[data-variant='phone'] .sft-head { min-height: 0; padding-top: 12px; padding-bottom: 12px; flex-wrap: wrap; row-gap: 10px; }
+.sft-fit { flex: 1 1 auto; min-height: 0; }
+.sft-board[data-variant='phone'] .sft-fit { flex: none; }
+.sft-meta { display: inline-flex; align-items: center; gap: 0.6em; }
+.sft-grid { display: grid; height: 100%; }
+.sft-board[data-variant='phone'] .sft-grid { height: auto; }
+.sft-cell { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* departures rows */
+.sft-row {
+  position: relative;
+  display: grid;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.sft-row > * { min-width: 0; }
+.sft-rows-head { border-bottom: 4px double var(--line); }
+.sft-row[data-q] { box-shadow: inset 4px 0 0 var(--accent); }
+.sft-row[data-cut] { border-bottom: 4px double var(--accent); }
+.sft-row[data-mine] { background-color: var(--surface-2); }
+.sft-row[data-mine] .sft-name { color: var(--accent); }
+.sft-row[data-next] { box-shadow: inset 4px 0 0 var(--accent); }
+.sft-row[data-fresh]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent);
+  pointer-events: none;
+  mix-blend-mode: soft-light;
+  animation: sfr-hit 700ms linear both;
+}
+.sft-name { color: var(--ink); overflow: hidden; text-overflow: ellipsis; }
+.sft-muted { color: var(--muted); }
+.sft-amber { color: var(--accent); }
+.sft-ph { color: var(--muted); }
+.sft-num { text-align: center; color: var(--sf-ink-dim); }
+
+/* group / tie blocks on the draw board */
+.sft-group { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sft-group-h { display: flex; align-items: center; justify-content: space-between; gap: 1em; border-bottom: 4px double var(--line); }
+.sft-group[data-next] .sft-group-h { border-bottom-color: var(--accent); }
+
+/* pots */
+.sft-pot-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.sft-pot-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5em; border-bottom: 1px solid var(--line); }
+.sft-pot-list li[data-mine] .sft-name { color: var(--accent); }
+
+/* matches */
+.sft-match { display: grid; align-items: center; column-gap: 0.6em; border-bottom: 1px solid var(--line); min-width: 0; }
+.sft-match > * { min-width: 0; }
+.sft-match[data-mine] { background-color: var(--surface-2); }
+.sft-match[data-live] { box-shadow: inset 4px 0 0 var(--accent); }
+.sft-m-team { display: flex; align-items: center; gap: 0.4em; min-width: 0; }
+.sft-m-team[data-side='home'] { justify-content: flex-end; text-align: right; }
+.sft-m-team[data-lose] { opacity: 0.55; }
+.sft-m-score { display: flex; flex-direction: column; align-items: center; }
+.sft-m-pens { color: var(--muted); }
+
+/* bracket cards */
+.sft-bm {
+  display: flex;
+  flex-direction: column;
+  background-color: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  min-width: 0;
+}
+.sft-bm[data-final] { border-color: var(--accent); box-shadow: inset 0 3px 0 var(--accent); }
+.sft-bm[data-live] { box-shadow: inset 4px 0 0 var(--accent); }
+.sft-bm-h { display: flex; align-items: center; justify-content: space-between; gap: 1em; border-bottom: 4px double var(--line); }
+.sft-bm-row { display: grid; align-items: center; column-gap: 0.45em; border-bottom: 1px solid var(--line); min-width: 0; }
+.sft-bm-row:last-of-type { border-bottom: 0; }
+.sft-bm-row[data-lose] { opacity: 0.5; }
+.sft-bm-row[data-mine] .sft-name { color: var(--accent); }
+.sft-br-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sft-br-list { flex: 1; display: flex; flex-direction: column; justify-content: space-around; min-height: 0; }
+.sft-br-link { position: relative; }
+/* the double hairline from a semi-final to the final */
+.sft-br-link::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 100%;
+  width: var(--link, 3vw);
+  height: 4px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+/* champions */
+.sft-champ-main { display: flex; align-items: center; }
+.sft-place { display: grid; align-items: center; column-gap: 0.6em; border-bottom: 1px solid var(--line); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sft-board[data-hit] { animation: none; }
+  .sft-row[data-fresh]::after { animation: none; opacity: 0; }
+}
+.sft-dot { color: var(--accent); transition: opacity 0.12s linear; }

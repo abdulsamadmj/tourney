@@ -7,6 +7,7 @@ import { SolariUnsoldStamp } from './Overlays';
 import { solariSfx } from './sfx';
 import { solariRounds } from './rounds';
 import { solariWrapped } from './wrapped';
+import { solariTournament } from './tournament';
 
 const solari: AuctionExperience = {
   meta: {
@@ -25,6 +26,7 @@ const solari: AuctionExperience = {
   sfx: solariSfx,
   rounds: solariRounds,
   wrapped: solariWrapped,
+  tournament: solariTournament,
 };
 
 export default solari;
