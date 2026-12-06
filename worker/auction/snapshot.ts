@@ -41,7 +41,11 @@ export interface LiveSnapshot {
   groupStageComplete: boolean;
 }
 
-export async function buildLiveSnapshot(db: D1Database, tournamentId: string): Promise<LiveSnapshot | null> {
+/**
+ * `cachedLive`: the tournament flow part from an earlier build, reused by the room for hot auction
+ * ops (bids, sells...) that cannot change the stage, draw, groups or matches (saves ~9 D1 reads a bid).
+ */
+export async function buildLiveSnapshot(db: D1Database, tournamentId: string, cachedLive?: TournamentLiveData): Promise<LiveSnapshot | null> {
   const tournament = await findTournament(db, { id: tournamentId });
   if (!tournament || !tournament.is_public) return null;
   const [settings, auction, auctionPlayers, teams, live] = await Promise.all([
@@ -49,7 +53,7 @@ export async function buildLiveSnapshot(db: D1Database, tournamentId: string): P
     getAuction(db, tournamentId),
     listAuctionPlayers(db, tournamentId),
     listTeams(db, { tournamentId }),
-    loadTournamentLive(db, tournamentId),
+    cachedLive ?? loadTournamentLive(db, tournamentId),
   ]);
   if (!settings) return null;
   const bids = auction ? await listBids(db, auction.id, SNAPSHOT_BID_LIMIT) : [];

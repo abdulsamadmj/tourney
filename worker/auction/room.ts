@@ -27,6 +27,10 @@
  */
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot } from './snapshot';
+import type { TournamentLiveData } from '../../src/lib/tournament/format/live';
+
+/** Auction ops that never change the tournament flow data, so a push reuses the cached part. */
+const HOT_AUCTION_OPS = new Set(['bid', 'sell', 'unsold', 'nominate', 'status', 'automation', 'requeue']);
 import type { DrawOp } from '../../src/lib/tournament/format/contract';
 import { drawOp } from '../../src/lib/tournament/format/flow';
 import { cryptoRng } from '../../src/lib/tournament/format/rng';
@@ -194,12 +198,20 @@ export class AuctionRoom extends DurableObject<Env> {
    * viewers do not each refetch it (see snapshot.ts). Falls back to a plain notification
    * if the snapshot cannot be built (private tournament, D1 error).
    */
+  /** Tournament flow part of the last snapshot (see HOT_AUCTION_OPS); memory only. */
+  private liveCache: { tournamentId: string; live: TournamentLiveData } | null = null;
+
   private async pushAuction(tournamentId: string, reason: string): Promise<number> {
     if (!this.ctx.getWebSockets('auction').length) return 0;
     const seq = ++this.snapSeq;
     let snapshot = null;
     try {
-      snapshot = await buildLiveSnapshot(this.env.DB, tournamentId);
+      const reuse = this.liveCache?.tournamentId === tournamentId && HOT_AUCTION_OPS.has(reason) ? this.liveCache.live : undefined;
+      snapshot = await buildLiveSnapshot(this.env.DB, tournamentId, reuse);
+      if (snapshot) {
+        const { flow, format, groups, standings, matches, groupStageComplete } = snapshot;
+        this.liveCache = { tournamentId, live: { flow, format, groups, standings, matches, groupStageComplete } };
+      }
     } catch (e) {
       console.error(JSON.stringify({ event: 'snapshot_failed', tournamentId, message: String(e) }));
     }
