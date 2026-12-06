@@ -19,7 +19,15 @@ import type {
   RandomiserPick,
   RandomiserRoundState,
   SquadRevealState,
+  TournamentGroup,
+  GroupTeam,
 } from '@/types/database.types';
+import type { DrawOp, StoredFormat, TournamentFlow } from '@/lib/tournament/format/contract';
+import { drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
+import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
+import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
+import { cardPoints } from '@/lib/tournament/format/standings';
+import { cryptoRng } from '@/lib/tournament/format/rng';
 import type {
   AcceptedInvite,
   CreateTournamentInput,
@@ -68,6 +76,8 @@ import {
 
 import {
   DEFAULT_TOURNAMENT_ID,
+  INITIAL_GROUPS,
+  INITIAL_GROUP_TEAMS,
   INITIAL_AUCTION,
   INITIAL_AUCTION_PLAYERS,
   INITIAL_MATCHES,
@@ -103,8 +113,10 @@ import { normalizeSoundboard, padVolume, soundboardOf, soundboardProblem } from 
  *
  * 4: one slice per tournament (`{ seedVersion, slices }`); version 3 held one tournament's fields
  *    at the top level and is replaced by the seed.
+ * 5: 8 teams, no seeded fixtures, groups / group teams / tournament flow in the slice
+ *    (docs/design/TOURNAMENT_FORMAT.md).
  */
-export const LOCAL_SEED_VERSION = 4;
+export const LOCAL_SEED_VERSION = 5;
 export const LOCAL_STORE_KEY = 'tinker_tournament_store';
 /** Same-tab broadcast fired (coalesced, async) after every local store write. */
 export const LOCAL_STORE_EVENT = 'tinker-store-update';
@@ -123,6 +135,10 @@ export interface LocalSlice {
   matches: Match[];
   matchEvents: MatchEvent[];
   transactions: TokenTransaction[];
+  /** Tournament flow (docs/design/TOURNAMENT_FORMAT.md): groups from the live draw, positions, stage. */
+  groups: TournamentGroup[];
+  groupTeams: GroupTeam[];
+  flow: TournamentFlow | null;
 }
 
 /** Fresh copy of the seed auction with "now" timestamps (player 1 in the ring, active). */
@@ -146,6 +162,9 @@ function seedSlice(): LocalSlice {
     matches: clone(INITIAL_MATCHES),
     matchEvents: clone(INITIAL_MATCH_EVENTS),
     transactions: [],
+    groups: clone(INITIAL_GROUPS),
+    groupTeams: clone(INITIAL_GROUP_TEAMS),
+    flow: null,
   };
 }
 
@@ -168,6 +187,9 @@ function readSlice(v: unknown): LocalSlice | null {
     matches: Array.isArray(s.matches) ? s.matches : [],
     matchEvents: Array.isArray(s.matchEvents) ? s.matchEvents : [],
     transactions: Array.isArray(s.transactions) ? s.transactions : [],
+    groups: Array.isArray(s.groups) ? s.groups : [],
+    groupTeams: Array.isArray(s.groupTeams) ? s.groupTeams : [],
+    flow: s.flow && typeof s.flow === 'object' ? s.flow : null,
   };
 }
 
@@ -510,6 +532,9 @@ function newSlice(input: CreateTournamentInput, name: string): LocalSlice {
     matches: [],
     matchEvents: [],
     transactions: [],
+    groups: [],
+    groupTeams: [],
+    flow: null,
   };
 }
 
@@ -580,6 +605,10 @@ function duplicateSlice(s: LocalSlice, name: string, slug: string, resetPool: bo
     matches: (data.matches as unknown as Match[]).map((m, i) => ({ ...m, group_id: s.matches[i]?.group_id ?? null })),
     matchEvents: data.events as unknown as MatchEvent[],
     transactions: data.ledger as unknown as TokenTransaction[],
+    // The copy starts before the draws (stage setup).
+    groups: [],
+    groupTeams: [],
+    flow: null,
   };
 }
 
@@ -1050,6 +1079,172 @@ function placeLocally(
   }
 }
 
+// ============================================================================
+// TOURNAMENT FLOW IN THE DEMO STORE (docs/design/TOURNAMENT_FORMAT.md)
+// Same pure rules as the AuctionRoom (src/lib/tournament/format/flow.ts): the store builds the
+// same FlowData, runs the same command and applies the same change list to its slice.
+// ============================================================================
+
+/**
+ * The effective format of a demo tournament (extra_settings.format over OWNER_FORMAT). The demo runs
+ * at the venue: times without an offset are this browser's local time.
+ */
+function demoFormat(s: LocalSlice) {
+  const f = resolveFormat((s.settings.extra_settings?.[FORMAT_SETTINGS_KEY] as StoredFormat | undefined) ?? null, s.settings);
+  return f.schedule.utcOffsetMinutes === undefined ? { ...f, schedule: { ...f.schedule, utcOffsetMinutes: -new Date().getTimezoneOffset() } } : f;
+}
+
+const demoFlowMatches = (s: LocalSlice): (FlowMatch & Match)[] => s.matches.map(m => ({ ...m, code: m.code ?? null }));
+
+function demoCards(s: LocalSlice): Record<string, number> | null {
+  const group = new Set(s.matches.filter(m => m.stage === 'group').map(m => m.id));
+  const cards = s.matchEvents.filter(e => group.has(e.match_id) && (e.event_type === 'yellow_card' || e.event_type === 'red_card'));
+  return cards.length ? cardPoints(cards) : null;
+}
+
+function demoFlowData(s: LocalSlice): FlowData {
+  return {
+    tournamentId: s.tournament.id,
+    format: demoFormat(s),
+    flow: s.flow,
+    tournament: s.tournament,
+    teams: [...s.teams]
+      .filter(t => !t.status || t.status === 'active')
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map(t => ({ id: t.id, spend: s.wallets[t.id]?.spent_tokens ?? 0 })),
+    groups: s.groups,
+    groupTeams: s.groupTeams.map(g => ({ group_id: g.group_id, team_id: g.team_id, position: g.position ?? null })),
+    matches: demoFlowMatches(s),
+    cards: demoCards(s),
+    auction: { phase: s.auction.phase ?? 'auction', current_player_id: s.auction.current_player_id },
+  };
+}
+
+/** Apply the engine's changes to a demo slice (the offline twin of worker/format/flow.ts). */
+function applyDemoFlowChanges(s: LocalSlice, changes: readonly FlowChange[], now: string): void {
+  const tid = s.tournament.id;
+  for (const c of changes) {
+    switch (c.type) {
+      case 'flow':
+        s.flow = { tournament_id: tid, stage: c.stage, draw_state: c.draw_state, updated_at: now, lots: c.lots === undefined ? s.flow?.lots ?? null : c.lots };
+        break;
+      case 'delete_groups':
+        s.groups = [];
+        s.groupTeams = [];
+        s.matches = s.matches.map(m => (m.group_id ? { ...m, group_id: null } : m));
+        break;
+      case 'insert_groups':
+        s.groups.push(...c.groups.map(g => ({ id: g.id, tournament_id: tid, name: g.name, order_index: g.order_index })));
+        break;
+      case 'insert_group_team':
+        if (s.groups.some(g => g.id === c.group_id)) s.groupTeams.push({ id: rowId('gt'), group_id: c.group_id, team_id: c.team_id, position: c.position, pot: c.pot });
+        break;
+      case 'delete_group_team':
+        s.groupTeams = s.groupTeams.filter(g => !(g.group_id === c.group_id && g.team_id === c.team_id));
+        break;
+      case 'delete_unplayed_matches': {
+        const played = (m: Match) => m.status === 'live' || m.status === 'completed';
+        const knockout = (m: Match) => m.is_knockout || m.stage !== 'group';
+        const drop = (m: Match) => !played(m) && (c.scope === 'all' || (c.scope === 'knockout' ? knockout(m) : !knockout(m)));
+        const gone = new Set(s.matches.filter(drop).map(m => m.id));
+        s.matches = s.matches
+          .filter(m => !gone.has(m.id))
+          .map(m => ({
+            ...m,
+            next_match_id: m.next_match_id && gone.has(m.next_match_id) ? null : m.next_match_id,
+            loser_next_match_id: m.loser_next_match_id && gone.has(m.loser_next_match_id) ? null : m.loser_next_match_id ?? null,
+          }));
+        s.matchEvents = s.matchEvents.filter(e => !gone.has(e.match_id));
+        break;
+      }
+      case 'insert_matches':
+        s.matches.push(
+          ...c.matches.map(
+            (m): Match => ({
+              id: m.id,
+              tournament_id: tid,
+              group_id: m.group_id,
+              home_team_id: m.home_team_id,
+              away_team_id: m.away_team_id,
+              stage: m.stage,
+              match_number: m.match_number,
+              scheduled_at: m.scheduled_at,
+              status: 'scheduled',
+              venue: m.venue,
+              home_score: 0,
+              away_score: 0,
+              winner_team_id: null,
+              is_knockout: m.is_knockout,
+              next_match_id: m.next_match_id,
+              next_match_slot: m.next_slot,
+              code: m.code,
+              round: m.round,
+              home_source: m.home_source,
+              away_source: m.away_source,
+              home_pens: null,
+              away_pens: null,
+              loser_next_match_id: m.loser_next_match_id,
+              loser_next_match_slot: m.loser_next_slot,
+              current_minute: 0,
+              started_at: null,
+              completed_at: null,
+              created_at: now,
+              updated_at: now,
+            }),
+          ),
+        );
+        break;
+    }
+  }
+}
+
+/** Finalise a demo match with the Worker's rules (pens for a level knockout match, loser to 3P, stage). */
+function demoFinalize(
+  s: LocalSlice,
+  matchId: string,
+  home: number,
+  away: number,
+  pens: { home?: number | null; away?: number | null },
+  explicitWinner?: string | null,
+): void {
+  const m = s.matches.find(item => item.id === matchId);
+  if (!m) throw new LocalDemoError(404, 'not_found', 'Match not found');
+  if (explicitWinner && explicitWinner !== m.home_team_id && explicitWinner !== m.away_team_id) {
+    throw new LocalDemoError(400, 'bad_request', 'winner_team_id is not playing in this match');
+  }
+  const out = finalizeOutcome(m, home, away, pens);
+  if (!out.ok) throw new LocalDemoError(out.error.status, out.error.code, out.error.message);
+  const knockout = m.is_knockout || m.stage !== 'group';
+  const winner = out.winner ?? (!knockout && home === away ? explicitWinner ?? null : null);
+  const nextStage = stageAfterFinalize(s.flow?.stage ?? null, m, demoFlowMatches(s));
+  const now = new Date().toISOString();
+  Object.assign(m, { home_score: home, away_score: away, home_pens: out.home_pens, away_pens: out.away_pens, winner_team_id: winner, status: 'completed', completed_at: now, updated_at: now });
+  const fill = (id: string | null | undefined, slot: string | null | undefined, team: string | null) => {
+    const target = id ? s.matches.find(x => x.id === id) : undefined;
+    if (!target || !team || (slot !== 'home' && slot !== 'away')) return;
+    if (slot === 'home') {
+      target.home_team_id = team;
+      target.home_team = s.teams.find(t => t.id === team);
+    } else {
+      target.away_team_id = team;
+      target.away_team = s.teams.find(t => t.id === team);
+    }
+    target.updated_at = now;
+  };
+  if (knockout) {
+    fill(m.next_match_id, m.next_match_slot, winner);
+    fill(m.loser_next_match_id, m.loser_next_match_slot, out.loser);
+  }
+  if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now };
+}
+
+/** A team with its squad (members[].player), for match rows (the scorer lists them). */
+function demoSquad(s: LocalSlice, teamId: string | null): Team | undefined {
+  const t = teamId ? s.teams.find(x => x.id === teamId) : undefined;
+  if (!t) return undefined;
+  return { ...t, members: s.teamMembers.filter(m => m.team_id === t.id).map(m => ({ ...m, player: s.players.find(p => p.id === m.player_id) ?? m.player })) };
+}
+
 const legacyDataService = {
   // 1. TOURNAMENT & SETTINGS
   /**
@@ -1149,10 +1344,36 @@ const legacyDataService = {
     }
     const s = localStore.slice(tournamentId);
     if (extra && !demoTournamentRole()) throw new LocalDemoError(403, 'forbidden', 'Only the tournament admins can change the theme.');
+    // The format (extra_settings.format): same rules as the Worker (planFormatSave), written whole.
+    let formatPatch: Record<string, unknown> | null | undefined;
+    if (extra && FORMAT_SETTINGS_KEY in extra.patch) {
+      formatPatch = extra.patch[FORMAT_SETTINGS_KEY] as Record<string, unknown> | null;
+      delete extra.patch[FORMAT_SETTINGS_KEY];
+    }
+    const cols = columns as Partial<TournamentSettings>;
+    const plan = planFormatSave({
+      current: (s.settings.extra_settings?.[FORMAT_SETTINGS_KEY] as StoredFormat | undefined) ?? null,
+      patch: formatPatch,
+      columns: {
+        points_win: cols.points_win ?? s.settings.points_win,
+        points_draw: cols.points_draw ?? s.settings.points_draw,
+        points_loss: cols.points_loss ?? s.settings.points_loss,
+      },
+      pointsTouched: cols.points_win !== undefined || cols.points_draw !== undefined || cols.points_loss !== undefined,
+      stage: s.flow?.stage ?? null,
+    });
+    if (plan && !plan.ok) throw new LocalDemoError(plan.status, plan.code, plan.message);
+    let extraNext = extra ? applyMergePatch(s.settings.extra_settings, extra.patch) : s.settings.extra_settings;
+    if (plan?.ok) {
+      extraNext = { ...(extraNext ?? {}) };
+      if (plan.stored) extraNext[FORMAT_SETTINGS_KEY] = plan.stored;
+      else delete extraNext[FORMAT_SETTINGS_KEY];
+    }
     s.settings = {
       ...s.settings,
       ...columns,
-      ...(extra ? { extra_settings: applyMergePatch(s.settings.extra_settings, extra.patch) } : {}),
+      ...(plan?.ok ? (plan.columns as Partial<TournamentSettings>) : {}),
+      extra_settings: extraNext,
       updated_at: new Date().toISOString(),
     };
     if (typeof timer_seconds === 'number') {
@@ -2242,8 +2463,8 @@ const legacyDataService = {
     }
     return s.matches.map(m => ({
       ...m,
-      home_team: s.teams.find(t => t.id === m.home_team_id),
-      away_team: s.teams.find(t => t.id === m.away_team_id),
+      home_team: demoSquad(s, m.home_team_id),
+      away_team: demoSquad(s, m.away_team_id),
       winner_team: s.teams.find(t => t.id === m.winner_team_id),
       events: s.matchEvents.filter(e => e.match_id === m.id),
     }));
@@ -2308,200 +2529,26 @@ const legacyDataService = {
       teams = s.teams;
     }
     if (teams.length < 2) throw new Error('Need at least 2 teams to generate fixtures');
-
-    const fixtures: Match[] = [];
-    let currentMatchNumber = 1;
-    let matchTime = new Date(startDateTimeStr);
-    const totalSlotMinutes = matchDurationMinutes + breakMinutes;
-
-    if (format === 'round_robin') {
-      // Round Robin pairs
-      for (let i = 0; i < teams.length; i++) {
-        for (let j = i + 1; j < teams.length; j++) {
-          fixtures.push({
-            id: `rr-${currentMatchNumber}-${Date.now()}`,
-            tournament_id: tournamentId,
-            group_id: null,
-            home_team_id: teams[i].id,
-            away_team_id: teams[j].id,
-            stage: 'group',
-            match_number: currentMatchNumber++,
-            scheduled_at: matchTime.toISOString(),
-            status: 'scheduled',
-            venue: venueName,
-            home_score: 0,
-            away_score: 0,
-            winner_team_id: null,
-            is_knockout: false,
-            next_match_id: null,
-            next_match_slot: null,
-            current_minute: 0,
-            started_at: null,
-            completed_at: null,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            home_team: teams[i],
-            away_team: teams[j],
-          });
-          matchTime = new Date(matchTime.getTime() + totalSlotMinutes * 60000);
-        }
-      }
-    } else if (format === 'group_knockout') {
-      // 2 Groups: Group A (even indexed) and Group B (odd indexed)
-      const groupA = teams.filter((_, idx) => idx % 2 === 0);
-      const groupB = teams.filter((_, idx) => idx % 2 !== 0);
-
-      // Group A fixtures
-      for (let i = 0; i < groupA.length; i++) {
-        for (let j = i + 1; j < groupA.length; j++) {
-          fixtures.push({
-            id: `ga-${currentMatchNumber}-${Date.now()}`,
-            tournament_id: tournamentId,
-            group_id: 'group-a',
-            home_team_id: groupA[i].id,
-            away_team_id: groupA[j].id,
-            stage: 'group',
-            match_number: currentMatchNumber++,
-            scheduled_at: matchTime.toISOString(),
-            status: 'scheduled',
-            venue: venueName,
-            home_score: 0,
-            away_score: 0,
-            winner_team_id: null,
-            is_knockout: false,
-            next_match_id: null,
-            next_match_slot: null,
-            current_minute: 0,
-            started_at: null,
-            completed_at: null,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            home_team: groupA[i],
-            away_team: groupA[j],
-          });
-          matchTime = new Date(matchTime.getTime() + totalSlotMinutes * 60000);
-        }
-      }
-
-      // Group B fixtures
-      for (let i = 0; i < groupB.length; i++) {
-        for (let j = i + 1; j < groupB.length; j++) {
-          fixtures.push({
-            id: `gb-${currentMatchNumber}-${Date.now()}`,
-            tournament_id: tournamentId,
-            group_id: 'group-b',
-            home_team_id: groupB[i].id,
-            away_team_id: groupB[j].id,
-            stage: 'group',
-            match_number: currentMatchNumber++,
-            scheduled_at: matchTime.toISOString(),
-            status: 'scheduled',
-            venue: venueName,
-            home_score: 0,
-            away_score: 0,
-            winner_team_id: null,
-            is_knockout: false,
-            next_match_id: null,
-            next_match_slot: null,
-            current_minute: 0,
-            started_at: null,
-            completed_at: null,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            home_team: groupB[i],
-            away_team: groupB[j],
-          });
-          matchTime = new Date(matchTime.getTime() + totalSlotMinutes * 60000);
-        }
-      }
-
-      // Knockout Final Match placeholder
-      const finalMatchId = `final-${Date.now()}`;
-      const finalMatch: Match = {
-        id: finalMatchId,
-        tournament_id: tournamentId,
-        group_id: null,
-        home_team_id: null,
-        away_team_id: null,
-        stage: 'final',
-        match_number: currentMatchNumber + 2,
-        scheduled_at: new Date(matchTime.getTime() + totalSlotMinutes * 2 * 60000).toISOString(),
-        status: 'scheduled',
-        venue: venueName,
-        home_score: 0,
-        away_score: 0,
-        winner_team_id: null,
-        is_knockout: true,
-        next_match_id: null,
-        next_match_slot: null,
-        current_minute: 0,
-        started_at: null,
-        completed_at: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-
-      // Semi-Final 1 (Winner A vs Runner-up B)
-      const semi1: Match = {
-        id: `sf1-${Date.now()}`,
-        tournament_id: tournamentId,
-        group_id: null,
-        home_team_id: groupA[0]?.id || null,
-        away_team_id: groupB[1]?.id || null,
-        stage: 'semi_final',
-        match_number: currentMatchNumber++,
-        scheduled_at: matchTime.toISOString(),
-        status: 'scheduled',
-        venue: venueName,
-        home_score: 0,
-        away_score: 0,
-        winner_team_id: null,
-        is_knockout: true,
-        next_match_id: finalMatchId,
-        next_match_slot: 'home',
-        current_minute: 0,
-        started_at: null,
-        completed_at: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        home_team: groupA[0],
-        away_team: groupB[1],
-      };
-      matchTime = new Date(matchTime.getTime() + totalSlotMinutes * 60000);
-
-      // Semi-Final 2 (Winner B vs Runner-up A)
-      const semi2: Match = {
-        id: `sf2-${Date.now()}`,
-        tournament_id: tournamentId,
-        group_id: null,
-        home_team_id: groupB[0]?.id || null,
-        away_team_id: groupA[1]?.id || null,
-        stage: 'semi_final',
-        match_number: currentMatchNumber++,
-        scheduled_at: matchTime.toISOString(),
-        status: 'scheduled',
-        venue: venueName,
-        home_score: 0,
-        away_score: 0,
-        winner_team_id: null,
-        is_knockout: true,
-        next_match_id: finalMatchId,
-        next_match_slot: 'away',
-        current_minute: 0,
-        started_at: null,
-        completed_at: null,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        home_team: groupB[0],
-        away_team: groupA[1],
-      };
-
-      fixtures.push(semi1, semi2, finalMatch);
+    if (isSupabaseConfigured()) throw new Error('Fixture generation needs the Cloudflare backend or the offline demo.');
+    // Same engine as POST /api/tournaments/:id/fixtures/generate (src/lib/tournament/format/flow.ts).
+    if (s.matches.some(m => m.status === 'live' || m.status === 'completed')) {
+      throw new LocalDemoError(409, 'matches_played', 'Fixtures already have live or completed matches; regenerating would discard results.');
     }
-
-    s.matches = fixtures;
+    const start = new Date(startDateTimeStr);
+    if (Number.isNaN(start.getTime())) throw new LocalDemoError(400, 'bad_request', 'start must be a date-time');
+    const data = demoFlowData(s);
+    const names = data.format.schedule.pitchNames?.length ? [venueName, ...data.format.schedule.pitchNames.slice(1)] : [venueName];
+    const fmt = {
+      ...data.format,
+      type: typeOfLegacyFormat(format),
+      schedule: { ...data.format.schedule, start: start.toISOString(), matchMinutes: matchDurationMinutes, breakMinutes, pitchNames: names },
+    };
+    const now = new Date().toISOString();
+    const r = generateInstantly(data, fmt, start, { rng: cryptoRng, now, by: 'admin', newId: newLocalId });
+    if (!r.ok) throw new LocalDemoError(r.error.status, r.error.code, r.error.message);
+    applyDemoFlowChanges(s, r.changes, now);
     localStore.saveToStorage(s);
-    return fixtures;
+    return legacyDataService.getMatches(tournamentId);
   },
 
   async updateMatchStatus(matchId: string, status: 'scheduled' | 'live' | 'completed' | 'postponed'): Promise<void> {
@@ -2591,38 +2638,78 @@ const legacyDataService = {
       return;
     }
 
-    const m = s.matches.find(item => item.id === matchId);
-    if (!m) throw new Error('Match not found');
-
-    let winnerId = winnerTeamId;
-    if (!winnerId) {
-      if (homeScore > awayScore) winnerId = m.home_team_id || undefined;
-      else if (awayScore > homeScore) winnerId = m.away_team_id || undefined;
-    }
-
-    m.home_score = homeScore;
-    m.away_score = awayScore;
-    m.winner_team_id = winnerId || null;
-    m.status = 'completed';
-    m.completed_at = new Date().toISOString();
-    m.updated_at = new Date().toISOString();
-
-    // Automatic Knockout advancement
-    if (m.is_knockout && m.next_match_id && winnerId) {
-      const nextMatch = s.matches.find(item => item.id === m.next_match_id);
-      if (nextMatch) {
-        if (m.next_match_slot === 'home') {
-          nextMatch.home_team_id = winnerId;
-          nextMatch.home_team = s.teams.find(t => t.id === winnerId);
-        } else if (m.next_match_slot === 'away') {
-          nextMatch.away_team_id = winnerId;
-          nextMatch.away_team = s.teams.find(t => t.id === winnerId);
-        }
-        nextMatch.updated_at = new Date().toISOString();
-      }
-    }
-
+    demoFinalize(s, matchId, homeScore, awayScore, {}, winnerTeamId ?? null);
     localStore.saveToStorage(s);
+  },
+
+  // 5b. TOURNAMENT FLOW (docs/design/TOURNAMENT_FORMAT.md): live draws, stage, standings
+  /** Stage + draw, format, groups, engine standings, compact matches (TournamentLive minus loading). */
+  async getTournamentLive(tournamentId: string): Promise<TournamentLiveData> {
+    const s = localStore.slice(tournamentId);
+    if (isSupabaseConfigured()) {
+      const matches = await legacyDataService.getMatches(tournamentId);
+      return buildLiveData({ tournamentId, flow: null, format: demoFormat(s), groups: [], groupTeams: [], matches });
+    }
+    return buildLiveData({
+      tournamentId: s.tournament.id,
+      flow: s.flow,
+      format: demoFormat(s),
+      groups: s.groups,
+      groupTeams: s.groupTeams.map(g => ({ group_id: g.group_id, team_id: g.team_id, position: g.position ?? null })),
+      matches: demoFlowMatches(s),
+      cards: demoCards(s),
+    });
+  },
+
+  /** A draw command (draw_start {kind} / draw_next / draw_auto / draw_undo / draw_end / draw_reset). */
+  async drawCommand(tournamentId: string, op: DrawOp, body: { kind?: 'group' | 'knockout' } = {}): Promise<Record<string, unknown>> {
+    if (isSupabaseConfigured()) throw new Error('The live draws need the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    demoRequireAdmin('run the draws');
+    const now = new Date().toISOString();
+    const r = drawOp(demoFlowData(s), op, body, { rng: cryptoRng, now, by: 'admin', newId: newLocalId });
+    if (!r.ok) throw new LocalDemoError(r.error.status, r.error.code, r.error.message);
+    applyDemoFlowChanges(s, r.changes, now);
+    localStore.saveToStorage(s);
+    return r.data;
+  },
+
+  /** Merge a format patch into tournament_settings.extra_settings.format (null = default), validated. */
+  async saveTournamentFormat(tournamentId: string, format: StoredFormat | null): Promise<TournamentSettings> {
+    return legacyDataService.updateTournamentSettings(tournamentId, { extra_settings: { [FORMAT_SETTINGS_KEY]: format } });
+  },
+
+  /** Finalise with penalties for a level knockout match (penalties_required / penalties_level). */
+  async finalizeMatchResult(matchId: string, result: { home_score: number; away_score: number; home_pens?: number | null; away_pens?: number | null }): Promise<void> {
+    if (isSupabaseConfigured()) {
+      await legacyDataService.finalizeMatch(matchId, result.home_score, result.away_score);
+      return;
+    }
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
+    demoRequireAdmin('enter results');
+    demoFinalize(s, matchId, result.home_score, result.away_score, { home: result.home_pens ?? null, away: result.away_pens ?? null });
+    localStore.saveToStorage(s);
+  },
+
+  /** Edit a kick-off time and / or pitch. */
+  async updateMatchSchedule(matchId: string, changes: { scheduled_at?: string | null; venue?: string | null }): Promise<Match> {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
+    const update: Partial<Match> = {};
+    if (changes.scheduled_at !== undefined) {
+      if (changes.scheduled_at !== null && Number.isNaN(Date.parse(changes.scheduled_at))) throw new LocalDemoError(400, 'bad_request', 'scheduled_at must be a date-time or null');
+      update.scheduled_at = changes.scheduled_at === null ? null : new Date(changes.scheduled_at).toISOString();
+    }
+    if (changes.venue !== undefined) update.venue = (changes.venue ?? '').trim() as string;
+    if (isSupabaseConfigured()) {
+      const { data, error } = await supabase.from('matches').update({ ...update, updated_at: new Date().toISOString() }).eq('id', matchId).select().single();
+      if (error) throw error;
+      return data as Match;
+    }
+    const m = s.matches.find(x => x.id === matchId);
+    if (!m) throw new LocalDemoError(404, 'not_found', 'Match not found');
+    Object.assign(m, update, { updated_at: new Date().toISOString() });
+    localStore.saveToStorage(s);
+    return (await legacyDataService.getMatches(s.tournament.id)).find(x => x.id === matchId)!;
   },
 
   // 6. STANDINGS CALCULATION (CONFIGURABLE RULES: PTS, GD, GS)

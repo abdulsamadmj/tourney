@@ -137,7 +137,7 @@ describe('demo store: one slice per tournament', () => {
     await dataService.finalizeMatch(m.id, 2, 1);
     const standingsB = await dataService.getStandings(b.id);
     expect(standingsB.map(r => r.team_name).sort()).toEqual(['Bravo Bears', 'Bravo Bulls']);
-    expect(standingsB[0]).toMatchObject({ team_id: tb1.id, points: 3 });
+    expect(standingsB[0]).toMatchObject({ team_id: m.home_team_id, points: 3 });
 
     // Row-id methods find the right slice whatever the active one is.
     setActiveSlug('alpha-cup');
