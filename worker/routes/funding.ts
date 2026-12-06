@@ -757,7 +757,7 @@ export async function bridgeOutbox(c: Ctx): Promise<Response> {
   if (!account) return json({ error: 'account is required', code: 'bad_request' }, 400);
   const since = new Date(Date.now() - THANKS_MAX_AGE_HOURS * 3_600_000).toISOString();
   const { results } = await c.env.DB.prepare(
-    `SELECT d.id, d.sender, d.reply_to, d.amount_paise, d.display_name, t.name AS tournament, t.slug
+    `SELECT d.id, d.sender, d.reply_to, d.amount_paise, d.display_name, d.thanks_note, t.name AS tournament, t.slug
        FROM donations d
        JOIN funding_settings s ON s.tournament_id = d.tournament_id
        JOIN tournaments t ON t.id = d.tournament_id
@@ -767,13 +767,14 @@ export async function bridgeOutbox(c: Ctx): Promise<Response> {
       ORDER BY d.decided_at LIMIT 20`,
   )
     .bind(account, since)
-    .all<{ id: number; sender: string; reply_to: string | null; amount_paise: number; display_name: string; tournament: string; slug: string }>();
+    .all<{ id: number; sender: string; reply_to: string | null; amount_paise: number; display_name: string; thanks_note: string | null; tournament: string; slug: string }>();
   const origin = c.env.BETTER_AUTH_URL || c.url.origin;
   return json({
     messages: results.map(r => ({
       id: r.id,
       to: r.reply_to ?? `${r.sender}@s.whatsapp.net`,
-      text: thanksText(r.amount_paise, r.tournament, r.display_name, `${origin}/t/${r.slug}/fund`),
+      // A custom message (0015, e.g. a correction) replaces the standard thank-you.
+      text: r.thanks_note ?? thanksText(r.amount_paise, r.tournament, r.display_name, `${origin}/t/${r.slug}/fund`),
     })),
   });
 }
