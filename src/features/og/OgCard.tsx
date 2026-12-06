@@ -18,7 +18,7 @@ import React, { useState } from 'react';
 import { FitText } from '@/features/auction/wrapped/parts';
 import { monogram } from '@/features/auction/live/teamIdentity';
 import { OG_H, OG_W, type OgKind } from '@/lib/og/contract';
-import type { OgCardData, OgTeam } from '@/lib/og/inputs';
+import { fmtRupees, fundPercent, type OgCardData, type OgTeam } from '@/lib/og/inputs';
 import type { WrappedPlayer } from '@/features/auction/wrapped/contract';
 import './og.css';
 
@@ -89,6 +89,7 @@ const KICKER: Record<OgKind, (d: OgCardData) => string> = {
   auction: d => (d.auction === 'after' ? 'Auction results' : 'Live player auction'),
   wrapped: d => (d.auction === 'after' ? 'Auction Wrapped' : 'Auction Wrapped · so far'),
   replay: () => 'Watch the auction again',
+  fund: () => 'Community fund',
 };
 
 function metaLine(d: OgCardData): string | null {
@@ -260,11 +261,42 @@ const ReplayBody: React.FC<{ d: OgCardData }> = ({ d }) => {
   );
 };
 
+/** Same markup as the server card (src/lib/og/cardHtml.ts BODIES.fund). */
+const FundBody: React.FC<{ d: OgCardData }> = ({ d }) => {
+  const f = d.fund;
+  if (!f) return <TournamentBody d={d} />;
+  const pct = fundPercent(f);
+  return (
+    <>
+      <Head d={d} kind="fund" logo={150} nameMax={80} nameMin={40} />
+      <div className="og-fund">
+        <div className="og-fund-amounts">
+          <span className="og-fund-raised">{fmtRupees(f.raisedPaise)}</span>
+          {f.goalRupees > 0 && <span className="og-fund-goal">of {fmtRupees(f.goalRupees * 100)}</span>}
+        </div>
+        {f.goalRupees > 0 && (
+          <div className="og-fund-bar">
+            <div className="og-fund-fill" style={{ width: `${Math.max(pct, f.raisedPaise > 0 ? 2 : 0).toFixed(1)}%` }} />
+            <span className="og-fund-pct">{Math.floor(pct)}%</span>
+          </div>
+        )}
+      </div>
+      <div className="og-foot">
+        <div className="og-chips">
+          <span className="og-chip">{f.donors > 0 ? plural(f.donors, 'verified contribution') : 'Be the first to chip in'}</span>
+        </div>
+        <Brand />
+      </div>
+    </>
+  );
+};
+
 const BODIES: Record<OgKind, React.FC<{ d: OgCardData }>> = {
   tournament: TournamentBody,
   auction: AuctionBody,
   wrapped: WrappedBody,
   replay: ReplayBody,
+  fund: FundBody,
 };
 
 /** One card at 1:1 (OG_W x OG_H CSS pixels). `theme`: the tournament's theme id. */

@@ -10,7 +10,7 @@
  * a few hundred microseconds even for a few hundred bids (src/lib/auction/wrapped.ts is linear).
  */
 import { OG_KINDS, ogMapOf, type OgKind, type OgMap } from '../../src/lib/og/contract';
-import { ogCardDataOf, ogEffectiveKind, ogInputsHash, wrappedSummaryOf, type OgCardData } from '../../src/lib/og/inputs';
+import { fundSummaryOf, ogCardDataOf, ogEffectiveKind, ogInputsHash, wrappedSummaryOf, type OgCardData } from '../../src/lib/og/inputs';
 import { tournamentThemeOf } from '../../src/lib/tournament/theme';
 import type { WrappedStats } from '../../src/features/auction/wrapped/contract';
 import { loadWrappedStats } from '../routes/wrapped';
@@ -35,6 +35,11 @@ export interface OgTournamentRow {
   team_count: number | null;
   sold_count: number | null;
   bid_count: number | null;
+  /** funding_settings.enabled (null: never set up). */
+  fund_enabled: number | null;
+  fund_goal_rupees: number | null;
+  fund_raised_paise: number | null;
+  fund_donors: number | null;
 }
 
 export interface OgFacts {
@@ -53,10 +58,14 @@ const TOURNAMENT_SQL = `SELECT t.id, t.name, t.slug, t.is_public, t.disabled_at,
         a.status AS auction_status, a.phase AS auction_phase,
         (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
         (SELECT COUNT(*) FROM auction_players WHERE tournament_id = t.id AND status = 'sold') AS sold_count,
-        (SELECT COUNT(*) FROM bids WHERE auction_id = a.id) AS bid_count
+        (SELECT COUNT(*) FROM bids WHERE auction_id = a.id) AS bid_count,
+        f.enabled AS fund_enabled, f.goal_rupees AS fund_goal_rupees,
+        (SELECT COALESCE(SUM(amount_paise), 0) FROM donations WHERE tournament_id = t.id AND status = 'confirmed') AS fund_raised_paise,
+        (SELECT COUNT(*) FROM donations WHERE tournament_id = t.id AND status = 'confirmed') AS fund_donors
    FROM tournaments t
    LEFT JOIN tournament_settings s ON s.tournament_id = t.id
-   LEFT JOIN auctions a ON a.tournament_id = t.id`;
+   LEFT JOIN auctions a ON a.tournament_id = t.id
+   LEFT JOIN funding_settings f ON f.tournament_id = t.id`;
 
 // Same order as the teams list the app shows (worker/db/queries.ts listTeams).
 const TEAMS_SQL = `SELECT id, name, logo_url, primary_color, secondary_color, status FROM teams`;
@@ -109,12 +118,15 @@ export async function loadOgFacts(db: D1Database, by: { slug: string } | { id: s
     teams: (teamsRes.results as unknown as TeamRow[]).map(t => ({ ...t, status: t.status ?? undefined })),
     auction: row.auction_status ? { status: row.auction_status, phase: row.auction_phase } : null,
     wrapped,
+    fund: row.fund_enabled
+      ? { raisedPaise: row.fund_raised_paise ?? 0, goalRupees: row.fund_goal_rupees ?? 0, donors: row.fund_donors ?? 0 }
+      : null,
   });
   return { row, visible, data, wrappedLoaded: wrappedLoaded || !hasAuctionData(row), stored: ogMapOf(extra.og) };
 }
 
 /** Kinds whose card depends on the Wrapped stats. */
-export const needsWrapped = (kind: OgKind) => kind !== 'tournament';
+export const needsWrapped = (kind: OgKind) => kind !== 'tournament' && kind !== 'fund';
 
 export interface OgKindState {
   /** The kind whose image is served for this URL kind (wrapped / replay without data: tournament). */
@@ -140,3 +152,6 @@ export function ogKindState(facts: OgFacts, kind: OgKind): OgKindState {
 
 /** The Wrapped page description from the facts (top signing + biggest spender), or null. */
 export const ogWrappedSummary = (facts: OgFacts) => wrappedSummaryOf(facts.data.wrapped);
+
+/** The fund page description (raised, goal, verified contributions), or null without an open fund. */
+export const ogFundSummary = (facts: OgFacts) => fundSummaryOf(facts.data.fund);

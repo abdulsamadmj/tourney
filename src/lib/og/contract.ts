@@ -7,7 +7,7 @@
  * `tournament_settings.extra_settings.og[kind]` (an OgEntry). Served at `/og/t/<slug>/<kind>.png?v=<hash>`.
  */
 
-export const OG_KINDS = ['tournament', 'auction', 'wrapped', 'replay'] as const;
+export const OG_KINDS = ['tournament', 'auction', 'wrapped', 'replay', 'fund'] as const;
 export type OgKind = (typeof OG_KINDS)[number];
 
 /** Every platform's large card: 1.91:1. */

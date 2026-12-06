@@ -13,7 +13,7 @@
  *   config.json  { "workerUrl": "https://tourney.samadmj4.workers.dev", "token": "<WA_BRIDGE_TOKEN>" }
  *   auth/        the linked-device session (delete it to unlink and scan again)
  *   state.json   newest message time already handled (offline catch-up starts there)
- *   qr.png       the QR code to scan, while not linked
+ *   qr.html      the QR code to scan while not linked (refreshes itself; open it in a browser)
  *   failed.jsonl claims the Worker refused or could not be reached for (after retries)
  */
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, rmSync } from 'node:fs';
@@ -34,7 +34,7 @@ import QRCode from 'qrcode';
 const HOME = process.env.WA_LISTENER_HOME || join(homedir(), '.spacebar-wa');
 const AUTH_DIR = join(HOME, 'auth');
 const STATE_FILE = join(HOME, 'state.json');
-const QR_FILE = join(HOME, 'qr.png');
+const QR_FILE = join(HOME, 'qr.html');
 const FAILED_FILE = join(HOME, 'failed.jsonl');
 mkdirSync(AUTH_DIR, { recursive: true });
 
@@ -140,6 +140,8 @@ async function handle(sock, msg) {
   if (ts) saveSince(ts);
 }
 
+let qrOpened = false;
+
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
   const sock = makeWASocket({
@@ -156,13 +158,25 @@ async function start() {
 
   sock.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      await QRCode.toFile(QR_FILE, qr, { width: 420, margin: 2 });
-      console.log(await QRCode.toString(qr, { type: 'terminal', small: true }));
-      log('scan_qr', { file: QR_FILE, hint: 'WhatsApp on the phone: Linked devices > Link a device' });
-      if (process.platform === 'win32' && !process.env.WA_LISTENER_NO_OPEN) exec(`start "" "${QR_FILE}"`);
+      try {
+        const img = await QRCode.toDataURL(qr, { width: 420, margin: 2 });
+        // A page, not a PNG: image viewers lock the file, and WhatsApp rotates the code every ~20 s.
+        writeFileSync(
+          QR_FILE,
+          `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="5"><title>Link WhatsApp</title>` +
+            `<body style="font:16px system-ui;text-align:center;padding:24px"><h2>Link the fund listener</h2>` +
+            `<p>WhatsApp on your phone → Linked devices → Link a device, then scan:</p><img src="${img}" width="420" height="420">` +
+            `<p style="color:#666">This page refreshes itself; the code changes every ~20 seconds.</p></body>`,
+        );
+        log('scan_qr', { file: QR_FILE, hint: 'WhatsApp on the phone: Linked devices > Link a device' });
+        if (!qrOpened && process.platform === 'win32' && !process.env.WA_LISTENER_NO_OPEN) exec(`start "" "${QR_FILE}"`);
+        qrOpened = true;
+      } catch (e) {
+        log('qr_write_failed', { message: String(e) });
+      }
     }
     if (connection === 'open') {
-      if (existsSync(QR_FILE)) rmSync(QR_FILE);
+      if (existsSync(QR_FILE)) writeFileSync(QR_FILE, '<!doctype html><meta charset="utf-8"><body style="font:16px system-ui;padding:24px"><h2>Linked ✓</h2><p>You can close this page.</p>');
       log('linked', { account: digits(sock.user?.id), endpoint: ENDPOINT });
     }
     if (connection === 'close') {
@@ -187,6 +201,8 @@ async function start() {
     }
   });
 }
+
+process.on('unhandledRejection', e => log('unhandled', { message: String(e) }));
 
 start().catch(e => {
   log('fatal', { message: String(e), stack: e?.stack });

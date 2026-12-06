@@ -15,6 +15,7 @@ const row: OgTournamentRow = {
   id: 't1', name: 'Secret Cup', slug: 's', is_public: 0, disabled_at: null, description: 'x', logo_url: '/media/x.png', venue_name: 'V',
   venue_address: 'A', tournament_date: '2026-01-01', start_time: null, end_time: null, status: 'draft', extra_settings: null,
   auction_status: null, auction_phase: null, team_count: 2, sold_count: 0, bid_count: 0,
+  fund_enabled: null, fund_goal_rupees: null, fund_raised_paise: null, fund_donors: null,
 };
 
 function facts(over: Partial<OgTournamentRow> = {}, o: { theme?: string | null; wrapped?: boolean; stored?: OgMap } = {}): OgFacts {
@@ -42,17 +43,19 @@ describe('toSeoTournament', () => {
     expect(toSeoTournament(null, 's')).toEqual({ slug: 's', visible: false });
   });
 
-  it('public: the fields, and per kind the input hash as `?v=` (wrapped and replay only with the Wrapped stats)', () => {
+  it('public: the fields, and per kind the input hash as `?v=` (auction, wrapped and replay only with the Wrapped stats)', () => {
     const f = facts({ is_public: 1 }, { theme: 'solari' });
     const pub = toSeoTournament(f, 's');
     expect(pub).toMatchObject({ visible: true, name: 'Secret Cup', theme: 'solari', teamCount: 2 });
     const og = (pub as { og: Record<string, { hash: string; type: string }> }).og;
     expect(og.tournament).toEqual({ hash: ogInputsHash('tournament', f.data), type: 'png' });
-    expect(Object.keys(og)).toEqual(['tournament']);
+    // fund needs no Wrapped stats (without an open fund it serves the tournament card)
+    expect(Object.keys(og)).toEqual(['tournament', 'fund']);
+    expect(og.fund.hash).toBe(og.tournament.hash);
 
     const done = facts({ is_public: 1, auction_status: 'completed', sold_count: 3, bid_count: 9 }, { wrapped: true });
     const d = toSeoTournament(done, 's') as { og: Record<string, { hash: string; type: string; summary?: string }> };
-    expect(Object.keys(d.og)).toEqual(['tournament', 'auction', 'wrapped', 'replay']);
+    expect(Object.keys(d.og)).toEqual(['tournament', 'auction', 'wrapped', 'replay', 'fund']);
     expect(d.og.wrapped.hash).toBe(ogInputsHash('wrapped', done.data));
     expect(d.og.wrapped.summary).toMatch(/ to .* for /);
   });

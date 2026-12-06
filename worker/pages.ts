@@ -17,7 +17,7 @@
 import { OG_KINDS } from '../src/lib/og/contract';
 import { parseRoute, renderHeadTags, resolveMeta, type SeoTournament, type StoredOgImage } from '../src/lib/seo/meta';
 import { robotsTxt, sitemapEntries, sitemapXml, type SitemapTournament } from '../src/lib/seo/sitemap';
-import { loadOgFacts, needsWrapped, ogKindStates, ogWrappedSummary, type OgFacts } from './og/facts';
+import { loadOgFacts, needsWrapped, ogFundSummary, ogKindStates, ogWrappedSummary, type OgFacts } from './og/facts';
 
 /** Seconds a tournament's meta row stays in the edge cache. */
 export const META_CACHE_SECONDS = 60;
@@ -69,6 +69,7 @@ export function toSeoTournament(facts: OgFacts | null, slug: string): CachedMeta
     auctionPhase: row.auction_phase,
     soldCount: row.sold_count,
     theme: facts.data.theme,
+    fundSummary: ogFundSummary(facts),
     og,
   };
 }

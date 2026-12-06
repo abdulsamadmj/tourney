@@ -18,10 +18,18 @@ import { OG_KINDS, OG_SUMMARY_MAX, type OgKind } from './contract';
  * Bump when the card template (src/lib/og/cardHtml.ts, src/features/og/og.css) changes visibly:
  * every hash changes, so every card is redrawn on its next request (and by the cron).
  * 2: drawn on the server (Browser Run); the auction card's results line is hashed.
+ * (The fund card, added later, has its own inputs; the existing cards keep their hashes.)
  */
 export const OG_TEMPLATE_VERSION = 2;
 
 export type OgAuctionState = 'before' | 'live' | 'after';
+
+/** The public fund (migrations/0012_funding.sql): confirmed contributions only. */
+export interface OgFund {
+  raisedPaise: number;
+  goalRupees: number;
+  donors: number;
+}
 
 export interface OgTeam {
   id: string;
@@ -46,6 +54,8 @@ export interface OgCardData {
   auction: OgAuctionState;
   /** Null until the auction has data (GET /api/tournaments/:id/wrapped). */
   wrapped: WrappedStats | null;
+  /** Null unless the tournament collects contributions (/t/<slug>/fund). */
+  fund: OgFund | null;
 }
 
 /** Raw rows as the data service answers them. */
@@ -62,6 +72,7 @@ export interface OgSourceInput {
   teams: { id: string; name: string; logo_url: string | null; primary_color?: string | null; secondary_color?: string | null; status?: string }[];
   auction: { status: string; phase?: string | null } | null;
   wrapped: WrappedStats | null;
+  fund?: OgFund | null;
 }
 
 const clean = (s: string | null | undefined) => (typeof s === 'string' && s.trim() ? s.trim() : null);
@@ -90,11 +101,13 @@ export function ogCardDataOf(src: OgSourceInput): OgCardData {
       .map(t => ({ id: t.id, name: t.name, logoUrl: clean(t.logo_url), primary: clean(t.primary_color), secondary: clean(t.secondary_color) })),
     auction: auctionStateOf(src.auction, src.wrapped),
     wrapped: src.wrapped,
+    fund: src.fund ?? null,
   };
 }
 
-/** Whether a kind has anything to show: wrapped needs a sale, replay needs a bid or a sale. */
+/** Whether a kind has anything to show: wrapped needs a sale, replay needs a bid or a sale, fund an open fund. */
 export function ogKindApplies(kind: OgKind, d: OgCardData): boolean {
+  if (kind === 'fund') return !!d.fund;
   if (kind === 'wrapped') return !!d.wrapped?.topSigning;
   if (kind === 'replay') return !!d.wrapped && (d.wrapped.totals.playersSold > 0 || d.wrapped.totals.bids > 0);
   return true;
@@ -136,6 +149,8 @@ export function ogInputsOf(kind: OgKind, d: OgCardData): unknown {
       ];
     case 'replay':
       return [...common, d.auction, w ? [w.totals.playersSold, w.totals.spent, w.totals.bids, w.totals.durationMin] : null];
+    case 'fund':
+      return [...common, d.fund ? [d.fund.raisedPaise, d.fund.goalRupees, d.fund.donors] : null];
   }
 }
 
@@ -163,6 +178,23 @@ export function ogInputsHashes(d: OgCardData): Record<OgKind, string> {
 }
 
 const fmtNum = (n: number) => Math.round(n).toLocaleString('en-IN');
+
+/** Share of the goal raised, 0-100 (0 without a goal). */
+export function fundPercent(f: Pick<OgFund, 'raisedPaise' | 'goalRupees'>): number {
+  return f.goalRupees > 0 ? Math.min(100, (f.raisedPaise / (f.goalRupees * 100)) * 100) : 0;
+}
+
+/** "₹12,500" (whole rupees, Indian grouping). */
+export const fmtRupees = (paise: number) => `₹${Math.floor(paise / 100).toLocaleString('en-IN')}`;
+
+/** The fund page description: "₹12,500 raised of ₹50,000 (25%) from 18 verified contributions." */
+export function fundSummaryOf(f: OgFund | null): string | null {
+  if (!f) return null;
+  const raised = fmtRupees(f.raisedPaise);
+  const goal = f.goalRupees > 0 ? ` of ${fmtRupees(f.goalRupees * 100)} (${Math.floor(fundPercent(f))}%)` : '';
+  const who = f.donors > 0 ? ` from ${f.donors.toLocaleString('en-IN')} verified ${f.donors === 1 ? 'contribution' : 'contributions'}` : '';
+  return `${raised} raised${goal}${who}.`;
+}
 
 /** The wrapped page description line: "Rahul Raj K to Switch FC for 540 · Switch FC spent 940". */
 export function wrappedSummaryOf(w: WrappedStats | null): string | null {

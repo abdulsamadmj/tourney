@@ -31,6 +31,8 @@ import {
   type OrganiserEdit,
 } from '../../src/lib/funding/parse';
 import { requireTournamentRole, visibleTournament, type Ctx } from '../context';
+import { ogRenderer } from '../og/stub';
+import { purgeTournamentMeta } from '../pages';
 import { badRequest, conflict, json, notFound, nowIso, readJson, str, int, HttpError } from '../http';
 import {
   downloadWhatsAppMedia,
@@ -96,6 +98,20 @@ const donationOf = (db: D1Database, tournamentId: string, id: number) =>
 const isUniqueError = (e: unknown) => /UNIQUE constraint failed/i.test(String(e));
 
 const log = (event: string, data: Record<string, unknown>) => console.log(JSON.stringify({ event, ...data }));
+
+/**
+ * The fund page's link preview follows the total (worker/og: the `fund` card): drop the cached page
+ * meta and queue the card for the renderer, which redraws it only when what it shows changed.
+ */
+async function refreshFundPreview(env: Env, tournamentId: string, origin = env.BETTER_AUTH_URL || 'https://tourney.samadmj4.workers.dev'): Promise<void> {
+  try {
+    const row = await env.DB.prepare('SELECT slug FROM tournaments WHERE id = ?').bind(tournamentId).first<{ slug: string }>();
+    if (row) await purgeTournamentMeta(origin, row.slug);
+    await ogRenderer(env).prewarm(tournamentId, origin, ['fund']);
+  } catch (e) {
+    log('funding_og_prewarm_failed', { tournament_id: tournamentId, message: String(e) });
+  }
+}
 
 // Public page --------------------------------------------------------------------------
 
@@ -221,6 +237,7 @@ export async function saveSettings(c: Ctx, p: Record<string, string>): Promise<R
     if (isUniqueError(e)) throw conflict('That WhatsApp phone number ID is already used by another tournament.');
     throw e;
   }
+  c.exec.waitUntil(refreshFundPreview(c.env, p.id, c.url.origin));
   return json(adminSettings(c.env, await settingsOf(c.env.DB, p.id)));
 }
 
@@ -379,8 +396,9 @@ async function notifyOrganiser(env: Env, s: SettingsRow, d: DonationRow, heading
     .run();
 }
 
-/** After a decision from either side: refresh every notification's buttons, thank the donor on confirm. */
+/** After a decision from either side: refresh every notification's buttons and the fund preview, thank the donor on confirm. */
 async function afterDecision(env: Env, d: DonationRow, op: Op): Promise<void> {
+  await refreshFundPreview(env, d.tournament_id);
   const { results } = await env.DB.prepare('SELECT chat_id, message_id FROM donation_tg_messages WHERE donation_id = ?')
     .bind(d.id)
     .all<{ chat_id: string; message_id: number }>();
