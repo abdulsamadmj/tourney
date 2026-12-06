@@ -261,6 +261,16 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
       };
     }
 
+    case 'fixtures_replay': {
+      // Every screen plays the fixtures reveal again from now (the draw's state carries the time).
+      const kindNow = stage === 'group_stage' || stage === 'league' ? 'group' : stage === 'knockout' ? 'knockout' : null;
+      if (!kindNow) return fail(409, 'wrong_stage', 'The fixtures reveal plays once a draw is finished (group stage or knockout).');
+      const has = kindNow === 'group' ? groupMatches(d).length > 0 : d.matches.some(isKnockoutMatch);
+      if (!has) return fail(409, 'no_fixtures', 'There are no fixtures to reveal yet.');
+      const next = state ? ({ ...state, fixtures_replay_at: ctx.now } as DrawState) : null;
+      return { ok: true, changes: [{ type: 'flow', stage, draw_state: next }], data: { success: true, stage, replay_at: ctx.now } };
+    }
+
     case 'draw_reset': {
       if (f.type === 'knockout') {
         if (knockoutPlayed) return fail(409, 'matches_played', 'Knockout matches have already been played.');

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Dices, FastForward, Flag, RotateCcw, Trophy, Undo2 } from 'lucide-react';
+import { Check, Clapperboard, Dices, FastForward, Flag, RotateCcw, Trophy, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import type { DrawOp, FormatConfig, GroupDrawState, KnockoutDrawState, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
@@ -116,6 +116,23 @@ export const TournamentPanel: React.FC<{
   const finalFinal = live.matches.find(m => m.code === 'F' || m.stage === 'final');
   const champion = stage === 'completed' && finalFinal?.winner_team_id ? teamsById[finalFinal.winner_team_id] : undefined;
   const modeText = format.bracket === 'drawn' ? 'Drawn live' : 'Fixed crossover · A1 v B2';
+  // Every screen plays the fixtures reveal again from now (FixturesReveal; op fixtures_replay).
+  const replay = (
+    <ConsoleButton
+      label={
+        <span className="inline-flex items-center gap-2">
+          <Clapperboard className="h-4 w-4 shrink-0" />
+          Replay fixtures reveal
+        </span>
+      }
+      sub="on the big screen and every phone"
+      disabled={busy}
+      onClick={() => void run('fixtures_replay')}
+      className="!h-14 shrink-0"
+      labelClass={btnLabel}
+      data-testid="fixtures-replay"
+    />
+  );
 
   let body: React.ReactNode;
   if (stage === 'setup') {
@@ -300,6 +317,7 @@ export const TournamentPanel: React.FC<{
             data-testid="knockout-start"
           />
         )}
+        {group.total > 0 && replay}
         {stage === 'group_stage' && group.played === 0 && (
           <button type="button" className="self-start text-xs text-bad underline underline-offset-4" disabled={busy} onClick={() => setConfirm('reset')} data-testid="draw-reset">
             Reset the group draw (no match played yet)
@@ -309,13 +327,16 @@ export const TournamentPanel: React.FC<{
     );
   } else if (stage === 'knockout') {
     body = (
-      <div className="min-w-0">
-        <Label>Knockout</Label>
-        <p className="mt-1 font-display text-[clamp(20px,3.4vh,34px)] font-bold leading-tight tabular-nums" data-testid="knockout-played">
-          {ko.played} of {ko.total} played
-        </p>
-        <p className="mt-1 text-sm text-muted">Winners move on as each result is finalised{format.thirdPlace ? '; semi-final losers meet in the losers’ final' : ''}.</p>
-      </div>
+      <>
+        <div className="min-w-0">
+          <Label>Knockout</Label>
+          <p className="mt-1 font-display text-[clamp(20px,3.4vh,34px)] font-bold leading-tight tabular-nums" data-testid="knockout-played">
+            {ko.played} of {ko.total} played
+          </p>
+          <p className="mt-1 text-sm text-muted">Winners move on as each result is finalised{format.thirdPlace ? '; semi-final losers meet in the losers’ final' : ''}.</p>
+        </div>
+        {ko.total > 0 && replay}
+      </>
     );
   } else {
     body = (

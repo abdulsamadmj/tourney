@@ -179,6 +179,29 @@ describe('the owner format over HTTP: group draw -> fixtures -> results -> knock
   });
 });
 
+describe('fixtures reveal replay (docs/design/MATCHDAY.md)', () => {
+  it('fixtures_replay: admin only, once fixtures exist; every screen gets the replay time in the flow', async () => {
+    const { owner, T, cap } = await setup('fxreplay', 8);
+    const early = await cmd(owner, T, 'fixtures_replay');
+    expect([early.status, early.body.code]).toEqual([409, 'wrong_stage']);
+    expect((await cmd(owner, T, 'draw_start', { kind: 'group' })).status).toBe(200);
+    expect((await cmd(owner, T, 'draw_auto')).status).toBe(200);
+    expect((await cmd(owner, T, 'draw_end')).body).toMatchObject({ stage: 'group_stage', matches: 12 });
+    const before = await flow(owner, T);
+    expect((await cmd(cap.captain, T, 'fixtures_replay')).status).toBe(403);
+    const r = await cmd(owner, T, 'fixtures_replay');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ success: true, stage: 'group_stage' });
+    const after = await flow(cap.captain, T);
+    expect(after.flow?.stage).toBe('group_stage');
+    const state = after.flow?.draw_state as (GroupDrawState & { fixtures_replay_at?: string }) | null;
+    expect(state?.fixtures_replay_at).toBe(r.body.replay_at);
+    expect(state?.done).toBe(true);
+    expect(Date.parse(after.flow!.updated_at)).toBeGreaterThanOrEqual(Date.parse(before.flow!.updated_at));
+    expect(after.matches).toHaveLength(12);
+  });
+});
+
 describe('reset, format setting, legacy generator, live snapshot', () => {
   it('draw_reset before any group match: back to setup, groups and fixtures cleared', async () => {
     const { owner, T } = await setup('fmtreset', 6);

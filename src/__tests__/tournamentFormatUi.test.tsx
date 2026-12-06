@@ -377,4 +377,13 @@ describe('panels', () => {
     expect(ready).toContain('Drawn live');
     expect(ready).not.toMatch(/disabled[^>]*data-testid="knockout-start"/);
   });
+
+  it('offers to replay the fixtures reveal once fixtures exist (group stage, knockout)', () => {
+    const flow = (stage: 'group_stage' | 'knockout') => ({ tournament_id: 't', stage, draw_state: null, updated_at: '' });
+    const groupMatches = [{ stage: 'group', status: 'scheduled' }] as never;
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('group_stage'), matches: groupMatches })} teams={[A, B]} path={s => s} />)).toContain('data-testid="fixtures-replay"');
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('group_stage') })} teams={[A, B]} path={s => s} />)).not.toContain('fixtures-replay');
+    const ko = [{ stage: 'semi_final', status: 'scheduled' }] as never;
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('knockout'), matches: ko })} teams={[A, B]} path={s => s} />)).toContain('Replay fixtures reveal');
+  });
 });

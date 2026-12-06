@@ -24,3 +24,29 @@ Types: `src/lib/matchday/contract.ts`. Builds on the tournament format work
 Owner rules: no player ratings on auction screens (match stats in the player module are fine:
 goals, assists, cards, appearances); logos and photos bare; uncluttered; mobile first for the
 referee and captain screens; the admin-selected theme everywhere.
+
+## Fixture reveal ("fixture lotting")
+Shared design `src/features/tournament/live/visuals/FixturesReveal.tsx` (+ `FixturesReveal.css`,
+`FixturesRevealModel.ts` pure model / timeline, `FixturesRevealCue.ts`, `FixturesRevealSfx.ts`);
+theme override slot `TournamentVisuals.FixturesReveal` (props `FixturesRevealProps`). TournamentStage
+plays it over the groups board / bracket on the big screen and captain phones.
+
+- **When** (no schema): the flow's last change while in `group_stage` / `league` (group fixtures) or
+  `knockout` (knockout matches), i.e. `draw_end` or the instant generator, while none of those
+  matches has started; or the admin's replay (console Tournament panel "Replay fixtures reveal", op
+  `fixtures_replay`, stored as `draw_state.fixtures_replay_at`, plays even after kick-off). Every
+  screen derives the same start, so a reload or late screen joins at the same beat; never mounted
+  more than 5 min after the start. If the draw's last pick reveals are still playing, it starts after them.
+- **Beats** (group, owner's format, ~27 s): intro "The fixtures" (2.4 s) with the empty schedule
+  drawing in; per matchday the title slams in (1 s), then per fixture (1.3 s) the home side sweeps in
+  from the left and the away side from the right in their colours, they lock on the VS (flash, sparks,
+  shake, SFX, haptics), kick-off and pitch are stamped, the card whips into its matchday column;
+  0.7 s hold; outro (4.2 s): the full schedule settles ("the fixtures are out"; on a captain's phone
+  "your first match"), then the groups board. Knockout (~15 s): semi-finals, losers' final, the final
+  (its own title), landing in a bracket whose lines draw in. Many fixtures shorten each card (min
+  0.65 s) to stay near 40 s. Reduced motion: the whole schedule at once for 6.5 s (knockout 5 s).
+- **Phone**: one matchday column at a time; the captain's fixtures glow, vibrate (strong on their
+  own lock) and are listed first in the outro.
+- **Preview**: `/dev/tournament?scene=fixtures_reveal&step=0|1` (0 group, 1 knockout), `&t=<ms>` to
+  join mid-way, `&variant=phone&team=<id>`, `&theme=<id>`, `&motion=reduce`.
+

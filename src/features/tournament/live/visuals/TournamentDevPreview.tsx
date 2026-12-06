@@ -4,7 +4,9 @@
  * draw ball by ball (each "Next ball" plays the reveal), the groups board, the knockout draw, the
  * bracket and the champions, in the big-screen (`stage`) or captain-phone (`phone`) variant, in any
  * theme. URL options (also set by the panel):
- *   ?scene=group_draw|group_stage|knockout_draw|knockout|completed   &step=<n>
+ *   ?scene=group_draw|group_stage|knockout_draw|knockout|completed|fixtures_reveal   &step=<n>
+ *   fixtures_reveal: step 0 = the group fixtures, 1 = the knockout matches; &t=<ms> joins the reveal
+ *   that many ms in (a screen opened mid-way; also for screenshots of each beat)
  *   &variant=stage|phone   &team=<team id> (phone: own team)   &theme=<id>   &motion=reduce
  *   &ui=0 (no panel, for screenshots)   &play=1 (reveal the next pick on load)
  */
@@ -15,13 +17,14 @@ import { SoundToggle } from '@/lib/sfx';
 import { MOCK_GROUP_DRAW_PICKS, MOCK_SCENES, MOCK_TEAMS, mockLive, type MockScene } from '../mock';
 import { TournamentStage } from './TournamentStage';
 
-const MAX_STEP: Record<MockScene, number> = { group_draw: MOCK_GROUP_DRAW_PICKS, group_stage: 12, knockout_draw: 4, knockout: 2, completed: 0 };
+const MAX_STEP: Record<MockScene, number> = { group_draw: MOCK_GROUP_DRAW_PICKS, group_stage: 12, knockout_draw: 4, knockout: 2, completed: 0, fixtures_reveal: 1 };
 const SCENE_LABEL: Record<MockScene, string> = {
   group_draw: 'Group draw',
   group_stage: 'Groups board',
   knockout_draw: 'Knockout draw',
   knockout: 'Bracket',
   completed: 'Champions',
+  fixtures_reveal: 'Fixtures reveal',
 };
 const STEP_LABEL: Record<MockScene, string> = {
   group_draw: 'balls drawn',
@@ -29,6 +32,7 @@ const STEP_LABEL: Record<MockScene, string> = {
   knockout_draw: 'balls drawn',
   knockout: 'round',
   completed: '',
+  fixtures_reveal: '(0 group · 1 knockout)',
 };
 
 function param(name: string): string | null {
@@ -58,8 +62,10 @@ export const TournamentDevPreview: React.FC = () => {
   const [open, setOpen] = useState(true);
   const ui = param('ui') !== '0';
   const [nonce, setNonce] = useState(0);
+  // fixtures_reveal: join the reveal this many ms in (first load only; any change starts it over).
+  const [revealT, setRevealT] = useState(() => Math.max(0, Number(param('t') ?? 0) || 0));
 
-  const live = useMemo(() => mockLive(scene, step, now), [scene, step, now]);
+  const live = useMemo(() => mockLive(scene, step, now, revealT), [scene, step, now, revealT]);
   const drawScene = scene === 'group_draw' || scene === 'knockout_draw';
   const max = MAX_STEP[scene];
 
@@ -67,16 +73,18 @@ export const TournamentDevPreview: React.FC = () => {
     setScene(s);
     setStep(n);
     setNow(Date.now());
+    setRevealT(0);
     setNonce(x => x + 1);
-    setParams({ scene: s, step: String(n) });
+    setParams({ scene: s, step: String(n), t: null });
   }, []);
   const next = useCallback(() => {
     setStep(s => {
       const n = Math.min(MAX_STEP[scene], s + 1);
-      setParams({ step: String(n) });
+      setParams({ step: String(n), t: null });
       return n;
     });
     setNow(Date.now());
+    setRevealT(0);
   }, [scene]);
 
   // Draw everything left, one ball every ~4.4 s (like draw_auto).
@@ -158,6 +166,11 @@ export const TournamentDevPreview: React.FC = () => {
                   <button type="button" className="px-2 py-1 border border-line rounded-card-sm" onClick={() => go(scene, 0)}>
                     Reset
                   </button>
+                  {scene === 'fixtures_reveal' && (
+                    <button type="button" className="px-2 py-1 border border-line rounded-card-sm" onClick={() => go(scene, step)} data-testid="preview-replay">
+                      Replay
+                    </button>
+                  )}
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2">

@@ -149,6 +149,9 @@ export interface GroupDrawState {
   next_group_index: number;
   done: boolean;
   started_at: string;
+  /** Additive (fixtures reveal): when the admin last asked every screen to replay the fixtures
+   *  reveal (op fixtures_replay, ISO). Kept on the finished draw's state, no migration. */
+  fixtures_replay_at?: string;
 }
 
 export interface KnockoutTie {
@@ -190,6 +193,8 @@ export interface KnockoutDrawState {
   /** Additive (engine): first-round ties that are byes (the tie's home qualifier goes straight
    *  through; away stays null). Placed before the first pick, best-ranked qualifiers first. */
   byes?: string[];
+  /** Additive (fixtures reveal): see GroupDrawState.fixtures_replay_at. */
+  fixtures_replay_at?: string;
 }
 
 export type DrawState = GroupDrawState | KnockoutDrawState;
@@ -221,6 +226,9 @@ export interface TournamentFlow {
  *                                                knockout. Refused until every pick is made.
  *   draw_reset   {}                              group draw only, before any group match is played:
  *                                                clears groups, fixtures and the draw.
+ *   fixtures_replay {}                           group_stage / league / knockout: every screen plays the
+ *                                                fixtures reveal again from now (stores
+ *                                                draw_state.fixtures_replay_at; docs/design/MATCHDAY.md).
  * Match results: POST /api/matches/:id/finalize gains { home_pens?, away_pens? } for a level
  * knockout match (decider = penalties): winner -> next match slot, loser -> loser_next match slot
  * (third place). When the last group match is finalised the stage stays group_stage; the admin
@@ -287,6 +295,9 @@ export interface StageBoardProps {
  *  GroupsBoard        group stage: tables (qualifying places marked), live / next / recent matches.
  *  BracketBoard       knockout: semis -> final (+ third place), placeholders until teams known, scores.
  *  ChampionsBoard     completed: the winner lockup, runner-up, third.
+ *  FixturesReveal     the fixtures release once a draw is finished (group: matchday by matchday;
+ *                     knockout: the bracket's matches), over the groups board / bracket; played from
+ *                     `startedAt` so every screen shows the same beat; onDone when it has played.
  */
 export interface TournamentVisuals {
   GroupDrawReveal?: React.FC<DrawVisualProps>;
@@ -295,6 +306,29 @@ export interface TournamentVisuals {
   GroupsBoard?: React.FC<StageBoardProps>;
   BracketBoard?: React.FC<StageBoardProps>;
   ChampionsBoard?: React.FC<StageBoardProps>;
+  /** Additive (fixtures reveal). */
+  FixturesReveal?: React.FC<FixturesRevealProps>;
+}
+
+/**
+ * Props of the fixtures reveal (docs/design/MATCHDAY.md, "fixture lotting"). Every screen derives the
+ * same `startedAt` from the live flow (when the draw was finished, or the admin's replay), so a late
+ * or reloaded screen joins at the right beat; a reveal already over renders nothing and calls onDone.
+ */
+export interface FixturesRevealProps {
+  variant: 'stage' | 'phone';
+  /** group: the group stage (or league) fixtures; knockout: the knockout matches. */
+  kind: 'group' | 'knockout';
+  /** Epoch ms the reveal started at (stage clock). */
+  startedAt: number;
+  matches: StageBoardProps['matches'];
+  groups: StageBoardProps['groups'];
+  format: FormatConfig;
+  teamsById: DrawVisualProps['teamsById'];
+  /** Phone: the captain's own team (its fixtures glow, vibrate, "your first match"). */
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+  onDone?: () => void;
 }
 
 /* ------------------------------------------------------------------ client data + commands
@@ -312,4 +346,4 @@ export interface TournamentLive {
   groupStageComplete: boolean;
 }
 
-export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset';
+export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay';

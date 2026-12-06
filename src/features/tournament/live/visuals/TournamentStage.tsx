@@ -5,6 +5,7 @@ import './tournament.css';
 import { useTournamentVisuals } from './useTournamentVisuals';
 import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawPick } from './model';
 import { inViewport } from './DrawReveal';
+import { useFixturesRevealCue } from './FixturesRevealCue';
 import type { TeamsById } from './shared';
 
 interface QueuedPick {
@@ -91,6 +92,8 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
     return () => window.clearTimeout(t);
   }, [headKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
+  // Once a draw is finished: the fixtures reveal over the groups board / bracket (FixturesReveal).
+  const fixtures = useFixturesRevealCue(live, showDraw);
 
   if (live.loading || !isTournamentScreenStage(stage)) return null;
 
@@ -139,9 +142,27 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
     body = <V.BracketBoard {...props} />;
   }
 
+  const fx = fixtures.cue;
   return (
     <div className="tv-stage" data-tournament-stage={showDraw ? (state?.kind ?? stage) : stage} data-variant={variant}>
       {body}
+      <AnimatePresence>
+        {fx && (
+          <V.FixturesReveal
+            key={fx.key}
+            variant={variant}
+            kind={fx.kind}
+            startedAt={fx.startedAt}
+            matches={live.matches}
+            groups={live.groups}
+            format={live.format}
+            teamsById={teamsById}
+            myTeamId={myTeamId}
+            reducedMotion={reducedMotion}
+            onDone={() => fixtures.done(fx.key)}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 };
