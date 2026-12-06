@@ -4,10 +4,11 @@ import { BACKEND } from '@/lib/backend';
 import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { workerAuth } from '@/lib/cloudflare/auth';
 import { dataService, localDemoMemberships, setLegacySessionAccount, subscribeLocalStore } from '@/lib/supabase/dataService';
-import { DEFAULT_TOURNAMENT_ID, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { DEFAULT_TOURNAMENT_ID, INITIAL_PLAYERS, INITIAL_TEAM_MEMBERS, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { setDemoPlayerSession } from '@/lib/matchday/playerApi';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import type { Profile, Team, UserRole } from '@/types/database.types';
-import type { AppConfig, ImpersonationInfo, Membership, SessionPayload } from '@/types/tenancy';
+import type { AppConfig, ImpersonationInfo, Membership, PlayerSession, SessionPayload } from '@/types/tenancy';
 
 // ============================================================================
 // DEMO MODE (role switching without accounts) is active only when either:
@@ -51,8 +52,25 @@ const DEMO_COADMIN_PROFILE: Profile = {
 };
 
 /** Demo roles: `?as=`, the saved `tinker_demo_role`, and switchDemoRole(). */
-export type DemoRole = UserRole | 'coadmin' | 'spectator';
-const DEMO_ROLES: readonly string[] = ['admin', 'coadmin', 'captain', 'spectator'];
+export type DemoRole = UserRole | 'coadmin' | 'spectator' | 'player';
+const DEMO_ROLES: readonly string[] = ['admin', 'coadmin', 'captain', 'spectator', 'player'];
+
+/**
+ * Demo player (`?as=player`, optionally `&player=<id>`): a seeded squad player of the seeded
+ * tournament, signed in like a player link would (player module: their home and their photo only).
+ */
+function demoPlayerFor(playerId: string | null): PlayerSession {
+  const member = INITIAL_TEAM_MEMBERS.find(m => m.player_id === playerId) ?? INITIAL_TEAM_MEMBERS[0];
+  const id = playerId ?? member.player_id;
+  const p = INITIAL_PLAYERS.find(x => x.id === id);
+  return {
+    player_id: id,
+    full_name: p?.full_name ?? 'Demo Player',
+    photo_url: p?.photo_url ?? null,
+    team_id: INITIAL_TEAM_MEMBERS.find(m => m.player_id === id)?.team_id ?? null,
+    tournament: { id: INITIAL_TOURNAMENT.id, slug: INITIAL_TOURNAMENT.slug, name: INITIAL_TOURNAMENT.name },
+  };
+}
 
 const DEMO_CAPTAIN_PROFILE: Profile = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -94,6 +112,8 @@ interface AuthContextType {
   memberships: Membership[];
   /** The tournament a captain account belongs to. */
   captainTournament: { id: string; slug: string; name: string } | null;
+  /** A signed-in player account (player link, or the demo's `?as=player`): who they are. Null otherwise. */
+  player: PlayerSession | null;
   /** Platform configuration (sign-up mode, default tournament, limits, Google). */
   config: AppConfig;
   /** Set while a platform admin views the app as another user (read-only). Null otherwise. */
@@ -144,6 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [captainTeam, setCaptainTeam] = useState<Team | null>(null);
   const [workerMemberships, setWorkerMemberships] = useState<Membership[]>([]);
   const [workerCaptainTournament, setWorkerCaptainTournament] = useState<SessionPayload['captainTournament']>(null);
+  const [player, setPlayer] = useState<PlayerSession | null>(null);
   const [remoteConfig, setRemoteConfig] = useState<AppConfig | null>(null);
   const [impersonation, setImpersonation] = useState<ImpersonationInfo | null>(null);
   const [supabaseMemberships, setSupabaseMemberships] = useState<Membership[]>([]);
@@ -172,9 +193,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   /** Apply a Worker session payload (Cloudflare backend). */
   const applyWorkerSession = (s: SessionPayload) => {
-    if (s.user && !s.profile) {
+    if (s.user && !s.profile && !s.player) {
       setAuthError('Account profile not found or missing role. Contact your administrator.');
     }
+    // A player account has no profile: signed in for the player module only.
+    setPlayer(s.user && !s.profile ? (s.player ?? null) : null);
     const signedIn = Boolean(s.user && s.profile);
     const captain = signedIn && s.profile?.role === 'captain';
     setUser(signedIn ? s.user : null);
@@ -242,7 +265,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Dev demo only: ?as=admin|coadmin|captain|spectator sets this tab's role without touching other tabs
       const asParam = new URLSearchParams(window.location.search).get('as');
       const saved = asParam && DEMO_ROLES.includes(asParam) ? asParam : localStorage.getItem('tinker_demo_role');
-      if (saved === 'captain') {
+      if (saved === 'player') {
+        const params = new URLSearchParams(window.location.search);
+        const picked = (asParam === 'player' ? params.get('player') : null) ?? localStorage.getItem('tinker_demo_player');
+        const p = demoPlayerFor(picked);
+        setDemoPlayerSession(p);
+        setPlayer(p);
+        setProfile(null);
+        if (asParam === 'player') localStorage.setItem('tinker_demo_player', p.player_id);
+      } else if (saved === 'captain') {
         setProfile(DEMO_CAPTAIN_PROFILE);
       } else if (saved === 'coadmin') {
         setProfile(DEMO_COADMIN_PROFILE);
@@ -404,6 +435,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setWorkerCaptainTournament(null);
     setImpersonation(null);
     setSupabaseMemberships([]);
+    setPlayer(null);
+    setDemoPlayerSession(null);
     if (DEMO_ACTIVE) localStorage.removeItem('tinker_demo_role');
   };
 
@@ -412,7 +445,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ------------------------------------------------------------------
   const switchDemoRole = (newRole: DemoRole) => {
     if (!DEMO_ACTIVE) return; // disabled in production
-    if (newRole === 'admin' || newRole === 'coadmin') {
+    const demoPlayer = newRole === 'player' ? demoPlayerFor(localStorage.getItem('tinker_demo_player')) : null;
+    setPlayer(demoPlayer);
+    setDemoPlayerSession(demoPlayer);
+    if (newRole === 'player') {
+      setProfile(null);
+      setCaptainTeam(null);
+      localStorage.setItem('tinker_demo_role', 'player');
+    } else if (newRole === 'admin' || newRole === 'coadmin') {
       setProfile(newRole === 'admin' ? DEMO_ADMIN_PROFILE : DEMO_COADMIN_PROFILE);
       setCaptainTeam(null);
       localStorage.setItem('tinker_demo_role', newRole);
@@ -478,6 +518,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         role,
         memberships,
         captainTournament,
+        player,
         config,
         impersonation: CLOUDFLARE ? impersonation : null,
         isPlatformAdmin,

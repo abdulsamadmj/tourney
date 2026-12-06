@@ -14,6 +14,7 @@ import { CsvImportDialog } from '@/features/admin/import/CsvImportDialog';
 import { PhotoBulkUploadDialog } from '@/features/admin/import/PhotoBulkUploadDialog';
 import { ImageUploadField } from '@/components/ui/ImageUploadField';
 import type { UploadProgressFn } from '@/lib/media/upload';
+import { PlayerLinkButton, usePlayerLinks } from '@/features/player/PlayerLinkActions';
 
 const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
   label,
@@ -50,6 +51,8 @@ export const PlayersManagementPage: React.FC = () => {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isPhotosOpen, setIsPhotosOpen] = useState(false);
   const [tournamentId, setTournamentId] = useState('');
+  // Player sign-in links (player module): per-row "Link" dialog to copy or revoke.
+  const playerLinks = usePlayerLinks(tournamentId);
 
   // Form Fields
   const [fullName, setFullName] = useState('');
@@ -465,6 +468,7 @@ export const PlayersManagementPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-2">
                         <div className="flex items-center justify-end gap-1">
+                          <PlayerLinkButton player={player} team={assignedTeam} links={playerLinks} />
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(player)}
@@ -515,6 +519,7 @@ export const PlayersManagementPage: React.FC = () => {
                     )}
 
                     <div className="flex items-center gap-1 flex-shrink-0">
+                      <PlayerLinkButton player={player} team={assignedTeam} links={playerLinks} compact />
                       <button
                         type="button"
                         onClick={() => handleOpenEdit(player)}

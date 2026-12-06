@@ -117,13 +117,15 @@ export const PublicTeamDetailsPage: React.FC = () => {
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
             {members.map(member =>
               member.player ? (
-                <PlayerCard
-                  key={member.id}
-                  player={member.player}
-                  team={team}
-                  badgeLabel={ASSIGNMENT_LABEL[member.assignment_type] ?? member.assignment_type.replace('_', ' ')}
-                  price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
-                />
+                /* Opens the player's public page (player module: match stats). */
+                <Link key={member.id} to={path(`/players/${member.player_id}`)} className="block rounded-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                  <PlayerCard
+                    player={member.player}
+                    team={team}
+                    badgeLabel={ASSIGNMENT_LABEL[member.assignment_type] ?? member.assignment_type.replace('_', ' ')}
+                    price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
+                  />
+                </Link>
               ) : null
             )}
           </div>

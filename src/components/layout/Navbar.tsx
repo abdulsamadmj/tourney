@@ -13,6 +13,7 @@ export const PUBLIC_LINKS = [
   { label: 'Fixtures', path: '/fixtures' },
   { label: 'Standings', path: '/standings' },
   { label: 'Teams', path: '/teams' },
+  { label: 'Stats', path: '/stats' },
 ] as const;
 
 /** Links to the current tournament's home inside /t/:slug, else to the platform landing page. */
@@ -25,9 +26,9 @@ export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) =
   );
 };
 
-/** Public top nav (`tf-nav`, 56px): wordmark, five links ("Live" = the tournament dashboard, NOW while the auction runs), theme picker (tournament admins only), auth. */
+/** Public top nav (`tf-nav`, 56px): wordmark, six links ("Live" = the tournament dashboard, NOW while the auction runs), theme picker (tournament admins only), auth. */
 export const Navbar: React.FC = () => {
-  const { profile, isOrganiser, signOut } = useAuth();
+  const { profile, isOrganiser, signOut, player } = useAuth();
   const tournament = useOptionalTournament();
   const path = useTournamentPath();
   const location = useLocation();
@@ -52,7 +53,9 @@ export const Navbar: React.FC = () => {
       ? { to: path('/admin'), label: 'Admin' }
       : role === 'captain'
         ? { to: path('/captain'), label: 'Captain' }
-        : isOrganiser
+        : player && player.tournament.id === tournament.tournament.id
+          ? { to: path('/me'), label: 'My page' }
+          : isOrganiser
           ? { to: '/dashboard', label: 'Dashboard' }
           : null
     : isOrganiser
@@ -66,7 +69,7 @@ export const Navbar: React.FC = () => {
           {portal.label}
         </Link>
       )}
-      {!profile ? (
+      {!profile && !player ? (
         <Link to="/login" className="tf-btn tf-btn-sm tf-btn-quiet">
           <LogIn />
           Sign in

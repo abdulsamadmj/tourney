@@ -8,6 +8,8 @@ import { WhatsAppGlyph } from '@/components/ui/WhatsAppButton';
 import { PlayerPhoto } from '@/features/auction/console/PlayerPhoto';
 import { TeamCrest } from '@/features/auction/console/TeamCrest';
 import { formatPhone, whatsappUrl } from '@/lib/phone';
+import type { PlayerStats } from '@/lib/matchday/contract';
+import { useTournamentStats } from '@/features/player/usePlayerModule';
 
 /**
  * Player details for the captain's views (My Squad, the console's final squad, the wallet ledger):
@@ -16,7 +18,8 @@ import { formatPhone, whatsappUrl } from '@/lib/phone';
  * Shows only what the captain already has: the squad member and its player (photo, names,
  * position, number, organiser notes), how and when they joined, and, for the captain's own squad,
  * the phone that useSquadPhones already fetched (the Worker sends it to a team's own captain only).
- * Never ratings or stats (owner rule).
+ * Never ratings (owner rule); the dialog adds the player's match stats (goals, assists, cards,
+ * appearances: player module, src/lib/matchday/stats.ts), which the owner allows.
  */
 
 export type SquadMemberInfo = Pick<
@@ -156,10 +159,36 @@ export interface PlayerDetailsBodyProps {
   /** The captain's own squad: show the contact block (or a "no number" line). */
   ownSquad?: boolean;
   titleId?: string;
+  /** Match stats (player module). Absent: no stats block. */
+  matchStats?: PlayerStats | null;
 }
 
+/** Compact match stats for the dialog: apps, goals, assists, cards. */
+export const PlayerMatchStatsRow: React.FC<{ stats: PlayerStats }> = ({ stats }) => {
+  const items: [string, number][] = [
+    ['Apps', stats.matches],
+    ['Goals', stats.goals],
+    ['Assists', stats.assists],
+    ['Yellow', stats.yellow_cards],
+    ['Red', stats.red_cards],
+  ];
+  return (
+    <section className="border-t border-line pt-4" aria-label="Match stats" data-testid="player-details-match-stats">
+      <p className="tf-label">This tournament</p>
+      <dl className="mt-2 grid grid-cols-5 gap-2">
+        {items.map(([label, value]) => (
+          <div key={label} className="flex flex-col items-center rounded-card-sm border border-line px-1 py-2">
+            <dd className="font-display text-xl font-extrabold tabular-nums text-ink">{value}</dd>
+            <dt className="tf-label !text-[9px]">{label}</dt>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+};
+
 /** The dialog's content, without the overlay (also what the unit tests render). */
-export const PlayerDetailsBody: React.FC<PlayerDetailsBodyProps> = ({ entry, team, phone, ownSquad, titleId }) => {
+export const PlayerDetailsBody: React.FC<PlayerDetailsBodyProps> = ({ entry, team, phone, ownSquad, titleId, matchStats }) => {
   const { player } = entry;
   const number = shirtNumber(entry);
   const when = joinedWhen(entry);
@@ -210,6 +239,8 @@ export const PlayerDetailsBody: React.FC<PlayerDetailsBodyProps> = ({ entry, tea
           </>
         )}
       </dl>
+
+      {matchStats && <PlayerMatchStatsRow stats={matchStats} />}
 
       {ownSquad && (
         <section className="border-t border-line pt-4" aria-label="Contact" data-testid="player-details-contact">
@@ -287,6 +318,8 @@ export const PlayerDetailsDialog: React.FC<PlayerDetailsDialogProps> = ({
   const panel = useRef<HTMLDivElement>(null);
   const entry = index === null ? null : entries[index] ?? null;
   const isOpen = !!entry;
+  // Match stats of the tournament (cached per tab for 30 s), fetched when the dialog opens.
+  const statsById = useTournamentStats(entry ? entry.player.tournament_id : null);
   const count = entries.length;
 
   const step = useCallback(
@@ -409,6 +442,7 @@ export const PlayerDetailsDialog: React.FC<PlayerDetailsDialogProps> = ({
                 phone={ownSquad ? phones?.[entry.player.id] ?? null : null}
                 ownSquad={ownSquad}
                 titleId={titleId}
+                matchStats={statsById?.get(entry.player.id) ?? null}
               />
             </div>
           </motion.div>

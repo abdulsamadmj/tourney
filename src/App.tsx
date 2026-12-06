@@ -18,6 +18,10 @@ const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/Wr
 const OgDevPreview = React.lazy(() => import('@/features/og/OgDevPreview'));
 /** Dev-only preview of the tournament dashboard screens (`/dev/tournament`), same builds as `/dev/wrapped`. */
 const TournamentDevPreview = React.lazy(() => import('@/features/tournament/live/visuals/TournamentDevPreview'));
+/** Player module (docs/design/MATCHDAY.md): a player's home, public player pages, the stats page. */
+const PlayerHomePage = React.lazy(() => import('@/features/player/PlayerHomePage'));
+const PublicPlayerPage = React.lazy(() => import('@/features/player/PublicPlayerPage'));
+const StatsPage = React.lazy(() => import('@/features/player/StatsPage'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
 const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
@@ -218,6 +222,10 @@ export const App: React.FC = () => {
                   <Route path="teams" element={<PublicTeamsPage />} />
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
                   <Route path="fund" element={<FundPage />} />
+                  {/* Player module: a signed-in player's home, public player pages, stats */}
+                  <Route path="me" element={<React.Suspense fallback={null}><PlayerHomePage /></React.Suspense>} />
+                  <Route path="players/:playerId" element={<React.Suspense fallback={null}><PublicPlayerPage /></React.Suspense>} />
+                  <Route path="stats" element={<React.Suspense fallback={null}><StatsPage /></React.Suspense>} />
                 </Route>
 
                 {/* Soundboard console: organisers only, full screen in its own tab (no admin rail) */}

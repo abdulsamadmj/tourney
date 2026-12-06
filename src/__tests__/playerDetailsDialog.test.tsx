@@ -237,3 +237,32 @@ describe('card -> dialog triggers', () => {
     expect(plain).not.toContain('aria-haspopup');
   });
 });
+
+describe('PlayerDetailsBody match stats (player module)', () => {
+  const matchStats = {
+    player_id: 'p1',
+    team_id: 't1',
+    matches: 6,
+    starts: 4,
+    goals: 3,
+    assists: 2,
+    own_goals: 0,
+    penalties_scored: 1,
+    yellow_cards: 1,
+    red_cards: 0,
+    wins: 4,
+  };
+  it('shows apps, goals, assists and cards when given, never the rating attributes', () => {
+    const html = renderToStaticMarkup(<PlayerDetailsBody entry={entry()} team={team} matchStats={matchStats} />);
+    const t = text(html);
+    expect(html).toContain('data-testid="player-details-match-stats"');
+    expect(t).toMatch(/6 Apps/);
+    expect(t).toMatch(/3 Goals/);
+    expect(t).toMatch(/2 Assists/);
+    expect(t).toMatch(/1 Yellow/);
+    expect(t).not.toMatch(/\bOVR\b|rating|\b93\b|\b77\b|\b55\b/i);
+  });
+  it('no stats block without stats', () => {
+    expect(renderToStaticMarkup(<PlayerDetailsBody entry={entry()} team={team} />)).not.toContain('player-details-match-stats');
+  });
+});
