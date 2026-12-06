@@ -33,6 +33,9 @@ import { CaptainFinalSquad, CaptainRandomiserView, CaptainSquadRevealView, Round
 import { usePlayerLookup, useRandomiserFeed } from './console/useRounds';
 import { SignedPlayers, SignedPlayersSheet, useFreshSignings, type SquadTab } from './console/SignedPlayers';
 import { ChevronUp, Users } from 'lucide-react';
+import { useOptionalTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { TournamentStage, isTournamentScreenStage } from '@/features/tournament/live/visuals';
 
 /** Quick raises as multiples of bid_increment (spec 0.6: +10 / +20 / +50 at increment 10). */
 const RAISES = [1, 2, 5] as const;
@@ -76,6 +79,11 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     demoTeam ??
     live.teams.find(t => t.captain_user_id === profile?.id) ??
     (captainTeam ? live.teamsById[captainTeam.id] ?? null : null);
+
+  // After the auction (tournament_flow.stage past setup): the draws, groups and bracket on the phone
+  // (docs/design/TOURNAMENT_FORMAT.md section 5). Hooks run before the early returns.
+  const tournamentLive = useTournamentLive(useOptionalTournament()?.tournament.id);
+  const tournamentStage = tournamentLive.flow?.stage ?? 'setup';
 
   // Randomiser round / squad reveal (docs/design/ROUNDS_AND_REVEAL.md). Hooks run before the early returns.
   const phase = phaseOf(live.auction);
@@ -125,7 +133,15 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   );
   const reveal = squadRevealState(live.auction);
   let view: React.ReactNode;
-  if (phase === 'randomiser') {
+  if (!tournamentLive.loading && isTournamentScreenStage(tournamentStage)) {
+    // The live draws (phone reveal of each pick, own team highlighted, vibration when it is drawn),
+    // then a compact groups board / bracket / champions. The auction UI is unchanged during setup.
+    view = (
+      <div className="relative h-full min-h-0 w-full" data-testid="captain-tournament">
+        <TournamentStage variant="phone" live={tournamentLive} teamsById={live.teamsById} myTeamId={myTeam.id} reducedMotion={reducedMotion} />
+      </div>
+    );
+  } else if (phase === 'randomiser') {
     view = (
       <CaptainRandomiserView
         live={live}
