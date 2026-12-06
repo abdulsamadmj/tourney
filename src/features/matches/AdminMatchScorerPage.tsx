@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Team, TeamMember } from '@/types/database.types';
@@ -53,7 +54,7 @@ const ScoreDigit: React.FC<{ value: number; reduced: boolean }> = ({ value, redu
 export const AdminMatchScorerPage: React.FC = () => {
   const { success, error } = useToast();
   const reducedMotion = usePrefersReducedMotion();
-  const { tournament, settings } = useTournament();
+  const { tournament, settings, path } = useTournament();
   const format = resolveFormat(useTournamentLive(tournament.id), settings);
   const [matches, setMatches] = useState<FormatMatch[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -276,6 +277,10 @@ export const AdminMatchScorerPage: React.FC = () => {
           <p className="text-xs sm:text-sm text-muted mt-1">
             Real-time score adjustments, goal event recording, and automatic tournament standings calculation.
           </p>
+          {/* Match day: the phone-first referee console (clock, every event, shoot-out). */}
+          <Link to={path(selectedMatchId ? `/referee/${selectedMatchId}` : '/referee')} className="tf-btn tf-btn-sm mt-2 inline-flex" data-testid="scorer-open-referee">
+            Open referee console
+          </Link>
         </div>
 
         {/* Match Selector Dropdown */}

@@ -65,7 +65,7 @@ export const InvitePage: React.FC = () => {
           <>
             <div className="w-10 h-10 rounded-full border-4 border-line border-t-accent animate-spin mx-auto" />
             <h1 className="tf-display text-xl">Signing you in…</h1>
-            <p className="text-xs text-muted">Opening your team's captain page.</p>
+            <p className="text-xs text-muted">Opening your page.</p>
           </>
         )}
       </div>

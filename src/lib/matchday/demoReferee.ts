@@ -44,21 +44,35 @@ interface DemoReferee {
   links: number;
 }
 
-function readReferees(): Record<string, DemoReferee[]> {
+/** Without localStorage (private mode, tests) the list lives in memory for this page. */
+let memoryReferees: Record<string, DemoReferee[]> = {};
+
+const hasStorage = () => {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(REFEREES_KEY) : null;
+    return typeof localStorage !== 'undefined' && localStorage !== null;
+  } catch {
+    return false;
+  }
+};
+
+function readReferees(): Record<string, DemoReferee[]> {
+  if (!hasStorage()) return JSON.parse(JSON.stringify(memoryReferees));
+  try {
+    const raw = localStorage.getItem(REFEREES_KEY);
     const v = raw ? JSON.parse(raw) : {};
     return v && typeof v === 'object' ? v : {};
   } catch {
-    return {};
+    return JSON.parse(JSON.stringify(memoryReferees));
   }
 }
 
 function writeReferees(v: Record<string, DemoReferee[]>): void {
+  memoryReferees = v;
+  if (!hasStorage()) return;
   try {
     localStorage.setItem(REFEREES_KEY, JSON.stringify(v));
   } catch {
-    // private mode / quota: the list lives for this page only
+    // quota: the in-memory copy stays
   }
 }
 

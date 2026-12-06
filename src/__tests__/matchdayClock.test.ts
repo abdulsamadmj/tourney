@@ -214,8 +214,9 @@ describe('live match list', () => {
 
   it('lists live matches and ones ended in the last 10 minutes', () => {
     expect(isListedLive({ status: 'live', completed_at: null }, T0)).toBe(true);
-    expect(isListedLive({ status: 'completed', completed_at: iso(T0 - 9 * 60_000) }, T0)).toBe(true);
-    expect(isListedLive({ status: 'completed', completed_at: iso(T0 - 11 * 60_000) }, T0)).toBe(false);
+    expect(isListedLive({ status: 'completed', completed_at: iso(T0 - 9 * 60_000), live_at: iso(T0 - 30 * 60_000) }, T0)).toBe(true);
+    expect(isListedLive({ status: 'completed', completed_at: iso(T0 - 9 * 60_000) }, T0)).toBe(false);
+    expect(isListedLive({ status: 'completed', completed_at: iso(T0 - 11 * 60_000), live_at: iso(T0 - 30 * 60_000) }, T0)).toBe(false);
     expect(isListedLive({ status: 'scheduled', completed_at: null }, T0)).toBe(false);
     const list = sortLiveMatches([
       buildLiveMatch(row({ id: 'done', status: 'completed', completed_at: iso(T0) }) as never, [], cfg),

@@ -67,7 +67,7 @@ export async function loadLiveMatches(
     ? 'm.tournament_id = ?1 AND m.id = ?2'
     : opts.all
       ? 'm.tournament_id = ?1'
-      : `m.tournament_id = ?1 AND (m.status = 'live' OR (m.status = 'completed' AND m.completed_at >= ?2))`;
+      : `m.tournament_id = ?1 AND (m.status = 'live' OR (m.status = 'completed' AND m.completed_at >= ?2 AND (m.live_at IS NOT NULL OR m.started_at IS NOT NULL)))`;
   const binds = opts.all && !opts.matchId ? [tournamentId] : [tournamentId, opts.matchId ?? since];
   const [settingsRes, matchesRes, eventsRes] = await db.batch([
     db.prepare(SETTINGS_SQL).bind(tournamentId),

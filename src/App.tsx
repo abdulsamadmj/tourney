@@ -18,6 +18,8 @@ const WrappedDevPreview = React.lazy(() => import('@/features/auction/wrapped/Wr
 const OgDevPreview = React.lazy(() => import('@/features/og/OgDevPreview'));
 /** Dev-only preview of the tournament dashboard screens (`/dev/tournament`), same builds as `/dev/wrapped`. */
 const TournamentDevPreview = React.lazy(() => import('@/features/tournament/live/visuals/TournamentDevPreview'));
+/** Referee console (docs/design/MATCHDAY.md): referees and admins of the tournament, mobile first. */
+const RefereeConsole = React.lazy(() => import('@/features/referee/RefereeConsole'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
 const ReplayPage = React.lazy(() => import('@/features/auction/replay/ReplayPage'));
 /** `/dev/wrapped` exists in `vite dev` and the public demo build only. */
@@ -219,6 +221,19 @@ export const App: React.FC = () => {
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
                   <Route path="fund" element={<FundPage />} />
                 </Route>
+
+                {/* Referee console: the tournament's referees and admins (the page checks), no site chrome */}
+                {['referee', 'referee/:matchId'].map(p => (
+                  <Route
+                    key={p}
+                    path={p}
+                    element={
+                      <React.Suspense fallback={<div className="tf-shell min-h-dvh" />}>
+                        <RefereeConsole />
+                      </React.Suspense>
+                    }
+                  />
+                ))}
 
                 {/* Soundboard console: organisers only, full screen in its own tab (no admin rail) */}
                 <Route

@@ -27,6 +27,7 @@ export interface LiveMatchSource {
   away_pens?: number | null;
   winner_team_id?: string | null;
   completed_at?: string | null;
+  started_at?: string | null;
   clock_period?: number | null;
   clock_running?: boolean | number | null;
   clock_started_at?: string | null;
@@ -71,10 +72,13 @@ export function liveStatus(m: Pick<LiveMatchSource, 'status' | 'live_phase'>): L
   return 'scheduled';
 }
 
-/** In the live list at `nowMs`: live, at a break, or finished in the last RECENT_END_MS. */
-export function isListedLive(m: Pick<LiveMatchSource, 'status' | 'completed_at'>, nowMs: number): boolean {
+/**
+ * In the live list at `nowMs`: live, at a break, or finished in the last RECENT_END_MS after being
+ * played live (a result typed in afterwards, never live, is not a live match).
+ */
+export function isListedLive(m: Pick<LiveMatchSource, 'status' | 'completed_at' | 'live_at' | 'started_at'>, nowMs: number): boolean {
   if (m.status === 'live') return true;
-  if (m.status !== 'completed' || !m.completed_at) return false;
+  if (m.status !== 'completed' || !m.completed_at || !(m.live_at || m.started_at)) return false;
   const at = Date.parse(m.completed_at);
   return Number.isFinite(at) && nowMs - at < RECENT_END_MS;
 }

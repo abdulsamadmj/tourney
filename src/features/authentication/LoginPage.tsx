@@ -25,6 +25,7 @@ export const LoginPage: React.FC<{ mode?: 'signin' | 'signup' }> = ({ mode = 'si
     role,
     memberships,
     captainTournament,
+    refereeTournaments,
     config,
     isLoading,
     isConfigured,
@@ -50,12 +51,15 @@ export const LoginPage: React.FC<{ mode?: 'signin' | 'signup' }> = ({ mode = 'si
   // an organiser with exactly one tournament -> its admin; otherwise the dashboard.
   useEffect(() => {
     if (isLoading || !profile) return;
-    if (role === 'captain') {
+    if (role === 'captain' && !captainTournament && refereeTournaments.length) {
+      // A referee account: the referee console.
+      navigate(from ?? tPath(refereeTournaments[0].slug, '/referee'), { replace: true });
+    } else if (role === 'captain') {
       navigate(from ?? (captainTournament ? tPath(captainTournament.slug, '/captain/auction') : '/'), { replace: true });
     } else if (role === 'admin') {
       navigate(from ?? (memberships.length === 1 ? tPath(memberships[0].slug, '/admin') : '/dashboard'), { replace: true });
     }
-  }, [isLoading, profile, role, captainTournament, memberships, from, navigate]);
+  }, [isLoading, profile, role, captainTournament, refereeTournaments, memberships, from, navigate]);
 
   /** Legacy Supabase backend only: its own email + password sign-in. */
   const handleSubmit = async (e: React.FormEvent) => {

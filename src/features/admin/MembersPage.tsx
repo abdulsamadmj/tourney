@@ -12,6 +12,7 @@ import { useAuth } from '@/features/authentication/AuthContext';
 import { NotSupported } from '@/lib/tournament/errors';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import type { Member, MemberInvite, MemberInviteLink } from '@/types/tenancy';
+import { RefereesPanel } from '@/features/referee/RefereesPanel';
 
 const fmtDate = (iso: string) => {
   const d = new Date(iso);
@@ -268,6 +269,10 @@ export const MembersPage: React.FC = () => {
             </section>
           </Reveal>
         )}
+        {/* Referees (match day): private sign-in links for the referee console */}
+        <Reveal>
+          <RefereesPanel />
+        </Reveal>
       </Stagger>
 
       <Modal
