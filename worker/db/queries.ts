@@ -204,7 +204,7 @@ export async function listMatches(db: D1Database, filter: { tournamentId?: strin
     ...e,
     player: e.player_id ? players.get(e.player_id) : undefined,
     assist_player: e.assist_player_id ? players.get(e.assist_player_id) : undefined,
-    team: teams.get(e.team_id),
+    team: e.team_id ? teams.get(e.team_id) : undefined,
   }));
   const team = (id: string | null) => (id ? teams.get(id) : undefined);
   const squad = (id: string | null) => (id ? squads.get(id) : undefined);

@@ -19,6 +19,8 @@ import type { Auction, AuctionPlayer, Bid, Team, Tournament, TournamentSettings 
 import type { TournamentLiveData } from '../../src/lib/tournament/format/live';
 import { findSettings, findTournament, getAuction, listAuctionPlayers, listBids, listTeams } from '../db/queries';
 import { loadTournamentLive } from '../format/flow';
+import type { LiveMatch } from '../../src/lib/matchday/contract';
+import { loadLiveMatchesSafe } from '../matchday/load';
 
 export const SNAPSHOT_BID_LIMIT = 30;
 
@@ -39,23 +41,33 @@ export interface LiveSnapshot {
   standings: TournamentLiveData['standings'];
   matches: TournamentLiveData['matches'];
   groupStageComplete: boolean;
+  /**
+   * Match day (0014, worker/matchday/load.ts): matches live, at a break, or finished in the last
+   * ~10 minutes, with clock and events (src/lib/matchday/contract.ts LiveMatch). Built on every
+   * match write; clients drop ended ones older than 10 minutes themselves.
+   */
+  liveMatches: LiveMatch[];
 }
+
+/** The cached tournament flow part (room.ts liveCache), with the live matches. */
+export type CachedLive = TournamentLiveData & { liveMatches?: LiveMatch[] };
 
 /**
  * `cachedLive`: the tournament flow part from an earlier build, reused by the room for hot auction
  * ops (bids, sells...) that cannot change the stage, draw, groups or matches (saves ~9 D1 reads a bid).
  */
-export async function buildLiveSnapshot(db: D1Database, tournamentId: string, cachedLive?: TournamentLiveData): Promise<LiveSnapshot | null> {
+export async function buildLiveSnapshot(db: D1Database, tournamentId: string, cachedLive?: CachedLive): Promise<LiveSnapshot | null> {
   const tournament = await findTournament(db, { id: tournamentId });
   if (!tournament || !tournament.is_public) return null;
-  const [settings, auction, auctionPlayers, teams, live] = await Promise.all([
+  const [settings, auction, auctionPlayers, teams, live, liveMatches] = await Promise.all([
     findSettings(db, tournamentId),
     getAuction(db, tournamentId),
     listAuctionPlayers(db, tournamentId),
     listTeams(db, { tournamentId }),
     cachedLive ?? loadTournamentLive(db, tournamentId),
+    cachedLive?.liveMatches ?? loadLiveMatchesSafe(db, tournamentId),
   ]);
   if (!settings) return null;
   const bids = auction ? await listBids(db, auction.id, SNAPSHOT_BID_LIMIT) : [];
-  return { tournament, settings, auction, auctionPlayers, teams, bids, bidLimit: SNAPSHOT_BID_LIMIT, ...live };
+  return { tournament, settings, auction, auctionPlayers, teams, bids, bidLimit: SNAPSHOT_BID_LIMIT, ...live, liveMatches };
 }

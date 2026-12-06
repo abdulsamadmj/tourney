@@ -115,6 +115,20 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
   const isCaptain = profile?.role === 'captain';
   // A profile-less invite-link account is a player (0016): who they are, for the player home.
   const player = profile ? null : await playerSessionInfo(db, userId);
+  // A referee account (kind 'captain' without a tournament, 0014): its tournaments. Asked only for
+  // such accounts, so nobody else's session depends on the referee table.
+  const refereeTournaments =
+    isCaptain && !captainTournament
+      ? ((
+          await db
+            .prepare(
+              `SELECT t.id, t.slug, t.name FROM tournament_referees r JOIN tournaments t ON t.id = r.tournament_id
+                WHERE r.user_id = ? AND r.revoked_at IS NULL ORDER BY r.created_at DESC`,
+            )
+            .bind(userId)
+            .all<{ id: string; slug: string; name: string }>()
+        ).results ?? [])
+      : [];
   return {
     user: {
       id: userId,
@@ -134,6 +148,7 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
     memberships: isCaptain || player ? [] : (extra[2].results as unknown as Membership[]),
     config: buildAppConfig(c, settings),
     player,
+    ...(refereeTournaments.length ? { refereeTournaments } : {}),
   };
 }
 
@@ -257,7 +272,22 @@ export async function invite(c: Ctx): Promise<Response> {
   const { token: sessionToken, maxAge } = await createSession(c.env, row.user_id, c.request, { days: INVITE_SESSION_DAYS, inviteId: row.id });
   const cookie = sessionCookie(c.request, sessionToken, maxAge);
   const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
-  const redirect = player ? await playerLanding(db, player.tournament_id) : inviteLanding(row.role ?? undefined, row.tournament_slug, row.auction_live === 1);
+  // A referee link (0014): the referee console of the referee's tournament.
+  const refereeSlug =
+    row.role === 'captain' && !row.tournament_slug
+      ? ((await db
+          .prepare(
+            `SELECT t.slug FROM tournament_referees r JOIN tournaments t ON t.id = r.tournament_id
+              WHERE r.user_id = ? AND r.revoked_at IS NULL ORDER BY r.created_at DESC LIMIT 1`,
+          )
+          .bind(row.user_id)
+          .first<{ slug: string }>())?.slug ?? null)
+      : null;
+  const redirect = player
+    ? await playerLanding(db, player.tournament_id)
+    : refereeSlug
+      ? `/t/${encodeURIComponent(refereeSlug)}/referee`
+      : inviteLanding(row.role ?? undefined, row.tournament_slug, row.auction_live === 1);
   if (isForm) {
     cookies.set('location', redirect);
     cookies.set('cache-control', 'no-store');

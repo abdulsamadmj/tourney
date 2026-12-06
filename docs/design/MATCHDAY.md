@@ -50,3 +50,29 @@ plays it over the groups board / bracket on the big screen and captain phones.
 - **Preview**: `/dev/tournament?scene=fixtures_reveal&step=0|1` (0 group, 1 knockout), `&t=<ms>` to
   join mid-way, `&variant=phone&team=<id>`, `&theme=<id>`, `&motion=reduce`.
 
+## Referee engine (built)
+Rules are pure and shared by the Worker and the offline demo: `src/lib/matchday/clock.ts` (periods,
+minute with stoppage, live actions), `events.ts` (kinds, validation, score, own goals, shoot-out),
+`live.ts` (LiveMatch). Migration `0014_match_live.sql`.
+
+- `POST /api/matches/:id/live {action}`: `start | pause | resume | half_time | second_half |
+  extra_time | shootout | end | reopen`. `end` finalises like `POST /finalize` (a level knockout match
+  needs `home_pens`/`away_pens` in the body or the `shootout_kick` events); `reopen` takes a result
+  back (out of the next matches; refused once those started or, for group matches, once the
+  knockout draw started). Half time is `matches.status = 'live'` with `live_phase = 'break'`
+  (LiveStatus `half_time`).
+- `POST /api/matches/:id/events`, `PATCH|DELETE /api/matches/:id/events/:eventId`: any kind;
+  scoring kinds move the score in the same batch (a scoring change on a finished match: 409
+  `match_completed`). Minute and period default to the clock. **Own goals**: the API's
+  `MatchEventRecord.team_id` is the credited team; the `match_events` table keeps 0001's meaning
+  (the player's team), which `Match.events` and the scoreboard read.
+- `GET /api/tournaments/:id/live-matches` (LiveMatch[]: live, breaks, finished in the last 10
+  minutes after being played live), `GET /api/matches/:id/live`, `GET /api/tournaments/:id/referee`
+  (console board). The live snapshot carries `liveMatches`.
+- Referees: `GET|POST /api/tournaments/:id/referees`, `POST .../referees/:userId/link`,
+  `DELETE .../referees/:userId` (owner / co-admins; Admin -> Members). A referee account is a
+  profiles row of kind `captain` with no tournament plus a `tournament_referees` row: no captain or
+  admin rights anywhere; the invite link lands on `/t/<slug>/referee`. Session payload
+  `refereeTournaments`, bundle `viewer.referee`.
+- Client: `src/lib/matchday/liveApi.ts` (both backends), `useLiveMatches(tournamentId)` /
+  `useMatchClock(clock)` in `src/lib/matchday/useLiveMatches.ts`. Demo: `?as=referee`.

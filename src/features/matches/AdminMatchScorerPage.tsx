@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Team, TeamMember } from '@/types/database.types';
@@ -277,6 +278,10 @@ export const AdminMatchScorerPage: React.FC = () => {
           <p className="text-xs sm:text-sm text-muted mt-1">
             Real-time score adjustments, goal event recording, and automatic tournament standings calculation.
           </p>
+          {/* Match day: the phone-first referee console (clock, every event, shoot-out). */}
+          <Link to={path(selectedMatchId ? `/referee/${selectedMatchId}` : '/referee')} className="tf-btn tf-btn-sm mt-2 inline-flex" data-testid="scorer-open-referee">
+            Open referee console
+          </Link>
         </div>
 
         {/* Match Selector Dropdown */}

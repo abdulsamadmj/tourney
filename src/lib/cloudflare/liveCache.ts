@@ -10,6 +10,7 @@
  */
 import type { Auction, AuctionPlayer, Bid, Team, Tournament, TournamentSettings } from '@/types/database.types';
 import type { TournamentLiveData } from '@/lib/tournament/format/live';
+import type { LiveMatch } from '@/lib/matchday/contract';
 
 export interface LiveSnapshot {
   tournament: Tournament;
@@ -26,6 +27,8 @@ export interface LiveSnapshot {
   standings?: TournamentLiveData['standings'];
   matches?: TournamentLiveData['matches'];
   groupStageComplete?: boolean;
+  /** Match day (0014): live matches with clock and events (absent from an older Worker). src/lib/matchday/useLiveMatches.ts */
+  liveMatches?: LiveMatch[];
 }
 
 interface Entry {

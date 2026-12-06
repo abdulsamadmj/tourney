@@ -13,6 +13,8 @@ export interface TournamentViewer {
   role: ViewerRole;
   /** The team the viewer captains in this tournament (captains only). */
   team_id: string | null;
+  /** Match day (0014): an active referee of this tournament (the referee console). Owners and co-admins can referee too. */
+  referee?: boolean;
 }
 
 /** GET /api/tournament?slug= and POST /api/tournaments. */
@@ -108,6 +110,11 @@ export interface SessionPayload {
    * own photo. Absent or null for everyone else (and on the demo / Supabase backends).
    */
   player?: PlayerSession | null;
+  /**
+   * Match day (0014): tournaments this account referees (a referee account signed in with its
+   * private link; docs/design/MATCHDAY.md). Absent or empty for everyone else.
+   */
+  refereeTournaments?: { id: string; slug: string; name: string }[];
 }
 
 /** SessionPayload.player: who a signed-in player account is. */

@@ -5,6 +5,7 @@ import { getAuction, listAuctionPlayers, listBids } from '../db/queries';
 import { HttpError, ID_RE, badRequest, id, int, json, readJson, str } from '../http';
 import { LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
 import { prewarmOg } from '../og/prewarm';
+import { visibleOrReferee } from '../matchday/access';
 
 /** GET /api/tournaments/:id/auction -> auction with current_player and current_bidder_team, or null */
 export async function auction(c: Ctx, p: Record<string, string>): Promise<Response> {
@@ -187,6 +188,7 @@ export async function realtime(c: Ctx, p: Record<string, string>): Promise<Respo
   if (c.request.headers.get('upgrade')?.toLowerCase() !== 'websocket') {
     return json({ error: 'Expected a WebSocket upgrade', code: 'upgrade_required' }, 426);
   }
-  await visibleTournament(c, p.id);
+  // Referees of a private tournament follow it too (the referee console).
+  await visibleOrReferee(c, p.id);
   return room(c.env, p.id).fetch(c.request);
 }

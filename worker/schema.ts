@@ -48,11 +48,13 @@ export type TableName =
   | 'email_tokens'
   // 0013_tournament_format.sql (D1 only)
   | 'tournament_flow'
+  // 0014_match_live.sql (D1 only)
+  | 'tournament_referees'
   // 0015_lineups.sql (D1 only)
   | 'match_lineups';
 
 /** Tables added by the multi-tenant migration. They do not exist in the old Supabase project. */
-export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'tournament_flow', 'match_lineups'];
+export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'tournament_flow', 'tournament_referees', 'match_lineups'];
 
 const text = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', ...extra });
 const ntext = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', nullable: true, ...extra });
@@ -72,7 +74,14 @@ export const AUCTION_PHASE = ['auction', 'randomiser', 'squad_reveal', 'done'] a
 export const AUCTION_PLAYER_STATUS = ['upcoming', 'in_ring', 'sold', 'unsold', 'passed'] as const;
 export const MATCH_STATUS = ['scheduled', 'live', 'completed', 'postponed', 'cancelled'] as const;
 export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'] as const;
-export const MATCH_EVENT_TYPE = ['goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution'] as const;
+/** match_events.event_type: every MatchEventKind (0014; src/lib/matchday/contract.ts). The first six are 0001's. */
+export const MATCH_EVENT_TYPE = [
+  'goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution',
+  'kickoff', 'half_time', 'full_time', 'penalty_miss', 'second_yellow', 'save', 'chance', 'woodwork',
+  'foul', 'corner', 'offside', 'injury', 'shootout_kick', 'pause', 'resume', 'custom',
+] as const;
+/** matches.live_phase (0014). */
+export const LIVE_PHASES = ['playing', 'break'] as const;
 export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
 /** tournament_flow.stage (0013; src/lib/tournament/format/contract.ts TournamentStage). */
 export const TOURNAMENT_STAGES = ['setup', 'group_draw', 'group_stage', 'knockout_draw', 'knockout', 'league', 'completed'] as const;
@@ -309,18 +318,34 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     current_minute: nint({ min: 0 }),
     started_at: nts(),
     completed_at: nts(),
+    // 0014_match_live.sql (src/lib/matchday/contract.ts MatchClock)
+    clock_period: nint({ min: 1, max: 5 }),
+    clock_running: bool(),
+    clock_started_at: nts(),
+    clock_elapsed_ms: int({ min: 0 }),
+    clock_period_minutes: nint({ min: 1 }),
+    live_phase: ntext({ enum: LIVE_PHASES }),
+    live_at: nts(),
     created_at: ts(),
     updated_at: ts(),
   },
   match_events: {
     id: text(),
     match_id: ref('matches'),
-    team_id: ref('teams'),
+    // Nullable since 0014 (neutral events: kick-off, half time, notes).
+    team_id: ref('teams', true),
     player_id: ref('players', true),
     assist_player_id: ref('players', true),
     event_type: text({ enum: MATCH_EVENT_TYPE }),
     minute: int({ min: 0 }),
     description: ntext(),
+    // 0014_match_live.sql
+    player_in_id: ref('players', true),
+    period: nint({ min: 1, max: 5 }),
+    note: ntext(),
+    data: { type: 'json', nullable: true },
+    created_by: ref('auth_users', true),
+    updated_at: nts(),
     created_at: ts(),
   },
   tournament_members: {
@@ -368,6 +393,14 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     updated_at: ts(),
     updated_by: ref('auth_users', true),
   },
+  tournament_referees: {
+    tournament_id: ref('tournaments'),
+    user_id: ref('auth_users'),
+    label: text(),
+    created_by: ref('auth_users', true),
+    created_at: ts(),
+    revoked_at: nts(),
+  },
   email_tokens: {
     id: text(),
     user_id: ref('auth_users'),
@@ -405,6 +438,7 @@ export const TABLE_ORDER: readonly TableName[] = [
   'matches',
   'match_events',
   'tournament_flow',
+  'tournament_referees',
   'match_lineups',
 ];
 

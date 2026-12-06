@@ -40,6 +40,7 @@ import type { StoredFormat } from '../../src/lib/tournament/format/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
 import { prewarmOg } from '../og/prewarm';
+import { isReferee, mayBeReferee } from '../matchday/access';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
 
@@ -126,12 +127,18 @@ export async function getTournament(c: Ctx): Promise<Response> {
   if (!tournament) throw notFound('Tournament not found or private');
   // Disabled by the platform: 403 tournament_disabled for its members, 404 for the public.
   const hidden = viewError(c, tournament);
-  if (hidden) throw hidden.code === 'not_found' ? notFound('Tournament not found or private') : hidden;
+  // A referee of this tournament (0014; worker/matchday/access.ts) also sees it while it is private.
+  const referee = mayBeReferee(c) && !tournament.disabled_at ? await isReferee(c.env.DB, c.session!.actor.userId, tournament.id) : false;
+  if (hidden && !(referee && hidden.code === 'not_found')) throw hidden.code === 'not_found' ? notFound('Tournament not found or private') : hidden;
   const settings = await findSettings(c.env.DB, tournament.id);
   if (!settings) throw notFound('No tournament settings found in database.');
   const role = tournamentRole(c, tournament.id);
   const team = role === 'captain' ? await findCaptainTeam(c.env.DB, c.session!.actor.userId) : null;
-  const bundle: TournamentBundle = { tournament, settings, viewer: { role, team_id: team?.tournament_id === tournament.id ? team.id : null } };
+  const bundle: TournamentBundle = {
+    tournament,
+    settings,
+    viewer: { role, team_id: team?.tournament_id === tournament.id ? team.id : null, ...(referee ? { referee: true } : {}) },
+  };
   return json(bundle);
 }
 

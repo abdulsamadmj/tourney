@@ -55,7 +55,9 @@ export const Navbar: React.FC = () => {
         ? { to: path('/captain'), label: 'Captain' }
         : player && player.tournament.id === tournament.tournament.id
           ? { to: path('/me'), label: 'My page' }
-          : isOrganiser
+          : tournament.viewer.referee
+            ? { to: path('/referee'), label: 'Referee' }
+            : isOrganiser
           ? { to: '/dashboard', label: 'Dashboard' }
           : null
     : isOrganiser
