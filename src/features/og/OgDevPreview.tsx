@@ -45,6 +45,7 @@ export function sampleOgData(theme: string, o: { auction?: OgAuctionState; logos
       biggestSpender: w.biggestSpender && { ...w.biggestSpender, team: withLogo(w.biggestSpender.team) },
       finished: (o.auction ?? 'after') === 'after',
     },
+    fund: { raisedPaise: 1_25_000_00, goalRupees: 3_00_000, donors: 47 },
   };
 }
 

@@ -21,8 +21,8 @@ export const OG_IMAGE_HEIGHT = 630;
 /** Static site images (WP3, public/og/site/<page>.png). */
 export type SiteImage = 'home' | 'login' | 'signup' | 'dashboard' | 'platform' | 'legal' | 'default';
 /** Per-tournament images (WP2, /og/t/<slug>/<kind>.png). */
-export type TournamentImageKind = 'tournament' | 'auction' | 'wrapped' | 'replay';
-export const TOURNAMENT_IMAGE_KINDS: readonly TournamentImageKind[] = ['tournament', 'auction', 'wrapped', 'replay'];
+export type TournamentImageKind = 'tournament' | 'auction' | 'wrapped' | 'replay' | 'fund';
+export const TOURNAMENT_IMAGE_KINDS: readonly TournamentImageKind[] = ['tournament', 'auction', 'wrapped', 'replay', 'fund'];
 
 /**
  * `--bg` of each stage theme (src/features/auction/experiences/<id>/theme.css), used for the
@@ -88,6 +88,8 @@ export interface SeoTournament {
   soldCount?: number | null;
   /** extra_settings.theme */
   theme?: string | null;
+  /** The fund page line ("₹12,500 raised of ₹50,000 (25%) from 18 verified contributions."); server only, null when no fund. */
+  fundSummary?: string | null;
   /** extra_settings.og */
   og?: Record<string, StoredOgImage | undefined> | null;
 }
@@ -333,6 +335,7 @@ const ADMIN_SECTIONS: Record<string, string> = {
   captains: 'Captains',
   members: 'Co-admins',
   storage: 'Storage',
+  funding: 'Funding',
   soundboard: 'Soundboard',
 };
 
@@ -428,6 +431,15 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
           : `Follow the ${name} player auction live: every bid, signing and squad as it happens.`;
         alt = `${name} live auction`;
       }
+      break;
+    case 'fund':
+      kind = 'fund';
+      section = 'Fund';
+      titleOverride = t.fundSummary ? `${clip(t.fundSummary.replace(/ from .*$/, '').replace(/\.$/, ''), 60)} · ${name}` : null;
+      description = t.fundSummary
+        ? `${t.fundSummary} Chip in to ${name}: every payment is checked against the organiser's bank before it counts.`
+        : `Support ${name}: the goal, the total raised so far and every verified contribution.`;
+      alt = `${name} fund: ${t.fundSummary ?? 'raised so far'}`;
       break;
     case 'wrapped':
       kind = 'wrapped';

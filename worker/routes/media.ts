@@ -373,6 +373,8 @@ export function mediaKey(pathname: string): string | null {
   }
   if (!key || key.length > 1024 || /[\u0000-\u001f\u007f\\]/.test(key)) return null;
   if (key.split('/').some(seg => seg === '' || seg === '.' || seg === '..')) return null;
+  // private/: objects only their own routes serve after an auth check (payment screenshots, routes/funding.ts).
+  if (key.startsWith('private/')) return null;
   return key;
 }
 

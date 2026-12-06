@@ -523,3 +523,55 @@
 .og-card[data-theme='solari'] .og-name {
   text-transform: uppercase;
 }
+
+/* ------------------------------------------------------------------ fund */
+.og-fund {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-top: auto;
+}
+.og-fund-amounts {
+  display: flex;
+  align-items: baseline;
+  gap: 20px;
+}
+.og-fund-raised {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 104px;
+  line-height: 0.9;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.og-fund-goal {
+  font-size: 38px;
+  font-weight: 700;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.og-fund-bar {
+  position: relative;
+  height: 64px;
+  border: 3px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.og-fund-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.og-fund-pct {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 34px;
+  color: #fff;
+  mix-blend-mode: difference;
+}

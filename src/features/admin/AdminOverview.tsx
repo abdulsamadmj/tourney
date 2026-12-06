@@ -15,6 +15,7 @@ import {
   ListChecks,
   Sliders,
   PlaySquare,
+  HandCoins,
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { MatchStatusBadge } from '@/components/ui/Badge';
@@ -158,6 +159,13 @@ export const AdminOverview: React.FC = () => {
             <Button variant="secondary" size="sm">
               <Sliders className="w-3.5 h-3.5" />
               Tournament Rules
+            </Button>
+          </Link>
+          {/* Fund page settings and payment claims (src/features/funding) */}
+          <Link to={path('/admin/funding')}>
+            <Button variant="secondary" size="sm">
+              <HandCoins className="w-3.5 h-3.5" />
+              Fund
             </Button>
           </Link>
           <Link to={path('/admin/auction')}>

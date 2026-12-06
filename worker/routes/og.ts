@@ -61,8 +61,8 @@ const RETRY_CACHE = 'public, max-age=60';
 const EDGE_MAX_AGE = 300;
 const EXTRA_SETTINGS_MAX_CHARS = 16_000;
 
-const PATH_RE = /^\/og\/t\/([A-Za-z0-9_-]{1,80})\/(tournament|auction|wrapped|replay)\.png$/;
-const CARD_RE = /^\/og\/card\/([A-Za-z0-9_-]{1,80})\/(tournament|auction|wrapped|replay)\/?$/;
+const PATH_RE = /^\/og\/t\/([A-Za-z0-9_-]{1,80})\/(tournament|auction|wrapped|replay|fund)\.png$/;
+const CARD_RE = /^\/og\/card\/([A-Za-z0-9_-]{1,80})\/(tournament|auction|wrapped|replay|fund)\/?$/;
 const BASE_HEADERS = { 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*' };
 
 /** Plain 1200x630 PNG in the default theme's ground colour, for when /og/site/default.png is missing. */

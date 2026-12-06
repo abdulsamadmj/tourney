@@ -23,6 +23,7 @@ const LABEL: Record<OgKind, string> = {
   auction: 'Auction',
   wrapped: 'Auction Wrapped',
   replay: 'Replay',
+  fund: 'Fund',
 };
 
 const THUMB_W = 264;

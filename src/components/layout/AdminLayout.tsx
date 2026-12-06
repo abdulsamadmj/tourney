@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks, HardDrive } from 'lucide-react';
+import { LayoutDashboard, Settings, Users, UserPlus, Gavel, Calendar, PlaySquare, BarChart3, Shield, UserCog, ListChecks, HardDrive, HandCoins } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { RailLayout, type RailItem } from './RailLayout';
@@ -17,6 +17,7 @@ const ADMIN_ITEMS: RailItem[] = [
   { label: 'Match scorer', title: 'Live match scorer', path: '/admin/matches', icon: PlaySquare },
   { label: 'Standings', title: 'Standings', path: '/admin/standings', icon: BarChart3 },
   { label: 'Captains', title: 'Captains and invite links', path: '/admin/captains', icon: Shield },
+  { label: 'Funding', title: 'Fund page and payment claims', path: '/admin/funding', icon: HandCoins },
 ];
 
 export const AdminLayout: React.FC = () => {

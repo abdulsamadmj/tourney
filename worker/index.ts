@@ -17,6 +17,7 @@ import * as auction from './routes/auction';
 import * as auth from './routes/auth';
 import * as captains from './routes/captains';
 import * as duplicate from './routes/duplicate';
+import * as funding from './routes/funding';
 import * as google from './routes/google';
 import * as imports from './routes/imports';
 import * as matches from './routes/matches';
@@ -182,6 +183,21 @@ route('POST', '/api/tournaments/:id/soundboard/sounds', soundboard.upload);
 route('GET', '/api/tournaments/:id/soundboard/sounds/:file', soundboard.serveSound, { file: '[0-9a-f]{40}\\.(?:mp3|ogg|wav)' });
 route('POST', '/api/tournaments/:id/soundboard/play', soundboard.play);
 
+// Funding (docs/cloudflare/FUNDING.md): public fund page, organiser review, and the WhatsApp Cloud API
+// and Telegram bot webhooks (no cookie; each checks its own signature / secret header).
+route('GET', '/api/tournaments/:id/funding', funding.publicFunding);
+route('PUT', '/api/tournaments/:id/funding', funding.saveSettings);
+route('GET', '/api/tournaments/:id/funding/admin', funding.adminFunding);
+route('POST', '/api/tournaments/:id/funding/telegram-link', funding.telegramLink);
+route('DELETE', '/api/tournaments/:id/funding/telegram-link', funding.telegramUnlink);
+route('PATCH', '/api/tournaments/:id/funding/donations/:donationId', funding.editDonation, { donationId: '[0-9]{1,15}' });
+route('POST', '/api/tournaments/:id/funding/donations/:donationId/:op', funding.decideDonation, { donationId: '[0-9]{1,15}', op: 'confirm|reject|reopen' });
+route('GET', '/api/tournaments/:id/funding/donations/:donationId/screenshot', funding.screenshot, { donationId: '[0-9]{1,15}' });
+route('GET', '/api/webhooks/whatsapp', funding.whatsappVerify);
+route('POST', '/api/webhooks/whatsapp', funding.whatsappWebhook);
+route('POST', '/api/webhooks/telegram', funding.telegramWebhook);
+route('POST', '/api/webhooks/bridge', funding.bridgeWebhook);
+
 // Fixtures and matches
 route('GET', '/api/tournaments/:id/matches', matches.matches);
 route('POST', '/api/matches', matches.createMatch);
@@ -280,7 +296,7 @@ export default {
     const nowIso = now.toISOString();
     const daysAgo = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
     const db = env.DB;
-    const [sessions, attempts, invites, rateEvents, memberInvites, emailTokens, authSessions, verifications, audit, totals] = await db.batch([
+    const [sessions, attempts, invites, rateEvents, memberInvites, emailTokens, authSessions, verifications, audit, fundingEvents, totals] = await db.batch([
       db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(nowIso),
       db.prepare('DELETE FROM login_attempts WHERE attempted_at < ?').bind(daysAgo(1)),
       db.prepare('DELETE FROM invites WHERE expires_at < ?1 OR revoked_at < ?1').bind(daysAgo(90)),
@@ -290,6 +306,8 @@ export default {
       db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').bind(nowIso),
       db.prepare('DELETE FROM auth_verifications WHERE expires_at < ?').bind(nowIso),
       db.prepare('DELETE FROM platform_audit WHERE at < ?').bind(daysAgo(AUDIT_RETENTION_DAYS)),
+      // Webhook redeliveries come within hours; a week of seen ids is plenty.
+      db.prepare('DELETE FROM funding_events WHERE at < ?').bind(daysAgo(7)),
       db.prepare(
         `SELECT (SELECT COUNT(*) FROM auth_users) AS users,
                 (SELECT COUNT(*) FROM profiles WHERE role = 'admin') AS organisers,
@@ -309,6 +327,7 @@ export default {
         auth_sessions: authSessions.meta.changes,
         auth_verifications: verifications.meta.changes,
         platform_audit: audit.meta.changes,
+        funding_events: fundingEvents.meta.changes,
       }),
     );
     console.log(JSON.stringify({ event: 'platform_totals', ...(totals.results[0] ?? {}) }));

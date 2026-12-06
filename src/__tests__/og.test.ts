@@ -17,6 +17,7 @@ import {
 } from '../lib/og/contract';
 import {
   auctionStateOf,
+  fundSummaryOf,
   hash16,
   ogCardDataOf,
   ogInputsHash,
@@ -122,7 +123,7 @@ describe('input hash', () => {
     const d = ogCardDataOf(source());
     expect(ogInputsHash('tournament', d)).toBe(ogInputsHash('tournament', ogCardDataOf(source())));
     // kinds never share a hash
-    expect(new Set(Object.values(ogInputsHashes(d))).size).toBe(4);
+    expect(new Set(Object.values(ogInputsHashes(d))).size).toBe(5);
   });
 
   it('changes with what each card shows, and only that', () => {
@@ -184,5 +185,25 @@ describe('wrapped summary', () => {
     expect(wrappedSummaryOf({ ...w, topSigning: null })).toBeNull();
     const long = { ...w, topSigning: { ...w.topSigning, player: { ...w.topSigning.player, name: 'N'.repeat(300) } } };
     expect([...wrappedSummaryOf(long)!].length).toBeLessThanOrEqual(OG_SUMMARY_MAX);
+  });
+});
+
+describe('fund card', () => {
+  it('shows the tournament card until a fund is open, and follows the total', () => {
+    const none = ogCardDataOf(source());
+    expect(ogKindApplies('fund', none)).toBe(false);
+    expect(ogEffectiveKind('fund', none)).toBe('tournament');
+    const open = ogCardDataOf({ ...source(), fund: { raisedPaise: 1_250_000, goalRupees: 50_000, donors: 18 } });
+    expect(ogEffectiveKind('fund', open)).toBe('fund');
+    const more = ogCardDataOf({ ...source(), fund: { raisedPaise: 1_300_000, goalRupees: 50_000, donors: 19 } });
+    expect(ogInputsHash('fund', more)).not.toBe(ogInputsHash('fund', open));
+    // the other cards do not move with the fund
+    expect(ogInputsHash('tournament', more)).toBe(ogInputsHash('tournament', open));
+  });
+
+  it('describes the progress in one line', () => {
+    expect(fundSummaryOf({ raisedPaise: 1_250_000, goalRupees: 50_000, donors: 18 })).toBe('₹12,500 raised of ₹50,000 (25%) from 18 verified contributions.');
+    expect(fundSummaryOf({ raisedPaise: 0, goalRupees: 0, donors: 0 })).toBe('₹0 raised.');
+    expect(fundSummaryOf(null)).toBeNull();
   });
 });

@@ -14,7 +14,7 @@
  * Pure (no DOM, no Worker APIs): unit-tested in src/__tests__/ogServer.test.ts.
  */
 import { OG_H, OG_W, type OgKind } from './contract';
-import type { OgCardData, OgTeam } from './inputs';
+import { fmtRupees, fundPercent, type OgCardData, type OgTeam } from './inputs';
 import { OG_DEFAULT_THEME, OG_THEME_STYLES, OG_TOKEN_NAMES } from './themeTokens';
 import { isTournamentThemeId } from '../tournament/theme';
 
@@ -104,6 +104,7 @@ const KICKER: Record<OgKind, (d: OgCardData) => string> = {
   auction: d => (d.auction === 'after' ? 'Auction results' : 'Live player auction'),
   wrapped: d => (d.auction === 'after' ? 'Auction Wrapped' : 'Auction Wrapped · so far'),
   replay: () => 'Watch the auction again',
+  fund: () => 'Community fund',
 };
 
 function metaLine(d: OgCardData): string | null {
@@ -196,6 +197,21 @@ const BODIES: Record<OgKind, (ctx: Ctx, d: OgCardData) => string> = {
     return `<div class="og-replay-head">${play}${head(ctx, d, 'replay', 0, 100)}</div><div class="og-foot"><div class="og-totals">${logoCell}${cells
       .map(([n, l]) => `<span class="og-total"><b>${esc(n)}</b> ${esc(l)}</span>`)
       .join('')}</div>${BRAND}</div>`;
+  },
+
+  fund: (ctx, d) => {
+    const f = d.fund;
+    if (!f) return BODIES.tournament(ctx, d);
+    const pct = fundPercent(f);
+    const goal = f.goalRupees > 0 ? `<span class="og-fund-goal">of ${esc(fmtRupees(f.goalRupees * 100))}</span>` : '';
+    const bar =
+      f.goalRupees > 0
+        ? `<div class="og-fund-bar"><div class="og-fund-fill" style="width:${Math.max(pct, f.raisedPaise > 0 ? 2 : 0).toFixed(1)}%"></div><span class="og-fund-pct">${Math.floor(pct)}%</span></div>`
+        : '';
+    const donors = f.donors > 0 ? `<span class="og-chip">${esc(`${plural(f.donors, 'verified contribution')}`)}</span>` : '<span class="og-chip">Be the first to chip in</span>';
+    return `${head(ctx, d, 'fund', 150, 80, 40)}<div class="og-fund"><div class="og-fund-amounts"><span class="og-fund-raised">${esc(
+      fmtRupees(f.raisedPaise),
+    )}</span>${goal}</div>${bar}</div><div class="og-foot"><div class="og-chips">${donors}</div>${BRAND}</div>`;
   },
 };
 
