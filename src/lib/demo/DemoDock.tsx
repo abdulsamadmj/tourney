@@ -27,6 +27,16 @@ import {
   type SimResult,
 } from './auctionSimulator';
 import { SCENARIO_IDS, buildScenario, type NarrationScenarioId } from './narrationScenarios';
+import { fastForwardDemo, isFastForwardTarget, type FastForwardTarget } from './tournamentFlow';
+
+/** Tournament flow shortcuts (fast-forward the seeded tournament to a stage). */
+const FLOW_BUTTONS: { target: FastForwardTarget; label: string; groupResults?: number; knockoutResults?: number }[] = [
+  { target: 'group_draw', label: 'Group draw' },
+  { target: 'group_stage', label: 'Groups', groupResults: 6 },
+  { target: 'knockout_draw', label: 'KO draw' },
+  { target: 'knockout', label: 'Bracket', knockoutResults: 2 },
+  { target: 'completed', label: 'Champions' },
+];
 
 function param(name: string): string | null {
   try {
@@ -46,6 +56,9 @@ export interface DemoDockProps {
  * Floating demo control panel (demo/offline mode only). Toggle with the ` key or the small button.
  * URL: ?dock=1 opens it, ?autopilot=1 switches the shared autopilot on for every open auction tab; the tab you are looking at drives it.
  * ?autopilot=0 switches it off. The public demo build starts it by itself unless it was switched off in this browser.
+ * ?stage=group_draw|group_stage|knockout_draw|knockout|completed (and ?results=N: results in that
+ * stage) fast-forwards the seeded tournament there (src/lib/demo/tournamentFlow.ts); ?stage=setup
+ * reseeds it. The Tournament buttons in the dock do the same.
  *
  * The simulator always drives the seeded tournament, so the dock (and this tab's share of the
  * autopilot) shows only on the seeded tournament's screens; other tournaments' auction screens
@@ -64,7 +77,21 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
     if (!enabled) return;
     const off = onAutopilotChange(setAuto);
     const ap = param('autopilot');
-    if (truthy(ap)) setAutopilotEnabled(true);
+    const stage = param('stage');
+    if (isFastForwardTarget(stage)) {
+      const n = Number(param('results'));
+      const results = Number.isFinite(n) && n >= 0 ? n : undefined;
+      void fastForwardDemo(stage, { groupResults: results, knockoutResults: results }).then(r => setStatus(r.message));
+      // Once: a reload of the same URL must not reseed or replay it.
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('stage');
+        url.searchParams.delete('results');
+        window.history.replaceState(window.history.state, '', url.toString());
+      } catch {
+        // ignore
+      }
+    } else if (truthy(ap)) setAutopilotEnabled(true);
     else if (ap === '0' || ap === 'false') setAutopilotEnabled(false);
     // Public demo: a shared link is live at once, unless someone here switched it off.
     else if (PUBLIC_DEMO && !isAutopilotEnabled() && !wasAutopilotTurnedOff()) setAutopilotEnabled(true);
@@ -160,6 +187,23 @@ export const DemoDock: React.FC<DemoDockProps> = ({ hideToggle }) => {
                 Stop {scenario}
               </button>
             )}
+          </div>
+          <div className="flex flex-col gap-1.5" role="group" aria-label="Tournament flow">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-muted">Tournament: jump to</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {FLOW_BUTTONS.map(b => (
+                <button
+                  key={b.target}
+                  type="button"
+                  className={btn}
+                  disabled={busy}
+                  onClick={() => run(() => fastForwardDemo(b.target, { groupResults: b.groupResults, knockoutResults: b.knockoutResults }))}
+                  data-flow-target={b.target}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
           </div>
           <button
             type="button"
