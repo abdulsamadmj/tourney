@@ -2,6 +2,7 @@ import type React from 'react';
 import type { SfxPack } from '@/lib/sfx/types';
 import type { AnnouncerScript } from '@/lib/announcer/script';
 import type { RoundsVisuals } from '../rounds/contract';
+import type { TournamentVisuals } from '@/lib/tournament/format/contract';
 import type { WrappedSkin } from '../wrapped/contract';
 import type {
   AuctionEvent,
@@ -89,4 +90,10 @@ export interface AuctionExperience {
    * fallback. Contract: src/features/auction/wrapped/contract.ts WrappedSkin.
    */
   wrapped?: WrappedSkin;
+  /**
+   * Optional theme versions of the tournament dashboard screens after the auction (group / knockout
+   * draw reveals, the draw board, groups board, bracket, champions); the shared design is the
+   * fallback. Contract: src/lib/tournament/format/contract.ts TournamentVisuals.
+   */
+  tournament?: TournamentVisuals;
 }

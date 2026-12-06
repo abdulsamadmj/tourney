@@ -1,0 +1,296 @@
+import type React from 'react';
+/**
+ * Tournament format engine + live draw: shared contract (docs/design/TOURNAMENT_FORMAT.md).
+ *
+ * Owner brief (2026-12-06): "change the auction dashboard to a tournament dashboard (auction, squad
+ * reveal and whatnot); proper format setup (knockout, groups then knockout, league) with which
+ * positions advance; for our tournament: 2 groups of 4, top 2 to semi-finals, then losers final and
+ * final; a group/knockout draw where each position is allotted randomly on each try, with the same
+ * kind of animations as the randomiser and squad reveal; after the group draw generate fixtures; after
+ * group matches, a knockout draw just like the group draw."
+ *
+ * Pure types and constants only. Engine: src/lib/tournament/format/*.ts (pure, shared by the Worker
+ * and the demo store). Server: AuctionRoom draw ops. Screens: src/features/tournament/live/**.
+ */
+
+/* ------------------------------------------------------------------ format configuration */
+
+export type FormatType = 'groups_knockout' | 'knockout' | 'league';
+
+/** Ranking criteria, applied in order (a tie on all of them ends with `lots`, a fair random draw). */
+export type Tiebreaker =
+  | 'points'
+  | 'goal_difference'
+  | 'goals_for'
+  | 'h2h_points' // points in matches between the tied teams only
+  | 'h2h_goal_difference'
+  | 'h2h_goals_for'
+  | 'wins'
+  | 'fair_play' // fewer card points (yellow 1, red 3)
+  | 'lots';
+
+/** FIFA World Cup order (overall first, then head-to-head among the tied teams). */
+export const DEFAULT_TIEBREAKERS: Tiebreaker[] = ['points', 'goal_difference', 'goals_for', 'h2h_points', 'h2h_goal_difference', 'h2h_goals_for', 'fair_play', 'lots'];
+
+/** How a level knockout match is decided. */
+export type KnockoutDecider = 'penalties' | 'extra_time_then_penalties';
+
+/** How group qualifiers are paired in the first knockout round. */
+export type BracketMode =
+  | 'drawn' // a live knockout draw: group winners drawn, each against a drawn runner-up (rules below)
+  | 'fixed'; // standard crossover: A1 v B2, B1 v A2 (generally: W(g) v RU(g+1))
+
+/** How teams are seeded into pots for the group draw. */
+export type PotSeeding = 'random' | 'auction_spend' | 'manual';
+
+export interface FormatConfig {
+  type: FormatType;
+  /** groups_knockout: number of groups (2 for the owner's tournament). */
+  groups: number;
+  /** groups_knockout: teams advancing from each group (2). */
+  advancePerGroup: number;
+  /** Round robin legs (1 = each pair once). */
+  legs: 1 | 2;
+  /** knockout rounds: play a third-place match ("losers final") between the semi-final losers. */
+  thirdPlace: boolean;
+  bracket: BracketMode;
+  /** Group draw rule (drawn bracket only): a group winner never meets a team from its own group. */
+  avoidSameGroup: boolean;
+  seeding: PotSeeding;
+  /** manual seeding: team ids in pot order (pot 1 first). */
+  manualPots?: string[][];
+  tiebreakers: Tiebreaker[];
+  knockoutDecider: KnockoutDecider;
+  /** Points per result (also tournament_settings.points_win/draw/loss, kept in sync). */
+  points: { win: number; draw: number; loss: number };
+  /** Scheduling. */
+  schedule: {
+    /** ISO local date-time of the first kick-off (default: tournament date + start time, else 09:00). */
+    start?: string | null;
+    /** Pitches played in parallel (each slot fills every pitch). */
+    pitches: number;
+    /** Pitch names, e.g. ["Turf 1", "Turf 2"]; defaults to "Turf n". */
+    pitchNames?: string[];
+    matchMinutes: number;
+    breakMinutes: number;
+    /** Minimum slots a team rests between its matches (1 = never back to back when avoidable). */
+    minRestSlots: number;
+  };
+}
+
+/** The owner's tournament: 2 groups of 4, top 2 to drawn semis, losers final, final. */
+export const OWNER_FORMAT: FormatConfig = {
+  type: 'groups_knockout',
+  groups: 2,
+  advancePerGroup: 2,
+  legs: 1,
+  thirdPlace: true,
+  bracket: 'drawn',
+  avoidSameGroup: true,
+  seeding: 'random',
+  tiebreakers: DEFAULT_TIEBREAKERS,
+  knockoutDecider: 'penalties',
+  points: { win: 3, draw: 1, loss: 0 },
+  schedule: { pitches: 1, matchMinutes: 20, breakMinutes: 10, minRestSlots: 1 },
+};
+
+/** Stored at tournament_settings.extra_settings.format (validated server-side; merged like theme). */
+export type StoredFormat = Partial<FormatConfig>;
+
+/* ------------------------------------------------------------------ tournament stage */
+
+/**
+ * Where the tournament is, after the auction phases (auctions.phase keeps auction / randomiser /
+ * squad_reveal / done). Stored in table tournament_flow (migration 0013), one row per tournament.
+ */
+export type TournamentStage =
+  | 'setup' // before / during the auction
+  | 'group_draw' // live group draw running
+  | 'group_stage' // group fixtures generated and being played
+  | 'knockout_draw' // live knockout draw running (or the fixed bracket being revealed)
+  | 'knockout' // knockout matches being played
+  | 'league' // league fixtures being played (type league)
+  | 'completed'; // final played (or league finished)
+
+/** Slot labels: group positions "A1".."B4" (draw order within the group), standings "1A","2B",
+ *  knockout feeds "W:SF1" / "L:SF1" (winner / loser of match code SF1). */
+export type SlotLabel = string;
+
+/* ------------------------------------------------------------------ draws */
+
+export interface GroupDrawPick {
+  seq: number;
+  team_id: string;
+  group_id: string;
+  /** Group letter and position, e.g. "A", 2 -> shown as A2. */
+  group_name: string;
+  position: number;
+  pot: number;
+  at: string;
+  by: string | null;
+}
+
+export interface GroupDrawState {
+  kind: 'group_draw';
+  /** Pots of team ids still to draw (pot 1 first); random seeding = one pot. */
+  pots: string[][];
+  groups: { id: string; name: string }[];
+  picks: GroupDrawPick[];
+  /** Which group the next drawn team goes to: groups take turns (A, B, A, B, ...). The team's
+   *  position in that group is drawn at random among its free positions (seeded pots: pot 1 always
+   *  takes position 1, as in the World Cup draw). The last team of a pot / the draw is forced and
+   *  shown as "automatically to Group X". */
+  next_group_index: number;
+  done: boolean;
+  started_at: string;
+}
+
+export interface KnockoutTie {
+  /** Match code, e.g. "SF1". */
+  code: string;
+  home: { team_id: string; slot: SlotLabel } | null;
+  away: { team_id: string; slot: SlotLabel } | null;
+}
+
+export interface KnockoutDrawPick {
+  seq: number;
+  team_id: string;
+  slot: SlotLabel; // standings slot, e.g. "1A"
+  tie: string; // match code
+  side: 'home' | 'away';
+  at: string;
+  by: string | null;
+}
+
+export interface KnockoutDrawState {
+  kind: 'knockout_draw';
+  mode: BracketMode;
+  /** Qualifiers by standings slot, e.g. { "1A": teamId, "2A": ..., "1B": ..., "2B": ... }. */
+  qualifiers: Record<SlotLabel, string>;
+  /** Remaining winners / runners-up to draw (drawn mode). */
+  winnersPot: SlotLabel[];
+  runnersPot: SlotLabel[];
+  ties: KnockoutTie[];
+  picks: KnockoutDrawPick[];
+  done: boolean;
+  started_at: string;
+}
+
+export type DrawState = GroupDrawState | KnockoutDrawState;
+
+/** Row of table tournament_flow. */
+export interface TournamentFlow {
+  tournament_id: string;
+  stage: TournamentStage;
+  draw_state: DrawState | null;
+  updated_at: string;
+}
+
+/* ------------------------------------------------------------------ server commands
+ * POST /api/tournaments/:id/auction/:op (same AuctionRoom queue as the auction; admin only):
+ *   draw_start   { kind: 'group' | 'knockout' }   group: needs teams, stage setup (auction done or
+ *                not used), groups created from the format; knockout: needs every group match completed.
+ *   draw_next    {}                              draw one team (fairPick); writes group_teams /
+ *                                                tie slot in the same batch as draw_state.
+ *   draw_auto    {}                              draw everything left (still one pick per server
+ *                                                step, picks timestamped ~4 s apart so screens play
+ *                                                each beat) - optional convenience.
+ *   draw_undo    {}                              undo the last pick (admin mistake) while not done.
+ *   draw_end     {}                              finish: group -> generate group fixtures (schedule),
+ *                                                stage group_stage; knockout -> generate knockout
+ *                                                matches (ties + third place + final, linked), stage
+ *                                                knockout. Refused until every pick is made.
+ *   draw_reset   {}                              group draw only, before any group match is played:
+ *                                                clears groups, fixtures and the draw.
+ * Match results: POST /api/matches/:id/finalize gains { home_pens?, away_pens? } for a level
+ * knockout match (decider = penalties): winner -> next match slot, loser -> loser_next match slot
+ * (third place). When the last group match is finalised the stage stays group_stage; the admin
+ * console then offers "Knockout draw" (standings are final).
+ * The live snapshot gains: flow (stage + draw_state), groups (+ group_teams), standings per group,
+ * matches (compact) - so the tournament dashboard and captain phones update live.
+ * ------------------------------------------------------------------ */
+
+/** Match columns added by migration 0013 (all nullable / defaulted, additive). */
+export interface MatchFormatFields {
+  /** Short code: "G-A-1" (group A, match 1), "SF1", "SF2", "3P", "F", "QF1", "R1-3" (league round). */
+  code: string | null;
+  /** Round number within the stage (group matchday / knockout round). */
+  round: number | null;
+  /** Placeholder labels until teams are known, e.g. "1A", "W:SF1", "L:SF2". */
+  home_source: SlotLabel | null;
+  away_source: SlotLabel | null;
+  home_pens: number | null;
+  away_pens: number | null;
+  loser_next_match_id: string | null;
+  loser_next_match_slot: 'home' | 'away' | null;
+}
+
+/* ------------------------------------------------------------------ dashboard visuals
+ * The big screen ("tournament dashboard", route /t/:slug/live; /t/:slug/auction redirects) keeps
+ * the auction stage and rounds visuals, and adds per-stage screens. Themes may override each one
+ * (AuctionExperience.tournament?: TournamentVisuals); the shared design is the fallback.
+ * ------------------------------------------------------------------ */
+export interface DrawVisualProps {
+  variant: 'stage' | 'phone';
+  /** The pick to play (null = idle board). */
+  pick: GroupDrawPick | KnockoutDrawPick | null;
+  state: DrawState;
+  teamsById: Record<string, { id: string; name: string; logo_url?: string | null; primary_color?: string | null; secondary_color?: string | null }>;
+  /** Phone: the captain's own team (highlight / haptics). */
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+  onDone?: () => void;
+}
+
+/** Props of the stage boards shown between draw beats and during the matches. */
+export interface StageBoardProps {
+  variant: 'stage' | 'phone';
+  stage: TournamentStage;
+  state: DrawState | null;
+  /** Groups with their teams in position order (A1..A4). */
+  groups: { id: string; name: string; teams: { team_id: string; position: number }[] }[];
+  /** Ranked standings per group id (engine output). */
+  standings: Record<string, { team_id: string; played: number; won: number; drawn: number; lost: number; gf: number; ga: number; gd: number; points: number; rank: number; qualifies: boolean }[]>;
+  /** Compact matches (live first, then next up, then recent). */
+  matches: { id: string; code: string | null; stage: string; status: string; home_team_id: string | null; away_team_id: string | null; home_source: SlotLabel | null; away_source: SlotLabel | null; home_score: number; away_score: number; home_pens: number | null; away_pens: number | null; scheduled_at: string | null; venue: string | null; winner_team_id: string | null }[];
+  teamsById: DrawVisualProps['teamsById'];
+  format: FormatConfig;
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+}
+
+/**
+ * Theme overrides for the tournament dashboard (all optional; shared design is the fallback):
+ *  GroupDrawReveal    one group-draw pick: the drawn team revealed (ball / card), then flies into its
+ *                     group slot with a hit; ~4 s; `still` skips to the end.
+ *  KnockoutDrawReveal one knockout-draw pick (a qualifier drawn into a tie side; the tie forms).
+ *  DrawBoard          the board between picks: groups (or ties) filling up, pots left, whose next.
+ *  GroupsBoard        group stage: tables (qualifying places marked), live / next / recent matches.
+ *  BracketBoard       knockout: semis -> final (+ third place), placeholders until teams known, scores.
+ *  ChampionsBoard     completed: the winner lockup, runner-up, third.
+ */
+export interface TournamentVisuals {
+  GroupDrawReveal?: React.FC<DrawVisualProps>;
+  KnockoutDrawReveal?: React.FC<DrawVisualProps>;
+  DrawBoard?: React.FC<StageBoardProps>;
+  GroupsBoard?: React.FC<StageBoardProps>;
+  BracketBoard?: React.FC<StageBoardProps>;
+  ChampionsBoard?: React.FC<StageBoardProps>;
+}
+
+/* ------------------------------------------------------------------ client data + commands
+ * src/features/tournament/live/useTournamentLive.ts and commands.ts (owned by the engine agent;
+ * stubs committed with this contract so screens can be built in parallel).
+ * ------------------------------------------------------------------ */
+export interface TournamentLive {
+  loading: boolean;
+  flow: TournamentFlow | null;
+  format: FormatConfig;
+  groups: StageBoardProps['groups'];
+  standings: StageBoardProps['standings'];
+  matches: StageBoardProps['matches'];
+  /** True when every group match is completed (the admin may start the knockout draw). */
+  groupStageComplete: boolean;
+}
+
+export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset';
