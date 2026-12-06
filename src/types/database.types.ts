@@ -358,3 +358,6 @@ export interface StandingsRow {
   goal_difference: number;
   points: number;
 }
+
+/** match_lineups (migration 0015) as the API returns it; the shapes live in the match-day contract. */
+export type { Lineup as MatchLineup, LineupSpot, MatchLineups } from '../lib/matchday/contract';

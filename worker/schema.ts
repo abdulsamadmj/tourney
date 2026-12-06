@@ -47,10 +47,12 @@ export type TableName =
   | 'rate_events'
   | 'email_tokens'
   // 0013_tournament_format.sql (D1 only)
-  | 'tournament_flow';
+  | 'tournament_flow'
+  // 0015_lineups.sql (D1 only)
+  | 'match_lineups';
 
 /** Tables added by the multi-tenant migration. They do not exist in the old Supabase project. */
-export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'tournament_flow'];
+export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'tournament_flow', 'match_lineups'];
 
 const text = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', ...extra });
 const ntext = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', nullable: true, ...extra });
@@ -354,6 +356,17 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     lots: { type: 'json', nullable: true },
     updated_at: ts(),
   },
+  // 0015_lineups.sql: starters [{player_id, x, y}], bench [player_id] (src/lib/matchday/contract.ts Lineup)
+  match_lineups: {
+    match_id: ref('matches'),
+    team_id: ref('teams'),
+    starters: { type: 'json' },
+    bench: { type: 'json' },
+    captain_player_id: ref('players', true),
+    shape: ntext(),
+    updated_at: ts(),
+    updated_by: ref('auth_users', true),
+  },
   email_tokens: {
     id: text(),
     user_id: ref('auth_users'),
@@ -391,6 +404,7 @@ export const TABLE_ORDER: readonly TableName[] = [
   'matches',
   'match_events',
   'tournament_flow',
+  'match_lineups',
 ];
 
 /** Normalise any timestamp Postgres/PostgREST/JS produces to ISO-8601 UTC with ms. */

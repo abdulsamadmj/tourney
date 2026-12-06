@@ -16,6 +16,7 @@ import { codeTitle, errorText, resolveFormat, sideName, stageTitle, type FormatM
 import { progression, winnerSide } from '@/features/tournament/bracket/graph';
 import { isKnockoutFixture, parsePens } from '@/features/tournament/bracket/results';
 import type { KnockoutDecider } from '@/lib/tournament/format/contract';
+import { MatchLineupsSection } from '@/features/matchday/lineup/MatchLineupsSection';
 
 /**
  * Finalise through the format engine (penalties, winner and loser moved on); until the engine is
@@ -53,7 +54,7 @@ const ScoreDigit: React.FC<{ value: number; reduced: boolean }> = ({ value, redu
 export const AdminMatchScorerPage: React.FC = () => {
   const { success, error } = useToast();
   const reducedMotion = usePrefersReducedMotion();
-  const { tournament, settings } = useTournament();
+  const { tournament, settings, path } = useTournament();
   const format = resolveFormat(useTournamentLive(tournament.id), settings);
   const [matches, setMatches] = useState<FormatMatch[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -505,6 +506,8 @@ export const AdminMatchScorerPage: React.FC = () => {
               )}
             </section>
           </div>
+          {/* Both lineups (read-only), with an edit link per team */}
+          <MatchLineupsSection match={currentMatch} teams={teams} editHref={id => path(`/admin/matches/${currentMatch.id}/lineup?team=${id}`)} />
         </div>
       ) : (
         <div className="py-20 text-center text-muted text-sm">No matches found.</div>

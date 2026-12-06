@@ -1,0 +1,689 @@
+/* Lineups: the read-only LineupPitch and the captain's LineupEditor share the pitch and the tokens.
+   --lu-team / --lu-team-ink: the team's colour and the ink on it; --tok: a token's face size (px). */
+
+.lu-root {
+  --lu-team: #3a3a3a;
+  --lu-team-ink: #ffffff;
+  --lu-grass-a: color-mix(in oklab, #2f8a4c 86%, var(--bg));
+  --lu-grass-b: color-mix(in oklab, #287a42 86%, var(--bg));
+  --lu-chalk: rgb(255 255 255 / 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ pitch */
+
+.lu-pitch {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 68 / 105;
+  border-radius: calc(var(--radius-sm) + 6px);
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 50%, rgb(255 255 255 / 0.07), transparent 70%),
+    repeating-linear-gradient(180deg, var(--lu-grass-a) 0 calc(100% / 14), var(--lu-grass-b) calc(100% / 14) calc(100% / 7));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    inset 0 0 40px rgb(0 0 0 / 0.28),
+    0 18px 40px -22px rgb(0 0 0 / 0.55);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Team colour rising from the team's own goal end. */
+.lu-pitch::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 85% 34% at 50% 104%, color-mix(in srgb, var(--lu-team) 55%, transparent), transparent 72%);
+  opacity: 0.85;
+}
+.lu-pitch[data-flip]::before {
+  background: radial-gradient(ellipse 85% 34% at 50% -4%, color-mix(in srgb, var(--lu-team) 55%, transparent), transparent 72%);
+}
+/* Team colour band on the edge (bottom: own goal). */
+.lu-pitch::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  z-index: 3;
+  background: var(--lu-team);
+  pointer-events: none;
+}
+.lu-pitch[data-flip]::after {
+  bottom: auto;
+  top: 0;
+}
+.lu-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+.lu-marks * {
+  vector-effect: non-scaling-stroke;
+}
+.lu-shape {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(4 12 8 / 0.55);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(4px);
+}
+.lu-pitch[data-flip] .lu-shape {
+  top: auto;
+  bottom: 10px;
+}
+.lu-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 18%;
+  text-align: center;
+  color: rgb(255 255 255 / 0.85);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ tokens */
+
+.lu-tok {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 5;
+}
+.lu-tok-in {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--tok) * 2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, calc(var(--tok) * -0.5));
+}
+.lu-face {
+  position: relative;
+  width: var(--tok);
+  height: var(--tok);
+  flex: none;
+  border-radius: 50%;
+  background: var(--lu-team);
+  box-shadow: 0 6px 14px -4px rgb(0 0 0 / 0.55);
+}
+.lu-face-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.lu-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+  pointer-events: none;
+}
+.lu-mono {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--lu-team-ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: calc(var(--tok) * 0.38);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.lu-cap {
+  position: absolute;
+  top: -3%;
+  right: -8%;
+  width: max(15px, calc(var(--tok) * 0.38));
+  height: max(15px, calc(var(--tok) * 0.38));
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #facc15;
+  color: #1a1400;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: max(9px, calc(var(--tok) * 0.22));
+  line-height: 1;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.35);
+}
+.lu-name {
+  margin-top: calc(var(--tok) * 0.1);
+  max-width: 100%;
+  padding: 2px 7px 1px;
+  border-radius: 6px;
+  background: rgb(6 12 9 / 0.74);
+  border-bottom: 2px solid var(--lu-team);
+  color: #fff;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: max(9.5px, calc(var(--tok) * 0.21));
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(4px);
+}
+
+/* ------------------------------------------------------------------ bench */
+
+.lu-bench {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.lu-bench-label {
+  flex: none;
+  padding-top: 6px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lu-bench-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 6px;
+  min-width: 0;
+}
+.lu-bench-item {
+  --tok: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 58px;
+}
+.lu-bench-item .lu-name {
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 10px;
+  border-bottom-color: var(--lu-team);
+  backdrop-filter: none;
+}
+
+/* ------------------------------------------------------------------ variants */
+
+.lu-root[data-variant='phone'] .lu-pitch {
+  border-radius: calc(var(--radius-sm) + 2px);
+}
+.lu-root[data-variant='stage'] {
+  --lu-bench-h: 84px;
+  height: 100%;
+  container-type: size;
+  justify-content: center;
+}
+.lu-root[data-variant='stage'] .lu-pitch {
+  width: min(100cqw, calc((100cqh - var(--lu-bench-h)) * 68 / 105));
+  flex: none;
+}
+.lu-root[data-variant='stage'][data-no-bench] .lu-pitch {
+  width: min(100cqw, calc(100cqh * 68 / 105));
+}
+.lu-root[data-variant='stage'] .lu-bench {
+  justify-content: center;
+  max-height: var(--lu-bench-h);
+  overflow: hidden;
+}
+.lu-root[data-variant='stage'] .lu-bench-item {
+  --tok: 40px;
+  width: 70px;
+}
+.lu-root[data-variant='stage'] .lu-bench-item .lu-name {
+  background: rgb(6 12 9 / 0.6);
+  color: #fff;
+  font-size: 11.5px;
+}
+.lu-root[data-variant='stage'] .lu-bench-label {
+  color: inherit;
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lu-tok {
+    transition: none !important;
+  }
+}
+
+/* ------------------------------------------------------------------ editor */
+
+.lue {
+  align-items: stretch;
+  gap: 14px;
+}
+body:has(.lue[data-dragging]) {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+}
+.lue-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.lue-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.lue-count b {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 1;
+}
+.lue-count span {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--muted);
+}
+.lue-count em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+}
+.lue-count[data-tone='full'] {
+  border-color: color-mix(in srgb, var(--good) 55%, var(--line));
+  background: color-mix(in srgb, var(--good) 12%, var(--surface));
+}
+.lue-count[data-tone='full'] b {
+  color: var(--good);
+}
+.lue-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 420px) {
+  .lue-actions .tf-btn > span {
+    display: none;
+  }
+  .lue-actions .tf-btn {
+    padding: 0 10px;
+  }
+}
+
+.lue-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.lue-pitch-col {
+  display: flex;
+  justify-content: center;
+}
+.lue-pitch {
+  width: min(100%, max(250px, calc((100dvh - 360px) * 68 / 105)));
+  cursor: default;
+  touch-action: manipulation;
+  transition: box-shadow 140ms var(--ease-snap);
+}
+.lue-pitch[data-armed] {
+  cursor: copy;
+}
+.lue-pitch[data-over],
+.lue-pitch[data-armed] {
+  box-shadow:
+    inset 0 0 0 3px color-mix(in srgb, var(--accent) 80%, white),
+    inset 0 0 40px rgb(0 0 0 / 0.28),
+    0 18px 40px -22px rgb(0 0 0 / 0.55);
+}
+.lue-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+.lue-tok-btn {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.lue-tok-btn:disabled {
+  cursor: default;
+}
+.lue-tok-btn:focus-visible .lu-face {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.lue-tok[data-selected] {
+  z-index: 8;
+}
+.lue-tok[data-selected] .lu-face {
+  box-shadow:
+    0 0 0 3px #fff,
+    0 0 0 6px var(--accent),
+    0 10px 20px -6px rgb(0 0 0 / 0.6);
+}
+
+.lue-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.lue-zone {
+  border: 1.5px dashed var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 8px 10px 10px;
+  min-width: 0;
+  transition:
+    border-color 120ms var(--ease-snap),
+    background-color 120ms var(--ease-snap);
+}
+.lue-zone[data-armed] {
+  cursor: pointer;
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+}
+.lue-zone[data-over] {
+  border-style: solid;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.lue-zone header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 6px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.lue-zone header svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.lue-zone header em {
+  margin-left: auto;
+  font-family: var(--font-body);
+  font-style: normal;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lue-n {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+.lue-list {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  padding: 4px 2px 2px;
+  min-height: 72px;
+}
+.lue-none {
+  align-self: center;
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.lue-tray-tok {
+  --tok: 46px;
+  flex: none;
+  width: 66px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: grab;
+  touch-action: pan-x;
+  -webkit-tap-highlight-color: transparent;
+}
+.lue-tray-tok:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.lue-tray-tok:disabled {
+  cursor: default;
+}
+.lue-tray-tok:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 1px;
+}
+.lue-tray-tok[data-selected] .lu-face {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 6px var(--accent);
+}
+.lue-tray-tok[data-dragging] {
+  opacity: 0.3;
+}
+.lue-tray-name {
+  max-width: 100%;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lue-shape {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.lue-shape .tf-input {
+  max-width: 220px;
+}
+.lue-tip {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.lue-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -4px;
+  padding: 8px 4px calc(8px + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.lue-dock > * {
+  pointer-events: auto;
+}
+.lue-toast {
+  align-self: center;
+  max-width: 100%;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+.lue-selbar,
+.lue-savebar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+}
+.lue-selbar {
+  flex-wrap: wrap;
+}
+.lue-sel-face {
+  --tok: 36px;
+}
+.lue-sel-text {
+  flex: 1;
+  min-width: 120px;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.lue-sel-text b {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.lue-sel-text span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.lue-sel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.lue-c {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #facc15;
+  color: #1a1400;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 10px;
+}
+.lue-sel-actions .tf-btn[data-on] {
+  border-color: #facc15;
+  background: color-mix(in srgb, #facc15 22%, var(--surface-2));
+}
+.lue-status {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--good);
+}
+.lue-status svg {
+  width: 16px;
+  height: 16px;
+}
+.lue-savebar[data-dirty] .lue-status {
+  color: var(--warn);
+}
+.lue-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 25%, transparent);
+}
+.lue-save {
+  min-width: 140px;
+}
+.lue-ghost-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: block;
+}
+.lue-ghost {
+  position: fixed;
+  width: calc(var(--tok) * 2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  translate: -50% calc(var(--tok) * -0.5);
+  filter: drop-shadow(0 14px 18px rgb(0 0 0 / 0.45));
+}
+
+@media (min-width: 1024px) {
+  .lue-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 24px;
+  }
+  .lue-pitch-col {
+    position: sticky;
+    top: 16px;
+  }
+  .lue-pitch {
+    width: min(460px, max(300px, calc((100dvh - 350px) * 68 / 105)));
+  }
+  .lue-list {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .lue-dock {
+    margin: 0;
+    padding-inline: 0;
+  }
+}

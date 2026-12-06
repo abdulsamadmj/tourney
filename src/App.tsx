@@ -88,6 +88,8 @@ import { CaptainSquadPage } from '@/features/captain/CaptainSquadPage';
 import { CaptainAuctionBiddingPage } from '@/features/auction/CaptainAuctionBiddingPage';
 import { CaptainWalletPage } from '@/features/captain/CaptainWalletPage';
 import { CaptainFixturesPage } from '@/features/captain/CaptainFixturesPage';
+// Match-day lineups (captain: own team; admin: either team)
+import { CaptainLineupAlias, LineupEditorPage } from '@/features/matchday/lineup/LineupEditorPage';
 
 // Public Layout Wrapper
 const PublicLayout: React.FC = () => {
@@ -255,6 +257,7 @@ export const App: React.FC = () => {
                   <Route path="auction" element={<AdminAuctionController />} />
                   <Route path="fixtures" element={<AdminFixturesPage />} />
                   <Route path="matches" element={<AdminMatchScorerPage />} />
+                  <Route path="matches/:matchId/lineup" element={<LineupEditorPage mode="admin" />} />
                   <Route path="standings" element={<StandingsPage />} />
                   <Route path="captains" element={<CaptainProvisioningPage />} />
                   <Route path="members" element={<MembersPage />} />
@@ -276,6 +279,8 @@ export const App: React.FC = () => {
                   <Route path="auction" element={<CaptainAuctionBiddingPage />} />
                   <Route path="wallet" element={<CaptainWalletPage />} />
                   <Route path="fixtures" element={<CaptainFixturesPage />} />
+                  <Route path="fixtures/:matchId/lineup" element={<LineupEditorPage mode="captain" />} />
+                  <Route path="matches/:matchId/lineup" element={<CaptainLineupAlias />} />
                 </Route>
 
                 <Route element={<PublicLayout />}>

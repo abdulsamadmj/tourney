@@ -7,6 +7,7 @@ import { useTournament } from '@/features/tournament/TournamentContext';
 import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
 import { FixtureList } from '@/features/tournament/bracket/FixtureList';
 import { resolveFormat, type FormatMatch } from '@/features/tournament/bracket/labels';
+import { LineupLink } from '@/features/matchday/lineup/LineupLink';
 
 export const CaptainFixturesPage: React.FC = () => {
   const { profile } = useAuth();
@@ -85,6 +86,7 @@ export const CaptainFixturesPage: React.FC = () => {
         matches={matches}
         groups={live.groups}
         league={format.type === 'league'}
+        aside={m => <LineupLink match={m} sub={`/captain/fixtures/${m.id}/lineup`} />}
         empty={format.type === 'groups_knockout' && !live.groups.length ? 'Groups are drawn live: your fixtures appear after the group draw.' : 'No matches scheduled for your team yet.'}
       />
     </div>

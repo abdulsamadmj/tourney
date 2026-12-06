@@ -12,6 +12,7 @@ import { PageLoader } from '@/components/ui/Loader';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { codeTitle, pensLabel, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 import { outcomeLine } from '@/features/tournament/bracket/results';
+import { MatchLineupsSection } from '@/features/matchday/lineup/MatchLineupsSection';
 
 
 const EVENT_LABEL: Record<MatchEventType, { label: string; tone: TagTone }> = {
@@ -137,6 +138,8 @@ export const MatchDetailsPage: React.FC = () => {
           )}
         </section>
       </Reveal>
+
+      <MatchLineupsSection match={match} teams={teams} />
 
       <Reveal className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <Panel
