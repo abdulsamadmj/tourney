@@ -207,7 +207,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     'aria-live': 'polite' as const,
   };
   const label = multi ? <div className="lm-which rd-label">{matchName(m, teams)}</div> : null;
-  const minute = e ? eventMinuteLabel(e.minute, e.data) : (readClock(m.clock).label ?? null);
+  const minute = e ? eventMinuteLabel(e.minute, e.data, e.period) : (readClock(m.clock).label ?? null);
   const player = e?.player_id ? players[e.player_id] ?? null : null;
   const crestBig = variant === 'phone' ? 'min(34vw, 150px)' : 'min(24vh, 260px)';
 
@@ -426,10 +426,11 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
           {label}
           <div className="lm-kicker rd-label">{kind === 'shootout' ? 'Penalty shoot-out' : `${minute} · Penalty`}</div>
           <div className="lm-spot-who">
-            <PlayerFace player={player} size={variant === 'phone' ? 54 : 96} fill={paint.fill} ink={paint.ink} />
+            {/* A shoot-out kick is often logged without its taker: the team's crest then (bare). */}
+            {player || !team ? <PlayerFace player={player} size={variant === 'phone' ? 54 : 96} fill={paint.fill} ink={paint.ink} /> : <Crest team={team} size={variant === 'phone' ? 54 : 96} />}
             <span>
               <b className="rd-display">{player?.name ?? team?.name ?? 'Penalty'}</b>
-              {team && (
+              {team && player && (
                 <span className="lm-card-team rd-label">
                   <Crest team={team} size={variant === 'phone' ? 18 : 26} /> {team.name}
                 </span>

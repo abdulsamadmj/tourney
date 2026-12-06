@@ -68,7 +68,7 @@ export const Timeline: React.FC<{
             data-fresh={k === freshEventKey ? '' : undefined}
             data-mine={myTeamId && e.team_id === myTeamId ? '' : undefined}
           >
-            <span className="lm-ev-min rd-display">{eventMinuteLabel(e.minute, e.data)}</span>
+            <span className="lm-ev-min rd-display">{eventMinuteLabel(e.minute, e.data, e.period)}</span>
             <EventIcon kind={e.kind} scored={e.data?.scored === true} />
             <span className="lm-ev-body">
               <b className="lm-ev-title">{w.title}</b>
@@ -141,7 +141,7 @@ const Side: React.FC<{ m: LiveMatch; side: 'home' | 'away'; teamsById: TeamsById
       </div>
       <div className="lm-lineup" data-empty={lineup ? undefined : ''}>
         {lineup ? (
-          <LineupPitch lineup={lineup} players={players} teamColor={team?.primary_color ?? null} variant={variant} />
+          <LineupPitch lineup={lineup} players={players} teamColor={team?.primary_color ?? null} variant={variant} showShape={false} />
         ) : (
           <div className="lm-lineup-none rd-label">Lineup not set</div>
         )}
@@ -189,7 +189,7 @@ export const SharedLiveMatchBoard: React.FC<LiveMatchBoardProps> = props => {
     >
       <header className="tv-top lm-top">
         <span className="rs-tag rd-display lm-tag">
-          <span className="tv-live-dot" aria-hidden /> {onAir ? 'Live' : 'Full time'}
+          {onAir && <span className="tv-live-dot" aria-hidden />} {onAir ? 'Live' : 'Full time'}
         </span>
         {one ? (
           meta && <span className="tv-meta rd-label">{meta}</span>

@@ -7,7 +7,7 @@ import { haptic } from '@/lib/haptics';
 import { availableActions, eventMinute, type LiveAction } from '@/lib/matchday/clock';
 import type { LiveMatch, MatchEventKind, MatchEventRecord } from '@/lib/matchday/contract';
 import { shootoutTally } from '@/lib/matchday/events';
-import { liveApi, type MatchLineups } from '@/lib/matchday/liveApi';
+import { liveApi } from '@/lib/matchday/liveApi';
 import type { BoardTeam, EventBody } from '@/lib/matchday/refereeTypes';
 import { useMatchClock } from '@/lib/matchday/useLiveMatches';
 import { PlayerPicker, pickerGroups } from './PlayerPicker';
@@ -29,6 +29,7 @@ const GOAL_KINDS: ReadonlySet<MatchEventKind> = new Set(['goal', 'penalty_goal',
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const minuteText = (e: MatchEventRecord) => {
+  if (e.period === 5) return 'Pens';
   const st = typeof e.data?.stoppage === 'number' ? e.data.stoppage : 0;
   return st ? `${e.minute}+${st}'` : `${e.minute}'`;
 };
@@ -56,7 +57,6 @@ export const MatchControl: React.FC<{
   const [entry, setEntry] = useState<Entry | null>(null);
   const [editing, setEditing] = useState<MatchEventRecord | null>(null);
   const [confirm, setConfirm] = useState<'end' | 'reopen' | null>(null);
-  const [lineups, setLineups] = useState<MatchLineups | null>(null);
   const live = match.status === 'live' || match.status === 'half_time';
   const wake = useWakeLock(live);
 
@@ -66,13 +66,8 @@ export const MatchControl: React.FC<{
   const teamIdOf = (s: Side) => (s === 'home' ? match.home_team_id : match.away_team_id);
   const knockout = !!match.is_knockout;
 
-  useEffect(() => {
-    let alive = true;
-    void liveApi.lineups(match.match_id, match.home_team_id, match.away_team_id).then(l => alive && setLineups(l));
-    return () => {
-      alive = false;
-    };
-  }, [match.match_id, match.home_team_id, match.away_team_id]);
+  // The captains' lineups come with the live match (squad-filtered; live as they change).
+  const lineups = match.lineups;
 
   const state = {
     status: match.status === 'half_time' ? 'live' : match.status,

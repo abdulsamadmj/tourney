@@ -97,9 +97,11 @@ export function periodName(period: MatchPeriod | null | undefined): string | nul
 
 /**
  * An event's minute as shown on the timeline: "23'", or "45+1'" when the referee engine stamped
- * stoppage time (`data.stoppage`, like the referee console; `data.added` is read too).
+ * stoppage time (`data.stoppage`, like the referee console; `data.added` is read too). The
+ * shoot-out (period 5) has no clock: "Pens".
  */
-export function eventMinuteLabel(minute: number, data?: Record<string, unknown> | null): string {
+export function eventMinuteLabel(minute: number, data?: Record<string, unknown> | null, period?: number | null): string {
+  if (period === 5) return 'Pens';
   const raw = typeof data?.stoppage === 'number' ? data.stoppage : data?.added;
   const added = typeof raw === 'number' && raw > 0 ? Math.round(raw) : 0;
   return added ? `${minute}+${added}'` : `${minute}'`;

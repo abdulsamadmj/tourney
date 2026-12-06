@@ -15,7 +15,7 @@ export interface UseMatchNarrationOptions {
   context?: AnnouncerContext;
   teamsById: Record<string, { name: string } | undefined>;
   players: PlayersById;
-  /** Tournament stage changes narrate the draws, the fixtures, the knockout stage and the champions. */
+  /** Tournament stage changes narrate the draws starting and the champions. */
   tournament?: Pick<TournamentLive, 'loading' | 'flow' | 'matches'> | null;
   /** Live matches on screen: their likely lines are rendered ahead (neural voice). */
   liveMatches?: LiveMatch[];
@@ -25,16 +25,36 @@ export interface UseMatchNarrationOptions {
   flavour?: Partial<MatchScript> | MatchAnnouncerFlavour | null;
 }
 
+const isGroupCode = (code: string | null) => !code || /^(G|L)-/i.test(code);
+
+/**
+ * What the fixtures reveal says as it starts: the group fixtures (count, the first match) or the
+ * knockout stage (the round and its ties). Pure.
+ */
+export function fixturesNarration(
+  kind: 'group' | 'knockout',
+  matches: Pick<TournamentLive, 'matches'>['matches'],
+): TournamentNarration {
+  if (kind === 'group') {
+    const own = matches.filter(m => isGroupCode(m.code) || m.stage === 'group');
+    const first = [...own].sort((a, b) => (Date.parse(a.scheduled_at ?? '') || Infinity) - (Date.parse(b.scheduled_at ?? '') || Infinity))[0] ?? null;
+    return { kind: 'fixtures_list', count: own.length, knockout: false, first: first ? { home_team_id: first.home_team_id, away_team_id: first.away_team_id } : null };
+  }
+  const ko = matches.filter(m => !isGroupCode(m.code) && m.stage !== 'group');
+  const firstRound = ko.filter(m => m.home_team_id && m.away_team_id && m.code !== 'F' && m.code !== '3P');
+  const ties = (firstRound.length ? firstRound : ko).map(m => ({ home_team_id: m.home_team_id, away_team_id: m.away_team_id }));
+  return { kind: 'knockout_start', round: firstRoundWord(Math.max(2, ties.length * 2)), ties };
+}
+
 /** Delays so a stage line lands with its screen (the board settles first). */
 const STAGE_DELAY_MS = 900;
 
-const isGroupCode = (code: string | null) => !code || /^(G|L)-/i.test(code);
 
 /**
  * The match-day narrator. Mount ONCE per page (TournamentLiveScreen, the captain phone): speaks every
  * moment the screens emit as they play (emitNarration: match events at their overlay's impact,
- * draw picks as the ball opens) and narrates tournament stage changes itself (a draw starting, the
- * fixtures, the knockout stage, the champions). The first snapshot is never narrated (a reload says
+ * draw picks as the ball opens, the fixtures / knockout stage as the fixtures reveal starts) and
+ * narrates tournament stage changes itself (a draw starting, the champions). The first snapshot is never narrated (a reload says
  * nothing); every line is claimed once; the narrator toggle, the admin's settings and the visible-tab
  * rule apply as for the auction (the shared engine). Malayalam commentary stays off for match day.
  */
@@ -83,17 +103,10 @@ export function useMatchNarration(o: UseMatchNarrationOptions): void {
     if (before === stage || (!before && !((stage === 'group_draw' || stage === 'knockout_draw') && justStarted))) return;
     const matches = tRef.current?.matches ?? [];
     let moment: TournamentNarration | null = null;
+    // The fixtures (group stage, league, knockout) are narrated by the fixtures reveal as it starts
+    // (TournamentStage, fixturesNarration): after the draw's last pick reveals, not over them.
     if (stage === 'group_draw' || stage === 'knockout_draw') moment = { kind: 'stage_start', stage };
-    else if (stage === 'group_stage' || stage === 'league') {
-      const own = matches.filter(m => isGroupCode(m.code) || m.stage === 'group');
-      const first = [...own].sort((a, b) => (Date.parse(a.scheduled_at ?? '') || Infinity) - (Date.parse(b.scheduled_at ?? '') || Infinity))[0] ?? null;
-      moment = { kind: 'fixtures_list', count: own.length, knockout: false, first: first ? { home_team_id: first.home_team_id, away_team_id: first.away_team_id } : null };
-    } else if (stage === 'knockout') {
-      const ko = matches.filter(m => !isGroupCode(m.code) && m.stage !== 'group');
-      const firstRound = ko.filter(m => m.home_team_id && m.away_team_id && m.code !== 'F' && m.code !== '3P');
-      const ties = (firstRound.length ? firstRound : ko).map(m => ({ home_team_id: m.home_team_id, away_team_id: m.away_team_id }));
-      moment = { kind: 'knockout_start', round: firstRoundWord(Math.max(2, ties.length * 2)), ties };
-    } else if (stage === 'completed') {
+    else if (stage === 'completed') {
       const champ = podiumOf(matches).champion;
       if (champ) moment = { kind: 'champions', team_id: champ };
     }

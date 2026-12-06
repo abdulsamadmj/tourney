@@ -128,7 +128,8 @@ export const StatsPage: React.FC = () => {
   const goals = leaderboard(data.stats, 'goals', 20);
   const assists = leaderboard(data.stats, 'assists', 20);
   const cards = disciplineBoard(data.stats).slice(0, 20);
-  const totalGoals = data.stats.reduce((n, s) => n + s.goals, 0);
+  // Every goal of the tournament (own goals count on the scoreboard too).
+  const totalGoals = data.stats.reduce((n, s) => n + s.goals + s.own_goals, 0);
   const played = data.matches.filter(m => m.status === 'completed').length;
   const common = { playerById, teamById, meId };
   return (

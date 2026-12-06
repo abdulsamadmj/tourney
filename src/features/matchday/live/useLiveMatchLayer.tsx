@@ -36,47 +36,66 @@ export function enqueueMoments(queue: MomentItem[], add: MomentItem[]): MomentIt
   return out;
 }
 
+/** What the moment queue remembers between snapshots. */
+export interface MomentMemory {
+  /** Event keys seen (null before the first snapshot). */
+  seen: Set<string> | null;
+  statuses: Record<string, LiveStatus> | null;
+  /** `match:kind:period` -> when a kick-off / half time / full time moment was queued (event or status). */
+  recent: Map<string, number>;
+}
+
+export const newMomentMemory = (): MomentMemory => ({ seen: null, statuses: null, recent: new Map() });
+
+/**
+ * The moments a new snapshot adds (pure, unit tested): one per new event, and one per status change
+ * that came without its event (a kick-off, half time or full time is one moment per period,
+ * whichever of its event and its status arrives first). The first snapshot only records.
+ */
+export function planMoments(mem: MomentMemory, matches: LiveMatch[], now = Date.now()): { memory: MomentMemory; add: MomentItem[] } {
+  const first = mem.seen === null;
+  const { seen, fresh } = detectNewMatchEvents(mem.seen, matches, now);
+  const st = detectStatusChanges(mem.statuses, matches);
+  const recent = new Map(mem.recent);
+  const memory: MomentMemory = { seen, statuses: st.next, recent };
+  if (first) return { memory, add: [] };
+  const add: MomentItem[] = [];
+  // Keyed by period too: the second half's kick-off is its own moment even soon after the first.
+  const key = (matchId: string, kind: MomentKind, period: number | null | undefined) => `${matchId}:${kind}:${period ?? ''}`;
+  const claim = (matchId: string, kind: MomentKind, period: number | null | undefined) => {
+    const k = key(matchId, kind, period);
+    if (now - (recent.get(k) ?? -Infinity) < SAME_MOMENT_MS) return false;
+    recent.set(k, now);
+    return true;
+  };
+  for (const f of fresh as FreshEvent[]) {
+    const kind = momentKindOf(f.event.kind);
+    if (!kind) continue;
+    if (EVENT_FOR_STATUS[kind] && !claim(f.match.match_id, kind, f.event.period)) continue;
+    add.push({ key: f.key, kind, match: f.match, event: f.event, status: null });
+  }
+  for (const c of st.changes) {
+    // Back from half time is the second half's kick-off; a match first seen live is a kick-off.
+    const kind = STATUS_KIND[c.to];
+    if (!kind || !claim(c.match.match_id, kind, c.match.clock?.period)) continue;
+    add.push({ key: `status:${c.match.match_id}:${c.to}:${c.match.clock?.period ?? ''}`, kind, match: c.match, event: null, status: c.to });
+  }
+  return { memory, add };
+}
+
 /**
  * Watches the live matches for new events (by id; the first snapshot is only marked seen, so a
  * reload never replays) and for status changes that came without their event, and queues one
- * moment per change. The head plays; each moment is narrated as it starts (emitNarration).
+ * moment per change (planMoments). The head plays; each moment is narrated as it starts (emitNarration).
  */
 export function useMatchMomentQueue(loading: boolean, matches: LiveMatch[] | null) {
-  const seen = useRef<Set<string> | null>(null);
-  const statuses = useRef<Record<string, LiveStatus> | null>(null);
-  /** `match:kind` -> when a kick-off / half time / full time moment was queued (event or status). */
-  const recent = useRef<Map<string, number>>(new Map());
+  const mem = useRef<MomentMemory>(newMomentMemory());
   const [queue, setQueue] = useState<MomentItem[]>([]);
 
   useEffect(() => {
     if (loading || !matches) return;
-    const now = Date.now();
-    const first = seen.current === null;
-    const { seen: next, fresh } = detectNewMatchEvents(seen.current, matches, now);
-    seen.current = next;
-    const st = detectStatusChanges(statuses.current, matches);
-    statuses.current = st.next;
-    if (first) return;
-    const add: MomentItem[] = [];
-    const mark = (matchId: string, kind: MomentKind) => recent.current.set(`${matchId}:${kind}`, now);
-    const recentlyPlayed = (matchId: string, kind: MomentKind) => now - (recent.current.get(`${matchId}:${kind}`) ?? -Infinity) < SAME_MOMENT_MS;
-    for (const f of fresh as FreshEvent[]) {
-      const kind = momentKindOf(f.event.kind);
-      if (!kind) continue;
-      if (EVENT_FOR_STATUS[kind]) {
-        if (recentlyPlayed(f.match.match_id, kind)) continue;
-        mark(f.match.match_id, kind);
-      }
-      add.push({ key: f.key, kind, match: f.match, event: f.event, status: null });
-    }
-    for (const c of st.changes) {
-      const kind = STATUS_KIND[c.to];
-      // Back from half time is the second half's kick-off; a match first seen live is a kick-off.
-      if (!kind) continue;
-      if (recentlyPlayed(c.match.match_id, kind)) continue;
-      mark(c.match.match_id, kind);
-      add.push({ key: `status:${c.match.match_id}:${c.to}:${c.match.clock?.period ?? ''}`, kind, match: c.match, event: null, status: c.to });
-    }
+    const { memory, add } = planMoments(mem.current, matches);
+    mem.current = memory;
     // An event undone by the referee before its moment played: dropped (cut if playing).
     const present = new Set(matches.flatMap(m => m.events.map(e => `${m.match_id}:${e.id}`)));
     const known = new Set(matches.map(m => m.match_id));
