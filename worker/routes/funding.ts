@@ -539,14 +539,54 @@ interface ClaimInput {
   /** Cloud API number it reached (enables the thank-you reply); null for the read-only bridge. */
   phoneNumberId: string | null;
   loadProof: (() => Promise<Proof>) | null;
+  /** What was read off the screenshot (local bridge: Claude on the organiser's machine). */
+  read?: ScreenshotRead | null;
+}
+
+/** A screenshot as read by the bridge; only fills what the message text lacks. */
+interface ScreenshotRead {
+  is_payment: boolean;
+  status?: 'success' | 'failed' | 'pending' | 'unknown';
+  amount_paise?: number | null;
+  utr?: string | null;
+  payee?: string | null;
+}
+
+/** Validated `read` from a bridge body (anything malformed: null). */
+function screenshotReadOf(raw: unknown): ScreenshotRead | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.is_payment !== true) return r.is_payment === false ? { is_payment: false } : null;
+  const amount = typeof r.amount_paise === 'number' && Number.isInteger(r.amount_paise) && r.amount_paise > 0 && r.amount_paise <= 1_000_000_000 ? r.amount_paise : null;
+  return {
+    is_payment: true,
+    status: r.status === 'success' || r.status === 'failed' || r.status === 'pending' ? r.status : 'unknown',
+    amount_paise: amount,
+    utr: typeof r.utr === 'string' && UTR_RE.test(r.utr) ? r.utr : null,
+    payee: typeof r.payee === 'string' ? cleanName(r.payee).slice(0, 80) : null,
+  };
+}
+
+/** One line for the organiser: what the screenshot shows. */
+function readNote(r: ScreenshotRead): string {
+  if (!r.is_payment) return '🔎 Screenshot: does not look like a payment';
+  const parts = [
+    r.amount_paise ? formatRupees(r.amount_paise) : 'amount not visible',
+    r.status === 'success' ? 'success' : r.status === 'failed' ? '⚠️ FAILED' : r.status === 'pending' ? '⚠️ pending' : 'status unclear',
+    r.payee ? `paid to ${r.payee}` : null,
+    r.utr ? `UTR ${r.utr}` : 'no UTR on screen',
+  ].filter(Boolean);
+  return `🔎 Screenshot: ${parts.join(' · ')}`;
 }
 
 async function ingestClaim(env: Env, s: SettingsRow, input: ClaimInput): Promise<void> {
   const { from, text, profileName, phoneNumberId } = input;
-  const utr = parseUtr(text);
+  const read = input.read ?? null;
+  // The donor's own words win; the screenshot fills the gaps (a person still confirms).
+  const utr = parseUtr(text) ?? (read?.is_payment && read.status !== 'failed' ? (read.utr ?? null) : null);
   // Ordinary chat on the business number: not a payment claim.
   if (!utr && !input.loadProof) return;
-  const amount = parseAmount(text);
+  const amount = parseAmount(text) ?? (read?.is_payment && read.status !== 'failed' ? (read.amount_paise ?? null) : null);
   const askedName = parseName(text);
   const db = env.DB;
 
@@ -582,7 +622,7 @@ async function ingestClaim(env: Env, s: SettingsRow, input: ClaimInput): Promise
     const holder = await db.prepare('SELECT id FROM donations WHERE utr = ?').bind(utr).first<{ id: number }>();
     if (holder) [ownUtr, dupUtr] = [null, utr];
   }
-  const message = text.trim().slice(0, 1000) || null;
+  const message = [text.trim(), read ? readNote(read) : ''].filter(Boolean).join('\n').slice(0, 1000) || null;
 
   const write = async (u: string | null, dup: string | null): Promise<DonationRow> => {
     if (mergeable) {
@@ -637,6 +677,8 @@ interface BridgeMessage {
   text?: string;
   profile_name?: string | null;
   media?: { mime?: string; data?: string } | null;
+  /** What Claude read off the screenshot on the organiser's machine (tools/wa-listener). */
+  read?: unknown;
 }
 
 /**
@@ -679,6 +721,7 @@ export async function bridgeWebhook(c: Ctx): Promise<Response> {
       profileName: m.profile_name ?? null,
       phoneNumberId: null,
       loadProof: media ? async () => proofFromBytes(base64Bytes(media.data!), media.mime ?? '') : null,
+      read: screenshotReadOf(m.read),
     });
   } catch (e) {
     // Let the listener retry: forget the event id.
