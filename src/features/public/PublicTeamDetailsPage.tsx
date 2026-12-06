@@ -84,12 +84,16 @@ export const PublicTeamDetailsPage: React.FC = () => {
           className="tf-panel overflow-hidden"
           style={{ '--tf-slab': team.primary_color, '--tf-panel-slab': '4px' } as React.CSSProperties}
         >
-          <div
-            className="flex flex-col sm:flex-row sm:items-end gap-5 p-5 sm:p-8"
-            style={{ background: fill, color: ink, boxShadow: team.secondary_color ? `inset 0 -6px 0 ${team.secondary_color}` : undefined }}
-          >
-            <Crest name={team.name} primary={ink} size={88} />
-            <div className="min-w-0">
+          <div className="flex flex-col sm:flex-row">
+            {/* The crest sits on the panel ground, not on the team-colour band: a club's badge
+                usually carries the club's colours and would vanish into a band of the same colour. */}
+            <div className="shrink-0 flex items-center px-5 pt-5 pb-4 sm:p-7 sm:w-[184px] sm:justify-center [--club-crest:72px] sm:[--club-crest:120px]">
+              <Crest team={team} size="var(--club-crest)" />
+            </div>
+            <div
+              className="flex-1 min-w-0 flex flex-col justify-end p-5 sm:p-8"
+              style={{ background: fill, color: ink, boxShadow: team.secondary_color ? `inset 0 -6px 0 ${team.secondary_color}` : undefined }}
+            >
               <p className="font-mono text-[11px] tracking-[0.12em] uppercase opacity-80">Squad and fixtures</p>
               <h1 className="tf-display text-inherit text-[44px] sm:text-[72px] mt-2 [overflow-wrap:anywhere]">{team.name}</h1>
             </div>

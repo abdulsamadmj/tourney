@@ -36,7 +36,7 @@ const Tie: React.FC<{ match: Match; homeFallback: string; awayFallback: string; 
               lost ? 'text-muted' : 'text-ink'
             }`}
           >
-            <Crest team={l.team} name={l.team?.name ?? ''} size={big ? 34 : 26} />
+            <Crest team={l.team} name={l.team?.name ?? ''} size={big ? 36 : 28} />
             <span className={`flex-1 min-w-0 truncate font-semibold ${big ? 'text-lg' : 'text-sm'}`}>{l.name}</span>
             <span className={`font-mono font-bold tabular-nums ${big ? 'text-2xl' : 'text-base'}`}>{started ? l.score : '-'}</span>
           </div>
@@ -165,11 +165,14 @@ export const StandingsPage: React.FC = () => {
                       </div>
                       <Tie match={finalMatch} homeFallback="Winner semi-final 1" awayFallback="Winner semi-final 2" big />
                       {finalMatch.status === 'completed' && finalMatch.winner_team && (
-                        <div className="flex items-center gap-3 pt-3 mt-1 border-t border-line">
+                        <div className="flex flex-wrap items-center gap-3 pt-3 mt-1 border-t border-line">
                           <Tag tone="accent" stamp>
                             Champions
                           </Tag>
-                          <span className="tf-display text-[28px]">{finalMatch.winner_team.name}</span>
+                          <span className="flex items-center gap-3 min-w-0">
+                            <Crest team={finalMatch.winner_team} size={40} />
+                            <span className="tf-display text-[28px] [overflow-wrap:anywhere]">{finalMatch.winner_team.name}</span>
+                          </span>
                         </div>
                       )}
                     </div>

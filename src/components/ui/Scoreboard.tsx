@@ -79,6 +79,17 @@ const ScoreBox: React.FC<{ match: Match; className?: string; digitClass?: string
 
 const teamName = (t: Team | undefined, fallback: string) => t?.name ?? fallback;
 
+/**
+ * Big club crest over a hero plate, on the panel ground rather than the team-colour plate: a
+ * club's badge usually carries its own colours, so it would vanish into a plate of the same
+ * colour (and a logo is never given a plate of its own). The box is reserved even for a TBD side.
+ */
+const HeroCrest: React.FC<{ team?: Team; side: 'home' | 'away' }> = ({ team, side }) => (
+  <div className={`min-w-0 flex pb-3 sm:pb-4 ${side === 'away' ? 'justify-end' : 'justify-start'}`}>
+    <Crest team={team} name={team?.name ?? ''} size="var(--hero-crest)" />
+  </div>
+);
+
 /** Team plate for the hero bug: flat team fill, readable ink. */
 const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEvent[] }> = ({ team, side, goals }) => {
   const { fill, ink, edge } = useCrestColors(team?.primary_color, team?.secondary_color);
@@ -93,7 +104,6 @@ const HeroPlate: React.FC<{ team?: Team; side: 'home' | 'away'; goals: MatchEven
           boxShadow: edge ? `inset 0 -5px 0 ${edge}` : undefined,
         }}
       >
-        {team && <Crest name={team.name} primary={ink ?? undefined} size={44} className="hidden sm:inline-grid" />}
         <span className="tf-display text-inherit text-[18px] [[data-theme=matchday-press]_&]:max-sm:text-[14px] [[data-theme=knockout]_&]:max-sm:text-[14px] [[data-theme=tinker]_&]:max-sm:text-[14px] sm:text-[clamp(28px,3.6vw,52px)] [[data-theme=matchday-press]_&]:sm:text-[clamp(24px,2.7vw,38px)] leading-[0.95] sm:line-clamp-2 [overflow-wrap:anywhere]">
           {teamName(team, side === 'home' ? 'Home TBD' : 'Away TBD')}
         </span>
@@ -122,20 +132,20 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
   if (variant === 'compact') {
     content = (
       <div
-        className={`grid grid-cols-[40px_minmax(0,1fr)_64px_minmax(0,1fr)] sm:grid-cols-[52px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 sm:gap-x-3 min-h-[48px] py-1.5 ${
+        className={`grid grid-cols-[40px_minmax(0,1fr)_64px_minmax(0,1fr)] sm:grid-cols-[52px_minmax(0,1fr)_64px_minmax(0,1fr)] items-center gap-x-2 sm:gap-x-3 min-h-[48px] py-1.5 [--sb-crest:20px] sm:[--sb-crest:24px] ${
           showLink ? 'hover:bg-surface-2 transition-colors' : ''
         } ${className}`}
       >
         <span className="pl-2 sm:pl-3 font-mono text-[11px] text-muted tabular-nums">
           {live ? <span className="tf-live">{match.current_minute ? `${match.current_minute}'` : 'Live'}</span> : match.status === 'completed' ? 'FT' : `#${match.match_number}`}
         </span>
-        <span className="flex items-center justify-end gap-2 min-w-0">
+        <span className="flex items-center justify-end gap-1.5 sm:gap-2 min-w-0">
           <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink text-right">{teamName(home, 'TBD')}</span>
-          <Crest team={home} name={teamName(home, 'TBD')} size={24} className="hidden sm:inline-grid" />
+          <Crest team={home} name={teamName(home, 'TBD')} size="var(--sb-crest)" />
         </span>
         <ScoreBox match={match} className="h-8 w-16" digitClass="text-[19px]" timeClass="text-[12px]" />
-        <span className="flex items-center gap-2 min-w-0 pr-3">
-          <Crest team={away} name={teamName(away, 'TBD')} size={24} className="hidden sm:inline-grid" />
+        <span className="flex items-center gap-1.5 sm:gap-2 min-w-0 pr-2 sm:pr-3">
+          <Crest team={away} name={teamName(away, 'TBD')} size="var(--sb-crest)" />
           <span className="line-clamp-2 sm:line-clamp-none sm:truncate text-sm leading-tight font-semibold text-ink">{teamName(away, 'TBD')}</span>
         </span>
       </div>
@@ -152,7 +162,10 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
           </div>
           {match.status === 'scheduled' && <span className="tf-label">Kick-off {kickoffLabel(match)}</span>}
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start [--hero-crest:48px] sm:[--hero-crest:84px]">
+          <HeroCrest team={home} side="home" />
+          <span aria-hidden />
+          <HeroCrest team={away} side="away" />
           <HeroPlate team={home} side="home" goals={homeGoals} />
           <ScoreBox
             match={match}
@@ -171,8 +184,11 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
         style={{ boxShadow: 'none' }}
       >
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch">
-          <div className="flex items-center gap-3 min-w-0 px-3 sm:px-4 py-3" style={{ boxShadow: `inset 4px 0 0 ${home?.primary_color ?? 'var(--line)'}` }}>
-            <Crest team={home} name={teamName(home, 'TBD')} size={36} className="hidden sm:inline-grid" />
+          <div
+            className="flex flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-3 min-w-0 px-3 sm:px-4 py-3 [--sb-crest:28px] sm:[--sb-crest:40px]"
+            style={{ boxShadow: `inset 4px 0 0 ${home?.primary_color ?? 'var(--line)'}` }}
+          >
+            <Crest team={home} name={teamName(home, 'TBD')} size="var(--sb-crest)" />
             <span className="min-w-0">
               <span className="block font-display font-extrabold uppercase text-[15px] sm:text-[20px] leading-[1.05] text-ink line-clamp-2 sm:line-clamp-none sm:truncate">
                 {teamName(home, 'TBD')}
@@ -187,7 +203,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
             timeClass="text-[15px] sm:text-[17px]"
           />
           <div
-            className="flex items-center justify-end gap-3 min-w-0 px-3 sm:px-4 py-3 text-right"
+            className="flex flex-col-reverse sm:flex-row items-end sm:items-center justify-end gap-2 sm:gap-3 min-w-0 px-3 sm:px-4 py-3 text-right [--sb-crest:28px] sm:[--sb-crest:40px]"
             style={{ boxShadow: `inset -4px 0 0 ${away?.primary_color ?? 'var(--line)'}` }}
           >
             <span className="min-w-0">
@@ -196,7 +212,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ match, isCompact = false
               </span>
               <span className="tf-label !text-[9.5px] block mt-1.5">Away</span>
             </span>
-            <Crest team={away} name={teamName(away, 'TBD')} size={36} className="hidden sm:inline-grid" />
+            <Crest team={away} name={teamName(away, 'TBD')} size="var(--sb-crest)" />
           </div>
         </div>
         <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2 border-t border-line">

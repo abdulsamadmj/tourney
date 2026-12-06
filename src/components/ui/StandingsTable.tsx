@@ -7,7 +7,7 @@ import { Table } from './Table';
 
 export interface StandingsTableProps {
   rows: StandingsRow[];
-  /** Teams (for crest colours), matched by id. */
+  /** Teams (for crest colours and badges), matched by id. Without one, the row's `team_logo`. */
   teams?: Team[];
   /** Rows above the qualification line (default 0 = no line). */
   advancing?: number;
@@ -68,7 +68,7 @@ export const StandingsTable: React.FC<StandingsTableProps> = ({
           const cell = lineBelow ? 'border-b-2! border-b-ink! border-solid!' : '';
           const name = (
             <span className="flex items-center gap-2.5 min-w-0">
-              <Crest team={team} name={row.team_name} size={dense ? 22 : 26} />
+              <Crest team={team} name={row.team_name} logo={team?.logo_url ?? row.team_logo} size={dense ? 24 : 28} />
               <span className="font-semibold truncate">{row.team_name}</span>
             </span>
           );

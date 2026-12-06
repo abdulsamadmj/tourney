@@ -60,7 +60,7 @@ export const PublicTeamsPage: React.FC = () => {
                 style={{ '--tf-slab': team.primary_color, '--tf-panel-slab': '4px' } as React.CSSProperties}
               >
                 <div className="flex items-center gap-4 p-5 pb-4">
-                  <Crest team={team} size={56} />
+                  <Crest team={team} size={64} />
                   <div className="min-w-0">
                     <h2 className="tf-display text-[26px] [[data-theme=matchday-press]_&]:text-[20px] leading-[0.95] line-clamp-2">{team.name}</h2>
                     <p className="tf-label !text-[10px] mt-2">{team.captain_user_id ? 'Captain confirmed' : 'Captain to be named'}</p>
