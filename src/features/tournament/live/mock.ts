@@ -340,15 +340,36 @@ export function mockKnockoutMatches(progress: KnockoutProgress, now = Date.now()
   return [sf1, sf2, third, final];
 }
 
-export type MockScene = 'group_draw' | 'group_stage' | 'knockout_draw' | 'knockout' | 'completed';
-export const MOCK_SCENES: MockScene[] = ['group_draw', 'group_stage', 'knockout_draw', 'knockout', 'completed'];
+export type MockScene = 'group_draw' | 'group_stage' | 'knockout_draw' | 'knockout' | 'completed' | 'fixtures_reveal';
+export const MOCK_SCENES: MockScene[] = ['group_draw', 'group_stage', 'knockout_draw', 'knockout', 'completed', 'fixtures_reveal'];
+
+/** When the mock flow last changed outside the fixtures reveal scene (long ago: no reveal plays). */
+const FLOW_UPDATED = '2020-01-01T00:00:00.000Z';
 
 /**
  * A whole TournamentLive at a scene. `step`: group_draw / knockout_draw = picks made; group_stage =
  * group matches completed (one more live while < 12); knockout = 0 scheduled, 1 semis played,
- * 2 losers' final live.
+ * 2 losers' final live; fixtures_reveal = 0 the group fixtures just made (group_stage), 1 the
+ * knockout matches just made (knockout): the flow changed `revealT` ms ago, so the fixtures reveal
+ * plays from that moment.
  */
-export function mockLive(scene: MockScene, step = 0, now = Date.now()): TournamentLive & { teamsById: StageBoardProps['teamsById'] } {
+export function mockLive(scene: MockScene, step = 0, now = Date.now(), revealT = 0): TournamentLive & { teamsById: StageBoardProps['teamsById'] } {
+  if (scene === 'fixtures_reveal') {
+    const ko = step >= 1;
+    const base = mockLive(ko ? 'knockout' : 'group_stage', 0, now);
+    const matches = ko ? base.matches : mockGroupMatches(0, false, now);
+    return {
+      ...base,
+      matches,
+      standings: mockStandings(matches),
+      flow: {
+        tournament_id: 'mock',
+        stage: ko ? 'knockout' : 'group_stage',
+        draw_state: ko ? mockKnockoutDrawState(4, now - 60_000) : mockGroupDrawState(MOCK_GROUP_DRAW_PICKS, now - 60_000),
+        updated_at: new Date(now - Math.max(0, revealT)).toISOString(),
+      },
+    };
+  }
   const groups = mockGroups();
   const stage: TournamentStage = scene;
   let matches: Match[] = [];
@@ -368,7 +389,7 @@ export function mockLive(scene: MockScene, step = 0, now = Date.now()): Tourname
   const inDraw = scene === 'group_draw';
   return {
     loading: false,
-    flow: { tournament_id: 'mock', stage, draw_state: draw, updated_at: new Date(now).toISOString() },
+    flow: { tournament_id: 'mock', stage, draw_state: draw, updated_at: FLOW_UPDATED },
     format: OWNER_FORMAT,
     groups: inDraw ? [] : groups,
     standings: inDraw ? {} : mockStandings(matches),
