@@ -1,0 +1,378 @@
+/**
+ * The tournament flow commands (draw_start / draw_next / draw_auto / draw_undo / draw_end /
+ * draw_reset) and match finalisation as pure functions over a snapshot of the tournament's data.
+ * They return the list of changes to write; the AuctionRoom turns them into one D1 batch
+ * (worker/format/flow.ts) and the offline demo store applies them to its slice, so both backends
+ * follow exactly the same rules.
+ */
+import type { DrawOp, DrawState, FormatConfig, GroupDrawPick, KnockoutDrawPick, TournamentFlow, TournamentStage } from './contract';
+import type { PlannedMatch } from './fixtures';
+import { generateGroupFixtures, generateKnockoutMatches } from './fixtures';
+import { autoGroupPicks, groupsFromDraw, nextGroupPick, previewGroupPick, startGroupDraw, undoGroupPick } from './groupDraw';
+import { autoKnockoutPicks, nextKnockoutPick, previewKnockoutPick, startKnockoutDraw, undoKnockoutPick, type Qualifier } from './knockoutDraw';
+import { formatProblems, groupLetter, scheduleStart } from './resolve';
+import { shuffle, type Rng } from './rng';
+import { computeStandings, qualifiersFromStandings } from './standings';
+
+/** Seconds between draw_auto picks on the screens (one animation beat each). */
+export const AUTO_PICK_STEP_MS = 4000;
+
+export interface FlowMatch {
+  id: string;
+  code?: string | null;
+  stage: string;
+  status: string;
+  group_id: string | null;
+  home_team_id: string | null;
+  away_team_id: string | null;
+  home_score: number;
+  away_score: number;
+  is_knockout?: boolean;
+  scheduled_at: string | null;
+  match_number: number;
+}
+
+export interface FlowData {
+  tournamentId: string;
+  format: FormatConfig;
+  flow: TournamentFlow | null;
+  tournament?: { tournament_date?: string | null; start_time?: string | null } | null;
+  /** Teams (spend: squad spend, for auction_spend seeding), in a stable order (name). */
+  teams: readonly { id: string; spend?: number }[];
+  groups: readonly { id: string; name: string; order_index: number }[];
+  groupTeams: readonly { group_id: string; team_id: string; position: number | null }[];
+  matches: readonly FlowMatch[];
+  /** Card points per team (fair play), when known. */
+  cards?: Record<string, number> | null;
+  /** The auction: a lot in the ring or a randomiser / reveal in progress blocks the group draw. */
+  auction?: { phase?: string | null; current_player_id?: string | null } | null;
+}
+
+export type NewMatch = PlannedMatch & { id: string; next_match_id: string | null; loser_next_match_id: string | null };
+
+export type FlowChange =
+  | { type: 'flow'; stage: TournamentStage; draw_state: DrawState | null; lots?: string[] | null }
+  | { type: 'delete_groups' }
+  | { type: 'insert_groups'; groups: { id: string; name: string; order_index: number }[] }
+  | { type: 'insert_group_team'; group_id: string; team_id: string; position: number; pot: number }
+  | { type: 'delete_group_team'; group_id: string; team_id: string }
+  /** Delete matches not live or completed: all, the group stage's, or the knockout ones. */
+  | { type: 'delete_unplayed_matches'; scope: 'all' | 'group' | 'knockout' }
+  | { type: 'insert_matches'; matches: NewMatch[] };
+
+export interface FlowError {
+  status: number;
+  code: string;
+  message: string;
+}
+
+export type FlowResult = { ok: true; changes: FlowChange[]; data: Record<string, unknown> } | { ok: false; error: FlowError };
+
+export interface FlowCtx {
+  rng: Rng;
+  now: string;
+  by: string | null;
+  newId: () => string;
+}
+
+const fail = (status: number, code: string, message: string): FlowResult => ({ ok: false, error: { status, code, message } });
+
+const PLAYED = new Set(['live', 'completed']);
+const isKnockoutMatch = (m: FlowMatch) => m.stage !== 'group' || !!m.is_knockout;
+const groupMatches = (d: FlowData) => d.matches.filter(m => !isKnockoutMatch(m));
+
+/** Every group-stage match is completed (and there is at least one). */
+export function groupStageComplete(matches: readonly FlowMatch[]): boolean {
+  const g = matches.filter(m => !isKnockoutMatch(m));
+  return g.length > 0 && g.every(m => m.status === 'completed');
+}
+
+/** The groups of the data with their teams in position order (legacy rows without positions get them by order). */
+export function boardGroups(d: Pick<FlowData, 'groups' | 'groupTeams'>): { id: string; name: string; teams: { team_id: string; position: number }[] }[] {
+  return [...d.groups]
+    .sort((a, b) => a.order_index - b.order_index || a.name.localeCompare(b.name))
+    .map(g => {
+      const rows = d.groupTeams.filter(gt => gt.group_id === g.id);
+      const sorted = [...rows].sort((a, b) => (a.position ?? 1e9) - (b.position ?? 1e9));
+      return {
+        id: g.id,
+        name: g.name.replace(/^group\s+/i, '').trim() || g.name,
+        teams: sorted.map((gt, i) => ({ team_id: gt.team_id, position: gt.position ?? i + 1 })),
+      };
+    });
+}
+
+function withIds(planned: PlannedMatch[], newId: () => string): NewMatch[] {
+  const ids = new Map(planned.map(m => [m.code, newId()]));
+  return planned.map(m => ({
+    ...m,
+    id: ids.get(m.code)!,
+    next_match_id: m.next_code ? ids.get(m.next_code) ?? null : null,
+    loser_next_match_id: m.loser_next_code ? ids.get(m.loser_next_code) ?? null : null,
+  }));
+}
+
+function standingsOf(d: FlowData) {
+  const groups = boardGroups(d);
+  return {
+    groups,
+    standings: computeStandings(groups, groupMatches(d), d.format, { cards: d.cards, lots: d.flow?.lots, lotsSeed: d.tournamentId }),
+  };
+}
+
+/** The knockout qualifiers (best-ranked first) from the final group standings, or every team in a straight knockout. */
+export function knockoutQualifiers(d: FlowData): Qualifier[] {
+  if (d.format.type === 'knockout') return d.teams.map((t, i) => ({ slot: `T${i + 1}`, team_id: t.id }));
+  const { groups, standings } = standingsOf(d);
+  return qualifiersFromStandings(groups, standings, d.format, { lots: d.flow?.lots, lotsSeed: d.tournamentId });
+}
+
+/** Run one draw command. The caller has checked the actor is an admin of the tournament. */
+export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knockout' }, ctx: FlowCtx): FlowResult {
+  const stage: TournamentStage = d.flow?.stage ?? 'setup';
+  const state = d.flow?.draw_state ?? null;
+  const f = d.format;
+  const groupPlayed = groupMatches(d).some(m => PLAYED.has(m.status));
+  const knockoutPlayed = d.matches.some(m => isKnockoutMatch(m) && PLAYED.has(m.status));
+
+  switch (op) {
+    case 'draw_start': {
+      if (body.kind !== 'group' && body.kind !== 'knockout') return fail(400, 'bad_request', "kind must be 'group' or 'knockout'");
+      if (body.kind === 'group') {
+        if (f.type === 'knockout') return fail(409, 'wrong_format', 'This format has no group stage: start the knockout draw.');
+        if (stage !== 'setup' && stage !== 'group_draw') return fail(409, 'wrong_stage', 'The group draw is over. Reset it first (only before any group match is played).');
+        if (groupPlayed) return fail(409, 'matches_played', 'Group matches have already been played.');
+        const busy = auctionBusy(d);
+        if (busy) return busy;
+        const problems = formatProblems(f, d.teams.length);
+        if (problems.length) return fail(409, d.teams.length < 2 ? 'not_enough_teams' : 'invalid_format', problems.join(' '));
+        const count = f.type === 'league' ? 1 : f.groups;
+        const groups = Array.from({ length: count }, (_, i) => ({ id: ctx.newId(), name: f.type === 'league' ? 'League' : `Group ${groupLetter(i)}`, order_index: i + 1 }));
+        const next = startGroupDraw(d.teams, f, ctx.rng, { groups, now: ctx.now });
+        const lots = shuffle(d.teams.map(t => t.id), ctx.rng);
+        return {
+          ok: true,
+          changes: [
+            { type: 'delete_unplayed_matches', scope: 'all' },
+            { type: 'delete_groups' },
+            { type: 'insert_groups', groups },
+            { type: 'flow', stage: 'group_draw', draw_state: next, lots },
+          ],
+          data: { success: true, stage: 'group_draw', state: next },
+        };
+      }
+      // Knockout draw.
+      if (f.type === 'league') return fail(409, 'wrong_format', 'A league has no knockout rounds.');
+      if (knockoutPlayed) return fail(409, 'matches_played', 'Knockout matches have already been played.');
+      let lots = d.flow?.lots ?? null;
+      if (f.type === 'knockout') {
+        if (stage !== 'setup' && stage !== 'knockout_draw' && stage !== 'knockout') return fail(409, 'wrong_stage', 'The knockout draw cannot start now.');
+        const busy = auctionBusy(d);
+        if (busy) return busy;
+        if (d.teams.length < 2) return fail(409, 'not_enough_teams', 'At least 2 teams are needed.');
+        lots ??= shuffle(d.teams.map(t => t.id), ctx.rng);
+      } else {
+        if (stage === 'setup' || stage === 'group_draw') return fail(409, 'wrong_stage', 'Draw the groups and play the group stage first.');
+        if (stage === 'completed') return fail(409, 'wrong_stage', 'The tournament is completed.');
+        if (!groupStageComplete(d.matches)) return fail(409, 'group_stage_incomplete', 'Every group match must be completed before the knockout draw.');
+      }
+      const qualifiers = knockoutQualifiers({ ...d, flow: d.flow ? { ...d.flow, lots } : null });
+      if (qualifiers.length < 2) return fail(409, 'not_enough_teams', 'At least 2 qualifiers are needed for the knockout rounds.');
+      const next = startKnockoutDraw(qualifiers, f, ctx.rng, { now: ctx.now });
+      return {
+        ok: true,
+        changes: [
+          { type: 'delete_unplayed_matches', scope: 'knockout' },
+          { type: 'flow', stage: 'knockout_draw', draw_state: next, lots },
+        ],
+        data: { success: true, stage: 'knockout_draw', state: next },
+      };
+    }
+
+    case 'draw_next':
+    case 'draw_auto': {
+      if (!state || (stage !== 'group_draw' && stage !== 'knockout_draw')) return fail(409, 'no_draw', 'No draw is running.');
+      if (state.done) return fail(409, 'draw_done', 'Every team has been drawn. Finish the draw.');
+      if (state.kind === 'group_draw') {
+        const meta = { startAt: Date.parse(ctx.now), stepMs: AUTO_PICK_STEP_MS, by: ctx.by };
+        const r = op === 'draw_auto' ? autoGroupPicks(state, ctx.rng, meta) : (() => {
+          const one = nextGroupPick(state, ctx.rng, { at: ctx.now, by: ctx.by });
+          return { state: one.state, picks: [one.pick] };
+        })();
+        return {
+          ok: true,
+          changes: [...r.picks.map(groupTeamInsert), { type: 'flow', stage, draw_state: r.state }],
+          data: { success: true, ...(op === 'draw_next' ? { pick: r.picks[0] } : { picks: r.picks }), state: r.state, next: previewGroupPick(r.state) },
+        };
+      }
+      const meta = { startAt: Date.parse(ctx.now), stepMs: AUTO_PICK_STEP_MS, by: ctx.by };
+      const r = op === 'draw_auto' ? autoKnockoutPicks(state, ctx.rng, meta) : (() => {
+        const one = nextKnockoutPick(state, ctx.rng, { at: ctx.now, by: ctx.by });
+        return { state: one.state, picks: [one.pick] as KnockoutDrawPick[] };
+      })();
+      return {
+        ok: true,
+        changes: [{ type: 'flow', stage, draw_state: r.state }],
+        data: { success: true, ...(op === 'draw_next' ? { pick: r.picks[0] } : { picks: r.picks }), state: r.state, next: previewKnockoutPick(r.state) },
+      };
+    }
+
+    case 'draw_undo': {
+      if (!state || (stage !== 'group_draw' && stage !== 'knockout_draw')) return fail(409, 'no_draw', 'No draw is running.');
+      if (!state.picks.length) return fail(409, 'nothing_to_undo', 'No pick to undo.');
+      if (state.kind === 'group_draw') {
+        const r = undoGroupPick(state);
+        return {
+          ok: true,
+          changes: [{ type: 'delete_group_team', group_id: r.undone.group_id, team_id: r.undone.team_id }, { type: 'flow', stage, draw_state: r.state }],
+          data: { success: true, undone: r.undone, state: r.state },
+        };
+      }
+      const r = undoKnockoutPick(state);
+      return { ok: true, changes: [{ type: 'flow', stage, draw_state: r.state }], data: { success: true, undone: r.undone, state: r.state } };
+    }
+
+    case 'draw_end': {
+      if (!state || (stage !== 'group_draw' && stage !== 'knockout_draw')) return fail(409, 'no_draw', 'No draw is running.');
+      if (!state.done) return fail(409, 'draw_incomplete', 'Draw every team before finishing the draw.');
+      if (state.kind === 'group_draw') {
+        const league = f.type === 'league';
+        const planned = generateGroupFixtures(groupsFromDraw(state), f, scheduleStart(f, d.tournament), { league });
+        const matches = withIds(planned, ctx.newId);
+        const nextStage: TournamentStage = league ? 'league' : 'group_stage';
+        return {
+          ok: true,
+          changes: [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'insert_matches', matches }, { type: 'flow', stage: nextStage, draw_state: state }],
+          data: { success: true, stage: nextStage, matches: matches.length },
+        };
+      }
+      const groupRows = groupMatches(d).filter(m => m.scheduled_at);
+      const lastGroup = groupRows.length ? Math.max(...groupRows.map(m => Date.parse(m.scheduled_at!))) : null;
+      const base = f.type === 'knockout' || lastGroup === null ? scheduleStart(f, d.tournament) : new Date(lastGroup);
+      const firstSlot = f.type === 'knockout' || lastGroup === null ? 0 : 1 + f.schedule.minRestSlots;
+      const keep = d.matches.filter(m => !isKnockoutMatch(m) || PLAYED.has(m.status));
+      const firstNumber = Math.max(0, ...keep.map(m => m.match_number)) + 1;
+      const planned = generateKnockoutMatches(state, f, base, { firstSlot, firstNumber });
+      const matches = withIds(planned, ctx.newId);
+      return {
+        ok: true,
+        changes: [{ type: 'delete_unplayed_matches', scope: 'knockout' }, { type: 'insert_matches', matches }, { type: 'flow', stage: 'knockout', draw_state: state }],
+        data: { success: true, stage: 'knockout', matches: matches.length },
+      };
+    }
+
+    case 'draw_reset': {
+      if (f.type === 'knockout') {
+        if (knockoutPlayed) return fail(409, 'matches_played', 'Knockout matches have already been played.');
+      } else if (groupPlayed) {
+        return fail(409, 'matches_played', 'Group matches have been played: the group draw can no longer be reset. Start the knockout draw again instead.');
+      }
+      return {
+        ok: true,
+        changes: [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'delete_groups' }, { type: 'flow', stage: 'setup', draw_state: null, lots: null }],
+        data: { success: true, stage: 'setup' },
+      };
+    }
+  }
+  return fail(400, 'unknown_op', 'Unknown draw command');
+}
+
+const groupTeamInsert = (p: GroupDrawPick): FlowChange => ({ type: 'insert_group_team', group_id: p.group_id, team_id: p.team_id, position: p.position, pot: p.pot });
+
+function auctionBusy(d: FlowData): FlowResult | null {
+  const a = d.auction;
+  if (!a) return null;
+  if (a.current_player_id) return fail(409, 'auction_running', 'A player is in the auction ring. Finish the auction first.');
+  if (a.phase === 'randomiser' || a.phase === 'squad_reveal') return fail(409, 'auction_running', 'End the randomiser round or the squad reveal first.');
+  return null;
+}
+
+// ---------------------------------------------------------------- finalising a match
+
+export interface FinalizeMatch {
+  stage: string;
+  is_knockout: boolean;
+  home_team_id: string | null;
+  away_team_id: string | null;
+}
+
+export type FinalizeOutcome =
+  | { ok: true; winner: string | null; loser: string | null; home_pens: number | null; away_pens: number | null }
+  | { ok: false; error: FlowError };
+
+/**
+ * Result of a finished match. A level knockout match needs penalties (the format's decider is
+ * penalties, or extra time then penalties: the score entered is after extra time), which decide the
+ * winner; penalties are ignored (stored null) for any other result. `explicitWinner` (legacy
+ * matches) is only honoured for a level group match: a knockout match is decided by goals or pens.
+ */
+export function finalizeOutcome(
+  m: FinalizeMatch,
+  home: number,
+  away: number,
+  pens: { home?: number | null; away?: number | null },
+): FinalizeOutcome {
+  const knockout = m.is_knockout || m.stage !== 'group';
+  if (home !== away) {
+    const winner = home > away ? m.home_team_id : m.away_team_id;
+    const loser = home > away ? m.away_team_id : m.home_team_id;
+    return { ok: true, winner, loser, home_pens: null, away_pens: null };
+  }
+  if (!knockout) return { ok: true, winner: null, loser: null, home_pens: null, away_pens: null };
+  const hp = pens.home;
+  const ap = pens.away;
+  if (hp === undefined || hp === null || ap === undefined || ap === null) {
+    return { ok: false, error: { status: 400, code: 'penalties_required', message: 'A level knockout match is decided on penalties: enter the shoot-out score.' } };
+  }
+  if (hp === ap) return { ok: false, error: { status: 400, code: 'penalties_level', message: 'The penalty shoot-out must have a winner.' } };
+  return { ok: true, winner: hp > ap ? m.home_team_id : m.away_team_id, loser: hp > ap ? m.away_team_id : m.home_team_id, home_pens: hp, away_pens: ap };
+}
+
+/** Stage after `matchId` is completed: completed when it is the final, or the last league match. */
+export function stageAfterFinalize(stage: TournamentStage | null, m: { id: string; stage: string; code?: string | null }, matches: readonly FlowMatch[]): TournamentStage | null {
+  if (!stage) return null;
+  if (stage === 'knockout' && (m.stage === 'final' || m.code === 'F')) return 'completed';
+  if (stage === 'league' && matches.filter(x => x.stage === 'group' && x.id !== m.id).every(x => x.status === 'completed')) return 'completed';
+  return null;
+}
+
+// ---------------------------------------------------------------- one-shot fixtures (legacy generator)
+
+/**
+ * Fixtures in one go, no live draw (POST /api/tournaments/:id/fixtures/generate and the demo's
+ * generator): groups (or the league table, or a straight knockout bracket) drawn instantly and
+ * fairly, fixtures scheduled from `start`, the flow moved on as if a live draw had just finished.
+ * The caller checks that no match is live or completed.
+ */
+export function generateInstantly(d: FlowData, format: FormatConfig, start: Date, ctx: FlowCtx): FlowResult {
+  if (d.teams.length < 2) return fail(400, 'not_enough_teams', 'Need at least 2 teams to generate fixtures');
+  const problems = formatProblems(format, d.teams.length);
+  if (problems.length) return fail(400, 'invalid_format', problems.join(' '));
+  const lots = shuffle(d.teams.map(t => t.id), ctx.rng);
+  const changes: FlowChange[] = [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'delete_groups' }];
+  const fd: FlowData = { ...d, format, flow: d.flow ? { ...d.flow, lots } : null };
+  if (format.type === 'knockout') {
+    const draw = autoKnockoutPicks(startKnockoutDraw(knockoutQualifiers(fd), format, ctx.rng, { now: ctx.now }), ctx.rng, { startAt: Date.parse(ctx.now), stepMs: 0 }).state;
+    const matches = withIds(generateKnockoutMatches(draw, format, start), ctx.newId);
+    changes.push({ type: 'insert_matches', matches }, { type: 'flow', stage: 'knockout', draw_state: draw, lots });
+    return { ok: true, changes, data: { success: true, stage: 'knockout', matches: matches.length } };
+  }
+  const league = format.type === 'league';
+  const count = league ? 1 : format.groups;
+  const groups = Array.from({ length: count }, (_, i) => ({ id: ctx.newId(), name: league ? 'League' : `Group ${groupLetter(i)}`, order_index: i + 1 }));
+  const { state } = autoGroupPicks(startGroupDraw(d.teams, format, ctx.rng, { groups, now: ctx.now }), ctx.rng, { startAt: Date.parse(ctx.now), stepMs: 0 });
+  const matches = withIds(generateGroupFixtures(groupsFromDraw(state), format, start, { league }), ctx.newId);
+  const stage: TournamentStage = league ? 'league' : 'group_stage';
+  changes.push(
+    { type: 'insert_groups', groups },
+    ...state.picks.map(groupTeamInsert),
+    { type: 'insert_matches', matches },
+    { type: 'flow', stage, draw_state: state, lots },
+  );
+  return { ok: true, changes, data: { success: true, stage, matches: matches.length } };
+}
+
+/** The format type of the legacy `format` setting (fixtures generator, settings column). */
+export function typeOfLegacyFormat(legacy: string): FormatConfig['type'] {
+  return legacy === 'round_robin' ? 'league' : legacy === 'straight_knockout' ? 'knockout' : 'groups_knockout';
+}

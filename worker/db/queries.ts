@@ -172,24 +172,34 @@ export async function listBids(db: D1Database, auctionId: string, limit: number)
   });
 }
 
-/** Matches with home/away/winner teams and events (each with `player` and `team`). */
+/**
+ * Matches with home/away/winner teams and events (each with `player` and `team`). The teams carry
+ * `members` (each with `player`, phone stripped): the match scorer lists them to pick the scorer.
+ */
 export async function listMatches(db: D1Database, filter: { tournamentId?: string; matchId?: string }): Promise<Match[]> {
   const where = filter.matchId ? 'id = ?1' : 'tournament_id = ?1';
   const val = filter.matchId ?? filter.tournamentId!;
-  const [matchesRes, eventsRes, teamsRes, playersRes] = await db.batch([
+  const tournamentOf = `SELECT tournament_id FROM matches WHERE ${where}`;
+  const [matchesRes, eventsRes, teamsRes, playersRes, membersRes] = await db.batch([
     db.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY match_number, rowid`).bind(val),
     db.prepare(`SELECT * FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where}) ORDER BY minute, created_at, rowid`).bind(val),
-    db.prepare(`SELECT * FROM teams WHERE tournament_id IN (SELECT tournament_id FROM matches WHERE ${where})`).bind(val),
+    db.prepare(`SELECT * FROM teams WHERE tournament_id IN (${tournamentOf})`).bind(val),
     db
       .prepare(
         `SELECT * FROM players WHERE id IN (
            SELECT player_id FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where})
-           UNION SELECT assist_player_id FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where}))`,
+           UNION SELECT assist_player_id FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where})
+           UNION SELECT player_id FROM team_members WHERE tournament_id IN (${tournamentOf}))`,
       )
       .bind(val),
+    db.prepare(`SELECT * FROM team_members WHERE tournament_id IN (${tournamentOf}) ORDER BY assigned_at, rowid`).bind(val),
   ]);
-  const teams = byId(decodeAll<Team>('teams', teamsRes.results as Row[]));
   const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
+  const members = decodeAll<TeamMember>('team_members', membersRes.results as Row[]);
+  const teams = byId(decodeAll<Team>('teams', teamsRes.results as Row[]));
+  const squads = new Map(
+    [...teams.values()].map(t => [t.id, { ...t, members: members.filter(m => m.team_id === t.id).map(m => ({ ...m, player: players.get(m.player_id) })) }]),
+  );
   const events = decodeAll<MatchEvent>('match_events', eventsRes.results as Row[]).map(e => ({
     ...e,
     player: e.player_id ? players.get(e.player_id) : undefined,
@@ -197,10 +207,11 @@ export async function listMatches(db: D1Database, filter: { tournamentId?: strin
     team: teams.get(e.team_id),
   }));
   const team = (id: string | null) => (id ? teams.get(id) : undefined);
+  const squad = (id: string | null) => (id ? squads.get(id) : undefined);
   return decodeAll<Match>('matches', matchesRes.results as Row[]).map(m => ({
     ...m,
-    home_team: team(m.home_team_id),
-    away_team: team(m.away_team_id),
+    home_team: squad(m.home_team_id),
+    away_team: squad(m.away_team_id),
     winner_team: team(m.winner_team_id),
     events: events.filter(e => e.match_id === m.id),
   }));

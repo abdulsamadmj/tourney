@@ -75,7 +75,7 @@ describe('Supabase export -> D1 rows', () => {
     expect(sql).toContain('PRAGMA defer_foreign_keys = true;');
     expect(sql).not.toMatch(/BEGIN|COMMIT/);
     expect(sql.indexOf('DELETE FROM match_events')).toBeLessThan(sql.indexOf('DELETE FROM tournaments'));
-    expect((sql.match(/INSERT INTO players /g) ?? []).length).toBe(24);
+    expect((sql.match(/INSERT INTO players /g) ?? []).length).toBe(28); // 16 pool + 12 squad players (8 teams)
     // The demo captain id has no account behind it in D1: it is cleared, not imported dangling.
     expect(warnings.map(w => w.message)).toEqual([expect.stringMatching(/captain_user_id -> missing profiles/)]);
   });

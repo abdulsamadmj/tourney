@@ -44,6 +44,8 @@ import type { RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { subscribeTopic } from './realtime';
 import { anyLiveSnapshot, getLiveSnapshot, liveSnapshotForAuction } from './liveCache';
+import type { DrawOp, StoredFormat } from '@/lib/tournament/format/contract';
+import type { TournamentLiveData } from '@/lib/tournament/format/live';
 
 const enc = encodeURIComponent;
 
@@ -346,6 +348,33 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
         away_score: awayScore,
         ...(winnerTeamId ? { winner_team_id: winnerTeamId } : {}),
       });
+    },
+
+    // 5b. TOURNAMENT FLOW (docs/design/TOURNAMENT_FORMAT.md)
+    /** From the pushed live snapshot when this tab holds one, else GET /api/tournaments/:id/flow. */
+    async getTournamentLive(tournamentId: string): Promise<TournamentLiveData> {
+      const snap = getLiveSnapshot(tournamentId);
+      if (snap && snap.format && snap.flow !== undefined && snap.groups && snap.standings && snap.matches) {
+        return { flow: snap.flow, format: snap.format, groups: snap.groups, standings: snap.standings, matches: snap.matches, groupStageComplete: !!snap.groupStageComplete };
+      }
+      return get<TournamentLiveData>(`/api/tournaments/${enc(tournamentId)}/flow`);
+    },
+    async drawCommand(tournamentId: string, op: DrawOp, body: { kind?: 'group' | 'knockout' } = {}) {
+      return post<Record<string, unknown>>(`/api/tournaments/${enc(tournamentId)}/auction/${op}`, op === 'draw_start' ? { kind: body.kind } : {});
+    },
+    async saveTournamentFormat(tournamentId: string, format: StoredFormat | null) {
+      return patch<TournamentSettings>(`/api/tournaments/${enc(tournamentId)}/settings`, { extra_settings: { format } });
+    },
+    async finalizeMatchResult(matchId: string, result: { home_score: number; away_score: number; home_pens?: number | null; away_pens?: number | null }) {
+      await post(`/api/matches/${enc(matchId)}/finalize`, {
+        home_score: result.home_score,
+        away_score: result.away_score,
+        ...(result.home_pens !== undefined && result.home_pens !== null ? { home_pens: result.home_pens } : {}),
+        ...(result.away_pens !== undefined && result.away_pens !== null ? { away_pens: result.away_pens } : {}),
+      });
+    },
+    async updateMatchSchedule(matchId: string, changes: { scheduled_at?: string | null; venue?: string | null }) {
+      return patch<Match>(`/api/matches/${enc(matchId)}/schedule`, changes);
     },
 
     // 6. STANDINGS

@@ -281,6 +281,15 @@ export interface TournamentGroup {
   teams?: Team[];
 }
 
+/** Row of group_teams (position / pot: migration 0013, set by the live group draw). */
+export interface GroupTeam {
+  id: string;
+  group_id: string;
+  team_id: string;
+  position?: number | null;
+  pot?: number | null;
+}
+
 export interface Match {
   id: string;
   tournament_id: string;
@@ -298,6 +307,15 @@ export interface Match {
   is_knockout: boolean;
   next_match_id: string | null;
   next_match_slot: 'home' | 'away' | null;
+  /** Migration 0013 (src/lib/tournament/format/contract.ts MatchFormatFields); absent on older rows. */
+  code?: string | null;
+  round?: number | null;
+  home_source?: string | null;
+  away_source?: string | null;
+  home_pens?: number | null;
+  away_pens?: number | null;
+  loser_next_match_id?: string | null;
+  loser_next_match_slot?: 'home' | 'away' | null;
   current_minute: number;
   started_at: string | null;
   completed_at: string | null;

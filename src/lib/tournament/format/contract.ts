@@ -75,6 +75,10 @@ export interface FormatConfig {
     breakMinutes: number;
     /** Minimum slots a team rests between its matches (1 = never back to back when avoidable). */
     minRestSlots: number;
+    /** Additive (engine): minutes east of UTC of the venue (330 = IST), used when `start` has no
+     *  offset and for the default start (tournament date + start time). saveFormat fills it from the
+     *  browser when absent. Missing = 0 (UTC). */
+    utcOffsetMinutes?: number;
   };
 }
 
@@ -128,6 +132,8 @@ export interface GroupDrawPick {
   pot: number;
   at: string;
   by: string | null;
+  /** Additive (engine): the team was the last ball of its pot ("automatically to Group X"). */
+  forced?: boolean;
 }
 
 export interface GroupDrawState {
@@ -160,6 +166,10 @@ export interface KnockoutDrawPick {
   side: 'home' | 'away';
   at: string;
   by: string | null;
+  /** Additive (engine): the pot the qualifier came from (undo puts it back there). */
+  pot?: 'winners' | 'runners';
+  /** Additive (engine): the pick had a single possible team ("automatically ..."). */
+  forced?: boolean;
 }
 
 export interface KnockoutDrawState {
@@ -174,6 +184,12 @@ export interface KnockoutDrawState {
   picks: KnockoutDrawPick[];
   done: boolean;
   started_at: string;
+  /** Additive (engine): the same-group rule is in force (false when the format turns it off or no
+   *  complete draw could respect it). */
+  avoidSameGroup?: boolean;
+  /** Additive (engine): first-round ties that are byes (the tie's home qualifier goes straight
+   *  through; away stays null). Placed before the first pick, best-ranked qualifiers first. */
+  byes?: string[];
 }
 
 export type DrawState = GroupDrawState | KnockoutDrawState;
@@ -184,6 +200,9 @@ export interface TournamentFlow {
   stage: TournamentStage;
   draw_state: DrawState | null;
   updated_at: string;
+  /** Additive (engine): the recorded drawing of lots (team ids, best first), made once with
+   *  fairShuffle at the group draw start; the `lots` tiebreaker reads it so it never changes. */
+  lots?: string[] | null;
 }
 
 /* ------------------------------------------------------------------ server commands

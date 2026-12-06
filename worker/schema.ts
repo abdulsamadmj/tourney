@@ -45,10 +45,12 @@ export type TableName =
   | 'tournament_members'
   | 'member_invites'
   | 'rate_events'
-  | 'email_tokens';
+  | 'email_tokens'
+  // 0013_tournament_format.sql (D1 only)
+  | 'tournament_flow';
 
 /** Tables added by the multi-tenant migration. They do not exist in the old Supabase project. */
-export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens'];
+export const D1_ONLY_TABLES: readonly TableName[] = ['tournament_members', 'member_invites', 'rate_events', 'email_tokens', 'tournament_flow'];
 
 const text = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', ...extra });
 const ntext = (extra: Partial<ColumnDef> = {}): ColumnDef => ({ type: 'text', nullable: true, ...extra });
@@ -70,6 +72,8 @@ export const MATCH_STATUS = ['scheduled', 'live', 'completed', 'postponed', 'can
 export const MATCH_STAGE = ['group', 'quarter_final', 'semi_final', 'third_place', 'final'] as const;
 export const MATCH_EVENT_TYPE = ['goal', 'yellow_card', 'red_card', 'own_goal', 'penalty_goal', 'substitution'] as const;
 export const FORMATS = ['round_robin', 'group_knockout', 'straight_knockout'] as const;
+/** tournament_flow.stage (0013; src/lib/tournament/format/contract.ts TournamentStage). */
+export const TOURNAMENT_STAGES = ['setup', 'group_draw', 'group_stage', 'knockout_draw', 'knockout', 'league', 'completed'] as const;
 export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
 export const TOURNAMENT_ROLES = ['owner', 'admin'] as const;
 export const PLATFORM_ROLES = ['user', 'admin'] as const;
@@ -270,6 +274,9 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     id: text(),
     group_id: ref('tournament_groups'),
     team_id: ref('teams'),
+    // 0013_tournament_format.sql: draw position in the group (A1..A4) and the pot drawn from
+    position: nint({ min: 1 }),
+    pot: nint({ min: 1 }),
   },
   matches: {
     id: text(),
@@ -288,6 +295,15 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     is_knockout: bool(),
     next_match_id: ref('matches', true),
     next_match_slot: ntext({ enum: ['home', 'away'] }),
+    // 0013_tournament_format.sql (src/lib/tournament/format/contract.ts MatchFormatFields)
+    code: ntext(),
+    round: nint({ min: 1 }),
+    home_source: ntext(),
+    away_source: ntext(),
+    home_pens: nint({ min: 0, max: 99 }),
+    away_pens: nint({ min: 0, max: 99 }),
+    loser_next_match_id: ref('matches', true),
+    loser_next_match_slot: ntext({ enum: ['home', 'away'] }),
     current_minute: nint({ min: 0 }),
     started_at: nts(),
     completed_at: nts(),
@@ -331,6 +347,13 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     key: text(),
     at: ts(),
   },
+  tournament_flow: {
+    tournament_id: ref('tournaments'),
+    stage: text({ enum: TOURNAMENT_STAGES }),
+    draw_state: { type: 'json', nullable: true },
+    lots: { type: 'json', nullable: true },
+    updated_at: ts(),
+  },
   email_tokens: {
     id: text(),
     user_id: ref('auth_users'),
@@ -367,6 +390,7 @@ export const TABLE_ORDER: readonly TableName[] = [
   'group_teams',
   'matches',
   'match_events',
+  'tournament_flow',
 ];
 
 /** Normalise any timestamp Postgres/PostgREST/JS produces to ISO-8601 UTC with ms. */

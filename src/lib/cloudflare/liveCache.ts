@@ -9,6 +9,7 @@
  * (the next pushed snapshot replaces it), so a reader never sees its own write undone.
  */
 import type { Auction, AuctionPlayer, Bid, Team, Tournament, TournamentSettings } from '@/types/database.types';
+import type { TournamentLiveData } from '@/lib/tournament/format/live';
 
 export interface LiveSnapshot {
   tournament: Tournament;
@@ -18,6 +19,13 @@ export interface LiveSnapshot {
   teams: Team[];
   bids: Bid[];
   bidLimit: number;
+  /** Tournament flow fields (worker/auction/snapshot.ts; absent from a Worker before 0013). */
+  flow?: TournamentLiveData['flow'];
+  format?: TournamentLiveData['format'];
+  groups?: TournamentLiveData['groups'];
+  standings?: TournamentLiveData['standings'];
+  matches?: TournamentLiveData['matches'];
+  groupStageComplete?: boolean;
 }
 
 interface Entry {

@@ -35,6 +35,8 @@ import { storedSoundsProblem } from './soundboard';
 import { WRAPPED_SETTINGS_KEY, parseWrappedSettings } from '../../src/lib/tournament/wrappedSettings';
 import { storedTrackProblem } from './wrapped';
 import { OG_SETTINGS_KEY } from '../../src/lib/og/contract';
+import { FORMAT_SETTINGS_KEY, planFormatSave } from '../../src/lib/tournament/format/resolve';
+import type { StoredFormat } from '../../src/lib/tournament/format/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
 import { prewarmOg } from '../og/prewarm';
@@ -205,6 +207,15 @@ const EXTRA_SETTINGS_MAX_CHARS = 16_000;
  *
  * `extra_settings.og` (link preview images) is ignored here: only the og upload writes it, and it
  * does not count against the size limit of the other keys.
+ *
+ * `extra_settings.format` (the tournament format, src/lib/tournament/format/contract.ts StoredFormat)
+ * is merged into the stored format (null removes a key; `format: null` goes back to the default),
+ * then validated strictly (parseStoredFormat + formatProblems; 400 `invalid_format`) and written
+ * whole. The legacy columns follow it (format, num_groups, teams_advancing_per_group, points_win /
+ * points_draw / points_loss, tie_breaker_rules: legacyFormatColumns), and a settings save that
+ * changes those columns updates a stored format's points, so the two never disagree. Once the
+ * group draw has started (tournament_flow.stage not setup) the structure (type, groups, legs,
+ * seeding, manualPots) is locked: 409 `format_locked` (reset the draw first).
  */
 export async function updateSettings(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
@@ -221,6 +232,14 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
   if (extra && 'error' in extra) throw badRequest(extra.error);
   // Link preview entries are written by PUT /api/tournaments/:id/og/:kind only (worker/routes/og.ts).
   if (extra && OG_SETTINGS_KEY in extra.patch) delete extra.patch[OG_SETTINGS_KEY];
+  let formatPatch: Record<string, unknown> | null | undefined;
+  if (extra && FORMAT_SETTINGS_KEY in extra.patch) {
+    const raw = extra.patch[FORMAT_SETTINGS_KEY];
+    delete extra.patch[FORMAT_SETTINGS_KEY];
+    if (raw !== null && (typeof raw !== 'object' || Array.isArray(raw))) throw new HttpError(400, 'format must be a JSON object or null', 'invalid_format');
+    formatPatch = raw as Record<string, unknown> | null;
+    if (!Object.keys(extra.patch).length) extra = null;
+  }
   if (soundboardRaw !== undefined) extra = { patch: { ...(extra?.patch ?? {}), [SOUNDBOARD_SETTINGS_KEY]: soundboardRaw } };
   if (extra && SOUNDBOARD_SETTINGS_KEY in extra.patch && extra.patch[SOUNDBOARD_SETTINGS_KEY] !== null) {
     const board = parseSoundboardConfig(extra.patch[SOUNDBOARD_SETTINGS_KEY], p.id);
@@ -242,6 +261,7 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
     throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
   }
   const db = c.env.DB;
+  const formatWrite = await planFormatWrite(db, p.id, formatPatch, values);
   if (extra) {
     // One statement, so two admins changing different keys at once cannot undo each other.
     const merged = await db
@@ -258,6 +278,17 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
       if (!exists) throw notFound();
       throw badRequest('extra_settings is too large');
     }
+  }
+  if (formatWrite) {
+    await db
+      .prepare(
+        `UPDATE tournament_settings SET extra_settings = CASE WHEN ?1 IS NULL THEN json_remove(extra_settings, '$.${FORMAT_SETTINGS_KEY}')
+                ELSE json_set(extra_settings, '$.${FORMAT_SETTINGS_KEY}', json(?1)) END
+          WHERE tournament_id = ?2`,
+      )
+      .bind(formatWrite.stored ? JSON.stringify(formatWrite.stored) : null, p.id)
+      .run();
+    Object.assign(values, formatWrite.points);
   }
   const s = await updateRow(db, 'tournament_settings', { col: 'tournament_id', val: p.id }, values);
   if (timer !== undefined || reset !== undefined) {
@@ -276,6 +307,47 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
 export async function standings(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
   return json(await getStandings(c.env.DB, p.id));
+}
+
+/**
+ * What a settings save writes for the format (src/lib/tournament/format/resolve.ts planFormatSave):
+ * the merged, validated stored format (null = back to the default) and the legacy columns.
+ */
+async function planFormatWrite(
+  db: D1Database,
+  tournamentId: string,
+  patch: Record<string, unknown> | null | undefined,
+  values: Record<string, unknown>,
+): Promise<{ stored: StoredFormat | null; points: Record<string, string | number> } | null> {
+  const pointsTouched = 'points_win' in values || 'points_draw' in values || 'points_loss' in values;
+  if (patch === undefined && !pointsTouched) return null;
+  const [settingsRow, flowRow] = await db.batch([
+    db.prepare('SELECT extra_settings, points_win, points_draw, points_loss FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
+    db.prepare('SELECT stage FROM tournament_flow WHERE tournament_id = ?').bind(tournamentId),
+  ]);
+  const row = (settingsRow.results as Record<string, unknown>[])[0];
+  if (!row) throw notFound();
+  let extraNow: Record<string, unknown> = {};
+  try {
+    extraNow = typeof row.extra_settings === 'string' ? JSON.parse(row.extra_settings) : ((row.extra_settings as Record<string, unknown>) ?? {});
+  } catch {
+    extraNow = {};
+  }
+  const plan = planFormatSave({
+    current: (extraNow[FORMAT_SETTINGS_KEY] as StoredFormat | undefined) ?? null,
+    patch,
+    columns: {
+      points_win: (values.points_win as number | undefined) ?? (row.points_win as number),
+      points_draw: (values.points_draw as number | undefined) ?? (row.points_draw as number),
+      points_loss: (values.points_loss as number | undefined) ?? (row.points_loss as number),
+    },
+    pointsTouched,
+    stage: (flowRow.results as { stage: string }[])[0]?.stage ?? null,
+  });
+  if (!plan) return null;
+  if (!plan.ok) throw new HttpError(plan.status, plan.message, plan.code);
+  const { tie_breaker_rules, ...rest } = plan.columns;
+  return { stored: plan.stored, points: { ...rest, ...(tie_breaker_rules ? { tie_breaker_rules: JSON.stringify(tie_breaker_rules) } : {}) } as Record<string, string | number> };
 }
 
 // ---------------------------------------------------------------- teams

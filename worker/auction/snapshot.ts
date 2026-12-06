@@ -8,9 +8,17 @@
  * sends it to every socket (outgoing WebSocket messages are free); clients use it instead
  * of refetching. Same shapes as the REST endpoints, built by the same queries.
  * Only for public tournaments: anything else falls back to "changed, please refetch".
+ *
+ * Tournament flow (docs/design/TOURNAMENT_FORMAT.md): the snapshot also carries the stage and draw
+ * (`flow`), the effective `format`, the `groups` with their teams in position order, engine
+ * `standings` per group and compact `matches` (TournamentLive in src/lib/tournament/format/contract.ts),
+ * so the tournament dashboard and captain phones need no extra request either. Match writes push a
+ * new snapshot too (AuctionRoom.notify 'matches').
  */
 import type { Auction, AuctionPlayer, Bid, Team, Tournament, TournamentSettings } from '../../src/types/database.types';
+import type { TournamentLiveData } from '../../src/lib/tournament/format/live';
 import { findSettings, findTournament, getAuction, listAuctionPlayers, listBids, listTeams } from '../db/queries';
+import { loadTournamentLive } from '../format/flow';
 
 export const SNAPSHOT_BID_LIMIT = 30;
 
@@ -24,18 +32,26 @@ export interface LiveSnapshot {
   /** Newest first, at most SNAPSHOT_BID_LIMIT. */
   bids: Bid[];
   bidLimit: number;
+  /** Tournament flow (0013): stage + draw_state, effective format, groups, standings, compact matches. */
+  flow: TournamentLiveData['flow'];
+  format: TournamentLiveData['format'];
+  groups: TournamentLiveData['groups'];
+  standings: TournamentLiveData['standings'];
+  matches: TournamentLiveData['matches'];
+  groupStageComplete: boolean;
 }
 
 export async function buildLiveSnapshot(db: D1Database, tournamentId: string): Promise<LiveSnapshot | null> {
   const tournament = await findTournament(db, { id: tournamentId });
   if (!tournament || !tournament.is_public) return null;
-  const [settings, auction, auctionPlayers, teams] = await Promise.all([
+  const [settings, auction, auctionPlayers, teams, live] = await Promise.all([
     findSettings(db, tournamentId),
     getAuction(db, tournamentId),
     listAuctionPlayers(db, tournamentId),
     listTeams(db, { tournamentId }),
+    loadTournamentLive(db, tournamentId),
   ]);
   if (!settings) return null;
   const bids = auction ? await listBids(db, auction.id, SNAPSHOT_BID_LIMIT) : [];
-  return { tournament, settings, auction, auctionPlayers, teams, bids, bidLimit: SNAPSHOT_BID_LIMIT };
+  return { tournament, settings, auction, auctionPlayers, teams, bids, bidLimit: SNAPSHOT_BID_LIMIT, ...live };
 }

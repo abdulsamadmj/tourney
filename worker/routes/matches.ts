@@ -4,10 +4,14 @@
  * belong to the same tournament (422 `bad_reference`). Writes notify `matches`.
  */
 import type { Match, MatchEvent } from '../../src/types/database.types';
+import type { FormatConfig } from '../../src/lib/tournament/format/contract';
+import { finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat } from '../../src/lib/tournament/format/flow';
+import { cryptoRng } from '../../src/lib/tournament/format/rng';
 import { notify, requireTournamentRole, requireUser, visibleTournament, type Ctx } from '../context';
 import { findSettings, listMatches } from '../db/queries';
 import { HttpError, badRequest, conflict, id, int, json, notFound, nowIso, readJson, str } from '../http';
-import { decideWinner, generateFixtures, scoreDelta, type Format } from '../matches/rules';
+import { scoreDelta, type Format } from '../matches/rules';
+import { changesToStatements, loadFlowData, loadTournamentLive } from '../format/flow';
 import { decodeRow, encodeWrite, MATCH_STATUS, FORMATS } from '../schema';
 
 type Row = Record<string, unknown>;
@@ -38,15 +42,28 @@ async function assertSameTournament(db: D1Database, tournamentId: string, refs: 
   });
 }
 
-/** GET /api/tournaments/:id/matches */
+/** GET /api/tournaments/:id/matches (home_team / away_team with members[].player, for the scorer) */
 export async function matches(c: Ctx, p: Record<string, string>): Promise<Response> {
   await visibleTournament(c, p.id);
   return json(await listMatches(c.env.DB, { tournamentId: p.id }));
 }
 
+/**
+ * GET /api/tournaments/:id/flow -> TournamentLive data without `loading` (stage + draw_state,
+ * effective format, groups in position order, engine standings, compact matches,
+ * groupStageComplete). The live snapshot carries the same fields; this is the fallback for private
+ * tournaments and the first load.
+ */
+export async function flow(c: Ctx, p: Record<string, string>): Promise<Response> {
+  await visibleTournament(c, p.id);
+  return json(await loadTournamentLive(c.env.DB, p.id));
+}
+
 const MATCH_CREATE_FIELDS = [
   'group_id', 'home_team_id', 'away_team_id', 'stage', 'match_number', 'scheduled_at', 'status', 'venue',
   'is_knockout', 'next_match_id', 'next_match_slot',
+  // 0013 (MatchFormatFields)
+  'code', 'round', 'home_source', 'away_source', 'loser_next_match_id', 'loser_next_match_slot',
 ] as const;
 
 /** POST /api/matches */
@@ -64,6 +81,7 @@ export async function createMatch(c: Ctx): Promise<Response> {
     ['teams', values.away_team_id, 'away_team_id'],
     ['tournament_groups', values.group_id, 'group_id'],
     ['matches', values.next_match_id, 'next_match_id'],
+    ['matches', values.loser_next_match_id, 'loser_next_match_id'],
   ]);
   const now = nowIso();
   if (values.match_number === undefined) {
@@ -82,14 +100,19 @@ export async function createMatch(c: Ctx): Promise<Response> {
 
 /**
  * POST /api/tournaments/:id/fixtures/generate {format, start, match_duration_minutes, break_minutes, venue}
- * Replaces the tournament's fixtures with a sequential single-turf schedule (as the demo
- * generator did). Refused once any match is live or finished, so results are never lost.
+ * One-shot fixtures with the format engine (no live draw): the tournament's format (settings
+ * extra_settings.format) with the legacy `format` choosing the type (round_robin -> league,
+ * group_knockout -> groups_knockout, straight_knockout -> knockout), kick-offs from `start`,
+ * `match_duration_minutes` + `break_minutes` per slot, `venue` as the (first) pitch name. Groups and
+ * a straight knockout bracket are drawn instantly at random (fair); the flow moves to group_stage /
+ * league / knockout like a finished live draw. Refused once any match is live or finished, so
+ * results are never lost.
  */
 export async function generate(c: Ctx, p: Record<string, string>): Promise<Response> {
   requireTournamentRole(c, p.id, 'admin');
   const body = await readJson(c.request);
-  const format = str(body, 'format', { required: true, max: 30 }) as Format;
-  if (!(FORMATS as readonly string[]).includes(format)) throw badRequest(`format must be one of ${FORMATS.join(', ')}`);
+  const legacy = str(body, 'format', { required: true, max: 30 }) as Format;
+  if (!(FORMATS as readonly string[]).includes(legacy)) throw badRequest(`format must be one of ${FORMATS.join(', ')}`);
   const startRaw = str(body, 'start', { required: true, max: 40 })!;
   const start = new Date(startRaw);
   if (Number.isNaN(start.getTime())) throw badRequest('start must be a date-time');
@@ -99,52 +122,23 @@ export async function generate(c: Ctx, p: Record<string, string>): Promise<Respo
 
   const db = c.env.DB;
   if (!(await findSettings(db, p.id))) throw notFound('Tournament not found');
-  const played = await db
-    .prepare(`SELECT COUNT(*) AS n FROM matches WHERE tournament_id = ? AND status IN ('live', 'completed')`)
-    .bind(p.id)
-    .first<{ n: number }>();
-  if ((played?.n ?? 0) > 0) throw conflict('Fixtures already have live or completed matches; regenerating would discard results.');
-  const { results: teams } = await db.prepare('SELECT id FROM teams WHERE tournament_id = ? ORDER BY name').bind(p.id).all<{ id: string }>();
-  if (teams.length < 2) throw badRequest('Need at least 2 teams to generate fixtures');
-
-  const plan = generateFixtures(teams, format, start, duration, breakMinutes, venue, () => crypto.randomUUID());
-  if (!plan.matches.length) throw badRequest(`The fixture generator does not support the ${format} format yet.`);
+  const data = await loadFlowData(db, p.id);
+  if (data.matches.some(m => m.status === 'live' || m.status === 'completed')) {
+    throw conflict('Fixtures already have live or completed matches; regenerating would discard results.');
+  }
+  if (data.teams.length < 2) throw badRequest('Need at least 2 teams to generate fixtures');
+  const names = data.format.schedule.pitchNames?.length ? [venue, ...data.format.schedule.pitchNames.slice(1)] : [venue];
+  const format: FormatConfig = {
+    ...data.format,
+    type: typeOfLegacyFormat(legacy),
+    schedule: { ...data.format.schedule, start: start.toISOString(), matchMinutes: duration, breakMinutes, pitchNames: names },
+  };
 
   const now = nowIso();
-  const stmts: D1PreparedStatement[] = [db.prepare('DELETE FROM matches WHERE tournament_id = ?').bind(p.id)];
-  const groupIds: Record<string, string> = {};
-  if (plan.groups.length) {
-    stmts.push(db.prepare('DELETE FROM group_teams WHERE group_id IN (SELECT id FROM tournament_groups WHERE tournament_id = ?)').bind(p.id));
-    const existing = await db.prepare('SELECT id, name FROM tournament_groups WHERE tournament_id = ?').bind(p.id).all<{ id: string; name: string }>();
-    plan.groups.forEach((g, i) => {
-      const name = `Group ${g.key}`;
-      const found = existing.results.find(r => r.name === name);
-      groupIds[g.key] = found?.id ?? crypto.randomUUID();
-      if (!found) {
-        stmts.push(
-          db.prepare('INSERT INTO tournament_groups (id, tournament_id, name, order_index) VALUES (?, ?, ?, ?)').bind(groupIds[g.key], p.id, name, i + 1),
-        );
-      }
-      for (const teamId of g.teamIds) {
-        stmts.push(db.prepare('INSERT INTO group_teams (id, group_id, team_id) VALUES (?, ?, ?)').bind(crypto.randomUUID(), groupIds[g.key], teamId));
-      }
-    });
-  }
-  for (const m of plan.matches) {
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO matches (id, tournament_id, group_id, home_team_id, away_team_id, stage, match_number, scheduled_at,
-                                status, venue, is_knockout, next_match_id, next_match_slot, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?, ?, ?, ?, ?)`,
-        )
-        .bind(
-          m.id, p.id, m.group_key ? groupIds[m.group_key] : null, m.home_team_id, m.away_team_id, m.stage, m.match_number,
-          m.scheduled_at, m.venue, m.is_knockout ? 1 : 0, m.next_match_id, m.next_match_slot, now, now,
-        ),
-    );
-  }
-  await db.batch(stmts);
+  const r = generateInstantly(data, format, start, { rng: cryptoRng, now, by: c.session?.actor.userId ?? null, newId: () => crypto.randomUUID() });
+  if (!r.ok) throw new HttpError(r.error.status, r.error.message, r.error.code);
+  const changes = r.changes;
+  await db.batch(changesToStatements(db, p.id, changes, now));
   notify(c, p.id, 'matches', 'fixtures_generated');
   return json(await listMatches(db, { tournamentId: p.id }), 201);
 }
@@ -162,6 +156,40 @@ export async function setStatus(c: Ctx, p: Record<string, string>): Promise<Resp
     .run();
   notify(c, m.tournament_id, 'matches', 'status');
   return json({ success: true });
+}
+
+/**
+ * PATCH /api/matches/:id/schedule {scheduled_at?: ISO date-time | null, venue?: string | null}
+ * (owner / co-admin): edit a kick-off time or pitch. At least one field.
+ */
+export async function setSchedule(c: Ctx, p: Record<string, string>): Promise<Response> {
+  const m = await managedMatch(c, p.id);
+  const body = await readJson(c.request, 1024);
+  const sets: string[] = [];
+  const binds: (string | null)[] = [];
+  if ('scheduled_at' in body) {
+    const raw = body.scheduled_at;
+    if (raw === null) binds.push(null);
+    else {
+      if (typeof raw !== 'string' || raw.length > 40 || Number.isNaN(Date.parse(raw))) throw badRequest('scheduled_at must be a date-time or null');
+      binds.push(new Date(raw).toISOString());
+    }
+    sets.push('scheduled_at = ?');
+  }
+  if ('venue' in body) {
+    const raw = body.venue;
+    if (raw !== null && (typeof raw !== 'string' || raw.trim().length > 120)) throw badRequest('venue must be a name of up to 120 characters or null');
+    binds.push(raw === null || !(raw as string).trim() ? null : (raw as string).trim());
+    sets.push('venue = ?');
+  }
+  if (!sets.length) throw badRequest('Send scheduled_at and/or venue');
+  await c.env.DB
+    .prepare(`UPDATE matches SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`)
+    .bind(...binds, nowIso(), p.id)
+    .run();
+  notify(c, m.tournament_id, 'matches', 'schedule');
+  const [row] = await listMatches(c.env.DB, { matchId: p.id });
+  return json(row);
 }
 
 /** PATCH /api/matches/:id/score {home_score, away_score, current_minute?} */
@@ -212,31 +240,65 @@ export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Respo
   return json(decodeRow<MatchEvent>('match_events', (inserted.results as Row[])[0]), 201);
 }
 
-/** POST /api/matches/:id/finalize {home_score, away_score, winner_team_id?}: completes and advances knockouts. */
+/**
+ * POST /api/matches/:id/finalize {home_score, away_score, home_pens?, away_pens?, winner_team_id?}
+ * Completes the match. A level knockout match needs penalties (400 `penalties_required`; level
+ * pens: 400 `penalties_level`), which decide the winner (src/lib/tournament/format/flow.ts
+ * finalizeOutcome). The winner goes to next_match_id's slot, the loser to loser_next_match_id's slot
+ * (third place). Finalising the final moves the flow to `completed`; the last league match too. The
+ * last group match leaves the stage at group_stage (the admin then starts the knockout draw).
+ * `winner_team_id` (legacy) only names the winner of a level group match (no flow effect).
+ */
 export async function finalize(c: Ctx, p: Record<string, string>): Promise<Response> {
   const m = await managedMatch(c, p.id);
   const body = await readJson(c.request, 1024);
   const home = int(body, 'home_score', { required: true, min: 0, max: 999 })!;
   const away = int(body, 'away_score', { required: true, min: 0, max: 999 })!;
+  const homePens = int(body, 'home_pens', { min: 0, max: 99 });
+  const awayPens = int(body, 'away_pens', { min: 0, max: 99 });
   const explicit = id(body, 'winner_team_id', false) ?? null;
   if (explicit && explicit !== m.home_team_id && explicit !== m.away_team_id) throw badRequest('winner_team_id is not playing in this match');
-  const winner = decideWinner(m, home, away, explicit);
+  const outcome = finalizeOutcome(m, home, away, { home: homePens ?? null, away: awayPens ?? null });
+  if (!outcome.ok) throw new HttpError(outcome.error.status, outcome.error.message, outcome.error.code);
+  const knockout = m.is_knockout || m.stage !== 'group';
+  const winner = outcome.winner ?? (!knockout && home === away ? explicit : null);
   const now = nowIso();
   const db = c.env.DB;
+  const data = await loadFlowData(db, m.tournament_id);
+  const nextStage = stageAfterFinalize(data.flow?.stage ?? null, m, data.matches);
   const stmts = [
     db
       .prepare(
-        `UPDATE matches SET home_score = ?, away_score = ?, winner_team_id = ?, status = 'completed',
+        `UPDATE matches SET home_score = ?, away_score = ?, home_pens = ?, away_pens = ?, winner_team_id = ?, status = 'completed',
                 completed_at = ?, updated_at = ? WHERE id = ?`,
       )
-      .bind(home, away, winner, now, now, p.id),
+      .bind(home, away, outcome.home_pens, outcome.away_pens, winner, now, now, p.id),
   ];
-  if (m.is_knockout && m.next_match_id && winner && (m.next_match_slot === 'home' || m.next_match_slot === 'away')) {
-    const col = m.next_match_slot === 'home' ? 'home_team_id' : 'away_team_id';
-    stmts.push(db.prepare(`UPDATE matches SET ${col} = ?, updated_at = ? WHERE id = ?`).bind(winner, now, m.next_match_id));
+  const slotCol = (slot: unknown) => (slot === 'home' ? 'home_team_id' : slot === 'away' ? 'away_team_id' : null);
+  const nextCol = slotCol(m.next_match_slot);
+  if (knockout && m.next_match_id && winner && nextCol) {
+    stmts.push(db.prepare(`UPDATE matches SET ${nextCol} = ?, updated_at = ? WHERE id = ? AND tournament_id = ?`).bind(winner, now, m.next_match_id, m.tournament_id));
+  }
+  const loserCol = slotCol(m.loser_next_match_slot);
+  if (knockout && m.loser_next_match_id && outcome.loser && loserCol) {
+    stmts.push(
+      db.prepare(`UPDATE matches SET ${loserCol} = ?, updated_at = ? WHERE id = ? AND tournament_id = ?`).bind(outcome.loser, now, m.loser_next_match_id, m.tournament_id),
+    );
+  }
+  if (nextStage) {
+    stmts.push(db.prepare('UPDATE tournament_flow SET stage = ?, updated_at = ? WHERE tournament_id = ?').bind(nextStage, now, m.tournament_id));
   }
   await db.batch(stmts);
   notify(c, m.tournament_id, 'matches', 'finalized');
-  return json({ success: true, match_id: p.id, home_score: home, away_score: away, winner_team_id: winner });
+  return json({
+    success: true,
+    match_id: p.id,
+    home_score: home,
+    away_score: away,
+    home_pens: outcome.home_pens,
+    away_pens: outcome.away_pens,
+    winner_team_id: winner,
+    loser_team_id: knockout ? outcome.loser : null,
+    stage: nextStage ?? data.flow?.stage ?? null,
+  });
 }
-
