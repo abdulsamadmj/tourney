@@ -1,0 +1,283 @@
+/* Lineups: the read-only LineupPitch and the captain's LineupEditor share the pitch and the tokens.
+   --lu-team / --lu-team-ink: the team's colour and the ink on it; --tok: a token's face size (px). */
+
+.lu-root {
+  --lu-team: #3a3a3a;
+  --lu-team-ink: #ffffff;
+  --lu-grass-a: color-mix(in oklab, #2f8a4c 86%, var(--bg));
+  --lu-grass-b: color-mix(in oklab, #287a42 86%, var(--bg));
+  --lu-chalk: rgb(255 255 255 / 0.62);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ pitch */
+
+.lu-pitch {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 68 / 105;
+  border-radius: calc(var(--radius-sm) + 6px);
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% 50%, rgb(255 255 255 / 0.07), transparent 70%),
+    repeating-linear-gradient(180deg, var(--lu-grass-a) 0 calc(100% / 14), var(--lu-grass-b) calc(100% / 14) calc(100% / 7));
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.08),
+    inset 0 0 40px rgb(0 0 0 / 0.28),
+    0 18px 40px -22px rgb(0 0 0 / 0.55);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Team colour rising from the team's own goal end. */
+.lu-pitch::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 85% 34% at 50% 104%, color-mix(in srgb, var(--lu-team) 55%, transparent), transparent 72%);
+  opacity: 0.85;
+}
+.lu-pitch[data-flip]::before {
+  background: radial-gradient(ellipse 85% 34% at 50% -4%, color-mix(in srgb, var(--lu-team) 55%, transparent), transparent 72%);
+}
+/* Team colour band on the edge (bottom: own goal). */
+.lu-pitch::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  z-index: 3;
+  background: var(--lu-team);
+  pointer-events: none;
+}
+.lu-pitch[data-flip]::after {
+  bottom: auto;
+  top: 0;
+}
+.lu-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+}
+.lu-marks * {
+  vector-effect: non-scaling-stroke;
+}
+.lu-shape {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  z-index: 4;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(4 12 8 / 0.55);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  backdrop-filter: blur(4px);
+}
+.lu-pitch[data-flip] .lu-shape {
+  top: auto;
+  bottom: 10px;
+}
+.lu-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 18%;
+  text-align: center;
+  color: rgb(255 255 255 / 0.85);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+/* ------------------------------------------------------------------ tokens */
+
+.lu-tok {
+  position: absolute;
+  width: 0;
+  height: 0;
+  z-index: 5;
+}
+.lu-tok-in {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: calc(var(--tok) * 2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, calc(var(--tok) * -0.5));
+}
+.lu-face {
+  position: relative;
+  width: var(--tok);
+  height: var(--tok);
+  flex: none;
+  border-radius: 50%;
+  background: var(--lu-team);
+  box-shadow: 0 6px 14px -4px rgb(0 0 0 / 0.55);
+}
+.lu-face-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+}
+.lu-face img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 12%;
+  pointer-events: none;
+}
+.lu-mono {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--lu-team-ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: calc(var(--tok) * 0.38);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+.lu-cap {
+  position: absolute;
+  top: -3%;
+  right: -8%;
+  width: max(15px, calc(var(--tok) * 0.38));
+  height: max(15px, calc(var(--tok) * 0.38));
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #facc15;
+  color: #1a1400;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: max(9px, calc(var(--tok) * 0.22));
+  line-height: 1;
+  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.35);
+}
+.lu-name {
+  margin-top: calc(var(--tok) * 0.1);
+  max-width: 100%;
+  padding: 2px 7px 1px;
+  border-radius: 6px;
+  background: rgb(6 12 9 / 0.74);
+  border-bottom: 2px solid var(--lu-team);
+  color: #fff;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: max(9.5px, calc(var(--tok) * 0.21));
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(4px);
+}
+
+/* ------------------------------------------------------------------ bench */
+
+.lu-bench {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.lu-bench-label {
+  flex: none;
+  padding-top: 6px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.lu-bench-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 6px;
+  min-width: 0;
+}
+.lu-bench-item {
+  --tok: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 58px;
+}
+.lu-bench-item .lu-name {
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 10px;
+  border-bottom-color: var(--lu-team);
+  backdrop-filter: none;
+}
+
+/* ------------------------------------------------------------------ variants */
+
+.lu-root[data-variant='phone'] .lu-pitch {
+  border-radius: calc(var(--radius-sm) + 2px);
+}
+.lu-root[data-variant='stage'] {
+  --lu-bench-h: 84px;
+  height: 100%;
+  container-type: size;
+  justify-content: center;
+}
+.lu-root[data-variant='stage'] .lu-pitch {
+  width: min(100cqw, calc((100cqh - var(--lu-bench-h)) * 68 / 105));
+  flex: none;
+}
+.lu-root[data-variant='stage'][data-no-bench] .lu-pitch {
+  width: min(100cqw, calc(100cqh * 68 / 105));
+}
+.lu-root[data-variant='stage'] .lu-bench {
+  justify-content: center;
+  max-height: var(--lu-bench-h);
+  overflow: hidden;
+}
+.lu-root[data-variant='stage'] .lu-bench-item {
+  --tok: 40px;
+  width: 70px;
+}
+.lu-root[data-variant='stage'] .lu-bench-item .lu-name {
+  background: rgb(6 12 9 / 0.6);
+  color: #fff;
+  font-size: 11.5px;
+}
+.lu-root[data-variant='stage'] .lu-bench-label {
+  color: inherit;
+  opacity: 0.75;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lu-tok {
+    transition: none !important;
+  }
+}

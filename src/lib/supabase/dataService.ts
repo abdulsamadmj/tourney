@@ -23,6 +23,7 @@ import type {
   GroupTeam,
 } from '@/types/database.types';
 import type { DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
+import type { Lineup } from '@/lib/matchday/contract';
 import { drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
 import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
 import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
@@ -139,6 +140,8 @@ export interface LocalSlice {
   groups: TournamentGroup[];
   groupTeams: GroupTeam[];
   flow: TournamentFlow | null;
+  /** Captain lineups, one per team per match (src/lib/matchday/lineupDemo.ts). */
+  lineups?: Lineup[];
 }
 
 /** Fresh copy of the seed auction with "now" timestamps (player 1 in the ring, active). */
@@ -190,6 +193,7 @@ function readSlice(v: unknown): LocalSlice | null {
     groups: Array.isArray(s.groups) ? s.groups : [],
     groupTeams: Array.isArray(s.groupTeams) ? s.groupTeams : [],
     flow: s.flow && typeof s.flow === 'object' ? s.flow : null,
+    lineups: Array.isArray(s.lineups) ? s.lineups : [],
   };
 }
 
@@ -665,6 +669,23 @@ async function legacyViewer(tournamentId: string): Promise<TournamentViewer> {
   const team = localStore.seeded.teams.find(t => t.captain_user_id === legacyAccount!.userId) ?? null;
   return { role: 'captain', team_id: team?.id ?? null };
 }
+
+/**
+ * The demo store for the match-day modules (src/lib/matchday/lineupDemo.ts): the slice holding a
+ * match, saving it, and who the demo account is (organiser of every demo tournament, or a captain).
+ */
+export const demoMatchdayStore = {
+  sliceOfMatch(matchId: string): LocalSlice | null {
+    const s = localStore.sliceWith(x => x.matches.some(m => m.id === matchId));
+    return s.matches.some(m => m.id === matchId) ? s : null;
+  },
+  save(s: LocalSlice): void {
+    localStore.saveToStorage(s);
+  },
+  account(): { userId: string; organiser: boolean } | null {
+    return legacyAccount ? { userId: legacyAccount.userId, organiser: demoTournamentRole() !== null } : null;
+  },
+};
 
 /** The demo admin as seen by the demo co-admin on the Members page. */
 const DEMO_OWNER_MEMBER: Member = {
