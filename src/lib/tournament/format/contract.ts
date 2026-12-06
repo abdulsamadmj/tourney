@@ -1,4 +1,6 @@
 import type React from 'react';
+import type { LiveMatch } from '@/lib/matchday/contract';
+import type { MatchScript } from '@/lib/announcer/matchScript';
 /**
  * Tournament format engine + live draw: shared contract (docs/design/TOURNAMENT_FORMAT.md).
  *
@@ -279,6 +281,23 @@ export interface StageBoardProps {
 }
 
 /**
+ * Props of the live match board (docs/design/MATCHDAY.md): shown instead of the stage board while a
+ * match is live (one match full, two or more split), on the big screen and the captain phone.
+ */
+export interface LiveMatchBoardProps {
+  variant: 'stage' | 'phone';
+  /** On-air matches (plus one that just finished, held a while), the viewer's match first. */
+  matches: LiveMatch[];
+  teamsById: DrawVisualProps['teamsById'];
+  /** Players by id (names, photos, jersey numbers) for the lineups and the timeline. */
+  players: Record<string, { id: string; name: string; nickname?: string | null; photo_url?: string | null; jersey_number?: number | null; team_id?: string | null }>;
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+  /** `match_id:event_id` of the event whose moment is playing (highlighted on the timeline). */
+  freshEventKey?: string | null;
+}
+
+/**
  * Theme overrides for the tournament dashboard (all optional; shared design is the fallback):
  *  GroupDrawReveal    one group-draw pick: the drawn team revealed (ball / card), then flies into its
  *                     group slot with a hit; ~4 s; `still` skips to the end.
@@ -287,6 +306,8 @@ export interface StageBoardProps {
  *  GroupsBoard        group stage: tables (qualifying places marked), live / next / recent matches.
  *  BracketBoard       knockout: semis -> final (+ third place), placeholders until teams known, scores.
  *  ChampionsBoard     completed: the winner lockup, runner-up, third.
+ *  LiveMatchBoard     a match is live: scoreboard, lineups, event timeline (2+ live: split view).
+ *  matchAnnouncer     match-day narration overrides (src/lib/announcer/matchScript.ts moments).
  */
 export interface TournamentVisuals {
   GroupDrawReveal?: React.FC<DrawVisualProps>;
@@ -295,6 +316,8 @@ export interface TournamentVisuals {
   GroupsBoard?: React.FC<StageBoardProps>;
   BracketBoard?: React.FC<StageBoardProps>;
   ChampionsBoard?: React.FC<StageBoardProps>;
+  LiveMatchBoard?: React.FC<LiveMatchBoardProps>;
+  matchAnnouncer?: Partial<MatchScript>;
 }
 
 /* ------------------------------------------------------------------ client data + commands

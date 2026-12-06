@@ -6,6 +6,10 @@ import { TournamentStage } from '@/features/tournament/live/visuals';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { SoundToggle, SoundUnlockHint } from '@/lib/sfx';
+import { NarratorToggle, useMatchNarration } from '@/lib/announcer';
+import { useTheme } from '@/theme/ThemeProvider';
+import { useTournamentVisuals } from '@/features/tournament/live/visuals';
+import { useAuctionPlayers, useLiveMatchFeed } from '@/features/matchday/live/useLiveMatchFeed';
 import { useBadgePreload, useKiosk, usePrefersReducedMotion, useStageSize, type LiveAuctionState } from './live';
 import { roundsVariantOf } from './live/useStageSize';
 import { useDeployReload } from './rounds';
@@ -16,7 +20,9 @@ import { useChromeActive } from './LiveAuctionScreen';
  * groups board, the bracket and the champions (TournamentStage), with the stage's chrome: a sound
  * toggle on pointer activity (kiosk: the first-gesture hint), the reload on a new deploy while no
  * reveal is playing, the demo badge / dock and a tiny link home. Portrait screens get the phone
- * layout. Teams (names, colours, logos) come from the live auction snapshot.
+ * layout. Teams (names, colours, logos) come from the live auction snapshot. Match day: while a
+ * match is live the live match board shows (TournamentStage), and the narrator (default ON here)
+ * calls the match events, the draws, the fixtures, the knockout stage and the champions.
  */
 export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament: TournamentLive }> = ({ live, tournament }) => {
   const path = useTournamentPath();
@@ -29,6 +35,13 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   // Reveals mark themselves busy (rounds/busy.ts): a new deploy waits for the board.
   useDeployReload(() => true);
   const phone = variant === 'phone';
+  // Match day. TODO(merge): pass `liveMatches: useLiveMatches(tournamentId).liveMatches` (src/lib/matchday/liveApi.ts)
+  // and `lineups` from useMatchLineups; until then the feed falls back to the live matches in `tournament.matches`.
+  const liveMatches = useLiveMatchFeed({ matches: tournament.matches });
+  const players = useAuctionPlayers(live);
+  const { experience } = useTheme();
+  const visuals = useTournamentVisuals();
+  useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
 
   return (
     <div
@@ -36,7 +49,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
       data-screen="tournament-live"
       data-stage={tournament.flow?.stage ?? 'setup'}
     >
-      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} />
+      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} liveMatches={liveMatches} players={players} />
 
       {!kiosk && (
         <Link
@@ -55,6 +68,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
           style={phone ? { top: 'calc(0.5rem + env(safe-area-inset-top, 0px))', right: 'calc(0.5rem + env(safe-area-inset-right, 0px))' } : undefined}
           data-chrome="sound"
         >
+          <NarratorToggle size={phone ? 44 : 26} />
           <SoundToggle size={phone ? 44 : 26} />
         </div>
       )}

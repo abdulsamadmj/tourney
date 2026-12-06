@@ -7,7 +7,8 @@ import { useToast } from '@/components/ui/Toast';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Auction, Bid, Player, Team } from '@/types/database.types';
 import { SoundToggle, claimOnce, playSfx, resolveSfxPack, useSfxState, type SfxPack } from '@/lib/sfx';
-import { NarratorToggle, useAnnouncer } from '@/lib/announcer';
+import { NarratorToggle, useAnnouncer, useMatchNarration } from '@/lib/announcer';
+import { useAuctionPlayers, useLiveMatchFeed } from '@/features/matchday/live/useLiveMatchFeed';
 import { haptic } from '@/lib/haptics';
 import { FullscreenToggle, useImmersive } from '@/lib/immersive';
 import {
@@ -84,6 +85,11 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
   // (docs/design/TOURNAMENT_FORMAT.md section 5). Hooks run before the early returns.
   const tournamentLive = useTournamentLive(useOptionalTournament()?.tournament.id);
   const tournamentStage = tournamentLive.flow?.stage ?? 'setup';
+  // Match day: the compact live match view (own match first) and its narration (console: default OFF).
+  // TODO(merge): pass `liveMatches: useLiveMatches(tournamentId).liveMatches` and `lineups` (useMatchLineups).
+  const liveMatches = useLiveMatchFeed({ matches: tournamentLive.matches });
+  const matchPlayers = useAuctionPlayers(live);
+  useMatchNarration({ context: 'console', teamsById: live.teamsById, players: matchPlayers, tournament: tournamentLive, liveMatches });
 
   // Randomiser round / squad reveal (docs/design/ROUNDS_AND_REVEAL.md). Hooks run before the early returns.
   const phase = phaseOf(live.auction);
@@ -138,7 +144,15 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     // then a compact groups board / bracket / champions. The auction UI is unchanged during setup.
     view = (
       <div className="relative h-full min-h-0 w-full" data-testid="captain-tournament">
-        <TournamentStage variant="phone" live={tournamentLive} teamsById={live.teamsById} myTeamId={myTeam.id} reducedMotion={reducedMotion} />
+        <TournamentStage
+          variant="phone"
+          live={tournamentLive}
+          teamsById={live.teamsById}
+          myTeamId={myTeam.id}
+          reducedMotion={reducedMotion}
+          liveMatches={liveMatches}
+          players={matchPlayers}
+        />
       </div>
     );
   } else if (phase === 'randomiser') {

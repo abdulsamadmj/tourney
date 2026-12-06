@@ -5,6 +5,7 @@ import { SharedDrawBoard } from './DrawBoard';
 import { SharedGroupsBoard } from './GroupsBoard';
 import { SharedBracketBoard } from './BracketBoard';
 import { SharedChampionsBoard } from './ChampionsBoard';
+import { SharedLiveMatchBoard } from '@/features/matchday/live/LiveMatchBoard';
 
 /** The shared design of every tournament dashboard screen. */
 export const SHARED_TOURNAMENT_VISUALS: Required<TournamentVisuals> = {
@@ -14,6 +15,8 @@ export const SHARED_TOURNAMENT_VISUALS: Required<TournamentVisuals> = {
   GroupsBoard: SharedGroupsBoard,
   BracketBoard: SharedBracketBoard,
   ChampionsBoard: SharedChampionsBoard,
+  LiveMatchBoard: SharedLiveMatchBoard,
+  matchAnnouncer: {},
 };
 
 /**
@@ -30,5 +33,7 @@ export function useTournamentVisuals(): Required<TournamentVisuals> {
     GroupsBoard: own.GroupsBoard ?? SHARED_TOURNAMENT_VISUALS.GroupsBoard,
     BracketBoard: own.BracketBoard ?? SHARED_TOURNAMENT_VISUALS.BracketBoard,
     ChampionsBoard: own.ChampionsBoard ?? SHARED_TOURNAMENT_VISUALS.ChampionsBoard,
+    LiveMatchBoard: own.LiveMatchBoard ?? SHARED_TOURNAMENT_VISUALS.LiveMatchBoard,
+    matchAnnouncer: own.matchAnnouncer ?? SHARED_TOURNAMENT_VISUALS.matchAnnouncer,
   };
 }
