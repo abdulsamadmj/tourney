@@ -37,6 +37,7 @@ import {
   type FlowData,
   type FlowMatch,
   type FormatConfig,
+  type GroupDrawState,
   type KnockoutDrawState,
   type NewMatch,
   type Qualifier,
@@ -706,5 +707,25 @@ describe('the owner format end to end (drawOp + finalize, as the server and demo
     expect(
       boardGroups({ groups: [{ id: 'g', name: 'Group A', order_index: 1 }], groupTeams: [{ group_id: 'g', team_id: 'x', position: null }, { group_id: 'g', team_id: 'y', position: null }] }),
     ).toEqual([{ id: 'g', name: 'A', teams: [{ team_id: 'x', position: 1 }, { team_id: 'y', position: 2 }] }]);
+  });
+});
+
+describe('fixtures_replay (the fixtures reveal, docs/design/MATCHDAY.md)', () => {
+  it('only once fixtures exist; stores the replay time on the finished draw, stage unchanged', () => {
+    const t = new Mem(OWNER_FORMAT);
+    expect(t.op('fixtures_replay')).toMatchObject({ ok: false, error: { code: 'wrong_stage' } });
+    t.op('draw_start', { kind: 'group' });
+    expect(t.op('fixtures_replay')).toMatchObject({ ok: false, error: { code: 'wrong_stage' } });
+    t.op('draw_auto');
+    t.op('draw_end');
+    const before = t.matches.length;
+    const r = t.op('fixtures_replay');
+    expect(r).toMatchObject({ ok: true, data: { stage: 'group_stage' } });
+    expect(t.flow!.stage).toBe('group_stage');
+    expect((t.flow!.draw_state as GroupDrawState).fixtures_replay_at).toBe(r.ok ? r.data.replay_at : 'x');
+    expect((t.flow!.draw_state as GroupDrawState).done).toBe(true);
+    expect(t.matches).toHaveLength(before);
+    // The draw ops still refuse what they refused before.
+    expect(t.op('draw_next')).toMatchObject({ ok: false });
   });
 });

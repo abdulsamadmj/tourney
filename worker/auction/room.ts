@@ -19,7 +19,7 @@
  *    the turn-by-turn randomiser round ("open pack"), the squad reveal, done. Auction commands only
  *    run in 'auction'; automation is inert elsewhere. Pure turn rules: src/lib/auction/rounds.ts.
  * 7. Tournament flow (docs/design/TOURNAMENT_FORMAT.md): the live group and knockout draws
- *    (draw_start / draw_next / draw_auto / draw_undo / draw_end / draw_reset, admin only) run on the
+ *    (draw_start / draw_next / draw_auto / draw_undo / draw_end / draw_reset / fixtures_replay, admin only) run on the
  *    same queue. Rules: src/lib/tournament/format/flow.ts (pure, shared with the demo store); each
  *    command's writes (picks, group_teams, fixtures, tournament_flow) go in one D1 batch
  *    (worker/format/flow.ts). Match writes from the Worker routes (notify 'matches') also push a
@@ -335,6 +335,7 @@ export class AuctionRoom extends DurableObject<Env> {
         case 'draw_undo':
         case 'draw_end':
         case 'draw_reset':
+        case 'fixtures_replay':
           result = await this.draw(tournamentId, actor, cmd.op, cmd.kind);
           break;
         default:
