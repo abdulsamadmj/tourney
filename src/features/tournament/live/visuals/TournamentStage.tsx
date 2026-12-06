@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import type { DrawState, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
+import type { DrawState, RoadSquadPlayer, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
+import { stageNow } from '@/features/auction/live/stageClock';
+import { ROAD_MAX_MS } from './road';
 import './tournament.css';
 import { useTournamentVisuals } from './useTournamentVisuals';
 import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawPick } from './model';
@@ -52,6 +54,22 @@ export interface TournamentStageProps {
   /** Captain phone: the viewer's team (highlighted, haptics on its picks). */
   myTeamId?: string | null;
   reducedMotion: boolean;
+  /** Squads by team id (captain first), for the Road to the Final's squad parade. */
+  squads?: Record<string, RoadSquadPlayer[]>;
+}
+
+export { ROAD_MAX_MS };
+const NO_SQUADS: Record<string, RoadSquadPlayer[]> = {};
+
+/**
+ * The Road to the Final to play now: the celebration's start (flow.celebrate_at, epoch ms) while it
+ * is recent and this screen has not seen it to its end, else null (the champions board).
+ */
+export function useCelebration(stage: string, celebrateAt: string | null | undefined): { startedAt: number | null; done: () => void } {
+  const at = stage === 'completed' && celebrateAt ? Date.parse(celebrateAt) : NaN;
+  const [doneFor, setDoneFor] = useState<number | null>(null);
+  const live = Number.isFinite(at) && doneFor !== at && stageNow() - at < ROAD_MAX_MS;
+  return { startedAt: live ? at : null, done: () => setDoneFor(Number.isFinite(at) ? at : null) };
 }
 
 /** Stages this switcher draws (anything else, e.g. `setup`, renders nothing). */
@@ -64,7 +82,7 @@ export const isTournamentScreenStage = (stage: string | null | undefined): boole
  * the active theme's version when it has one (useTournamentVisuals). Fills its parent (the big
  * screen gives it the viewport; the captain page its content area). Renders nothing in `setup`.
  */
-export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live, teamsById, myTeamId = null, reducedMotion }) => {
+export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live, teamsById, myTeamId = null, reducedMotion, squads = NO_SQUADS }) => {
   const V = useTournamentVisuals();
   const stage = live.flow?.stage ?? 'setup';
   const drawState = live.flow?.draw_state ?? null;
@@ -94,6 +112,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
   // Once a draw is finished: the fixtures reveal over the groups board / bracket (FixturesReveal).
   const fixtures = useFixturesRevealCue(live, showDraw);
+  const celebration = useCelebration(stage, live.flow?.celebrate_at);
 
   if (live.loading || !isTournamentScreenStage(stage)) return null;
 
@@ -136,7 +155,14 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   } else if (stage === 'group_stage' || stage === 'league') {
     body = <V.GroupsBoard {...props} />;
   } else if (stage === 'completed') {
-    body = <V.ChampionsBoard {...props} />;
+    // The Road to the Final while a celebration plays (every screen from flow.celebrate_at), then
+    // the champions board at rest. `key`: a replay (new celebrate_at) restarts it.
+    body =
+      celebration.startedAt !== null ? (
+        <V.RoadToFinal key={celebration.startedAt} {...props} startedAt={celebration.startedAt} squads={squads} onDone={celebration.done} />
+      ) : (
+        <V.ChampionsBoard {...props} />
+      );
   } else {
     // knockout, or a knockout draw without its state yet (the fixed bracket): the bracket.
     body = <V.BracketBoard {...props} />;
@@ -144,7 +170,12 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
 
   const fx = fixtures.cue;
   return (
-    <div className="tv-stage" data-tournament-stage={showDraw ? (state?.kind ?? stage) : stage} data-variant={variant}>
+    <div
+      className="tv-stage"
+      data-tournament-stage={showDraw ? (state?.kind ?? stage) : stage}
+      data-variant={variant}
+      data-celebrating={stage === 'completed' && celebration.startedAt !== null ? '' : undefined}
+    >
       {body}
       <AnimatePresence>
         {fx && (

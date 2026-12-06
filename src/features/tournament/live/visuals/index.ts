@@ -8,6 +8,8 @@ export { SharedChampionsBoard } from './ChampionsBoard';
 export { FixturesReveal } from './FixturesReveal';
 export { useFixturesRevealCue } from './FixturesRevealCue';
 export * from './FixturesRevealModel';
+export { SharedRoadToFinal } from './RoadToFinal';
+export { roadStoryOf, roadPlan, beatAt, roadElapsed, type RoadStory, type RoadPlan, type Beat as RoadBeat } from './road';
 export { Crest, asTeam, type TeamLike, type TeamsById } from './shared';
 export * from './model';
 export { drawPlan, DRAW_STEPS, type DrawStep } from './timing';

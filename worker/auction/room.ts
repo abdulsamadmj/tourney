@@ -31,10 +31,10 @@ import type { TournamentLiveData } from '../../src/lib/tournament/format/live';
 
 /** Auction ops that never change the tournament flow data, so a push reuses the cached part. */
 const HOT_AUCTION_OPS = new Set(['bid', 'sell', 'unsold', 'nominate', 'status', 'automation', 'requeue']);
-import type { DrawOp } from '../../src/lib/tournament/format/contract';
-import { drawOp } from '../../src/lib/tournament/format/flow';
+import type { CelebrateAction, DrawOp } from '../../src/lib/tournament/format/contract';
+import { celebrateOp, drawOp } from '../../src/lib/tournament/format/flow';
 import { cryptoRng } from '../../src/lib/tournament/format/rng';
-import { changesToStatements, loadFlowData } from '../format/flow';
+import { changesToStatements, flowFromRow, loadFlowData } from '../format/flow';
 import { fairPick } from '../../src/lib/fairRandom';
 import { nextAutoAction, type AutomationFields } from '../../src/lib/auction/clock';
 import type { Actor } from '../auth/session';
@@ -108,7 +108,9 @@ export type AuctionCommand =
   | { op: 'reveal_goto'; index: number }
   | { op: 'reveal_end' }
   // Tournament flow: live group / knockout draws (docs/design/TOURNAMENT_FORMAT.md section 4).
-  | { op: DrawOp; kind?: 'group' | 'knockout' };
+  | { op: DrawOp; kind?: 'group' | 'knockout' }
+  /** The Road to the Final: replay on every screen (play) or skip to the champions board. */
+  | { op: 'celebrate'; action: CelebrateAction };
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
 
@@ -337,6 +339,9 @@ export class AuctionRoom extends DurableObject<Env> {
         case 'draw_reset':
         case 'fixtures_replay':
           result = await this.draw(tournamentId, actor, cmd.op, cmd.kind);
+          break;
+        case 'celebrate':
+          result = await this.celebrate(tournamentId, actor, cmd.action);
           break;
         default:
           result = { ok: false, error: err(400, 'unknown_op', 'Unknown auction command') };
@@ -1100,6 +1105,19 @@ export class AuctionRoom extends DurableObject<Env> {
     const data = await loadFlowData(db, tournamentId);
     const now = new Date().toISOString();
     const result = drawOp(data, op, { kind }, { rng: cryptoRng, now, by: actor.userId, newId: () => crypto.randomUUID() });
+    if (!result.ok) return { ok: false, error: err(result.error.status as RuleError['status'], result.error.code, result.error.message) };
+    const statements = changesToStatements(db, tournamentId, result.changes, now);
+    if (statements.length) await db.batch(statements);
+    return { ok: true, data: result.data };
+  }
+
+  /** celebrate: replay the Road to the Final on every screen, or skip to the champions board. */
+  private async celebrate(tournamentId: string, actor: Actor, action: CelebrateAction): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can replay the celebration.') };
+    const db = this.env.DB;
+    const row = await db.prepare('SELECT * FROM tournament_flow WHERE tournament_id = ?').bind(tournamentId).first<Record<string, unknown>>();
+    const now = new Date().toISOString();
+    const result = celebrateOp({ flow: flowFromRow(row, tournamentId) }, action, { now });
     if (!result.ok) return { ok: false, error: err(result.error.status as RuleError['status'], result.error.code, result.error.message) };
     const statements = changesToStatements(db, tournamentId, result.changes, now);
     if (statements.length) await db.batch(statements);

@@ -245,7 +245,8 @@ export async function addEvent(c: Ctx, p: Record<string, string>): Promise<Respo
  * Completes the match. A level knockout match needs penalties (400 `penalties_required`; level
  * pens: 400 `penalties_level`), which decide the winner (src/lib/tournament/format/flow.ts
  * finalizeOutcome). The winner goes to next_match_id's slot, the loser to loser_next_match_id's slot
- * (third place). Finalising the final moves the flow to `completed`; the last league match too. The
+ * (third place). Finalising the final moves the flow to `completed` and starts the Road to the Final
+ * celebration (tournament_flow.celebrate_at = now); the last league match too. The
  * last group match leaves the stage at group_stage (the admin then starts the knockout draw).
  * `winner_team_id` (legacy) only names the winner of a level group match (no flow effect).
  */
@@ -286,7 +287,12 @@ export async function finalize(c: Ctx, p: Record<string, string>): Promise<Respo
     );
   }
   if (nextStage) {
-    stmts.push(db.prepare('UPDATE tournament_flow SET stage = ?, updated_at = ? WHERE tournament_id = ?').bind(nextStage, now, m.tournament_id));
+    // The final whistle starts the Road to the Final on every screen (celebrate_at).
+    stmts.push(
+      db
+        .prepare(`UPDATE tournament_flow SET stage = ?1, updated_at = ?2, celebrate_at = CASE WHEN ?1 = 'completed' THEN ?2 ELSE celebrate_at END WHERE tournament_id = ?3`)
+        .bind(nextStage, now, m.tournament_id),
+    );
   }
   await db.batch(stmts);
   notify(c, m.tournament_id, 'matches', 'finalized');

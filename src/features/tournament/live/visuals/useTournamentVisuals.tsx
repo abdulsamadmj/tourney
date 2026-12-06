@@ -6,6 +6,7 @@ import { SharedGroupsBoard } from './GroupsBoard';
 import { SharedBracketBoard } from './BracketBoard';
 import { SharedChampionsBoard } from './ChampionsBoard';
 import { FixturesReveal } from './FixturesReveal';
+import { SharedRoadToFinal } from './RoadToFinal';
 
 /** The shared design of every tournament dashboard screen. */
 export const SHARED_TOURNAMENT_VISUALS: Required<TournamentVisuals> = {
@@ -16,6 +17,7 @@ export const SHARED_TOURNAMENT_VISUALS: Required<TournamentVisuals> = {
   BracketBoard: SharedBracketBoard,
   ChampionsBoard: SharedChampionsBoard,
   FixturesReveal,
+  RoadToFinal: SharedRoadToFinal,
 };
 
 /**
@@ -33,5 +35,6 @@ export function useTournamentVisuals(): Required<TournamentVisuals> {
     BracketBoard: own.BracketBoard ?? SHARED_TOURNAMENT_VISUALS.BracketBoard,
     ChampionsBoard: own.ChampionsBoard ?? SHARED_TOURNAMENT_VISUALS.ChampionsBoard,
     FixturesReveal: own.FixturesReveal ?? SHARED_TOURNAMENT_VISUALS.FixturesReveal,
+    RoadToFinal: own.RoadToFinal ?? SHARED_TOURNAMENT_VISUALS.RoadToFinal,
   };
 }

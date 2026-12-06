@@ -5,7 +5,7 @@
  * (worker/format/flow.ts) and the offline demo store applies them to its slice, so both backends
  * follow exactly the same rules.
  */
-import type { DrawOp, DrawState, FormatConfig, GroupDrawPick, KnockoutDrawPick, TournamentFlow, TournamentStage } from './contract';
+import type { CelebrateAction, DrawOp, DrawState, FormatConfig, GroupDrawPick, KnockoutDrawPick, TournamentFlow, TournamentStage } from './contract';
 import type { PlannedMatch } from './fixtures';
 import { generateGroupFixtures, generateKnockoutMatches } from './fixtures';
 import { autoGroupPicks, groupsFromDraw, nextGroupPick, previewGroupPick, startGroupDraw, undoGroupPick } from './groupDraw';
@@ -58,7 +58,9 @@ export type FlowChange =
   | { type: 'delete_group_team'; group_id: string; team_id: string }
   /** Delete matches not live or completed: all, the group stage's, or the knockout ones. */
   | { type: 'delete_unplayed_matches'; scope: 'all' | 'group' | 'knockout' }
-  | { type: 'insert_matches'; matches: NewMatch[] };
+  | { type: 'insert_matches'; matches: NewMatch[] }
+  /** The Road to the Final celebration: (re)started at `at`, or skipped (null). */
+  | { type: 'celebrate'; at: string | null };
 
 export interface FlowError {
   status: number;
@@ -285,6 +287,17 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
     }
   }
   return fail(400, 'unknown_op', 'Unknown draw command');
+}
+
+/**
+ * `celebrate {action}`: the admin replays the Road to the Final on every screen (play: a new
+ * celebrate_at) or skips to the champions board (skip: celebrate_at null). Completed stage only.
+ */
+export function celebrateOp(d: Pick<FlowData, 'flow'>, action: CelebrateAction, ctx: Pick<FlowCtx, 'now'>): FlowResult {
+  if (action !== 'play' && action !== 'skip') return fail(400, 'bad_request', "action must be 'play' or 'skip'");
+  if (d.flow?.stage !== 'completed') return fail(409, 'wrong_stage', 'The Road to the Final plays once the tournament is completed.');
+  const at = action === 'play' ? ctx.now : null;
+  return { ok: true, changes: [{ type: 'celebrate', at }], data: { success: true, celebrate_at: at } };
 }
 
 const groupTeamInsert = (p: GroupDrawPick): FlowChange => ({ type: 'insert_group_team', group_id: p.group_id, team_id: p.team_id, position: p.position, pot: p.pot });

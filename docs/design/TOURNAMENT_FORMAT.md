@@ -99,3 +99,27 @@ fixtures grouped by stage with codes and placeholders.
 
 Owner rules: no ratings or stats in the visuals; team logos shown bare (never in a circle or box,
 max-width / max-height only, monogram fallback); uncluttered; mobile friendly.
+
+## 6. The Road to the Final (champions celebration)
+
+Owner (2026-12-06): "add a road to final proper animation starting from beginning: with good and
+proper animations like the squad reveal and randomizer animation". When the final (or the last
+league match) is finalised, `tournament_flow.celebrate_at` is set and **every screen** (big screen
+and captain phones) plays the champion's journey from that moment; a late joiner or a reload lands
+on the right beat, or on the champions board once it is over (never replayed without a new
+trigger). Admin console (Tournament panel, completed): **Play / Replay** and **Skip to champions**
+(AuctionRoom op `celebrate {action:'play'|'skip'}`; skip sets `celebrate_at` null), plus the beat
+playing now.
+
+Beats (`src/features/tournament/live/visuals/road.ts`, motion ~45 s for the owner's format,
+reduced motion ~25 s of stills with fades): cold open (title build, the champion as a silhouette,
+"8 teams · one champion") → the draw (their ball opens into "Group A · Position 1") → each group /
+league match (opponent flies in, score ticks, WIN / DRAW / LOSS stamp, points climb) → the final
+table (their row lifts to its place, "Top of Group A") → each knockout tie (face-off, score,
+shoot-out count-up, "Into the final") → the final (drum roll, score lands, final whistle, lights
+out) → champions (team-colour flood, crest slam, CHAMPIONS, paper, roar, strongest haptics for the
+winning captain) → the squad's team photo (cards fly in, captain last, camera flash) → the theme's
+champions board (runners-up, third). A road rail along the bottom fills stop by stop with W/D/L.
+Shared design picks up the theme's fonts, accent and stage ink; themes may override it
+(`TournamentVisuals.RoadToFinal`). Preview: `/dev/tournament?scene=completed&road=1` (beat buttons
+and a timeline scrubber in the panel; `&pens=1`, `&squad=n`, `&at=ms`).

@@ -22,9 +22,9 @@ import type {
   TournamentGroup,
   GroupTeam,
 } from '@/types/database.types';
-import type { DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
+import type { CelebrateAction, DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
 import type { Lineup } from '@/lib/matchday/contract';
-import { drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
+import { celebrateOp, drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
 import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
 import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
 import { cardPoints } from '@/lib/tournament/format/standings';
@@ -1147,7 +1147,18 @@ function applyDemoFlowChanges(s: LocalSlice, changes: readonly FlowChange[], now
   for (const c of changes) {
     switch (c.type) {
       case 'flow':
-        s.flow = { tournament_id: tid, stage: c.stage, draw_state: c.draw_state, updated_at: now, lots: c.lots === undefined ? s.flow?.lots ?? null : c.lots };
+        s.flow = {
+          tournament_id: tid,
+          stage: c.stage,
+          draw_state: c.draw_state,
+          updated_at: now,
+          lots: c.lots === undefined ? s.flow?.lots ?? null : c.lots,
+          // Leaving the completed stage drops the celebration (like the Worker's upsert).
+          celebrate_at: c.stage === 'completed' ? s.flow?.celebrate_at ?? null : null,
+        };
+        break;
+      case 'celebrate':
+        if (s.flow) s.flow = { ...s.flow, celebrate_at: c.at, updated_at: now };
         break;
       case 'delete_groups':
         s.groups = [];
@@ -1256,7 +1267,8 @@ function demoFinalize(
     fill(m.next_match_id, m.next_match_slot, winner);
     fill(m.loser_next_match_id, m.loser_next_match_slot, out.loser);
   }
-  if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now };
+  // The final whistle starts the Road to the Final on every screen (celebrate_at), like the Worker.
+  if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now, ...(nextStage === 'completed' ? { celebrate_at: now } : {}) };
 }
 
 /** A team with its squad (members[].player), for match rows (the scorer lists them). */
@@ -2689,6 +2701,19 @@ const legacyDataService = {
     demoRequireAdmin('run the draws');
     const now = new Date().toISOString();
     const r = drawOp(demoFlowData(s), op, body, { rng: cryptoRng, now, by: 'admin', newId: newLocalId });
+    if (!r.ok) throw new LocalDemoError(r.error.status, r.error.code, r.error.message);
+    applyDemoFlowChanges(s, r.changes, now);
+    localStore.saveToStorage(s);
+    return r.data;
+  },
+
+  /** The Road to the Final: replay it on every screen (play) or skip to the champions board (skip). */
+  async celebrateCommand(tournamentId: string, action: CelebrateAction): Promise<Record<string, unknown>> {
+    if (isSupabaseConfigured()) throw new Error('The celebration needs the Cloudflare backend.');
+    const s = localStore.slice(tournamentId);
+    demoRequireAdmin('replay the celebration');
+    const now = new Date().toISOString();
+    const r = celebrateOp(demoFlowData(s), action, { now });
     if (!r.ok) throw new LocalDemoError(r.error.status, r.error.code, r.error.message);
     applyDemoFlowChanges(s, r.changes, now);
     localStore.saveToStorage(s);

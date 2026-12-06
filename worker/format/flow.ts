@@ -48,6 +48,7 @@ export function flowFromRow(row: Row | null | undefined, tournamentId: string): 
     draw_state: parseJson<DrawState>(row.draw_state),
     updated_at: String(row.updated_at ?? ''),
     lots: parseJson<string[]>(row.lots),
+    celebrate_at: (row.celebrate_at as string | null | undefined) ?? null,
   };
 }
 
@@ -128,7 +129,8 @@ export function changesToStatements(db: D1Database, tournamentId: string, change
             db
               .prepare(
                 `INSERT INTO tournament_flow (tournament_id, stage, draw_state, updated_at) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (tournament_id) DO UPDATE SET stage = excluded.stage, draw_state = excluded.draw_state, updated_at = excluded.updated_at`,
+                 ON CONFLICT (tournament_id) DO UPDATE SET stage = excluded.stage, draw_state = excluded.draw_state, updated_at = excluded.updated_at,
+                   celebrate_at = CASE WHEN excluded.stage = 'completed' THEN tournament_flow.celebrate_at ELSE NULL END`,
               )
               .bind(tournamentId, c.stage, state, now),
           );
@@ -138,13 +140,17 @@ export function changesToStatements(db: D1Database, tournamentId: string, change
               .prepare(
                 `INSERT INTO tournament_flow (tournament_id, stage, draw_state, lots, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT (tournament_id) DO UPDATE SET stage = excluded.stage, draw_state = excluded.draw_state,
-                   lots = excluded.lots, updated_at = excluded.updated_at`,
+                   lots = excluded.lots, updated_at = excluded.updated_at,
+                   celebrate_at = CASE WHEN excluded.stage = 'completed' THEN tournament_flow.celebrate_at ELSE NULL END`,
               )
               .bind(tournamentId, c.stage, state, c.lots ? JSON.stringify(c.lots) : null, now),
           );
         }
         break;
       }
+      case 'celebrate':
+        out.push(db.prepare('UPDATE tournament_flow SET celebrate_at = ?1, updated_at = ?2 WHERE tournament_id = ?3').bind(c.at, now, tournamentId));
+        break;
       case 'delete_groups':
         out.push(
           db.prepare('DELETE FROM group_teams WHERE group_id IN (SELECT id FROM tournament_groups WHERE tournament_id = ?1)').bind(tournamentId),

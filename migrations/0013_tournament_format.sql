@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS tournament_flow (
     draw_state TEXT,
     -- JSON: the recorded drawing of lots (team ids, best first) for the 'lots' tiebreaker.
     lots TEXT,
+    -- When the "Road to the Final" celebration was (re)started (ISO time): every screen plays it from
+    -- this moment (late joiners jump in). Set when the final is finalised and by the admin's replay;
+    -- NULL = show the champions board at rest (skipped, or never played).
+    celebrate_at TEXT,
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 ) STRICT;
 
