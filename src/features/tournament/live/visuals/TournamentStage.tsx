@@ -1,0 +1,132 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
+import type { DrawState, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
+import './tournament.css';
+import { useTournamentVisuals } from './useTournamentVisuals';
+import { detectNewDrawPicks, drawPickKey, rewindDraw, type AnyDrawPick } from './model';
+import type { TeamsById } from './shared';
+
+interface QueuedPick {
+  key: string;
+  pick: AnyDrawPick;
+  state: DrawState;
+}
+
+/**
+ * Watches the live draw for NEW picks (by seq, like the randomiser's packs). The first loaded
+ * snapshot only marks what is there as seen, so a reload never replays a pick; afterwards each new
+ * pick is queued and revealed in seq order. An undone pick still waiting is dropped.
+ */
+export function useDrawQueue(loading: boolean, state: DrawState | null) {
+  const seen = useRef<Set<string> | null>(null);
+  const [queue, setQueue] = useState<QueuedPick[]>([]);
+  useEffect(() => {
+    if (loading) return;
+    const { seen: next, fresh } = detectNewDrawPicks(seen.current, state);
+    seen.current = next;
+    setQueue(q => {
+      let out = q;
+      if (state) {
+        const present = new Set((state.picks as AnyDrawPick[]).map(p => drawPickKey(state, p)));
+        const kept = out.filter(x => x.state.kind !== state.kind || x.state.started_at !== state.started_at || present.has(x.key));
+        if (kept.length !== out.length) out = kept;
+      }
+      if (fresh.length && state) {
+        const have = new Set(out.map(x => x.key));
+        const add = fresh.map(pick => ({ key: drawPickKey(state, pick), pick, state })).filter(x => !have.has(x.key));
+        if (add.length) out = [...out, ...add];
+      }
+      return out;
+    });
+  }, [loading, state]);
+  const shift = (key: string) => setQueue(q => q.filter(x => x.key !== key));
+  return { queue, shift };
+}
+
+export interface TournamentStageProps {
+  variant: 'stage' | 'phone';
+  live: Pick<TournamentLive, 'loading' | 'flow' | 'format' | 'groups' | 'standings' | 'matches'>;
+  teamsById: TeamsById;
+  /** Captain phone: the viewer's team (highlighted, haptics on its picks). */
+  myTeamId?: string | null;
+  reducedMotion: boolean;
+}
+
+/** Stages this switcher draws (anything else, e.g. `setup`, renders nothing). */
+export const isTournamentScreenStage = (stage: string | null | undefined): boolean =>
+  stage === 'group_draw' || stage === 'group_stage' || stage === 'knockout_draw' || stage === 'knockout' || stage === 'league' || stage === 'completed';
+
+/**
+ * The tournament dashboard after the auction, by `flow.stage`: a live draw (the board, and the
+ * reveal of each new pick over it), the groups board, the bracket, the champions. Every screen is
+ * the active theme's version when it has one (useTournamentVisuals). Fills its parent (the big
+ * screen gives it the viewport; the captain page its content area). Renders nothing in `setup`.
+ */
+export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live, teamsById, myTeamId = null, reducedMotion }) => {
+  const V = useTournamentVisuals();
+  const stage = live.flow?.stage ?? 'setup';
+  const drawState = live.flow?.draw_state ?? null;
+  const inDraw = (stage === 'group_draw' || stage === 'knockout_draw') && drawState !== null;
+  // The last draw stays on screen until its queued reveals have played (a draw finished in a hurry).
+  const lastDraw = useRef<DrawState | null>(null);
+  if (inDraw) lastDraw.current = drawState;
+  const { queue, shift } = useDrawQueue(live.loading, inDraw ? drawState : null);
+  const showDraw = inDraw || (queue.length > 0 && lastDraw.current !== null);
+  const state = inDraw ? drawState : showDraw ? lastDraw.current : drawState;
+
+  const hiddenKeys = useMemo(() => new Set(queue.map(q => q.key)), [queue]);
+  const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
+
+  if (live.loading || !isTournamentScreenStage(stage)) return null;
+
+  const props: StageBoardProps = {
+    variant,
+    stage,
+    state: shown,
+    groups: live.groups,
+    standings: live.standings,
+    matches: live.matches,
+    teamsById,
+    format: live.format,
+    myTeamId,
+    reducedMotion,
+  };
+
+  let body: React.ReactNode;
+  if (showDraw && shown) {
+    const head = queue[0] ?? null;
+    const Reveal = head?.state.kind === 'knockout_draw' ? V.KnockoutDrawReveal : V.GroupDrawReveal;
+    body = (
+      <>
+        <V.DrawBoard {...props} />
+        <AnimatePresence>
+          {head && (
+            <Reveal
+              key={head.key}
+              variant={variant}
+              pick={head.pick}
+              state={head.state}
+              teamsById={teamsById}
+              myTeamId={myTeamId}
+              reducedMotion={reducedMotion}
+              onDone={() => shift(head.key)}
+            />
+          )}
+        </AnimatePresence>
+      </>
+    );
+  } else if (stage === 'group_stage' || stage === 'league') {
+    body = <V.GroupsBoard {...props} />;
+  } else if (stage === 'completed') {
+    body = <V.ChampionsBoard {...props} />;
+  } else {
+    // knockout, or a knockout draw without its state yet (the fixed bracket): the bracket.
+    body = <V.BracketBoard {...props} />;
+  }
+
+  return (
+    <div className="tv-stage" data-tournament-stage={showDraw ? (state?.kind ?? stage) : stage} data-variant={variant}>
+      {body}
+    </div>
+  );
+};
