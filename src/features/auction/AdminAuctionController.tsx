@@ -379,7 +379,7 @@ export const AdminAuctionController: React.FC = () => {
 
   const status = auction?.status ?? 'pending';
   const next: NextAction =
-    !auction || status === 'completed' || phase !== 'auction'
+    !auction || status === 'completed' || phase !== 'auction' || tStage !== 'setup'
       ? null
       : status === 'paused'
         ? 'resume'
