@@ -58,6 +58,26 @@ interface Fly {
  * SFX, haptics on the captain's phone (strong for their own team). Reduced motion: the result at
  * once, then the board. Calls onDone when it has played.
  */
+type Box = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
+
+/** The box is (mostly) inside the viewport. */
+export function inViewport(r: Box, vw = window.innerWidth, vh = window.innerHeight): boolean {
+  const cx = r.left + r.width / 2;
+  const cy = r.top + r.height / 2;
+  return r.width > 0 && r.height > 0 && cx >= 0 && cx <= vw && cy >= 0 && cy <= vh;
+}
+
+/** A box of `size`'s dimensions centred on the part of `board` inside the viewport. */
+export function visibleCentre(board: Box, size: Box, vw = window.innerWidth, vh = window.innerHeight): Box {
+  const left = Math.max(0, board.left);
+  const top = Math.max(0, board.top);
+  const right = Math.min(vw, board.left + board.width);
+  const bottom = Math.min(vh, board.top + board.height);
+  const cx = right > left ? (left + right) / 2 : vw / 2;
+  const cy = bottom > top ? (top + bottom) / 2 : vh / 2;
+  return { left: cx - size.width / 2, top: cy - size.height / 2, width: size.width, height: size.height };
+}
+
 export const DrawRevealCore: React.FC<DrawRevealCoreProps> = props => {
   const { variant, reducedMotion: reduced, pickKey, team, mine, tag, label, balls, slotMain, slotSub, kicker, sub, target, forced } = props;
   const [step, setStep] = useState<DrawStep>(reduced ? 'slot' : 'shake');
@@ -102,7 +122,16 @@ export const DrawRevealCore: React.FC<DrawRevealCoreProps> = props => {
     });
   }, [step, pickKey, sound, variant, mine, forced, reduced]);
 
-  // The flight: from the crest's place on the show to its slot on the board.
+  // While the show still covers the board, bring the target slot into view (the phone board
+  // scrolls): the crest then flies to a slot the viewer can see, and the board is left showing it.
+  useEffect(() => {
+    if (step !== 'slot' && !(reduced && step === 'fly')) return;
+    const slot = document.querySelector<HTMLElement>(`[data-draw-slot="${CSS.escape(target)}"]`);
+    if (slot && !inViewport(slot.getBoundingClientRect())) slot.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+  }, [step, target, reduced]);
+
+  // The flight: from the crest's place on the show to its slot on the board (or, when the slot
+  // still cannot be seen, to the middle of the visible board).
   useLayoutEffect(() => {
     if (reduced) {
       if (drawAtLeast(step, 'fly')) setLeaving(true);
@@ -116,14 +145,16 @@ export const DrawRevealCore: React.FC<DrawRevealCoreProps> = props => {
       setFly({ x: 0, y: 0, scale: 0.2, hit: null });
       return;
     }
-    const a = anchor.getBoundingClientRect();
     const b = me.getBoundingClientRect();
+    const seen = inViewport(anchor.getBoundingClientRect());
+    const board = document.querySelector<HTMLElement>('[data-tournament-board]');
+    const a = seen || !board ? anchor.getBoundingClientRect() : visibleCentre(board.getBoundingClientRect(), anchor.getBoundingClientRect());
     const size = Math.max(16, Math.min(a.width, a.height));
     setFly({
       x: a.left + a.width / 2 - (b.left + b.width / 2),
       y: a.top + a.height / 2 - (b.top + b.height / 2),
       scale: Math.max(0.05, size / Math.max(1, b.height)),
-      hit: slot ? (({ left, top, width, height }) => ({ left, top, width, height }))(slot.getBoundingClientRect()) : null,
+      hit: slot && seen ? (({ left, top, width, height }) => ({ left, top, width, height }))(slot.getBoundingClientRect()) : null,
     });
   }, [step, target, reduced]);
 

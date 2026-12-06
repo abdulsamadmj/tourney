@@ -101,3 +101,49 @@ describe('badgeTone', () => {
   it('dark artwork on transparent', () => expect(badgeTone([...px(30, [20, 20, 60, 255]), ...px(70, [255, 255, 255, 0])])).toBe('dark'));
   it('empty image', () => expect(badgeTone([])).toBe('dark'));
 });
+
+describe('tone of a badge loaded on screen (no preloader)', () => {
+  /** A fake 2D canvas whose pixels are `fill` (RGBA) on `cover` of the area, transparent elsewhere. */
+  function fakeCanvas(fill: [number, number, number, number], cover: number) {
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        drawImage: () => {},
+        getImageData: (_x: number, _y: number, w: number, h: number) => {
+          const data = new Uint8ClampedArray(w * h * 4);
+          const n = Math.floor(w * h * cover);
+          for (let i = 0; i < n; i++) data.set(fill, i * 4);
+          return { data };
+        },
+      }),
+    };
+    vi.stubGlobal('document', { createElement: () => canvas });
+    return { mockRestore: () => vi.unstubAllGlobals() };
+  }
+  const img = { naturalWidth: 420, naturalHeight: 720 } as HTMLImageElement;
+
+  it('white artwork on a transparent ground is light (the white SVG outline badge)', async () => {
+    const { noteBadgeImageLoaded } = await import('@/features/auction/live/teamBadge');
+    const spy = fakeCanvas([255, 255, 255, 255], 0.1);
+    noteBadgeImageLoaded('/samples/badges/blue-thunder.svg', img);
+    spy.mockRestore();
+    expect(resolveBadge(team('/samples/badges/blue-thunder.svg'))).toMatchObject({ kind: 'logo', tone: 'light', aspect: 420 / 720 });
+  });
+
+  it('nothing drawn yet: tone unknown (default dark), a later load can still decide; a known tone is kept', async () => {
+    const { noteBadgeImageLoaded } = await import('@/features/auction/live/teamBadge');
+    let spy = fakeCanvas([0, 0, 0, 0], 1);
+    noteBadgeImageLoaded('/x.svg', img);
+    spy.mockRestore();
+    expect(resolveBadge(team('/x.svg'))).toMatchObject({ tone: 'dark' });
+    spy = fakeCanvas([250, 250, 250, 255], 0.2);
+    noteBadgeImageLoaded('/x.svg', img);
+    spy.mockRestore();
+    expect(resolveBadge(team('/x.svg'))).toMatchObject({ tone: 'light' });
+    spy = fakeCanvas([10, 10, 10, 255], 0.2);
+    noteBadgeImageLoaded('/x.svg', img);
+    spy.mockRestore();
+    expect(resolveBadge(team('/x.svg'))).toMatchObject({ tone: 'light' });
+  });
+});

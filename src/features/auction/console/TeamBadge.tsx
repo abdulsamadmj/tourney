@@ -1,6 +1,6 @@
 import React from 'react';
 import type { Team } from '@/types/database.types';
-import { markBadgeFailed, markBadgeLoaded, useResolvedBadge, type ResolvedBadge } from '../live/teamBadge';
+import { markBadgeFailed, noteBadgeImageLoaded, useResolvedBadge, type ResolvedBadge } from '../live/teamBadge';
 
 type BadgeTeam = (Pick<Team, 'name'> & { logo_url?: string | null }) | null | undefined;
 
@@ -33,10 +33,7 @@ export const BadgeImage: React.FC<{ badge: Extract<ResolvedBadge, { kind: 'logo'
     decoding="async"
     data-tone={badge.tone}
     style={style}
-    onLoad={e => {
-      const img = e.currentTarget;
-      markBadgeLoaded(badge.src, img.naturalWidth && img.naturalHeight ? { aspect: img.naturalWidth / img.naturalHeight } : {});
-    }}
+    onLoad={e => noteBadgeImageLoaded(badge.src, e.currentTarget)}
     onError={() => markBadgeFailed(badge.src)}
   />
 );

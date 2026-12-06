@@ -137,18 +137,35 @@ export function badgeTone(pixels: ArrayLike<number>): BadgeTone {
 
 function readTone(img: HTMLImageElement): BadgeTone | undefined {
   try {
-    const size = 24;
+    // Thin white strokes (an SVG outline badge) need enough pixels to register: 48 px.
+    const size = 48;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return undefined;
     ctx.drawImage(img, 0, 0, size, size);
-    return badgeTone(ctx.getImageData(0, 0, size, size).data);
+    const pixels = ctx.getImageData(0, 0, size, size).data;
+    // Nothing drawn (an SVG not rendered yet): unknown, so a later read can still decide.
+    let visible = false;
+    for (let i = 3; i < pixels.length && !visible; i += 4) visible = pixels[i] >= 26;
+    return visible ? badgeTone(pixels) : undefined;
   } catch {
     // Cross-origin image without CORS headers: the canvas is tainted, keep the default tone.
     return undefined;
   }
+}
+
+/**
+ * A badge <img> on screen finished loading: record it with its aspect and, when no preloader has
+ * read it yet (pages without useBadgePreload, the dev preview), its tone, so white artwork gets
+ * the light-tone treatment everywhere and not only on the screens that preload.
+ */
+export function noteBadgeImageLoaded(url: string | null | undefined, img: HTMLImageElement) {
+  if (!url) return;
+  const aspect = img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : undefined;
+  const known = records.get(url)?.tone;
+  markBadgeLoaded(url, { aspect, tone: known ? undefined : readTone(img) });
 }
 
 // ------------------------------------------------------------------------------------- preload
