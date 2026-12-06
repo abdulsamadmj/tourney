@@ -1,18 +1,98 @@
 import React, { useEffect, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Match, Team, TournamentSettings } from '@/types/database.types';
+import type { Team, TournamentSettings } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Plus, Wand2 } from 'lucide-react';
+import { Pencil, Plus, Wand2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
+import { FixtureList } from '@/features/tournament/bracket/FixtureList';
+import { codeTitle, formatSummary, resolveFormat, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
+import { fromLocalInput, toLocalInput, updateMatchSchedule } from '@/features/tournament/admin/matchSchedule';
+
+/** Pitch names of the format (default "Turf n"). */
+function pitchNames(pitches: number, names?: string[]): string[] {
+  return Array.from({ length: Math.max(1, pitches) }, (_, i) => names?.[i]?.trim() || `Turf ${i + 1}`);
+}
+
+/** Edit one match's kick-off time and pitch. */
+const EditKickoffDialog: React.FC<{ match: FormatMatch | null; pitches: string[]; onClose: () => void; onSaved: () => void }> = ({ match, pitches, onClose, onSaved }) => {
+  const [when, setWhen] = useState('');
+  const [venue, setVenue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (match) {
+      setWhen(toLocalInput(match.scheduled_at));
+      setVenue(match.venue || pitches[0]);
+      setProblem(null);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [match?.id]);
+  const save = async () => {
+    if (!match) return;
+    try {
+      setBusy(true);
+      setProblem(null);
+      await updateMatchSchedule(match.id, { scheduled_at: fromLocalInput(when), venue: venue.trim() || pitches[0] });
+      onSaved();
+      onClose();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const title = match ? codeTitle(match.code) ?? `Match ${match.match_number}` : 'Match';
+  return (
+    <Modal isOpen={!!match} onClose={onClose} title={`Kick-off · ${title}`} maxWidth="sm">
+      <div className="space-y-3 text-sm">
+        {match && (
+          <p className="text-muted">
+            {sideName(match, 'home')} v {sideName(match, 'away')}
+          </p>
+        )}
+        <label className="block">
+          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Kick-off</span>
+          <input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} className="tf-input w-full font-mono" data-testid="kickoff-input" />
+        </label>
+        <label className="block">
+          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Pitch</span>
+          <input list="pitch-names" value={venue} onChange={e => setVenue(e.target.value)} className="tf-input w-full" data-testid="venue-input" />
+          <datalist id="pitch-names">
+            {pitches.map(p => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
+        </label>
+        {problem && (
+          <p className="text-xs text-bad" role="alert">
+            {problem}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" onClick={() => void save()} isLoading={busy} data-testid="kickoff-save">
+            Save
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+};
 
 export const AdminFixturesPage: React.FC = () => {
-  const path = useTournamentPath();
+  const { tournament: ctxTournament, settings: ctxSettings, path } = useTournament();
+  const live = useTournamentLive(ctxTournament.id);
+  const format = resolveFormat(live, ctxSettings);
+  const pitches = pitchNames(format.schedule.pitches, format.schedule.pitchNames);
   const { success, error } = useToast();
-  const [matches, setMatches] = useState<Match[]>([]);
+  const [matches, setMatches] = useState<FormatMatch[]>([]);
+  const [editing, setEditing] = useState<FormatMatch | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -22,21 +102,20 @@ export const AdminFixturesPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [homeTeamId, setHomeTeamId] = useState('');
   const [awayTeamId, setAwayTeamId] = useState('');
-  const [stage, setStage] = useState<'group' | 'semi_final' | 'final'>('group');
+  const [stage, setStage] = useState<'group' | 'quarter_final' | 'semi_final' | 'third_place' | 'final'>('group');
   const [scheduledAt, setScheduledAt] = useState('');
   const [venue, setVenue] = useState('Turf 1');
   const [isKnockout, setIsKnockout] = useState(false);
 
   const loadData = async () => {
     try {
-      setLoading(true);
       const { tournament, settings: s } = await dataService.getTournament();
       setSettings(s);
       const [matchesData, teamsData] = await Promise.all([
         dataService.getMatches(tournament.id),
         dataService.getTeams(tournament.id),
       ]);
-      setMatches(matchesData);
+      setMatches(matchesData as FormatMatch[]);
       setTeams(teamsData);
     } catch (err: any) {
       error('Failed to load fixtures', err.message);
@@ -58,19 +137,18 @@ export const AdminFixturesPage: React.FC = () => {
 
     try {
       setIsGenerating(true);
-      const todayStr = new Date().toISOString().split('T')[0];
-      const startDateTime = `${todayStr}T10:00:00`;
+      const startDateTime = format.schedule.start || `${ctxTournament.tournament_date || new Date().toISOString().split('T')[0]}T${(ctxTournament.start_time || '10:00').slice(0, 5)}:00`;
 
       await dataService.generateSequentialFixtures(
         settings.tournament_id,
-        settings.format,
+        'round_robin',
         startDateTime,
-        settings.match_duration_minutes,
-        settings.break_duration_minutes + settings.default_time_between_matches_minutes,
-        'Turf 1'
+        format.schedule.matchMinutes,
+        format.schedule.breakMinutes,
+        pitches[0]
       );
 
-      success('Fixtures Generated', 'Sequential single-turf schedule created successfully.');
+      success('Fixtures generated', 'Every team plays every other team once.');
       loadData();
     } catch (err: any) {
       error('Generation Failed', err.message);
@@ -96,7 +174,7 @@ export const AdminFixturesPage: React.FC = () => {
         match_number: matches.length + 1,
         scheduled_at: scheduledAt || new Date().toISOString(),
         venue,
-        is_knockout: isKnockout,
+        is_knockout: isKnockout || stage !== 'group',
       });
 
       success('Fixture Created', 'Match added to tournament schedule.');
@@ -118,84 +196,88 @@ export const AdminFixturesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* Header row: title and the one primary action */}
+      {/* Header row: title and the actions */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">
-            Fixtures & Sequential Scheduler
-          </h1>
-          <p className="text-xs sm:text-sm text-muted mt-1">
-            Single-turf sequential match ordering with automatic knockout slot progression.
+        <div className="min-w-0">
+          <h1 className="tf-page-title font-display text-ink text-2xl font-bold tracking-tight">Fixtures</h1>
+          <p className="text-xs sm:text-sm text-muted mt-1" data-testid="fixtures-format-summary">
+            {formatSummary(format, teams.length)}
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            onClick={handleGenerateFixtures}
-            isLoading={isGenerating}
-            className="text-xs font-display"
-          >
-            <Wand2 className="w-4 h-4" />
-            Auto-Generate Sequential Schedule
-          </Button>
-
-          <Button variant="primary" onClick={() => setIsAddModalOpen(true)} className="text-xs font-display">
+          {format.type === 'league' && matches.length === 0 && (
+            <Button variant="secondary" onClick={handleGenerateFixtures} isLoading={isGenerating} className="text-xs font-display">
+              <Wand2 className="w-4 h-4" />
+              Generate league fixtures
+            </Button>
+          )}
+          <Button variant="quiet" onClick={() => setIsAddModalOpen(true)} className="text-xs font-display">
             <Plus className="w-4 h-4" />
-            Add Match
+            Add match
           </Button>
         </div>
       </div>
 
-      {/* Scheduler settings strip */}
+      {/* Schedule strip */}
       <div className="tf-panel grid grid-cols-2 sm:grid-cols-4 divide-x divide-line">
-        <div className="tf-stat px-5 py-3">
-          <div className="font-display text-2xl font-bold text-ink tabular-nums leading-none">
-            {settings?.match_duration_minutes || 20}
-            <span className="text-xs font-mono text-muted ml-1">min</span>
+        {[
+          [format.schedule.matchMinutes, 'min', 'Match'],
+          [format.schedule.breakMinutes, 'min', 'Break'],
+          [pitches.length, pitches.length === 1 ? 'pitch' : 'pitches', 'Played on'],
+        ].map(([n, unit, label]) => (
+          <div key={label} className="tf-stat px-5 py-3">
+            <div className="font-display text-2xl font-bold text-ink tabular-nums leading-none">
+              {n}
+              <span className="text-xs font-mono text-muted ml-1">{unit}</span>
+            </div>
+            <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">{label}</div>
           </div>
-          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
-            Match Duration
-          </div>
-        </div>
-        <div className="tf-stat px-5 py-3">
-          <div className="font-display text-2xl font-bold text-ink tabular-nums leading-none">
-            {settings?.default_time_between_matches_minutes || 10}
-            <span className="text-xs font-mono text-muted ml-1">min</span>
-          </div>
-          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
-            Interval Gap
-          </div>
-        </div>
-        <div className="tf-stat px-5 py-3">
-          <div className="font-display text-2xl font-bold text-ink uppercase leading-none">
-            {settings?.format.replace('_', ' ')}
-          </div>
-          <div className="mt-1.5 text-[11px] font-display font-bold uppercase tracking-wider text-muted">
-            Format
-          </div>
-        </div>
-        <div className="px-5 py-3 flex items-center">
-          <Link to={path('/admin/matches')} className="text-ink font-bold text-xs flex items-center gap-1 underline decoration-accent decoration-2 underline-offset-4">
-            Open Live Match Scorer Console →
+        ))}
+        <div className="px-5 py-3 flex flex-col justify-center gap-1.5">
+          <Link to={path('/admin/matches')} className="text-ink font-bold text-xs underline decoration-accent decoration-2 underline-offset-4">
+            Match scorer →
+          </Link>
+          <Link to={path('/admin/settings')} className="text-muted text-xs underline underline-offset-4">
+            Format & schedule
           </Link>
         </div>
       </div>
 
-      {/* Fixtures List */}
-      <div className="space-y-3">
-        {matches.map((match) => (
-          <div key={match.id} className="relative group">
-            <Scoreboard match={match} />
-          </div>
-        ))}
+      <FixtureList
+        matches={matches}
+        groups={live.groups}
+        league={format.type === 'league'}
+        aside={m =>
+          m.status === 'completed' ? null : (
+            <button
+              type="button"
+              className="tf-btn tf-btn-quiet tf-btn-sm !h-9 !px-2"
+              onClick={() => setEditing(m)}
+              aria-label={`Edit kick-off of ${codeTitle(m.code) ?? `match ${m.match_number}`}`}
+              title="Edit kick-off and pitch"
+              data-testid="edit-kickoff"
+            >
+              <Pencil className="h-4 w-4" />
+            </button>
+          )
+        }
+        empty={
+          format.type === 'league' ? (
+            'No fixtures yet. Generate the league fixtures above.'
+          ) : (
+            <>
+              No fixtures yet. They are generated when you finish the {format.type === 'knockout' ? 'knockout' : 'group'} draw in the{' '}
+              <Link to={path('/admin/auction')} className="text-ink underline underline-offset-4">
+                console’s Tournament panel
+              </Link>
+              .
+            </>
+          )
+        }
+      />
 
-        {matches.length === 0 && (
-          <div className="tf-panel py-16 text-center text-muted text-sm">
-            No fixtures scheduled yet. Click "Auto-Generate Sequential Schedule" above to generate matches!
-          </div>
-        )}
-      </div>
+      <EditKickoffDialog match={editing} pitches={pitches} onClose={() => setEditing(null)} onSaved={() => void loadData()} />
 
       {/* MANUAL FIXTURE MODAL */}
       <Modal isOpen={isAddModalOpen} onClose={() => setIsAddModalOpen(false)} title="Create Match Fixture">
@@ -250,8 +332,10 @@ export const AdminFixturesPage: React.FC = () => {
                 onChange={(e) => setStage(e.target.value as any)}
                 className="tf-input w-full"
               >
-                <option value="group">Group Stage</option>
-                <option value="semi_final">Semi-Final</option>
+                <option value="group">Group stage</option>
+                <option value="quarter_final">Quarter-final</option>
+                <option value="semi_final">Semi-final</option>
+                <option value="third_place">Losers’ final</option>
                 <option value="final">Final</option>
               </select>
             </div>
