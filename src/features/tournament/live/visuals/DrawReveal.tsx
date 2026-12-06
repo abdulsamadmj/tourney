@@ -122,14 +122,6 @@ export const DrawRevealCore: React.FC<DrawRevealCoreProps> = props => {
     });
   }, [step, pickKey, sound, variant, mine, forced, reduced]);
 
-  // While the show still covers the board, bring the target slot into view (the phone board
-  // scrolls): the crest then flies to a slot the viewer can see, and the board is left showing it.
-  useEffect(() => {
-    if (step !== 'slot' && !(reduced && step === 'fly')) return;
-    const slot = document.querySelector<HTMLElement>(`[data-draw-slot="${CSS.escape(target)}"]`);
-    if (slot && !inViewport(slot.getBoundingClientRect())) slot.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
-  }, [step, target, reduced]);
-
   // The flight: from the crest's place on the show to its slot on the board (or, when the slot
   // still cannot be seen, to the middle of the visible board).
   useLayoutEffect(() => {

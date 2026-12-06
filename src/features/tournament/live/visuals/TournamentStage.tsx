@@ -3,7 +3,8 @@ import { AnimatePresence } from 'motion/react';
 import type { DrawState, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
 import './tournament.css';
 import { useTournamentVisuals } from './useTournamentVisuals';
-import { detectNewDrawPicks, drawPickKey, rewindDraw, type AnyDrawPick } from './model';
+import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawPick } from './model';
+import { inViewport } from './DrawReveal';
 import type { TeamsById } from './shared';
 
 interface QueuedPick {
@@ -75,6 +76,20 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   const state = inDraw ? drawState : showDraw ? lastDraw.current : drawState;
 
   const hiddenKeys = useMemo(() => new Set(queue.map(q => q.key)), [queue]);
+
+  // The phone board scrolls: while a reveal's show covers it, bring the slot the crest will fly to
+  // into view, for every theme's reveal (they all fly to `[data-draw-slot=<target>]`).
+  const headKey = queue[0]?.key ?? null;
+  const headPick = queue[0]?.pick ?? null;
+  useEffect(() => {
+    if (!headPick) return;
+    const target = isGroupPick(headPick) ? `${headPick.group_name}-${headPick.position}` : `${headPick.tie}-${headPick.side}`;
+    const t = window.setTimeout(() => {
+      const slot = document.querySelector<HTMLElement>(`[data-draw-slot="${CSS.escape(target)}"]`);
+      if (slot && !inViewport(slot.getBoundingClientRect())) slot.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' as ScrollBehavior });
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [headKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
 
   if (live.loading || !isTournamentScreenStage(stage)) return null;

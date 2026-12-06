@@ -81,7 +81,11 @@ export const AdminAuctionController: React.FC = () => {
   const auctionOver = phase === 'done' || auction?.status === 'completed';
   const showTournament = Boolean(tournamentId);
   const [midTab, setMidTab] = useState<'auto' | 'main' | 'tournament'>('auto');
-  const midShown: 'main' | 'tournament' = !showTournament ? 'main' : midTab === 'auto' ? (auctionOver || tStage !== 'setup' ? 'tournament' : 'main') : midTab;
+  // A reset of the group draw (back to setup) keeps the admin on the Tournament tab.
+  const flowSeen = useRef(false);
+  if (tStage !== 'setup') flowSeen.current = true;
+  const midShown: 'main' | 'tournament' =
+    !showTournament ? 'main' : midTab === 'auto' ? (auctionOver || tStage !== 'setup' || flowSeen.current ? 'tournament' : 'main') : midTab;
   const tPathOf = (sub: string) => (ctx ? ctx.path(sub) : sub);
   // The next player is a fair random draw (made by the server), never a fixed queue order.
   const poolLeft = live.upcoming.length;
