@@ -8,6 +8,7 @@ import { HammerNominatedIntro } from './NominatedIntro';
 import { hammerSfx } from './sfx';
 import { hammerRounds } from './rounds';
 import { hammerWrapped } from './wrapped';
+import { hammerTournament } from './tournament';
 
 /**
  * Hammer Price: the 3D track (docs/design/HAMMER_3D.md). A saleroom rostrum at night with a
@@ -34,6 +35,7 @@ const hammer: AuctionExperience = {
   sfx: hammerSfx,
   rounds: hammerRounds,
   wrapped: hammerWrapped,
+  tournament: hammerTournament,
 };
 
 export default hammer;
