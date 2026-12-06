@@ -2,8 +2,9 @@ import React from 'react';
 import type { Player, Team } from '@/types/database.types';
 import { PositionBadge, Tag } from './Badge';
 import { Crest, useCrestColors } from './Crest';
+import { useResolvedBadge } from '@/features/auction/live/teamBadge';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'>;
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
 
 interface PlayerCardProps {
   player: Player;
@@ -95,6 +96,9 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
   const { fill } = useCrestColors(team?.primary_color, team?.secondary_color);
   const hasPrice = price !== undefined && price !== null;
   const clubName = team?.name ?? teamName;
+  // A club badge goes in the card body, not on the team-tinted photo (it would vanish into its own
+  // colours there); the monogram crest keeps its corner on the photo.
+  const logoInBody = useResolvedBadge(team?.name ? { name: team.name, logo_url: team.logo_url } : null).kind === 'logo';
   const interactive = onClick
     ? {
         role: 'button' as const,
@@ -148,7 +152,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
           <span className="font-display font-extrabold text-[30px] leading-none tabular-nums">{player.rating}</span>
           <span className="tf-label !text-[9px] mt-1">OVR</span>
         </div>
-        {(team || teamName) && (
+        {(team || teamName) && !logoInBody && (
           <span className="absolute right-2.5 top-2.5 flex">
             <Crest team={team ?? { name: teamName }} size={30} />
           </span>
@@ -163,10 +167,15 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
               <span className="font-mono text-[11px] text-muted tabular-nums">#{player.player_number}</span>
             )}
           </span>
-          {badgeLabel && (
-            <Tag tone="muted" plain>
-              {badgeLabel}
-            </Tag>
+          {(badgeLabel || logoInBody) && (
+            <span className="flex items-center gap-2 ml-auto">
+              {badgeLabel && (
+                <Tag tone="muted" plain>
+                  {badgeLabel}
+                </Tag>
+              )}
+              {logoInBody && team && <Crest team={team} size={26} />}
+            </span>
           )}
         </div>
         <h4 className="font-display font-extrabold uppercase text-[21px] leading-[0.95] text-ink line-clamp-2 [overflow-wrap:anywhere]">
