@@ -18,9 +18,19 @@
  * 5. Phases (auctions.phase / phase_state, docs/design/ROUNDS_AND_REVEAL.md): the live auction,
  *    the turn-by-turn randomiser round ("open pack"), the squad reveal, done. Auction commands only
  *    run in 'auction'; automation is inert elsewhere. Pure turn rules: src/lib/auction/rounds.ts.
+ * 7. Tournament flow (docs/design/TOURNAMENT_FORMAT.md): the live group and knockout draws
+ *    (draw_start / draw_next / draw_auto / draw_undo / draw_end / draw_reset, admin only) run on the
+ *    same queue. Rules: src/lib/tournament/format/flow.ts (pure, shared with the demo store); each
+ *    command's writes (picks, group_teams, fixtures, tournament_flow) go in one D1 batch
+ *    (worker/format/flow.ts). Match writes from the Worker routes (notify 'matches') also push a
+ *    fresh snapshot, so standings and brackets update live.
  */
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot } from './snapshot';
+import type { DrawOp } from '../../src/lib/tournament/format/contract';
+import { drawOp } from '../../src/lib/tournament/format/flow';
+import { cryptoRng } from '../../src/lib/tournament/format/rng';
+import { changesToStatements, loadFlowData } from '../format/flow';
 import { fairPick } from '../../src/lib/fairRandom';
 import { nextAutoAction, type AutomationFields } from '../../src/lib/auction/clock';
 import type { Actor } from '../auth/session';
@@ -92,7 +102,9 @@ export type AuctionCommand =
   | { op: 'assign_player'; playerId: string; teamId: string; price: number }
   | { op: 'reveal_start'; order?: string[] }
   | { op: 'reveal_goto'; index: number }
-  | { op: 'reveal_end' };
+  | { op: 'reveal_end' }
+  // Tournament flow: live group / knockout draws (docs/design/TOURNAMENT_FORMAT.md section 4).
+  | { op: DrawOp; kind?: 'group' | 'knockout' };
 
 export type CommandResult = { ok: true; data: Record<string, unknown> } | { ok: false; error: RuleError };
 
@@ -171,7 +183,10 @@ export class AuctionRoom extends DurableObject<Env> {
   /** Called by the Worker after non-auction writes (matches, players, teams). */
   async notify(topic: Topic, reason: string, tournamentId?: string): Promise<number> {
     if (topic === 'auction' && tournamentId) return this.pushAuction(tournamentId, reason);
-    return this.broadcast(topic, reason);
+    const sent = this.broadcast(topic, reason);
+    // Match writes change standings and the bracket in the snapshot: push it too (tournament dashboard).
+    if (topic === 'matches' && tournamentId) return sent + (await this.pushAuction(tournamentId, `matches:${reason}`));
+    return sent;
   }
 
   /**
@@ -301,6 +316,14 @@ export class AuctionRoom extends DurableObject<Env> {
           break;
         case 'reveal_end':
           result = await this.revealEnd(tournamentId, actor);
+          break;
+        case 'draw_start':
+        case 'draw_next':
+        case 'draw_auto':
+        case 'draw_undo':
+        case 'draw_end':
+        case 'draw_reset':
+          result = await this.draw(tournamentId, actor, cmd.op, cmd.kind);
           break;
         default:
           result = { ok: false, error: err(400, 'unknown_op', 'Unknown auction command') };
@@ -1045,6 +1068,24 @@ export class AuctionRoom extends DurableObject<Env> {
     if (wrongPhase) return { ok: false, error: wrongPhase };
     await this.phaseWrite(auction.id, 'done', null, new Date().toISOString()).run();
     return { ok: true, data: { success: true, phase: 'done' } };
+  }
+
+  // ---------------------------------------------------------------- tournament flow (TOURNAMENT_FORMAT.md)
+
+  /**
+   * One draw command: the pure rules (src/lib/tournament/format/flow.ts drawOp) over the data read
+   * in one batch, fair randomness (cryptoRng = fairIndex), and every write in one D1 batch.
+   */
+  private async draw(tournamentId: string, actor: Actor, op: DrawOp, kind?: 'group' | 'knockout'): Promise<CommandResult> {
+    if (actor.role !== 'admin') return { ok: false, error: err(403, 'admin_only', 'Only admins can run the draws.') };
+    const db = this.env.DB;
+    const data = await loadFlowData(db, tournamentId);
+    const now = new Date().toISOString();
+    const result = drawOp(data, op, { kind }, { rng: cryptoRng, now, by: actor.userId, newId: () => crypto.randomUUID() });
+    if (!result.ok) return { ok: false, error: err(result.error.status as RuleError['status'], result.error.code, result.error.message) };
+    const statements = changesToStatements(db, tournamentId, result.changes, now);
+    if (statements.length) await db.batch(statements);
+    return { ok: true, data: result.data };
   }
 
   private async phaseRow(tournamentId: string): Promise<{ id: string; phase: AuctionPhase; state: AuctionPhaseState | null } | null> {

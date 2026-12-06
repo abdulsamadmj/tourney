@@ -662,7 +662,7 @@ describe('the owner format end to end (drawOp + finalize, as the server and demo
     expect(t.op('draw_start', { kind: 'group' })).toMatchObject({ ok: false, error: { code: 'invalid_format' } });
     const u = new Mem(OWNER_FORMAT);
     const d = { ...u.data(), auction: { phase: 'auction', current_player_id: 'p1' } };
-    expect(drawOp(d, 'draw_start', { kind: 'group' }, { rng: seededRng(1), now: new Date().toISOString(), by: null, newId: () => 'x' })).toMatchObject({ ok: false, error: { code: 'auction_busy' } });
+    expect(drawOp(d, 'draw_start', { kind: 'group' }, { rng: seededRng(1), now: new Date().toISOString(), by: null, newId: () => 'x' })).toMatchObject({ ok: false, error: { code: 'auction_running' } });
   });
 
   it('league: one drawn table, L-n codes, completed after the last match', () => {

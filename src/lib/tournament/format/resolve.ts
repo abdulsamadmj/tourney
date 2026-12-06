@@ -274,3 +274,26 @@ export function scheduleStart(f: FormatConfig, tournament?: { tournament_date?: 
   const time = tournament?.start_time && /^\d{2}:\d{2}/.test(tournament.start_time) ? tournament.start_time.slice(0, 5) : '09:00';
   return new Date(withZone(`${date}T${time}`, off));
 }
+
+/** The legacy tournament_settings columns, kept in step with the format on every format save. */
+export interface LegacyFormatColumns {
+  format: 'round_robin' | 'group_knockout' | 'straight_knockout';
+  num_groups: number;
+  teams_advancing_per_group: number;
+  points_win: number;
+  points_draw: number;
+  points_loss: number;
+  tie_breaker_rules: string[];
+}
+
+export function legacyFormatColumns(f: FormatConfig): LegacyFormatColumns {
+  return {
+    format: f.type === 'league' ? 'round_robin' : f.type === 'knockout' ? 'straight_knockout' : 'group_knockout',
+    num_groups: f.type === 'groups_knockout' ? f.groups : 1,
+    teams_advancing_per_group: Math.max(1, f.advancePerGroup),
+    points_win: f.points.win,
+    points_draw: f.points.draw,
+    points_loss: f.points.loss,
+    tie_breaker_rules: [...f.tiebreakers],
+  };
+}

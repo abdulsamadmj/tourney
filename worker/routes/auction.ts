@@ -55,8 +55,10 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 /**
  * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise
  *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end | undo_sale
- *   | assign_player; round_start..undo_sale: docs/design/ROUNDS_AND_REVEAL.md; assign_player puts a player on a team
- *   directly, no auction, see AuctionRoom.assignPlayer)
+ *   | assign_player | draw_start | draw_next | draw_auto | draw_undo | draw_end | draw_reset; round_start..undo_sale:
+ *   docs/design/ROUNDS_AND_REVEAL.md; assign_player puts a player on a team directly, no auction, see
+ *   AuctionRoom.assignPlayer; draw_*: the live group / knockout draws, docs/design/TOURNAMENT_FORMAT.md section 4,
+ *   draw_start takes { kind: 'group' | 'knockout' })
  * The Worker authenticates and scopes the actor to this tournament (scopedActor: owner /
  * co-admin -> 'admin', its captains -> 'captain', anyone else 403); the tournament's
  * AuctionRoom validates and writes, one command at a time.
@@ -132,6 +134,19 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
       break;
     case 'reveal_goto':
       cmd = { op: 'reveal_goto', index: int(body, 'index', { required: true, min: 0, max: 999 })! };
+      break;
+    case 'draw_start': {
+      const kind = body.kind;
+      if (kind !== 'group' && kind !== 'knockout') throw badRequest("kind must be 'group' or 'knockout'");
+      cmd = { op: 'draw_start', kind };
+      break;
+    }
+    case 'draw_next':
+    case 'draw_auto':
+    case 'draw_undo':
+    case 'draw_end':
+    case 'draw_reset':
+      cmd = { op: p.op };
       break;
     default:
       throw badRequest('Unknown auction command');

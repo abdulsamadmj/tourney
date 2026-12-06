@@ -282,8 +282,8 @@ const groupTeamInsert = (p: GroupDrawPick): FlowChange => ({ type: 'insert_group
 function auctionBusy(d: FlowData): FlowResult | null {
   const a = d.auction;
   if (!a) return null;
-  if (a.current_player_id) return fail(409, 'auction_busy', 'A player is in the auction ring. Finish the auction first.');
-  if (a.phase === 'randomiser' || a.phase === 'squad_reveal') return fail(409, 'auction_busy', 'End the randomiser round or the squad reveal first.');
+  if (a.current_player_id) return fail(409, 'auction_running', 'A player is in the auction ring. Finish the auction first.');
+  if (a.phase === 'randomiser' || a.phase === 'squad_reveal') return fail(409, 'auction_running', 'End the randomiser round or the squad reveal first.');
   return null;
 }
 

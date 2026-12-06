@@ -202,10 +202,13 @@ route('POST', '/api/webhooks/bridge/outbox/:donationId', funding.bridgeOutboxSen
 
 // Fixtures and matches
 route('GET', '/api/tournaments/:id/matches', matches.matches);
+// Tournament flow (docs/design/TOURNAMENT_FORMAT.md): stage, draw, groups, standings, compact matches
+route('GET', '/api/tournaments/:id/flow', matches.flow);
 route('POST', '/api/matches', matches.createMatch);
 route('POST', '/api/tournaments/:id/fixtures/generate', matches.generate);
 route('PATCH', '/api/matches/:id/status', matches.setStatus);
 route('PATCH', '/api/matches/:id/score', matches.setScore);
+route('PATCH', '/api/matches/:id/schedule', matches.setSchedule);
 route('POST', '/api/matches/:id/events', matches.addEvent);
 route('POST', '/api/matches/:id/finalize', matches.finalize);
 
