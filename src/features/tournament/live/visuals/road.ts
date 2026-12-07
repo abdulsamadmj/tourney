@@ -36,7 +36,7 @@ export interface RoadMatch {
   /** Shoot-out for / against the champion (level knockout match). */
   pens: { for: number; against: number } | null;
   result: RoadResult;
-  /** "Group A · Matchday 1", "Semi-final 1", "Final", "Matchday 4". */
+  /** "Group A · Round 1", "Semi-final 1", "Final", "Round 4". */
   label: string;
   /** Feed labels of the tie ("1A", "2B"), for "Winner Group A v Runner-up Group B". */
   sources: { mine: string | null; theirs: string | null };
@@ -136,7 +136,7 @@ export function roadStoryOf(input: StoryInput): RoadStory | null {
   const pts = format.points ?? { win: 3, draw: 1, loss: 0 };
   let total = 0;
   const groupMatches = groupRows.map((m, i) => {
-    const r = asRoadMatch(m, team, league ? `Matchday ${i + 1}` : group ? `Group ${group.name} · Matchday ${i + 1}` : `Matchday ${i + 1}`);
+    const r = asRoadMatch(m, team, league ? `Round ${i + 1}` : group ? `Group ${group.name} · Round ${i + 1}` : `Round ${i + 1}`);
     const before = total;
     total += r.result === 'W' ? pts.win : r.result === 'D' ? pts.draw : pts.loss;
     return { ...r, points: total, pointsBefore: before };
@@ -407,7 +407,7 @@ export function roadMoments(plan: RoadPlan, from: number): number[] {
 export interface RoadStop {
   key: string;
   kind: 'draw' | 'match' | 'table' | 'tie' | 'final';
-  /** Short label: "Draw", "MD1", "Table", "SF1", "Final". */
+  /** Short label: "Draw", "R1", "Table", "SF1", "Final". */
   label: string;
   result?: RoadResult;
   beat: number;
@@ -417,7 +417,7 @@ export function roadStops(story: RoadStory, plan: RoadPlan): RoadStop[] {
   const out: RoadStop[] = [];
   plan.beats.forEach((b, i) => {
     if (b.kind === 'draw') out.push({ key: 'draw', kind: 'draw', label: 'Draw', beat: i });
-    else if (b.kind === 'match') out.push({ key: `m${b.index}`, kind: 'match', label: `MD${b.index + 1}`, result: story.matches[b.index]?.result, beat: i });
+    else if (b.kind === 'match') out.push({ key: `m${b.index}`, kind: 'match', label: `R${b.index + 1}`, result: story.matches[b.index]?.result, beat: i });
     else if (b.kind === 'table') out.push({ key: 'table', kind: 'table', label: story.league ? 'Table' : `Group ${story.draw?.group ?? ''}`.trim(), beat: i });
     else if (b.kind === 'tie') {
       const m = story.ties[b.index];

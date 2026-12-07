@@ -38,9 +38,9 @@ plays it over the groups board / bracket on the big screen and captain phones.
   screen derives the same start, so a reload or late screen joins at the same beat; never mounted
   more than 5 min after the start. If the draw's last pick reveals are still playing, it starts after them.
 - **Beats** (group, owner's format, ~27 s): intro "The fixtures" (2.4 s) with the empty schedule
-  drawing in; per matchday the title slams in (1 s), then per fixture (1.3 s) the home side sweeps in
+  drawing in; per round the title ("Round 1") slams in (1 s), then per fixture (1.3 s) the home side sweeps in
   from the left and the away side from the right in their colours, they lock on the VS (flash, sparks,
-  shake, SFX, haptics), kick-off and pitch are stamped, the card whips into its matchday column;
+  shake, SFX, haptics), kick-off and pitch are stamped, the card whips into its round column;
   0.7 s hold; outro (4.2 s): the full schedule settles ("the fixtures are out"; on a captain's phone
   "your first match"), then the groups board. Knockout (~15 s): semi-finals, losers' final, the final
   (its own title), landing in a bracket whose lines draw in. Many fixtures shorten each card (min

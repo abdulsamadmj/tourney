@@ -371,6 +371,7 @@ export const TournamentSettingsPage: React.FC = () => {
       stage={tLive.flow?.stage ?? 'setup'}
       teams={teams}
       settings={ctxSettings}
+      tournament={ctxTournament}
       onSaved={reload}
     />
 

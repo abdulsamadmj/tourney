@@ -1,11 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Lock, Plus, Save, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, CalendarPlus, Clock, Lock, Plus, Save, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import type { Team, TournamentSettings } from '@/types/database.types';
-import type { BracketMode, FormatConfig, FormatType, KnockoutDecider, PotSeeding, TournamentStage } from '@/lib/tournament/format/contract';
-import { saveFormat } from '../live/commands';
+import type { BracketMode, BreakMode, FormatConfig, FormatType, KnockoutDecider, MatchDay, PotSeeding, TournamentStage } from '@/lib/tournament/format/contract';
+import { DEFAULT_KNOCKOUT_GAP_MINUTES } from '@/lib/tournament/format/contract';
+import { planSummary, planTournament } from '@/lib/tournament/format/schedule';
+import { drawCommand, saveFormat } from '../live/commands';
 import { ALL_TIEBREAKERS, FORMAT_TYPE_LABEL, TIEBREAKER_LABEL, errorText, formatSummary } from '../bracket/labels';
-import { cleanFormat, formatLocks, moveTiebreaker, potCount, potIndexById, potsFrom, potsProblem, toggleTiebreaker } from './formatEdit';
+import {
+  cleanFormat,
+  firstMatchDay,
+  formatLocks,
+  halvesText,
+  moveTiebreaker,
+  nextMatchDay,
+  potCount,
+  potIndexById,
+  potsFrom,
+  potsProblem,
+  toggleTiebreaker,
+} from './formatEdit';
 
 const Caption: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
   <span className={`flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted mb-1.5 leading-[1.15] ${className}`}>{children}</span>
@@ -117,6 +131,12 @@ const Group: React.FC<{ title: string; note?: string | null; children: React.Rea
  * qualifiers, legs, losers' final, bracket, seeding (manual pots), tiebreakers, level knockout
  * match, points and the schedule; a one-line live summary. Saved with `saveFormat`. Structure is
  * locked once the group draw started; the knockout fields once the knockout draw started.
+ *
+ * Schedule: the match days (windows the whole tournament is planned into,
+ * src/lib/tournament/format/schedule.ts) with a live preview of the plan ("16 matches · 10 min ·
+ * 3 min breaks · Sun 13 Dec 18:00–21:50") and why it does not fit; without match days, one run
+ * from the first kick-off (the classic schedule). Once fixtures exist, "Re-time unplayed fixtures"
+ * (op fixtures_retime) puts them on the saved schedule.
  */
 export const FormatSection: React.FC<{
   tournamentId: string;
@@ -124,8 +144,10 @@ export const FormatSection: React.FC<{
   stage: TournamentStage;
   teams: Pick<Team, 'id' | 'name'>[];
   settings: TournamentSettings;
+  /** The tournament's date and times prefill the first match day. */
+  tournament?: { tournament_date?: string | null; start_time?: string | null; end_time?: string | null } | null;
   onSaved: () => Promise<void> | void;
-}> = ({ tournamentId, initial, stage, teams, settings, onSaved }) => {
+}> = ({ tournamentId, initial, stage, teams, settings, tournament, onSaved }) => {
   const [draft, setDraft] = useState<FormatConfig>(initial);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -168,6 +190,36 @@ export const FormatSection: React.FC<{
   };
 
   const excluded = ALL_TIEBREAKERS.filter(t => !draft.tiebreakers.includes(t));
+
+  // Match days and the plan preview (venue time: the saved offset, else this browser's).
+  const days = draft.schedule.days ?? [];
+  const setDays = (next: MatchDay[]) => setSchedule({ days: next });
+  const setDay = (i: number, patch: Partial<MatchDay>) => setDays(days.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+  const first = firstMatchDay(tournament, draft.schedule.start);
+  const fit = (draft.schedule.breakMode ?? 'fit') === 'fit';
+  const previewFormat = useMemo(() => {
+    const clean = cleanFormat(draft, teamCount);
+    return { ...clean, schedule: { ...clean.schedule, utcOffsetMinutes: clean.schedule.utcOffsetMinutes ?? -new Date().getTimezoneOffset() } };
+  }, [draft, teamCount]);
+  const plan = useMemo(() => (days.length ? planTournament({ format: previewFormat, teamCount }) : null), [previewFormat, teamCount, days.length]);
+  const preview = plan ? planSummary(plan, previewFormat) : '';
+
+  const [retiming, setRetiming] = useState(false);
+  const [retimeNote, setRetimeNote] = useState<string | null>(null);
+  const retime = async () => {
+    try {
+      setRetiming(true);
+      setProblem(null);
+      const r = await drawCommand(tournamentId, 'fixtures_retime');
+      const n = typeof r.retimed === 'number' ? r.retimed : 0;
+      setRetimeNote(`${n === 0 ? 'Every unplayed fixture is already on the schedule.' : `${n} fixture${n === 1 ? '' : 's'} re-timed.`}${r.warning ? ` ${r.warning}` : ''}`);
+      await onSaved();
+    } catch (err) {
+      setProblem(errorText(err));
+    } finally {
+      setRetiming(false);
+    }
+  };
 
   return (
     <section className="tf-panel" data-testid="settings-format">
@@ -374,24 +426,131 @@ export const FormatSection: React.FC<{
               </div>
             </Group>
 
-            <Group title="Schedule" note={locks.scheduleWarn ? 'Changes apply to fixtures generated from now on; move existing matches on the Fixtures page.' : null}>
-              <label className="block">
-                <Caption>First kick-off</Caption>
-                <input
-                  type="datetime-local"
-                  value={draft.schedule.start ?? ''}
-                  onChange={e => setSchedule({ start: e.target.value || null })}
-                  className="tf-input w-full font-mono"
-                  data-testid="format-start"
-                />
-                <span className="mt-1 block text-[11px] text-muted">Empty: the tournament date and start time.</span>
-              </label>
+            <Group
+              title="Schedule"
+              note={locks.scheduleWarn ? (locks.retime ? 'Changes apply to new fixtures; re-time the unplayed ones below after saving.' : 'Changes apply to fixtures generated from now on.') : null}
+            >
+              <div data-testid="format-days">
+                <Caption>Match days</Caption>
+                {days.length > 0 ? (
+                  <ul className="space-y-2">
+                    {days.map((d, i) => (
+                      <li key={i} className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2" data-testid="format-day">
+                        <input
+                          type="date"
+                          value={d.date}
+                          onChange={e => setDay(i, { date: e.target.value })}
+                          className="tf-input w-full font-mono"
+                          aria-label={`Match day ${i + 1} date`}
+                          data-testid={`format-day-date-${i}`}
+                        />
+                        <input
+                          type="time"
+                          value={d.start}
+                          onChange={e => setDay(i, { start: e.target.value })}
+                          className="tf-input w-full font-mono"
+                          aria-label={`Match day ${i + 1} from`}
+                          data-testid={`format-day-start-${i}`}
+                        />
+                        <input
+                          type="time"
+                          value={d.end}
+                          onChange={e => setDay(i, { end: e.target.value })}
+                          className="tf-input w-full font-mono"
+                          aria-label={`Match day ${i + 1} to`}
+                          data-testid={`format-day-end-${i}`}
+                        />
+                        <button
+                          type="button"
+                          className="tf-btn tf-btn-quiet tf-btn-sm !h-9 !px-2"
+                          onClick={() => setDays(days.filter((_, j) => j !== i))}
+                          aria-label={`Remove match day ${i + 1}`}
+                          data-testid={`format-day-remove-${i}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted">None: every match one after another from the first kick-off. Add the days (and hours) you have the pitch, and the whole tournament is planned into them.</p>
+                )}
+                <button
+                  type="button"
+                  className="tf-btn tf-btn-quiet tf-btn-sm mt-2 inline-flex items-center gap-1.5 text-xs"
+                  onClick={() => setDays([...days, days.length ? nextMatchDay(days, first) : first])}
+                  data-testid="format-day-add"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  {days.length ? 'Add a day' : 'Add a match day'}
+                </button>
+              </div>
+              {!days.length && (
+                <label className="block">
+                  <Caption>First kick-off</Caption>
+                  <input
+                    type="datetime-local"
+                    value={draft.schedule.start ?? ''}
+                    onChange={e => setSchedule({ start: e.target.value || null })}
+                    className="tf-input w-full font-mono"
+                    data-testid="format-start"
+                  />
+                  <span className="mt-1 block text-[11px] text-muted">Empty: the tournament date and start time.</span>
+                </label>
+              )}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <Num label="Pitches" min={1} max={8} value={draft.schedule.pitches} onChange={pitches => setSchedule({ pitches })} testId="format-pitches" />
-                <Num label="Match" min={5} max={120} value={draft.schedule.matchMinutes} onChange={matchMinutes => setSchedule({ matchMinutes })} suffix="min" />
-                <Num label="Break" min={0} max={60} value={draft.schedule.breakMinutes} onChange={breakMinutes => setSchedule({ breakMinutes })} suffix="min" />
+                <div className="min-w-0">
+                  <Num label="Match" min={5} max={120} value={draft.schedule.matchMinutes} onChange={matchMinutes => setSchedule({ matchMinutes })} suffix="min" testId="format-match-minutes" />
+                  <span className="mt-1 block text-[11px] text-muted" data-testid="format-halves">
+                    {halvesText(draft.schedule.matchMinutes)}
+                  </span>
+                </div>
+                {(!days.length || !fit) && (
+                  <Num label="Break" min={0} max={60} value={draft.schedule.breakMinutes} onChange={breakMinutes => setSchedule({ breakMinutes })} suffix="min" testId="format-break" />
+                )}
                 <Num label="Rest (slots)" min={0} max={5} value={draft.schedule.minRestSlots} onChange={minRestSlots => setSchedule({ minRestSlots })} />
               </div>
+              {days.length > 0 && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Seg<BreakMode>
+                    label="Breaks"
+                    value={draft.schedule.breakMode ?? 'fit'}
+                    options={[
+                      ['fit', 'Fit to the time'],
+                      ['fixed', 'Fixed'],
+                    ]}
+                    onChange={breakMode => setSchedule({ breakMode })}
+                    testId="format-break-mode"
+                  />
+                  {gk && (
+                    <Num
+                      label="Knockout draw gap"
+                      min={0}
+                      max={240}
+                      value={draft.schedule.knockoutGapMinutes ?? DEFAULT_KNOCKOUT_GAP_MINUTES}
+                      onChange={knockoutGapMinutes => setSchedule({ knockoutGapMinutes })}
+                      suffix="min"
+                      testId="format-gap"
+                    />
+                  )}
+                </div>
+              )}
+              {plan && (
+                <div className="space-y-1" aria-live="polite">
+                  {preview && (
+                    <p className="flex items-center gap-1.5 font-mono text-[12.5px] text-ink" data-testid="format-plan">
+                      <Clock className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      {preview}
+                    </p>
+                  )}
+                  {plan.problem && (
+                    <p className="text-xs text-warn" data-testid="format-plan-problem">
+                      {plan.problem}
+                    </p>
+                  )}
+                </div>
+              )}
               {draft.schedule.pitches > 1 && Number.isFinite(draft.schedule.pitches) && (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   {Array.from({ length: Math.min(8, Math.max(1, draft.schedule.pitches)) }, (_, i) => (
@@ -410,6 +569,17 @@ export const FormatSection: React.FC<{
                       />
                     </label>
                   ))}
+                </div>
+              )}
+              {locks.retime && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                  <Button type="button" variant="ghost" onClick={() => void retime()} isLoading={retiming} disabled={dirty || retiming} data-testid="format-retime">
+                    <Clock className="h-4 w-4" />
+                    Re-time unplayed fixtures
+                  </Button>
+                  <span className="min-w-0 flex-1 text-[11px] text-muted" data-testid="format-retime-note">
+                    {dirty ? 'Save first.' : retimeNote ?? 'Puts every fixture not played yet on the saved schedule.'}
+                  </span>
                 </div>
               )}
             </Group>

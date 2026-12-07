@@ -4,7 +4,7 @@ import { fixtureSections, groupNameOf } from './fixtures';
 import type { FormatMatch } from './labels';
 
 /**
- * Fixtures by stage / matchday: a heading per section, each match as the broadcast scorebug (match
+ * Fixtures by stage / round (with the date when they span several days): a heading per section, each match as the broadcast scorebug (match
  * code, placeholders such as "Winner Group A" until the teams are known, kick-off and pitch, pens).
  * `aside` renders an extra control next to a match (admin: edit kick-off).
  */

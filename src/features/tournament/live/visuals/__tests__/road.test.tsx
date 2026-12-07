@@ -43,7 +43,7 @@ describe('roadStoryOf', () => {
     expect(s.champion).toBe(l.matches.find(m => m.code === 'F')!.winner_team_id);
     expect(s.draw).toEqual({ group: 'A', position: 1 });
     expect(s.matches).toHaveLength(3);
-    expect(s.matches.map(m => m.label)).toEqual(['Group A · Matchday 1', 'Group A · Matchday 2', 'Group A · Matchday 3']);
+    expect(s.matches.map(m => m.label)).toEqual(['Group A · Round 1', 'Group A · Round 2', 'Group A · Round 3']);
     expect(s.matches.map(m => m.points)).toEqual([3, 6, 9]);
     expect(s.table).toMatchObject({ name: 'Group A', rank: 1, advance: 2 });
     expect(s.table!.rows).toHaveLength(4);
@@ -96,8 +96,8 @@ describe('roadStoryOf', () => {
     const s = roadStoryOf({ matches, groups, standings, format: { ...OWNER_FORMAT, type: 'league' } })!;
     expect(s).toMatchObject({ champion: 'b', runnerUp: 'a', third: 'c', league: true, draw: null, final: null });
     expect(s.matches.map(m => [m.label, m.result, m.points])).toEqual([
-      ['Matchday 1', 'W', 3],
-      ['Matchday 2', 'W', 6],
+      ['Round 1', 'W', 3],
+      ['Round 2', 'W', 6],
     ]);
     expect(tableVerdict(s.table!, true)).toBe('Top of the league');
     expect(roadPlan(s, 0, false).beats.map(b => b.kind)).toEqual(['open', 'match', 'match', 'table', 'champions']);
@@ -141,7 +141,7 @@ describe('roadPlan', () => {
     const later = roadMoments(plan, tie.start);
     expect(later[0]).toBeGreaterThan(tie.start);
     expect(later[later.length - 1]).toBe(plan.total);
-    expect(roadStops(s, plan).map(x => x.label)).toEqual(['Draw', 'MD1', 'MD2', 'MD3', 'Group A', 'SF2', 'Final']);
+    expect(roadStops(s, plan).map(x => x.label)).toEqual(['Draw', 'R1', 'R2', 'R3', 'Group A', 'SF2', 'Final']);
   });
 
   it('the shoot-out counts up alternately to the totals', () => {

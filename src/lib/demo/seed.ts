@@ -21,6 +21,9 @@ import type {
 
 export const DEFAULT_TOURNAMENT_ID = 'a0000000-0000-0000-0000-000000000001';
 
+/** The owner's match day: Sun 13 Dec 2026, 18:00-22:00 (venue time). */
+export const OWNER_MATCH_DAY = { date: '2026-12-13', start: '18:00', end: '22:00' } as const;
+
 /** Large, face-cropped Unsplash portrait (hero-ready). All ids verified to return 200. */
 export const portrait = (photoId: string) =>
   `https://images.unsplash.com/photo-${photoId}?w=900&h=1100&fit=crop&crop=faces&auto=format&q=80`;
@@ -36,9 +39,10 @@ export const INITIAL_TOURNAMENT: Tournament = {
   banner_url: 'https://images.unsplash.com/photo-1574629810360-7efbbe195018?w=1200&auto=format&fit=crop&q=80',
   venue_name: 'Metropolis Arena Turf 1',
   venue_address: '45 Olympic Way, Sports District',
-  tournament_date: new Date().toISOString().split('T')[0],
-  start_time: '09:00:00',
-  end_time: '20:00:00',
+  // The owner's evening: "ours is Dec 13th 6 PM to 10 PM and that's it".
+  tournament_date: OWNER_MATCH_DAY.date,
+  start_time: `${OWNER_MATCH_DAY.start}:00`,
+  end_time: `${OWNER_MATCH_DAY.end}:00`,
   status: 'auction',
   is_public: true,
   created_at: new Date().toISOString(),
@@ -61,8 +65,8 @@ export const INITIAL_SETTINGS: TournamentSettings = {
   max_players_per_team_auction: 6,
   can_pass: true,
   nomination_by: 'admin',
-  match_duration_minutes: 20,
-  half_duration_minutes: 10,
+  match_duration_minutes: 10,
+  half_duration_minutes: 5,
   break_duration_minutes: 3,
   default_time_between_matches_minutes: 10,
   extra_time_enabled: false,
@@ -74,7 +78,12 @@ export const INITIAL_SETTINGS: TournamentSettings = {
   points_draw: 1,
   points_loss: 0,
   tie_breaker_rules: ['points', 'goal_difference', 'goals_scored', 'head_to_head'],
-  extra_settings: {},
+  // The owner's schedule: one match day, 10-minute matches (2 x 5), one pitch, breaks fitted to
+  // the time (src/lib/tournament/format/schedule.ts). No UTC offset: the demo runs at the venue
+  // (the demo store reads the times in this browser's zone).
+  extra_settings: {
+    format: { schedule: { days: [OWNER_MATCH_DAY], matchMinutes: 10, pitches: 1, breakMode: 'fit', knockoutGapMinutes: 15 } },
+  },
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };

@@ -186,6 +186,15 @@ export function changesToStatements(db: D1Database, tournamentId: string, change
         out.push(db.prepare(`DELETE FROM matches WHERE tournament_id = ?1 AND status NOT IN ('live', 'completed') ${scope}`).bind(tournamentId));
         break;
       }
+      case 'retime_matches':
+        for (const m of c.matches) {
+          out.push(
+            db
+              .prepare(`UPDATE matches SET scheduled_at = ?1, venue = ?2, updated_at = ?3 WHERE id = ?4 AND tournament_id = ?5 AND status NOT IN ('live', 'completed')`)
+              .bind(m.scheduled_at, m.venue, now, m.id, tournamentId),
+          );
+        }
+        break;
       case 'insert_matches':
         // Inserted unlinked, then linked: a match may point at one inserted after it.
         for (const m of c.matches) out.push(insertMatch(db, tournamentId, m, now));

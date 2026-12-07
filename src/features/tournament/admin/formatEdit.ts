@@ -1,13 +1,15 @@
 /** Format editor rules (pure): what is locked at a stage, manual pots, tiebreaker list edits. */
-import type { FormatConfig, Tiebreaker, TournamentStage } from '@/lib/tournament/format/contract';
+import { DEFAULT_KNOCKOUT_GAP_MINUTES, type FormatConfig, type MatchDay, type Tiebreaker, type TournamentStage } from '@/lib/tournament/format/contract';
 
 export interface FormatLocks {
   /** Type, groups, advance, legs, seeding, pots: fixed once the group draw started. */
   structure: boolean;
   /** Bracket mode, avoid same group, losers' final: fixed once the knockout draw started. */
   knockout: boolean;
-  /** Schedule changes only reach fixtures generated afterwards. */
+  /** Schedule changes only reach fixtures generated afterwards (or re-timed: fixtures_retime). */
   scheduleWarn: boolean;
+  /** Fixtures exist: the unplayed ones can be re-timed to the current schedule. */
+  retime: boolean;
   /** Points / tiebreakers recalculate tables already in play. */
   rankingWarn: boolean;
 }
@@ -19,6 +21,7 @@ export function formatLocks(stage: TournamentStage): FormatLocks {
     structure: stage !== 'setup',
     knockout: KO_STAGES.includes(stage),
     scheduleWarn: stage !== 'setup',
+    retime: stage === 'group_stage' || stage === 'league' || stage === 'knockout',
     rankingWarn: stage === 'group_stage' || stage === 'league' || KO_STAGES.includes(stage),
   };
 }
@@ -78,6 +81,7 @@ export function cleanFormat(f: FormatConfig, teams: number): FormatConfig {
   const int = (v: number, lo: number, hi: number, dflt: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : dflt);
   const groups = int(f.groups, 1, Math.max(1, Math.floor(Math.max(teams, 2) / 2)), 2);
   const pitches = int(f.schedule.pitches, 1, 8, 1);
+  const days = (f.schedule.days ?? []).map(d => ({ date: d.date, start: d.start, end: d.end }));
   const tiebreakers = f.tiebreakers.includes('lots') ? f.tiebreakers : [...f.tiebreakers, 'lots' as Tiebreaker];
   return {
     ...f,
@@ -89,6 +93,14 @@ export function cleanFormat(f: FormatConfig, teams: number): FormatConfig {
     schedule: {
       ...f.schedule,
       start: f.schedule.start || null,
+      // null clears stored match days (the save is a merge patch).
+      days: days.length ? days : null,
+      ...(days.length
+        ? {
+            breakMode: f.schedule.breakMode === 'fixed' ? ('fixed' as const) : ('fit' as const),
+            knockoutGapMinutes: int(f.schedule.knockoutGapMinutes ?? DEFAULT_KNOCKOUT_GAP_MINUTES, 0, 240, DEFAULT_KNOCKOUT_GAP_MINUTES),
+          }
+        : {}),
       pitches,
       pitchNames: Array.from({ length: pitches }, (_, i) => f.schedule.pitchNames?.[i]?.trim() || `Turf ${i + 1}`),
       matchMinutes: int(f.schedule.matchMinutes, 5, 120, 20),
@@ -96,4 +108,46 @@ export function cleanFormat(f: FormatConfig, teams: number): FormatConfig {
       minRestSlots: int(f.schedule.minRestSlots, 0, 5, 1),
     },
   };
+}
+
+/* ------------------------------------------------------------------ match days */
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const hhmm = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const isDate = (v: string | null | undefined): v is string => !!v && /^\d{4}-\d{2}-\d{2}/.test(v);
+const isTime = (v: string | null | undefined): v is string => !!v && /^\d{2}:\d{2}/.test(v);
+
+/** Local 'YYYY-MM-DD' of a date. */
+const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/**
+ * The first match day, prefilled from the tournament: its date (else the first kick-off's, else
+ * today), from its start time (else 09:00) to its end time when later, else 4 hours on (by 23:59).
+ */
+export function firstMatchDay(
+  tournament: { tournament_date?: string | null; start_time?: string | null; end_time?: string | null } | null | undefined,
+  start?: string | null,
+  today = new Date(),
+): MatchDay {
+  const date = isDate(tournament?.tournament_date) ? tournament!.tournament_date!.slice(0, 10) : isDate(start) ? start!.slice(0, 10) : localDate(today);
+  const from = isTime(tournament?.start_time) ? tournament!.start_time!.slice(0, 5) : isTime(start?.slice(11)) ? start!.slice(11, 16) : '09:00';
+  const endTime = isTime(tournament?.end_time) ? tournament!.end_time!.slice(0, 5) : null;
+  const to = endTime && toMin(endTime) > toMin(from) ? endTime : hhmm(Math.min(23 * 60 + 59, toMin(from) + 240));
+  return { date, start: from, end: to };
+}
+
+/** Another match day: the day after the last one, same times (or the first one). */
+export function nextMatchDay(days: readonly MatchDay[], first: MatchDay): MatchDay {
+  const last = days[days.length - 1];
+  if (!last) return first;
+  const d = new Date(`${last.date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return { date: d.toISOString().slice(0, 10), start: last.start, end: last.end };
+}
+
+/** "2 × 5 min halves" (the referee clock: halves are half the match, rounded up). */
+export function halvesText(matchMinutes: number): string {
+  if (!Number.isFinite(matchMinutes) || matchMinutes < 1) return '';
+  return `2 × ${Math.max(1, Math.ceil(matchMinutes / 2))} min halves`;
 }

@@ -63,7 +63,7 @@ describe('fixturesCue: one start for every screen, from data that already exists
 });
 
 describe('fixturesModel', () => {
-  it('matchdays from the engine codes (G-A-k: floor(n/2) matches a matchday; L-k over the whole table)', () => {
+  it('rounds from the engine codes (G-A-k: floor(n/2) matches a round; L-k over the whole table)', () => {
     expect(matchdayOf('G-A-1', groups)).toBe(1);
     expect(matchdayOf('G-A-2', groups)).toBe(1);
     expect(matchdayOf('G-B-3', groups)).toBe(2);
@@ -74,20 +74,20 @@ describe('fixturesModel', () => {
     expect(matchdayOf('L-4', league)).toBe(2);
   });
 
-  it("the owner's group stage straight from the engine: 3 matchdays of 4 in kick-off order", () => {
+  it("the owner's group stage straight from the engine: 3 rounds of 4 in kick-off order", () => {
     const engineGroups = groups.map(g => ({ id: g.id, name: `Group ${g.name}`, teams: g.teams }));
     const planned = generateGroupFixtures(engineGroups, OWNER_FORMAT, new Date('2026-12-20T09:00:00Z'));
     const rows = planned.map((m, i) => ({ ...m, id: `m${i}`, status: 'scheduled', home_score: 0, away_score: 0, match_number: m.match_number }));
     const model = fixturesModel('group', compactMatches(rows), engineGroups, OWNER_FORMAT);
     expect(model.beats.map(b => [b.title, b.cards.length])).toEqual([
-      ['Matchday 1', 4],
-      ['Matchday 2', 4],
-      ['Matchday 3', 4],
+      ['Round 1', 4],
+      ['Round 2', 4],
+      ['Round 3', 4],
     ]);
     const at = model.cards.map(c => Date.parse(c.at!));
     expect([...at].sort((a, b) => a - b)).toEqual(at);
     expect(model.cards[0].label).toMatch(/^Group [AB]$/);
-    expect(model.summary).toBe('12 matches · 3 matchdays');
+    expect(model.summary).toBe('12 matches · 3 rounds');
   });
 
   it('knockout: semi-finals, then the losers’ final, then the final (its own beat), with the bracket rounds', () => {
@@ -136,7 +136,7 @@ describe('fixturesPlan / fxStateAt', () => {
     expect(c.landed - c.in).toBeGreaterThanOrEqual(649);
   });
 
-  it('beats in order: intro, matchday title, each card in -> lock -> stamp -> fly, hold, outro, done', () => {
+  it('beats in order: intro, round title, each card in -> lock -> stamp -> fly, hold, outro, done', () => {
     const p = fixturesPlan(group, false);
     const c0 = p.beats[0].cards[0];
     expect(fxStateAt(p, 0)).toMatchObject({ phase: 'intro', beat: -1, landed: 0 });
@@ -177,7 +177,7 @@ describe('FixturesReveal (shared design) and TournamentStage', () => {
     reducedMotion: false,
   };
 
-  it('mid-way: the lockup of the current fixture over the matchday columns, landed cards filled', () => {
+  it('mid-way: the lockup of the current fixture over the round columns, landed cards filled', () => {
     const plan = fixturesPlan(fixturesModel('group', base.matches, groups, OWNER_FORMAT), false);
     const c = plan.beats[1].cards[1];
     const html = render(<FixturesReveal {...base} startedAt={Date.now() - (c.stamp + 30)} />);
@@ -186,7 +186,8 @@ describe('FixturesReveal (shared design) and TournamentStage', () => {
     expect(html).toContain('fx-stamp');
     expect((html.match(/data-fx-slot=/g) ?? []).length).toBe(12);
     expect((html.match(/data-filled=""/g) ?? []).length).toBe(5);
-    expect(html).toContain('Matchday 2');
+    expect(html).toContain('Round 2');
+    expect(html).not.toMatch(/matchday/i);
     expect(html).not.toMatch(/rating|ovr/i);
   });
 

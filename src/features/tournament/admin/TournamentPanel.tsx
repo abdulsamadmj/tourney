@@ -101,8 +101,10 @@ export const TournamentPanel: React.FC<{
       // Kick-off times are local to the venue: a format never saved has no UTC offset yet (the
       // server would read 09:00 as UTC), so record this browser's before the fixtures are made.
       if (op === 'draw_start' && format.schedule.utcOffsetMinutes === undefined) await saveFormat(tournamentId, {}).catch(() => undefined);
-      await drawCommand(tournamentId, op, body);
+      const data = await drawCommand(tournamentId, op, body);
       setConfirm(null);
+      // The fixtures are made but do not fit in the match days (Settings shows the plan).
+      if (typeof data.warning === 'string' && data.warning) setProblem(`Fixtures made, but they do not fit: ${data.warning}`);
     } catch (err) {
       setProblem(errorText(err));
       setConfirm(null);
@@ -437,7 +439,7 @@ export const TournamentPanel: React.FC<{
   );
 };
 
-/** The beat on the screens, in words ("Group A · Matchday 2"). */
+/** The beat on the screens, in words ("Group A · Round 2"). */
 function beatWords(b: Beat, story: RoadStory): string {
   switch (b.kind) {
     case 'open':

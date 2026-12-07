@@ -1200,6 +1200,14 @@ function applyDemoFlowChanges(s: LocalSlice, changes: readonly FlowChange[], now
         s.matchEvents = s.matchEvents.filter(e => !gone.has(e.match_id));
         break;
       }
+      case 'retime_matches': {
+        const by = new Map(c.matches.map(m => [m.id, m]));
+        s.matches = s.matches.map(m => {
+          const r = by.get(m.id);
+          return r && m.status !== 'live' && m.status !== 'completed' ? { ...m, scheduled_at: r.scheduled_at, venue: r.venue, updated_at: now } : m;
+        });
+        break;
+      }
       case 'insert_matches':
         s.matches.push(
           ...c.matches.map(

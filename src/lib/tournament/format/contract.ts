@@ -81,8 +81,32 @@ export interface FormatConfig {
      *  offset and for the default start (tournament date + start time). saveFormat fills it from the
      *  browser when absent. Missing = 0 (UTC). */
     utcOffsetMinutes?: number;
+    /** Additive (match days): the windows the tournament is played in, venue local time, in order.
+     *  When set, the whole tournament (group slots, the knockout draw gap, knockout slots with the
+     *  losers' final before the final) is planned into them (src/lib/tournament/format/schedule.ts):
+     *  day 1 fills first, a match never runs past a window's end. Absent or empty = the classic
+     *  schedule (sequential slots from `start`). Owner: [{ date: '2026-12-13', start: '18:00', end: '22:00' }]. */
+    days?: MatchDay[] | null;
+    /** Additive (match days): `fit` (default) spreads the spare time evenly as breaks so the final
+     *  ends at or just before the last window's end; `fixed` uses breakMinutes. */
+    breakMode?: BreakMode;
+    /** Additive (match days): minutes kept free after the last group match for the live knockout
+     *  draw and the fixtures reveal (default DEFAULT_KNOCKOUT_GAP_MINUTES). */
+    knockoutGapMinutes?: number;
   };
 }
+
+/** A match day window, venue local time: date 'YYYY-MM-DD', start / end 'HH:mm' (end after start). */
+export interface MatchDay {
+  date: string;
+  start: string;
+  end: string;
+}
+
+export type BreakMode = 'fit' | 'fixed';
+
+/** Default minutes kept for the knockout draw + fixtures reveal between the group stage and the knockouts. */
+export const DEFAULT_KNOCKOUT_GAP_MINUTES = 15;
 
 /** The owner's tournament: 2 groups of 4, top 2 to drawn semis, losers final, final. */
 export const OWNER_FORMAT: FormatConfig = {
@@ -233,9 +257,16 @@ export type CelebrateAction = 'play' | 'skip';
  *   draw_end     {}                              finish: group -> generate group fixtures (schedule),
  *                                                stage group_stage; knockout -> generate knockout
  *                                                matches (ties + third place + final, linked), stage
- *                                                knockout. Refused until every pick is made.
+ *                                                knockout. Refused until every pick is made. With
+ *                                                match days both use the one plan of schedule.ts;
+ *                                                `warning` in the result when it does not fit.
  *   draw_reset   {}                              group draw only, before any group match is played:
  *                                                clears groups, fixtures and the draw.
+ *   fixtures_retime {}                           group_stage / league / knockout_draw / knockout: the
+ *                                                unplayed fixtures get the kick-off times (and pitches) of
+ *                                                the current schedule (match days: the plan of schedule.ts;
+ *                                                else classic) after a schedule change; live / completed
+ *                                                stay. Returns { retimed, warning? }.
  *   fixtures_replay {}                           group_stage / league / knockout: every screen plays the
  *                                                fixtures reveal again from now (stores
  *                                                draw_state.fixtures_replay_at; docs/design/MATCHDAY.md).
@@ -254,7 +285,7 @@ export type CelebrateAction = 'play' | 'skip';
 export interface MatchFormatFields {
   /** Short code: "G-A-1" (group A, match 1), "SF1", "SF2", "3P", "F", "QF1", "R1-3" (league round). */
   code: string | null;
-  /** Round number within the stage (group matchday / knockout round). */
+  /** Round number within the stage (group round, shown "Round n" / knockout round). */
   round: number | null;
   /** Placeholder labels until teams are known, e.g. "1A", "W:SF1", "L:SF2". */
   home_source: SlotLabel | null;
@@ -325,7 +356,7 @@ export interface LiveMatchBoardProps {
  *  GroupsBoard        group stage: tables (qualifying places marked), live / next / recent matches.
  *  BracketBoard       knockout: semis -> final (+ third place), placeholders until teams known, scores.
  *  ChampionsBoard     completed: the winner lockup, runner-up, third.
- *  FixturesReveal     the fixtures release once a draw is finished (group: matchday by matchday;
+ *  FixturesReveal     the fixtures release once a draw is finished (group: round by round;
  *                     knockout: the bracket's matches), over the groups board / bracket; played from
  *                     `startedAt` so every screen shows the same beat; onDone when it has played.
  *  RoadToFinal        completed, while a celebration plays (flow.celebrate_at): the champion's whole
@@ -410,4 +441,4 @@ export interface TournamentLive {
   groupStageComplete: boolean;
 }
 
-export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay';
+export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay' | 'fixtures_retime';

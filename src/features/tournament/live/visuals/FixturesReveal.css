@@ -4,8 +4,8 @@
    rd-vignette, rd-flash, rd-sparks, po-head, po-label): theme tokens only (--accent, --accent-ink,
    --font-*, --radius*), plus --rd-dark / --rd-light from JS (the show stage is always dark) and
    per side --fx-fill / --fx-second / --fx-ink (the team's colours on the dark stage).
-   Zones: header, hero stage (intro / matchday title / the fixture lockup / outro), the board
-   (matchday columns or the bracket). Big screen: 16:9 viewport units; phone: 390x844.
+   Zones: header, hero stage (intro / round title / the fixture lockup / outro), the board
+   (round columns or the bracket). Big screen: 16:9 viewport units; phone: 390x844.
    Owner rule: team logos bare (ShowCrest / TeamCrest handle [data-badge]); no ratings or stats.
    ========================================================================== */
 
@@ -148,7 +148,7 @@
   to { transform: none; opacity: 1; }
 }
 
-/* matchday / round title */
+/* round title */
 .fx-title { position: relative; display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.4vh, 18px); text-align: center; padding: 0 4vw; }
 .fx-title-kicker { background: var(--rd-light); color: var(--rd-dark); padding: 0.45em 1em 0.4em 1.2em; border-radius: var(--radius-sm); font-weight: 700; position: relative; z-index: 2; }
 .fx-title-main { position: relative; z-index: 2; font-size: clamp(54px, 16vh, 220px); color: var(--rd-light); text-shadow: 0 1vh 4vh rgb(0 0 0 / 0.5); white-space: nowrap; }
@@ -598,7 +598,7 @@
 .fx-root[data-variant='phone'] .fx-slot { font-size: 14px; max-height: 64px; gap: 6px; padding: 0 8px; }
 .fx-root[data-variant='phone'] .fx-slot[data-layout='stack'][data-filled] { grid-template-columns: 3.6em minmax(0, 1fr); }
 .fx-root[data-variant='phone'] .fx-row-when small { font-size: 8px; letter-spacing: 0.06em; }
-/* phone outro: the first match card on top, every matchday compact below */
+/* phone outro: the first match card on top, every round compact below */
 .fx-root[data-variant='phone'][data-phase='outro'] { --fx-hero-h: 150px; --fx-board-top: calc(var(--fx-hero-top) + var(--fx-hero-h) + 12px); }
 .fx-root[data-variant='phone'][data-phase='outro'] .fx-board { display: flex; flex-direction: column; overflow-y: auto; gap: 8px; }
 .fx-root[data-variant='phone'][data-phase='outro'] .fx-col { flex: none; padding: 8px 10px; gap: 4px; }

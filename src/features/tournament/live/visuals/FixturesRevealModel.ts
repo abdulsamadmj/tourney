@@ -1,6 +1,6 @@
 /**
  * Pure model of the fixtures reveal ("fixture lotting", docs/design/MATCHDAY.md): when it plays (the
- * cue every screen derives from the live flow), what it shows (matchdays of cards, or the knockout
+ * cue every screen derives from the live flow), what it shows (rounds of cards, or the knockout
  * rounds) and its timeline (ms from the start; a reloaded screen jumps to the beat at `now`). No
  * React, unit tested (visuals/__tests__/fixturesReveal.test.ts).
  *
@@ -82,7 +82,7 @@ export interface FixtureCard {
 
 export interface FixtureBeat {
   key: string;
-  /** "Matchday 1" / "Semi-finals" / "Final". */
+  /** "Round 1" / "Semi-finals" / "Final". */
   title: string;
   /** "09:00 – 10:30". */
   sub: string;
@@ -97,7 +97,7 @@ export interface FixturesModel {
   /** Knockout: the bracket's rounds of card ids (third place apart), for the board layout. */
   rounds: { key: string; label: string; ids: string[] }[];
   thirdId: string | null;
-  /** "12 matches · 3 matchdays". */
+  /** "12 matches · 3 rounds". */
   summary: string;
   /** First kick-off ("09:00") or null. */
   from: string | null;
@@ -106,8 +106,8 @@ export interface FixturesModel {
 const letterOf = (name: string) => name.replace(/^group\s+/i, '').trim().toUpperCase() || name;
 
 /**
- * Matchday of a group / league fixture from its code (codes run in matchday order per group:
- * G-A-1.. with floor(n/2) matches a matchday; L-1.. for a league table), or null.
+ * Round of a group / league fixture from its code (codes run in round order per group:
+ * G-A-1.. with floor(n/2) matches a round; L-1.. for a league table), or null.
  */
 export function matchdayOf(code: string | null | undefined, groups: StageBoardProps['groups']): number | null {
   const c = (code ?? '').toUpperCase();
@@ -158,7 +158,7 @@ const groupLabel = (code: string | null, league: boolean) => {
   return g ? `Group ${g[1].toUpperCase()}` : 'Group stage';
 };
 
-/** The reveal's content: group matchdays (or league rounds), or the knockout rounds. */
+/** The reveal's content: group (or league) rounds, or the knockout rounds. */
 export function fixturesModel(
   kind: FixturesKind,
   matches: readonly BoardMatch[],
@@ -176,13 +176,15 @@ export function fixturesModel(
       if (md === null) loose.push(m);
       else byDay.set(md, [...(byDay.get(md) ?? []), m]);
     }
-    // Codes we cannot read: chunks of a matchday's size in kick-off order.
+    // Codes we cannot read: chunks of a round's size in kick-off order.
     if (loose.length) {
       const size = Math.max(1, groups.reduce((s, g) => s + Math.floor(g.teams.length / 2), 0) || 4);
       let md = Math.max(0, ...byDay.keys()) + 1;
       for (let i = 0; i < loose.length; i += size) byDay.set(md++, loose.slice(i, i + size));
     }
-    const word = league ? 'Round' : 'Matchday';
+    // Rounds, never "matchdays": the owner's whole tournament is one evening (match days are
+    // the windows in the schedule, src/lib/tournament/format/schedule.ts).
+    const word = 'Round';
     const beats: FixtureBeat[] = [...byDay.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([md, ms]) => {
@@ -284,7 +286,7 @@ export interface FxPlan {
 export const FX_REDUCED_HOLD = { group: 6500, knockout: 5000 } as const;
 
 /**
- * The timeline (ms). Group, owner's format (12 fixtures, 3 matchdays): intro 2.4 s, each matchday
+ * The timeline (ms). Group, owner's format (12 fixtures, 3 rounds): intro 2.4 s, each round
  * 1 s title + 1.3 s a fixture + 0.7 s hold, outro 4.2 s: ~27 s. Knockout (SF1, SF2, 3P, F): ~15 s.
  * Many fixtures (a big league) shorten each card (down to 0.65 s) to stay near 40 s.
  */

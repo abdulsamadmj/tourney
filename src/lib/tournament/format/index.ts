@@ -8,3 +8,4 @@ export * from './standings';
 export * from './fixtures';
 export * from './flow';
 export * from './live';
+export * from './schedule';

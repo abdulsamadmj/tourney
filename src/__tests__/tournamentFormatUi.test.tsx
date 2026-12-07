@@ -26,7 +26,8 @@ import { buildBracket, progression, winnerSide } from '@/features/tournament/bra
 import { fixtureSections, groupNameOf } from '@/features/tournament/bracket/fixtures';
 import { outcomeLine, parsePens, isKnockoutFixture } from '@/features/tournament/bracket/results';
 import { drawProgress, groupBoard, lastPickText, playedOf } from '@/features/tournament/admin/drawProgress';
-import { cleanFormat, formatLocks, moveTiebreaker, potsFrom, potsProblem, toggleTiebreaker } from '@/features/tournament/admin/formatEdit';
+import { cleanFormat, firstMatchDay, formatLocks, halvesText, moveTiebreaker, nextMatchDay, potsFrom, potsProblem, toggleTiebreaker } from '@/features/tournament/admin/formatEdit';
+import { FormatSection } from '@/features/tournament/admin/FormatSection';
 import { fromLocalInput, toLocalInput } from '@/features/tournament/admin/matchSchedule';
 import { Bracket } from '@/features/tournament/bracket/Bracket';
 import { GroupStandings, groupRows } from '@/features/tournament/bracket/GroupStandings';
@@ -214,8 +215,8 @@ describe('bracket from the match graph', () => {
   });
 });
 
-describe('fixtures by stage and matchday', () => {
-  it('splits group matches by matchday, then knockout stages in order', () => {
+describe('fixtures by stage and round', () => {
+  it('splits group matches by round, then knockout stages in order', () => {
     const ms = [
       match({ stage: 'final', code: 'F' }),
       match({ stage: 'group', code: 'G-A-2', round: 2 }),
@@ -223,9 +224,26 @@ describe('fixtures by stage and matchday', () => {
       match({ stage: 'third_place', code: '3P' }),
       match({ stage: 'semi_final', code: 'SF1' }),
     ];
-    expect(fixtureSections(ms).map(s => s.title)).toEqual(['Group stage · Matchday 1', 'Group stage · Matchday 2', 'Semi-finals', 'Losers’ final', 'Final']);
+    expect(fixtureSections(ms).map(s => s.title)).toEqual(['Group stage · Round 1', 'Group stage · Round 2', 'Semi-finals', 'Losers’ final', 'Final']);
     expect(groupNameOf(ms[1], [])).toBe('Group A');
     expect(groupNameOf(match({ group_id: 'g1' }), [{ id: 'g1', name: 'B' }])).toBe('Group B');
+  });
+
+  it('one day: no dates in the titles; several days: each round carries its date', () => {
+    const at = (d: number, h: number) => new Date(2026, 11, d, h).toISOString();
+    const oneDay = [match({ code: 'G-A-1', round: 1, scheduled_at: at(13, 18) }), match({ stage: 'final', code: 'F', scheduled_at: at(13, 21) })];
+    expect(fixtureSections(oneDay).map(s => s.title)).toEqual(['Group stage · Round 1', 'Final']);
+    const twoDays = [
+      match({ code: 'G-A-1', round: 1, scheduled_at: at(13, 18) }),
+      match({ code: 'G-A-3', round: 2, scheduled_at: at(13, 19) }),
+      match({ code: 'G-A-4', round: 2, scheduled_at: at(14, 18) }),
+      match({ stage: 'final', code: 'F', scheduled_at: at(14, 21) }),
+    ];
+    expect(fixtureSections(twoDays).map(s => s.title)).toEqual([
+      'Group stage · Round 1 · Sun 13 Dec',
+      'Group stage · Round 2 · Sun 13 Dec / Mon 14 Dec',
+      'Final · Mon 14 Dec',
+    ]);
   });
 
   it('round-trips the kick-off input', () => {
@@ -300,7 +318,9 @@ describe('draw progress', () => {
 
 describe('format editor rules', () => {
   it('locks the structure after the group draw and the bracket after the knockout draw', () => {
-    expect(formatLocks('setup')).toEqual({ structure: false, knockout: false, scheduleWarn: false, rankingWarn: false });
+    expect(formatLocks('setup')).toEqual({ structure: false, knockout: false, scheduleWarn: false, retime: false, rankingWarn: false });
+    expect(formatLocks('group_stage').retime).toBe(true);
+    expect(formatLocks('group_draw').retime).toBe(false);
     expect(formatLocks('group_draw').structure).toBe(true);
     expect(formatLocks('group_draw').knockout).toBe(false);
     expect(formatLocks('knockout_draw').knockout).toBe(true);
@@ -333,6 +353,48 @@ describe('format editor rules', () => {
     expect(f.tiebreakers).toEqual(['points', 'lots']);
     expect(f.schedule.pitchNames).toEqual(['Main', 'Turf 2']);
     expect(f.schedule.matchMinutes).toBe(20);
+    // No match days: none stored (null clears them), no match-day fields added.
+    expect(f.schedule.days).toBeNull();
+    expect(f.schedule.breakMode).toBeUndefined();
+  });
+
+  it('match days: prefilled from the tournament, the next day, halves, cleaned', () => {
+    expect(firstMatchDay({ tournament_date: '2026-12-13', start_time: '18:00:00', end_time: '22:00:00' })).toEqual({ date: '2026-12-13', start: '18:00', end: '22:00' });
+    expect(firstMatchDay({ tournament_date: '2026-12-13', start_time: '21:00:00', end_time: '09:00:00' })).toEqual({ date: '2026-12-13', start: '21:00', end: '23:59' });
+    expect(firstMatchDay(null, '2026-12-20T10:30', new Date(2026, 0, 1))).toEqual({ date: '2026-12-20', start: '10:30', end: '14:30' });
+    const day = { date: '2026-12-31', start: '18:00', end: '22:00' };
+    expect(nextMatchDay([day], day)).toEqual({ date: '2027-01-01', start: '18:00', end: '22:00' });
+    expect(nextMatchDay([], day)).toBe(day);
+    expect(halvesText(10)).toBe('2 × 5 min halves');
+    expect(halvesText(NaN)).toBe('');
+    const f = cleanFormat({ ...OWNER_FORMAT, schedule: { ...OWNER_FORMAT.schedule, matchMinutes: 10, days: [day], knockoutGapMinutes: 999 } }, 8);
+    expect(f.schedule.days).toEqual([day]);
+    expect(f.schedule.breakMode).toBe('fit');
+    expect(f.schedule.knockoutGapMinutes).toBe(240);
+  });
+
+  it('the schedule editor: match days, halves, fit, the plan preview and the problem', () => {
+    const settings = { max_teams: 8 } as never;
+    const teams = Array.from({ length: 8 }, (_, i) => ({ id: `t${i}`, name: `Team ${i}` }));
+    const fmt = (end: string) => ({
+      ...OWNER_FORMAT,
+      schedule: { ...OWNER_FORMAT.schedule, matchMinutes: 10, utcOffsetMinutes: 330, days: [{ date: '2026-12-13', start: '18:00', end }] },
+    });
+    const html = renderToStaticMarkup(<FormatSection tournamentId="t" initial={fmt('22:00')} stage="setup" teams={teams} settings={settings} onSaved={() => undefined} />);
+    expect(html).toContain('data-testid="format-day"');
+    expect(html).toContain('2 × 5 min halves');
+    expect(html).toContain('Fit to the time');
+    expect(html).toContain('16 matches · 10 min · 3 min breaks · Sun 13 Dec 18:00–21:50');
+    expect(html).not.toContain('format-plan-problem');
+    expect(html).not.toContain('data-testid="format-start"');
+    expect(html).not.toContain('format-retime');
+    const short = renderToStaticMarkup(<FormatSection tournamentId="t" initial={fmt('20:00')} stage="group_stage" teams={teams} settings={settings} onSaved={() => undefined} />);
+    expect(short).toContain('the window is 120 min — add a pitch, a day, or shorten matches.');
+    expect(short).toContain('Re-time unplayed fixtures');
+    const classic = renderToStaticMarkup(<FormatSection tournamentId="t" initial={OWNER_FORMAT} stage="setup" teams={teams} settings={settings} onSaved={() => undefined} />);
+    expect(classic).toContain('data-testid="format-start"');
+    expect(classic).toContain('Add a match day');
+    expect(classic).not.toContain('format-plan');
   });
 });
 

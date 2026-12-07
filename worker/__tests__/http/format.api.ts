@@ -219,6 +219,47 @@ describe('fixtures reveal replay (docs/design/MATCHDAY.md)', () => {
   });
 });
 
+describe('match days (format.schedule.days) and fixtures_retime', () => {
+  it('the owner evening: fixtures planned into 18:00-22:00 IST; a schedule change re-times the unplayed ones', async () => {
+    const { owner, T, cap } = await setup('mdays', 8);
+    const ist = (iso: string | null) => new Date(Date.parse(iso!) + 330 * 60_000).toISOString().slice(11, 16);
+    const days = (start: string, end: string) => ({
+      extra_settings: { format: { schedule: { days: [{ date: '2026-12-13', start, end }], matchMinutes: 10, pitches: 1, breakMode: 'fit', utcOffsetMinutes: 330 } } },
+    });
+    const bad = await owner.patch<{ code?: string }>(`/api/tournaments/${T}/settings`, { extra_settings: { format: { schedule: { days: [{ date: '2026-12-13', start: '22:00', end: '18:00' }] } } } });
+    expect([bad.status, bad.body.code]).toEqual([400, 'invalid_format']);
+    const saved = await owner.patch(`/api/tournaments/${T}/settings`, days('18:00', '22:00'));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await flow(owner, T)).format.schedule).toMatchObject({ days: [{ date: '2026-12-13', start: '18:00', end: '22:00' }], breakMode: 'fit', matchMinutes: 10 });
+
+    expect((await cmd(owner, T, 'fixtures_retime')).body.code).toBe('wrong_stage');
+    await cmd(owner, T, 'draw_start', { kind: 'group' });
+    await cmd(owner, T, 'draw_auto');
+    const end = await cmd(owner, T, 'draw_end');
+    expect(end.body).toMatchObject({ stage: 'group_stage', matches: 12 });
+    expect(end.body.warning).toBeUndefined();
+    const ms = (await matchesOf(owner, T)).sort((a, b) => a.match_number - b.match_number);
+    expect(ms.map(m => ist(m.scheduled_at))).toEqual(['18:00', '18:13', '18:26', '18:39', '18:52', '19:05', '19:18', '19:31', '19:44', '19:57', '20:10', '20:23']);
+
+    // The first match is played; then the evening moves an hour later.
+    expect((await finalize(owner, ms[0].id, { home_score: 1, away_score: 0 })).status).toBe(200);
+    expect((await owner.patch(`/api/tournaments/${T}/settings`, days('19:00', '23:00'))).status).toBe(200);
+    expect((await cmd(cap.captain, T, 'fixtures_retime')).status).toBe(403);
+    const r = await cmd(owner, T, 'fixtures_retime');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({ success: true, stage: 'group_stage', retimed: 11 });
+    const after = (await matchesOf(owner, T)).sort((a, b) => a.match_number - b.match_number);
+    expect(ist(after[0].scheduled_at)).toBe('18:00');
+    expect(after.slice(1).map(m => ist(m.scheduled_at))).toEqual(['19:13', '19:26', '19:39', '19:52', '20:05', '20:18', '20:31', '20:44', '20:57', '21:10', '21:23']);
+    expect((await cmd(owner, T, 'fixtures_retime')).body).toMatchObject({ retimed: 0 });
+
+    // Too short: draw ops warn, settings save is still allowed.
+    expect((await owner.patch(`/api/tournaments/${T}/settings`, days('19:00', '20:00'))).status).toBe(200);
+    const warn = await cmd(owner, T, 'fixtures_retime');
+    expect(warn.body.warning).toMatch(/window is 60 min — add a pitch, a day, or shorten matches/);
+  });
+});
+
 describe('reset, format setting, legacy generator, live snapshot', () => {
   it('draw_reset before any group match: back to setup, groups and fixtures cleared', async () => {
     const { owner, T } = await setup('fmtreset', 6);

@@ -582,6 +582,8 @@ class Mem {
         this.matches = this.matches.filter(m => m.status === 'live' || m.status === 'completed' || (c.scope === 'knockout' && !m.is_knockout) || (c.scope === 'group' && m.is_knockout));
       else if (c.type === 'insert_matches')
         this.matches.push(...c.matches.map(m => ({ ...m, status: 'scheduled', home_score: 0, away_score: 0, winner_team_id: null, home_pens: null, away_pens: null })));
+      else if (c.type === 'retime_matches')
+        for (const r of c.matches) Object.assign(this.matches.find(m => m.id === r.id)!, { scheduled_at: r.scheduled_at, venue: r.venue });
     }
   }
   op(op: Parameters<typeof drawOp>[1], body: { kind?: 'group' | 'knockout' } = {}, seed = 1) {
@@ -727,5 +729,83 @@ describe('fixtures_replay (the fixtures reveal, docs/design/MATCHDAY.md)', () =>
     expect(t.matches).toHaveLength(before);
     // The draw ops still refuse what they refused before.
     expect(t.op('draw_next')).toMatchObject({ ok: false });
+  });
+});
+
+describe('match days (schedule.days): the draws use one plan; fixtures_retime', () => {
+  const ownerDays = (over: Partial<FormatConfig['schedule']> = {}) =>
+    resolveFormat({ schedule: { ...OWNER_FORMAT.schedule, matchMinutes: 10, utcOffsetMinutes: 330, days: [{ date: '2026-12-13', start: '18:00', end: '22:00' }], ...over } });
+  const ist = (iso: string | null) => new Date(Date.parse(iso!) + 330 * 60_000).toISOString().slice(11, 16);
+
+  it('group fixtures at the group draw and knockout fixtures at the knockout draw follow the same plan', () => {
+    const t = new Mem(ownerDays());
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    expect(t.op('draw_end')).toMatchObject({ ok: true, data: { matches: 12 } });
+    expect(t.matches.map(m => ist(m.scheduled_at))).toEqual(['18:00', '18:13', '18:26', '18:39', '18:52', '19:05', '19:18', '19:31', '19:44', '19:57', '20:10', '20:23']);
+    expect(restViolations(t.matches.map(m => ({ teams: [m.home_team_id!, m.away_team_id!] })), t.matches.map((_, i) => ({ slot: i })), 1)).toBe(0);
+    t.matches.forEach((m, i) => t.finalize(m.id, i % 2 ? 2 : 0, 1));
+    t.op('draw_start', { kind: 'knockout' });
+    t.op('draw_auto');
+    const r = t.op('draw_end');
+    expect(r).toMatchObject({ ok: true, data: { matches: 4 } });
+    expect(r.ok && r.data.warning).toBeFalsy();
+    const ko = t.matches.filter(m => m.is_knockout);
+    expect(ko.map(m => [m.code, ist(m.scheduled_at), m.match_number])).toEqual([
+      ['SF1', '20:48', 13],
+      ['SF2', '21:01', 14],
+      ['3P', '21:27', 15],
+      ['F', '21:40', 16],
+    ]);
+  });
+
+  it('draw_end warns when the fixtures do not fit (they are still made)', () => {
+    const t = new Mem(ownerDays({ days: [{ date: '2026-12-13', start: '18:00', end: '19:00' }] }));
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    const r = t.op('draw_end');
+    expect(r).toMatchObject({ ok: true, data: { matches: 12 } });
+    expect(r.ok && r.data.warning).toMatch(/window is 60 min — add a pitch, a day, or shorten matches/);
+  });
+
+  it('fixtures_retime: unplayed fixtures move to the current plan, played ones stay', () => {
+    const t = new Mem(ownerDays());
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: false, error: { code: 'wrong_stage' } });
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: true, data: { retimed: 0 } });
+    const first = t.matches[0];
+    t.finalize(first.id, 1, 0);
+    const playedAt = first.scheduled_at;
+    // The admin moves the evening an hour later and switches to 5-minute fixed breaks.
+    t.format = ownerDays({ days: [{ date: '2026-12-13', start: '19:00', end: '23:00' }], breakMode: 'fixed', breakMinutes: 5 });
+    const r = t.op('fixtures_retime');
+    expect(r).toMatchObject({ ok: true, data: { stage: 'group_stage', retimed: 11 } });
+    expect(first.scheduled_at).toBe(playedAt);
+    expect(t.matches.slice(1).map(m => ist(m.scheduled_at))).toEqual(['19:15', '19:30', '19:45', '20:00', '20:15', '20:30', '20:45', '21:00', '21:15', '21:30', '21:45']);
+  });
+
+  it('fixtures_retime without match days: back on the classic schedule', () => {
+    const t = new Mem(OWNER_FORMAT);
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    const before = t.matches.map(m => m.scheduled_at);
+    t.matches[3].scheduled_at = '2026-12-21T10:00:00.000Z';
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: true, data: { retimed: 1 } });
+    expect(t.matches.map(m => m.scheduled_at)).toEqual(before);
+  });
+
+  it('the stored format accepts match days, breakMode and the knockout gap; rejects bad ones', () => {
+    expect(parseStoredFormat({ schedule: { days: [{ date: '2026-12-13', start: '18:00', end: '22:00' }], breakMode: 'fit', knockoutGapMinutes: 15 } })).toEqual({
+      ok: true,
+      value: { schedule: { days: [{ date: '2026-12-13', start: '18:00', end: '22:00' }], breakMode: 'fit', knockoutGapMinutes: 15 } },
+    });
+    expect(parseStoredFormat({ schedule: { days: [{ date: '2026-12-13', start: '22:00', end: '18:00' }] } })).toMatchObject({ ok: false });
+    expect(parseStoredFormat({ schedule: { breakMode: 'loose' } })).toMatchObject({ ok: false });
+    expect(parseStoredFormat({ schedule: { days: 'tonight' } })).toMatchObject({ ok: false });
+    // Lenient read of an older or odd row: the bad key is dropped.
+    expect(resolveFormat({ schedule: { days: 'x' } } as never).schedule.days).toBeUndefined();
   });
 });

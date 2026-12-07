@@ -146,7 +146,9 @@ describe('offline demo store: the theme lives in the demo tournament settings', 
     setLegacySessionAccount(COADMIN);
     await dataService.updateTournamentSettings(DEFAULT_TOURNAMENT_ID, { bid_increment: 20, extra_settings: { note: 'x' } });
     const after = (await dataService.getTournament(slug)).settings;
-    expect(after.extra_settings).toEqual({ theme: 'solari', note: 'x' });
+    expect(after.extra_settings).toMatchObject({ theme: 'solari', note: 'x' });
+    // The seeded format (the owner's match day) is kept too.
+    expect(Object.keys(after.extra_settings ?? {}).sort()).toEqual(['format', 'note', 'theme']);
     await dataService.updateTournamentSettings(DEFAULT_TOURNAMENT_ID, { theme: 'hammer' });
     expect(tournamentThemeOf((await dataService.getTournament(slug)).settings)).toBe('hammer');
     await dataService.updateTournamentSettings(DEFAULT_TOURNAMENT_ID, { theme: null });

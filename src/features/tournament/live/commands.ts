@@ -6,11 +6,12 @@ import { dataService } from '@/lib/supabase/dataService';
  * AuctionRoom queue; demo: the local store with the same rules). Errors carry `code` (ApiError on
  * the cloud, LocalDemoError in the demo): wrong_stage, no_draw, draw_done, draw_incomplete,
  * nothing_to_undo, matches_played, group_stage_incomplete, not_enough_teams, invalid_format,
- * wrong_format, auction_running, admin_only; finalize: penalties_required, penalties_level;
+ * wrong_format, auction_running, admin_only, no_fixtures. draw_end and fixtures_retime return a
+ * `warning` when the fixtures do not fit in the match days (src/lib/tournament/format/schedule.ts); finalize: penalties_required, penalties_level;
  * saveFormat: invalid_format, format_locked.
  */
-export async function drawCommand(tournamentId: string, op: DrawOp, body?: { kind?: 'group' | 'knockout' }): Promise<void> {
-  await dataService.drawCommand(tournamentId, op, body ?? {});
+export async function drawCommand(tournamentId: string, op: DrawOp, body?: { kind?: 'group' | 'knockout' }): Promise<{ warning?: string; retimed?: number } & Record<string, unknown>> {
+  return ((await dataService.drawCommand(tournamentId, op, body ?? {})) ?? {}) as { warning?: string; retimed?: number } & Record<string, unknown>;
 }
 
 /**

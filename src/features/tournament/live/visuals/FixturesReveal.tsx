@@ -38,7 +38,7 @@ const MAX_COLS = 4;
  * the family of the draw reveal and the pack opening:
  *
  *   intro    "FIXTURES" slams in over an outlined marquee; the empty schedule draws in below.
- *   title    each matchday (knockout: round) title slams onto the hero stage.
+ *   title    each round's title ("Round 1"; knockout: "Semi-finals") slams onto the hero stage.
  *   card     per fixture: the home side sweeps in from the left and the away side from the right in
  *            their colours, they lock together on the VS (flash, sparks, shake, SFX), the kick-off
  *            time and pitch are stamped under it, then the card whips into its slot on the board.
@@ -47,7 +47,7 @@ const MAX_COLS = 4;
  *
  * Driven by the clock from `startedAt` (fxStateAt): a screen opened mid-way starts at that beat.
  * Theme ink and fonts (rd-show family: --rd-dark / --rd-light, --accent, --font-*). Phone: one
- * matchday column at a time, the captain's own fixtures glow and vibrate. Reduced motion: the whole
+ * round column at a time, the captain's own fixtures glow and vibrate. Reduced motion: the whole
  * schedule at once, held, then the board.
  */
 export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
@@ -231,7 +231,7 @@ const BeatTitle: React.FC<{ beat: FixtureBeat; kind: 'group' | 'knockout'; last:
       exit={{ opacity: 0, y: '-12vh', scale: 0.6, transition: { duration: 0.22, ease: [0.5, 0, 0.9, 0.5] } }}
       transition={{ type: 'spring', stiffness: 520, damping: 24 }}
     >
-      <span className="fx-title-kicker rd-label">{kind === 'group' ? (last ? 'Last matchday' : 'Up next') : final ? 'One match for the trophy' : 'Knockout'}</span>
+      <span className="fx-title-kicker rd-label">{kind === 'group' ? (last ? 'Last round' : 'Up next') : final ? 'One match for the trophy' : 'Knockout'}</span>
       <span className="fx-title-main rd-display">{beat.title}</span>
       {beat.sub && (
         <span className="fx-title-sub rd-label">
@@ -391,7 +391,7 @@ const TeamBit: React.FC<{ id: string | null; source: string | null; teamsById: T
 };
 
 /** A fixture on the board: kick-off and pitch, then the two teams side by side (`line`) or one above
- *  the other (`stack`: narrow matchday columns and phones, so names are never cut short). */
+ *  the other (`stack`: narrow round columns and phones, so names are never cut short). */
 const Row: React.FC<{ card: FixtureCard; teamsById: TeamsById; size: number; layout: 'line' | 'stack' }> = ({ card, teamsById, size, layout }) => (
   <>
     <span className="fx-row-when">
@@ -472,7 +472,7 @@ const landedOf = (plan: BoardProps['plan']) => {
   return m;
 };
 
-/** Group stage: a column per matchday filling up (phone: the current matchday; outro: all). */
+/** Group stage: a column per round filling up (phone: the current round; outro: all). */
 const GroupBoard: React.FC<BoardProps> = props => {
   const { model, state, plan, variant } = props;
   const at = landedOf(plan);

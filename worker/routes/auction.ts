@@ -56,7 +56,7 @@ async function checkLiveAuctionCap(c: Ctx, tournamentId: string): Promise<void> 
 /**
  * POST /api/tournaments/:id/auction/:op  (op = bid | sell | unsold | nominate | status | automation | requeue | randomise
  *   | round_start | open_pack | round_skip | round_end | remove_player | reveal_start | reveal_goto | reveal_end | undo_sale
- *   | assign_player | draw_start | draw_next | draw_auto | draw_undo | draw_end | draw_reset | fixtures_replay | celebrate; round_start..undo_sale:
+ *   | assign_player | draw_start | draw_next | draw_auto | draw_undo | draw_end | draw_reset | fixtures_replay | fixtures_retime | celebrate; round_start..undo_sale:
  *   docs/design/ROUNDS_AND_REVEAL.md; assign_player puts a player on a team directly, no auction, see
  *   AuctionRoom.assignPlayer; draw_*: the live group / knockout draws, docs/design/TOURNAMENT_FORMAT.md section 4,
  *   draw_start takes { kind: 'group' | 'knockout' }; celebrate { action: 'play' | 'skip' } replays the Road to the Final
@@ -149,6 +149,7 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
     case 'draw_end':
     case 'draw_reset':
     case 'fixtures_replay':
+    case 'fixtures_retime':
       cmd = { op: p.op };
       break;
     case 'celebrate': {

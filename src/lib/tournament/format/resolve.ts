@@ -9,6 +9,7 @@ import {
   type FormatConfig,
   type FormatType,
   type KnockoutDecider,
+  type MatchDay,
   type PotSeeding,
   type StoredFormat,
   type Tiebreaker,
@@ -34,6 +35,7 @@ export const FORMAT_LIMITS = {
   maxRestSlots: 5,
   maxPoints: 10,
   maxPitchName: 40,
+  maxKnockoutGapMinutes: 240,
 } as const;
 
 /** Legacy settings columns the format reads (points are kept in sync with points_win/draw/loss). */
@@ -178,6 +180,25 @@ export function parseStoredFormat(raw: unknown, opts: { lenient?: boolean } = {}
               if (isInt(sv, -720, 840)) sch.utcOffsetMinutes = sv;
               else bad('format.schedule.utcOffsetMinutes must be an integer from -720 to 840');
               break;
+            case 'days': {
+              if (sv === null) {
+                sch.days = null;
+                break;
+              }
+              const list = Array.isArray(sv) && sv.every(isObj) ? (sv as Record<string, unknown>[]).map(d => ({ date: d.date, start: d.start, end: d.end }) as MatchDay) : null;
+              const issue = list ? matchDaysProblem(list) : 'a list of { date, start, end }';
+              if (list && !issue) sch.days = list.map(d => ({ date: d.date, start: d.start, end: d.end }));
+              else bad(`format.schedule.days: ${issue}`);
+              break;
+            }
+            case 'breakMode':
+              if (sv === 'fit' || sv === 'fixed') sch.breakMode = sv;
+              else bad("format.schedule.breakMode must be 'fit' or 'fixed'");
+              break;
+            case 'knockoutGapMinutes':
+              if (isInt(sv, 0, FORMAT_LIMITS.maxKnockoutGapMinutes)) sch.knockoutGapMinutes = sv;
+              else bad(`format.schedule.knockoutGapMinutes must be an integer from 0 to ${FORMAT_LIMITS.maxKnockoutGapMinutes}`);
+              break;
             default:
               bad(`format.schedule.${sk} is not a schedule setting`);
           }
@@ -247,6 +268,29 @@ export function groupLetter(i: number): string {
 /** The letter of a stored group name ("Group A" -> "A"; anything else as is). */
 export function letterOfGroupName(name: string): string {
   return name.replace(/^group\s+/i, '').trim() || name;
+}
+
+/** Most match days a format can list. */
+export const MAX_MATCH_DAYS = 14;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+/** Why a list of match days is not valid (null = fine): dates, HH:mm times, end after start, in order, no overlap. */
+export function matchDaysProblem(days: readonly MatchDay[]): string | null {
+  if (days.length > MAX_MATCH_DAYS) return `At most ${MAX_MATCH_DAYS} match days.`;
+  for (const [i, d] of days.entries()) {
+    const n = days.length > 1 ? ` ${i + 1}` : '';
+    if (!d || typeof d.date !== 'string' || !DATE_RE.test(d.date) || Number.isNaN(Date.parse(`${d.date}T00:00:00Z`))) return `Match day${n}: pick a date.`;
+    if (typeof d.start !== 'string' || !TIME_RE.test(d.start) || typeof d.end !== 'string' || !TIME_RE.test(d.end)) return `Match day${n}: times are HH:mm.`;
+    if (minutesOf(d.end) <= minutesOf(d.start)) return `Match day${n}: the end must be after the start.`;
+    if (i > 0) {
+      const p = days[i - 1];
+      if (`${d.date}T${d.start}` < `${p.date}T${p.end}`) return `Match day${n} starts before match day ${i} ends: list them in order.`;
+    }
+  }
+  return null;
 }
 
 /** `iso` with an offset appended when it has none (offset in minutes east of UTC). */

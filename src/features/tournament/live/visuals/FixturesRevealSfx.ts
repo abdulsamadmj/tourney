@@ -24,7 +24,7 @@ function voice(cue: FxCue): void {
       break;
     }
     case 'title':
-      // the matchday title slams in: low thud, crack, a bell
+      // the round title slams in: low thud, crack, a bell
       tone({ f: 180, to: 52, glide: 0.12, type: 'sine', gain: 0.6, a: 0.001, d: 0.24, r: 0.06 });
       noise({ gain: 0.26, a: 0.001, d: 0.06, r: 0.05, filter: { type: 'bandpass', f: 2200, q: 1 } });
       fm({ at: 0.02, f: mtof(81), ratio: 3.5, index: 1.6, gain: 0.05, a: 0.003, d: 0.6, r: 0.3, verb: 0.5 });
