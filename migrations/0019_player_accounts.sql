@@ -11,7 +11,7 @@
 -- (POST /api/player/photo, worker/routes/players.ts).
 --
 -- Additive only: one new table, one trigger. Independent of 0012 (captains as players,
--- players.is_captain), 0015 (match_live) and 0016 (lineups). Older code never reads it.
+-- players.is_captain), 0017 (match_live) and 0018 (lineups). Older code never reads it.
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS player_accounts (

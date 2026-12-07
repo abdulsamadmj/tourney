@@ -1,5 +1,5 @@
 /**
- * Captain lineups (worker/routes/lineups.ts, migrations/0016_lineups.sql):
+ * Captain lineups (worker/routes/lineups.ts, migrations/0018_lineups.sql):
  * GET /api/matches/:id/lineups (public, the tournament's visibility, no phones) and
  * PUT /api/matches/:id/lineups/:teamId (that team's captain or an admin; squad players only, no
  * duplicates, at most players_on_field starters, x/y clamped; locked for captains once completed).

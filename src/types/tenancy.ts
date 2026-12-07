@@ -13,7 +13,7 @@ export interface TournamentViewer {
   role: ViewerRole;
   /** The team the viewer captains in this tournament (captains only). */
   team_id: string | null;
-  /** Match day (0015): an active referee of this tournament (the referee console). Owners and co-admins can referee too. */
+  /** Match day (0017): an active referee of this tournament (the referee console). Owners and co-admins can referee too. */
   referee?: boolean;
 }
 
@@ -105,13 +105,13 @@ export interface SessionPayload {
   memberships: Membership[];
   config: AppConfig;
   /**
-   * A player account (migration 0017, player_accounts): the player they are and their tournament.
+   * A player account (migration 0019, player_accounts): the player they are and their tournament.
    * Such an account has no profile (`profile` null) and no tournament role; it may only change its
    * own photo. Absent or null for everyone else (and on the demo / Supabase backends).
    */
   player?: PlayerSession | null;
   /**
-   * Match day (0015): tournaments this account referees (a referee account signed in with its
+   * Match day (0017): tournaments this account referees (a referee account signed in with its
    * private link; docs/design/MATCHDAY.md). Absent or empty for everyone else.
    */
   refereeTournaments?: { id: string; slug: string; name: string }[];

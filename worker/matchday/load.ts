@@ -95,7 +95,7 @@ const NO_LINEUPS = (): Sides => ({ home: null, away: null });
 
 /**
  * The captains' lineups of these matches, limited to players still in each squad (like
- * GET /api/matches/:id/lineups). One batch; none before migration 0016 (never throws).
+ * GET /api/matches/:id/lineups). One batch; none before migration 0018 (never throws).
  */
 async function loadLiveLineups(db: D1Database, matches: readonly MatchRow[]): Promise<(m: MatchRow) => Sides> {
   if (!matches.length) return NO_LINEUPS;
@@ -125,7 +125,7 @@ async function loadLiveLineups(db: D1Database, matches: readonly MatchRow[]): Pr
   }
 }
 
-/** loadLiveMatches() for the snapshot: never throws (before migration 0015 it is simply empty). */
+/** loadLiveMatches() for the snapshot: never throws (before migration 0017 it is simply empty). */
 export async function loadLiveMatchesSafe(db: D1Database, tournamentId: string): Promise<LiveMatch[]> {
   try {
     return await loadLiveMatches(db, tournamentId);

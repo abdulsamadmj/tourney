@@ -20,14 +20,14 @@ export interface LiveSnapshot {
   teams: Team[];
   bids: Bid[];
   bidLimit: number;
-  /** Tournament flow fields (worker/auction/snapshot.ts; absent from a Worker before 0014). */
+  /** Tournament flow fields (worker/auction/snapshot.ts; absent from a Worker before 0016). */
   flow?: TournamentLiveData['flow'];
   format?: TournamentLiveData['format'];
   groups?: TournamentLiveData['groups'];
   standings?: TournamentLiveData['standings'];
   matches?: TournamentLiveData['matches'];
   groupStageComplete?: boolean;
-  /** Match day (0015): live matches with clock and events (absent from an older Worker). src/lib/matchday/useLiveMatches.ts */
+  /** Match day (0017): live matches with clock and events (absent from an older Worker). src/lib/matchday/useLiveMatches.ts */
   liveMatches?: LiveMatch[];
 }
 

@@ -8,8 +8,8 @@
  * control it, add match events (any events); narration on the public live dashboard from these
  * events (not just the auction)."
  *
- * Pure types/constants. Migrations: 0015_match_live (referee agent), 0016_lineups (lineup agent),
- * 0017_player_accounts (player agent). 0014 (tournament format) is also unapplied in production.
+ * Pure types/constants. Migrations: 0017_match_live (referee agent), 0018_lineups (lineup agent),
+ * 0019_player_accounts (player agent). 0016 (tournament format) is also unapplied in production.
  */
 
 /* ------------------------------------------------------------------ match events */

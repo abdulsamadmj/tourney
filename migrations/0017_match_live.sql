@@ -3,7 +3,7 @@
 -- (docs/design/MATCHDAY.md; types in src/lib/matchday/contract.ts, rules in
 -- src/lib/matchday/clock.ts and src/lib/matchday/events.ts).
 --
--- Safe on a live database with data; does not depend on 0012 (0014 is not needed either).
+-- Safe on a live database with data; does not depend on 0012 (0016 is not needed either).
 --   1. matches: nullable / defaulted clock columns (ALTER TABLE ADD COLUMN only). matches.status keeps
 --      its 0001 CHECK: a match at half time is status 'live' with live_phase 'break' (changing the
 --      CHECK would need a rebuild of a table other tables point at).

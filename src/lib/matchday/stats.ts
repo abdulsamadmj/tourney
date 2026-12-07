@@ -3,9 +3,9 @@
  *
  * Pure: the Worker (GET /api/tournaments/:id/player-stats), the demo store and the player pages all
  * call these with whatever rows they have. Tolerant on purpose:
- *   - events may be the 0001 shape (`event_type`, six kinds) or the 0015 shape (`kind`, any
+ *   - events may be the 0001 shape (`event_type`, six kinds) or the 0017 shape (`kind`, any
  *     MatchEventKind, `player_in_id`); unknown kinds are ignored;
- *   - lineups (0016) may be missing entirely, or only for some matches / teams: then a player's
+ *   - lineups (0018) may be missing entirely, or only for some matches / teams: then a player's
  *     appearances fall back to the matches their team played (and any match they have an event in);
  *   - only matches that started count (live, half time, completed); wins only once completed.
  * Owner rule: match stats only (goals, assists, cards, appearances), never ratings.
@@ -27,7 +27,7 @@ export interface StatsMatch {
   match_number?: number;
 }
 
-/** An event row: the 0001 columns (`event_type`) or the 0015 ones (`kind`, `player_in_id`). */
+/** An event row: the 0001 columns (`event_type`) or the 0017 ones (`kind`, `player_in_id`). */
 export interface StatsEvent {
   match_id: string;
   team_id: string | null;
@@ -39,7 +39,7 @@ export interface StatsEvent {
   minute?: number | null;
 }
 
-/** A lineup (0016): starters by player id (a LineupSpot list or plain ids) and the bench. */
+/** A lineup (0018): starters by player id (a LineupSpot list or plain ids) and the bench. */
 export interface StatsLineup {
   match_id: string;
   team_id: string;
@@ -62,7 +62,7 @@ export interface StatsInput {
   playerIds?: readonly string[];
 }
 
-/** Match statuses whose events count (0015 may add half_time to matches.status). */
+/** Match statuses whose events count (0017 may add half_time to matches.status). */
 export const STARTED_STATUSES: readonly string[] = ['live', 'half_time', 'completed'];
 
 export const eventKind = (e: Pick<StatsEvent, 'kind' | 'event_type'>): string => String(e.kind ?? e.event_type ?? '');

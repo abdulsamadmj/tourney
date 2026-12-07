@@ -13,7 +13,7 @@
  *                                                   players.photo_url. Nothing else is writable.
  *   GET    /api/tournaments/:id/player-stats        public (tournament visibility): PlayerStats per player
  *
- * A player account (0017 player_accounts) is an auth_users row with a placeholder email, no
+ * A player account (0019 player_accounts) is an auth_users row with a placeholder email, no
  * password and no profile, linked to one players row. It signs in through the captains' invite
  * machinery (/invite#<token>, invites + sessions tables) and lands on /t/<slug>/me. With no profile
  * it is Actor role 'player': no tournament role, so every admin and captain route refuses it
@@ -49,7 +49,7 @@ const photoRateRule = (playerId: string): RateRule => ({
 
 /* ------------------------------------------------------------------ session helpers */
 
-/** SessionPayload.player for a profile-less account, or null (no link, or 0017 not applied). */
+/** SessionPayload.player for a profile-less account, or null (no link, or 0019 not applied). */
 export async function playerSessionInfo(db: D1Database, userId: string): Promise<PlayerSession | null> {
   try {
     const row = await db
@@ -261,7 +261,7 @@ export async function photo(c: Ctx): Promise<Response> {
 
 /* ------------------------------------------------------------------ public: stats */
 
-/** Lineups (0016 match_lineups) when the table exists; [] before it is applied or if its shape differs. */
+/** Lineups (0018 match_lineups) when the table exists; [] before it is applied or if its shape differs. */
 async function loadLineups(db: D1Database, tournamentId: string): Promise<StatsLineup[]> {
   try {
     const { results } = await db
@@ -274,7 +274,7 @@ async function loadLineups(db: D1Database, tournamentId: string): Promise<StatsL
   }
 }
 
-/** Every player's stats in a tournament (read straight from D1: works with the 0001 and 0015 event columns). */
+/** Every player's stats in a tournament (read straight from D1: works with the 0001 and 0017 event columns). */
 export async function tournamentStats(db: D1Database, tournamentId: string): Promise<PlayerStats[]> {
   const [matches, events, members, players] = await db.batch([
     db

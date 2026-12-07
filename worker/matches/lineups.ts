@@ -1,5 +1,5 @@
 /**
- * D1 reads and writes of captain lineups (migrations/0016_lineups.sql). Rules live in
+ * D1 reads and writes of captain lineups (migrations/0018_lineups.sql). Rules live in
  * src/lib/matchday/lineup.ts; routes in worker/routes/lineups.ts. Other match-day code (the live
  * snapshot) can read lineups with loadLineups().
  */

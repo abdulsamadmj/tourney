@@ -34,7 +34,7 @@ export interface LiveSnapshot {
   /** Newest first, at most SNAPSHOT_BID_LIMIT. */
   bids: Bid[];
   bidLimit: number;
-  /** Tournament flow (0014): stage + draw_state, effective format, groups, standings, compact matches. */
+  /** Tournament flow (0016): stage + draw_state, effective format, groups, standings, compact matches. */
   flow: TournamentLiveData['flow'];
   format: TournamentLiveData['format'];
   groups: TournamentLiveData['groups'];
@@ -42,7 +42,7 @@ export interface LiveSnapshot {
   matches: TournamentLiveData['matches'];
   groupStageComplete: boolean;
   /**
-   * Match day (0015, worker/matchday/load.ts): matches live, at a break, or finished in the last
+   * Match day (0017, worker/matchday/load.ts): matches live, at a break, or finished in the last
    * ~10 minutes, with clock and events (src/lib/matchday/contract.ts LiveMatch). Built on every
    * match write; clients drop ended ones older than 10 minutes themselves.
    */
