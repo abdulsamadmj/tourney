@@ -37,14 +37,29 @@ plays it over the groups board / bracket on the big screen and captain phones.
   `fixtures_replay`, stored as `draw_state.fixtures_replay_at`, plays even after kick-off). Every
   screen derives the same start, so a reload or late screen joins at the same beat; never mounted
   more than 5 min after the start. If the draw's last pick reveals are still playing, it starts after them.
-- **Beats** (group, owner's format, ~27 s): intro "The fixtures" (2.4 s) with the empty schedule
-  drawing in; per round the title ("Round 1") slams in (1 s), then per fixture (1.3 s) the home side sweeps in
-  from the left and the away side from the right in their colours, they lock on the VS (flash, sparks,
-  shake, SFX, haptics), kick-off and pitch are stamped, the card whips into its round column;
-  0.7 s hold; outro (4.2 s): the full schedule settles ("the fixtures are out"; on a captain's phone
-  "your first match"), then the groups board. Knockout (~15 s): semi-finals, losers' final, the final
-  (its own title), landing in a bracket whose lines draw in. Many fixtures shorten each card (min
-  0.65 s) to stay near 40 s. Reduced motion: the whole schedule at once for 6.5 s (knockout 5 s).
+- **Beats**, tempo-locked at 128 BPM (one bar 1.875 s) so the screen and the score share one grid:
+  group, owner's format (~28 s, 30 bars): intro "The fixtures" (1 bar) with the empty schedule
+  drawing in; per round (4 bars) the title ("Round 1") slams in on a downbeat (2 beats), then per
+  fixture (3 beats) the home side sweeps in from the left and the away side from the right in their
+  colours, they lock on the VS on a beat (flash, sparks, shake, haptics), kick-off and pitch are
+  stamped an eighth later, the card whips into its round column; 2 beats of build; outro (2 bars):
+  the full schedule settles ("the fixtures are out"; on a captain's phone "your first match"), then
+  the groups board. Knockout (~15 s): semi-finals (2 bars), losers' final (1 bar), the final (2
+  bars, a 4-beat title), landing in a bracket whose lines draw in. Many fixtures shorten each card
+  (2, then 1.5 beats) and snap rounds to half bars. Reduced motion: the whole schedule at once for
+  6.5 s (knockout 5 s).
+- **Score** (`FixturesRevealScore.ts`, synthesised with `src/lib/sfx/kit.ts`, played ahead on the
+  audio clock by `src/lib/sfx/scorePlayer.ts`; no audio files): a TV fixtures-release package written
+  from the same plan. A hook (E E G A G E in A minor) on the intro's second beat; layers stack per
+  round (kick + hats → + pumping bass and claps → + 16th hats and a rising arpeggio); every title an
+  impact + chord stab with a snare roll and wide riser into it; per fixture a stereo whoosh, the lock
+  hit (tonal stab + sub drop, climbing round by round; a sparkle on the captain's own), a stamp tick,
+  a whip toward its column; drums out under a big riser, then the drop on the outro: impact, crowd
+  cheer and the hook back on F–G–A major. Knockout: D minor, heartbeat and ticking clock, THE FINAL's
+  title is the heroic hook (Bb–C–D, landing on the final's lock), repeated at the drop. Own bus
+  (glue compressor + limiter) into the SFX mix: volume, mute and the narrator's ducking apply. A late
+  screen (or one that unlocks or unmutes mid-way) joins at the next bar; unmounting fades it out
+  (skipped: 60 ms; at the end the tail rings). Reduced motion: one short sting.
 - **Phone**: one matchday column at a time; the captain's fixtures glow, vibrate (strong on their
   own lock) and are listed first in the outro.
 - **Preview**: `/dev/tournament?scene=fixtures_reveal&step=0|1` (0 group, 1 knockout), `&t=<ms>` to

@@ -114,7 +114,8 @@
   font-size: clamp(56px, 15.5vh, 210px);
   color: var(--rd-light);
   text-shadow: 0 1vh 4vh rgb(0 0 0 / 0.5), 0 0 8vh color-mix(in srgb, var(--accent) 35%, transparent);
-  animation: fx-slam 0.7s cubic-bezier(0.2, 1.1, 0.3, 1) 0.25s both;
+  /* lands on the intro's second beat (128 BPM: 0.47 s), the score's impact */
+  animation: fx-slam 0.7s cubic-bezier(0.2, 1.1, 0.3, 1) 0.2s both;
   white-space: nowrap;
 }
 .fx-intro-shock {
@@ -127,7 +128,7 @@
   border-radius: 50%;
   border: 1.4vh solid var(--accent);
   opacity: 0;
-  animation: sr-ishock 0.9s cubic-bezier(0.1, 0.8, 0.3, 1) 0.42s 1 forwards;
+  animation: sr-ishock 0.9s cubic-bezier(0.1, 0.8, 0.3, 1) 0.47s 1 forwards;
   pointer-events: none;
   z-index: -1;
 }
@@ -232,8 +233,8 @@
 .fx-side[data-side='home'] .fx-side-crest { order: 2; }
 .fx-side[data-side='home'] .fx-side-name { order: 1; }
 .fx-side[data-side='home'] .fx-side-sub { order: 3; grid-column: 1; }
-.fx-lock[data-step='in']:not([data-instant]) .fx-side[data-side='home'] { animation: fx-in-l 0.38s cubic-bezier(0.25, 0.9, 0.3, 1.08) 1 both; }
-.fx-lock[data-step='in']:not([data-instant]) .fx-side[data-side='away'] { animation: fx-in-r 0.38s cubic-bezier(0.25, 0.9, 0.3, 1.08) 1 both; }
+.fx-lock[data-step='in']:not([data-instant]) .fx-side[data-side='home'] { animation: fx-in-l var(--fx-in, 0.38s) cubic-bezier(0.25, 0.9, 0.3, 1.08) 1 both; }
+.fx-lock[data-step='in']:not([data-instant]) .fx-side[data-side='away'] { animation: fx-in-r var(--fx-in, 0.38s) cubic-bezier(0.25, 0.9, 0.3, 1.08) 1 both; }
 @keyframes fx-in-l {
   from { transform: translateX(-75vw) skewX(-10deg); }
   to { transform: none; }

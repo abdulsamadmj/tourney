@@ -266,7 +266,7 @@ export interface FxCardTiming {
 
 export interface FxBeatTiming {
   key: string;
-  /** The beat's title slams in. */
+  /** The beat's title slams in (on a bar's downbeat). */
   title: number;
   cards: FxCardTiming[];
   end: number;
@@ -274,6 +274,12 @@ export interface FxBeatTiming {
 
 export interface FxPlan {
   reduced: boolean;
+  /** The music's tempo: every time below sits on this grid (FixturesRevealScore plays to it). */
+  bpm: number;
+  /** One beat (ms). */
+  beatMs: number;
+  /** Beats in a card (3, or 2 / 1.5 for a big league); a tie of two unknown teams has 2. */
+  cardBeats: number;
   /** The intro title ("Fixtures") runs from 0 to `beats[0].title`. */
   beats: FxBeatTiming[];
   /** Every card is in: the full board settles (and the captain's own first match). */
@@ -285,13 +291,47 @@ export interface FxPlan {
 /** Reduced motion: the whole schedule at once, held, then the board. */
 export const FX_REDUCED_HOLD = { group: 6500, knockout: 5000 } as const;
 
+/** The reveal's tempo: a driving 128 BPM (one bar = 1.875 s). */
+export const FX_BPM = 128;
+export const FX_BEAT_MS = 60_000 / FX_BPM;
+
+/** Beats of the intro, a round title (the final's is a two-bar hook) and the outro. */
+const FX_INTRO_BEATS = 4;
+const FX_TITLE_BEATS = 2;
+const FX_FINAL_TITLE_BEATS = 4;
+const FX_OUTRO_BEATS = 8;
+/** Longest reveal before cards get shorter. */
+const FX_BUDGET_MS = 40_000;
+
 /**
- * The timeline (ms). Group, owner's format (12 fixtures, 3 rounds): intro 2.4 s, each round
- * 1 s title + 1.3 s a fixture + 0.7 s hold, outro 4.2 s: ~27 s. Knockout (SF1, SF2, 3P, F): ~15 s.
- * Many fixtures (a big league) shorten each card (down to 0.65 s) to stay near 40 s.
+ * Where a card's steps sit, in beats from its start: the lock always lands on the grid (a beat; an
+ * eighth for the shortest cards), the stamp an eighth / sixteenth after it, then the whip.
+ */
+const CARD_STEPS: Record<number, { lock: number; stamp: number; fly: number }> = {
+  3: { lock: 1, stamp: 1.5, fly: 2.25 },
+  2: { lock: 1, stamp: 1.25, fly: 1.5 },
+  1.5: { lock: 0.5, stamp: 0.75, fly: 1 },
+};
+
+/** Card length and round snap (beats), longest first: the first that fits the budget is used. */
+const FX_FITS: { card: number; snap: number }[] = [
+  { card: 3, snap: 4 },
+  { card: 2, snap: 4 },
+  { card: 2, snap: 2 },
+  { card: 1.5, snap: 2 },
+];
+
+/**
+ * The timeline (ms), tempo-locked to FX_BPM so the score and the screen share one grid: every
+ * section is whole bars, so each round title slams on a downbeat and each fixture locks on a beat.
+ * Group, owner's format (12 fixtures, 3 rounds): intro 1 bar, each round 4 bars (title 2 beats,
+ * 4 fixtures of 3 beats, 2 beats of build), outro 2 bars: 30 bars = 28.1 s. Knockout (SF1, SF2,
+ * 3P, F): intro 1 bar, semis 2 bars, losers' final 1 bar, the final 2 bars (a 4-beat title), outro
+ * 2 bars: 15 s. A big league shortens the cards (2, then 1.5 beats) and snaps rounds to half bars.
  */
 export function fixturesPlan(model: Pick<FixturesModel, 'kind' | 'beats'>, reduced: boolean): FxPlan {
   const ko = model.kind === 'knockout';
+  const beatMs = FX_BEAT_MS;
   if (reduced) {
     let index = 0;
     const beats = model.beats.map((b, bi) => ({
@@ -300,43 +340,48 @@ export function fixturesPlan(model: Pick<FixturesModel, 'kind' | 'beats'>, reduc
       end: 0,
       cards: b.cards.map(c => ({ id: c.id, beat: bi, index: index++, in: 0, lock: 0, stamp: 0, fly: 0, landed: 0 })),
     }));
-    return { reduced, beats, outro: 0, end: FX_REDUCED_HOLD[model.kind] };
+    return { reduced, bpm: FX_BPM, beatMs, cardBeats: 0, beats, outro: 0, end: FX_REDUCED_HOLD[model.kind] };
   }
-  const intro = ko ? 1900 : 2400;
-  const titleMs = ko ? 950 : 1000;
-  const hold = ko ? 450 : 700;
-  const outroMs = ko ? 3600 : 4200;
-  const n = model.beats.reduce((s, b) => s + b.cards.length, 0);
-  const budget = 40_000 - intro - outroMs - model.beats.length * (titleMs + hold);
-  const base = ko ? 1550 : 1300;
-  const cardMs = Math.max(650, Math.min(base, n ? budget / n : base));
-  const k = cardMs / base;
-  let t = intro;
+  // A tie of two unknown teams (losers' final, final) is quicker: no crests to lock.
+  const blindOf = (c: Pick<FixtureCard, 'home' | 'away'>) => ko && !c.home && !c.away;
+  const layout = (fit: { card: number; snap: number }) => {
+    let beat = FX_INTRO_BEATS;
+    const rounds = model.beats.map(b => {
+      const title = beat;
+      beat += ko && b.key === 'F' ? FX_FINAL_TITLE_BEATS : FX_TITLE_BEATS;
+      const cards = b.cards.map(c => {
+        const len = blindOf(c) ? Math.min(2, fit.card) : fit.card;
+        const s = beat;
+        beat += len;
+        return { c, s, len };
+      });
+      beat = title + Math.ceil((beat - title) / fit.snap - 1e-9) * fit.snap;
+      return { b, title, cards, end: beat };
+    });
+    return { rounds, outro: beat, end: beat + FX_OUTRO_BEATS };
+  };
+  const fit = FX_FITS.find(f => layout(f).end * beatMs <= FX_BUDGET_MS) ?? FX_FITS[FX_FITS.length - 1];
+  const lay = layout(fit);
   let index = 0;
-  const beats: FxBeatTiming[] = model.beats.map((b, bi) => {
-    const title = t;
-    t += titleMs;
-    const cards = b.cards.map(c => {
-      // A tie of two unknown teams (losers' final, final) is quicker: no crests to lock.
-      const blind = ko && !c.home && !c.away;
-      const len = (blind ? 1150 : base) * k;
-      const s = t;
-      t += len;
+  const beats: FxBeatTiming[] = lay.rounds.map((r, bi) => ({
+    key: r.b.key,
+    title: r.title * beatMs,
+    end: r.end * beatMs,
+    cards: r.cards.map(({ c, s, len }) => {
+      const st = CARD_STEPS[len] ?? CARD_STEPS[2];
       return {
         id: c.id,
         beat: bi,
         index: index++,
-        in: s,
-        lock: s + len * 0.28,
-        stamp: s + len * 0.47,
-        fly: s + len * 0.76,
-        landed: s + len,
+        in: s * beatMs,
+        lock: (s + st.lock) * beatMs,
+        stamp: (s + st.stamp) * beatMs,
+        fly: (s + st.fly) * beatMs,
+        landed: (s + len) * beatMs,
       };
-    });
-    t += hold;
-    return { key: b.key, title, cards, end: t };
-  });
-  return { reduced, beats, outro: t, end: t + outroMs };
+    }),
+  }));
+  return { reduced, bpm: FX_BPM, beatMs, cardBeats: fit.card, beats, outro: lay.outro * beatMs, end: lay.end * beatMs };
 }
 
 export type FxPhase = 'intro' | 'title' | 'card' | 'hold' | 'outro' | 'done';

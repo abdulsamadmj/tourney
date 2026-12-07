@@ -192,7 +192,8 @@ describe('FixturesReveal (shared design) and TournamentStage', () => {
   });
 
   it("the captain's phone: own fixtures marked, 'your first match' at the end", () => {
-    const html = render(<FixturesReveal {...base} variant="phone" myTeamId="tm-koc" startedAt={Date.now() - 24_000} />);
+    const plan = fixturesPlan(fixturesModel('group', base.matches, groups, OWNER_FORMAT), false);
+    const html = render(<FixturesReveal {...base} variant="phone" myTeamId="tm-koc" startedAt={Date.now() - (plan.outro + 300)} />);
     expect(html).toContain('Your first match');
     expect((html.match(/data-mine=""/g) ?? []).length).toBe(3);
   });

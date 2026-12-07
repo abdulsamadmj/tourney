@@ -1,96 +1,163 @@
 /**
- * Sounds and vibration of the fixtures reveal, in the family of the draw reveal (./sfx.ts): synth
- * voices from src/lib/sfx (no-ops while sound is off or audio is locked), each cue claimed once per
- * key so a remount never doubles it.
+ * Sound and vibration of the fixtures reveal. The sound is a score (FixturesRevealScore: a
+ * beat-synced cue sheet from the same plan the screen plays) rendered with the synth kit
+ * (src/lib/sfx/kit.ts) and played ahead on the audio clock (src/lib/sfx/scorePlayer.ts): no
+ * audio files. Sound off / locked: silent until it can play, then it joins at the next bar.
+ * Vibration follows the beats the screen shows (title slams, locks, the drop), strong for the
+ * captain's own fixtures.
  */
-import { chord, claimOnce, fm, mtof, noise, semi, tone } from '@/lib/sfx';
+import { claimOnce } from '@/lib/sfx';
+import { HEART_GAP, hz, type Kit } from '@/lib/sfx/kit';
+import { playScore, type ScorePlayback } from '@/lib/sfx/scorePlayer';
 import { haptic } from '@/lib/haptics';
+import type { FixturesScore, ScoreNote } from './FixturesRevealScore';
 
-export type FxCue = 'intro' | 'title' | 'in' | 'lock' | 'stamp' | 'fly' | 'outro' | 'final';
-
-function voice(cue: FxCue): void {
-  switch (cue) {
-    case 'intro': {
-      // a riser into a boom and a wide chord: "the fixtures are out"
-      noise({ gain: 0.18, a: 0.9, d: 0.05, r: 0.08, filter: { type: 'bandpass', f: 300, to: 4200, q: 1.1 }, verb: 0.35 });
-      tone({ f: 50, to: 90, glide: 0.9, type: 'sawtooth', gain: 0.06, a: 0.8, d: 0.1, r: 0.1, filter: { type: 'lowpass', f: 900 } });
-      tone({ at: 0.95, f: 110, to: 34, glide: 0.5, type: 'sine', gain: 0.8, a: 0.002, d: 0.6, r: 0.15 });
-      noise({ at: 0.95, gain: 0.3, a: 0.001, d: 0.09, r: 0.06, filter: { type: 'highpass', f: 1800 } });
-      const r = mtof(57);
-      chord(
-        [0, 7, 12, 16, 19].map(n => semi(r, n)),
-        { at: 0.96, type: 'sawtooth', gain: 0.12, a: 0.01, d: 1.1, s: 0.2, r: 0.9, filter: { type: 'lowpass', f: 4800, to: 1200 }, verb: 0.55, strum: 0.015 },
-      );
+/** One note of the score on the kit at audio time `when` (s). */
+export function renderScoreNote(kit: Kit, n: ScoreNote, when: number): void {
+  const g = n.g ?? 1;
+  const dur = (n.dur ?? 0) / 1000;
+  const notes = n.n ?? [];
+  const t = when;
+  switch (n.v) {
+    case 'kick':
+      kit.kick(t, g);
+      break;
+    case 'clap':
+      kit.clap(t, g);
+      break;
+    case 'hat':
+      kit.hat(t, g, false, n.pan ?? 0);
+      break;
+    case 'ohat':
+      kit.hat(t, g, true, n.pan ?? 0);
+      break;
+    case 'tick':
+      kit.tick(t, g, (n.x ?? 0) > 0.5);
+      break;
+    case 'heart':
+      kit.heart(t, HEART_GAP, g);
+      break;
+    case 'impact':
+      kit.impact(t, g, (n.x ?? 1) > 0.5);
+      break;
+    case 'crash':
+      kit.crash(t, g);
+      break;
+    case 'roll':
+      kit.roll(t, dur, 60 / 128 / 4, g);
+      break;
+    case 'riser':
+      kit.riser(t, dur, g, (n.x ?? 0) > 0.5);
+      break;
+    case 'stab':
+      kit.stab(t, notes, g, dur || 0.32, n.x ?? 0.6);
+      break;
+    case 'lead':
+      for (const m of notes) kit.lead(t, m, dur || 0.2, g, n.tag === 'hero', n.x ?? 0.7);
+      break;
+    case 'bass':
+      for (const m of notes) kit.bass(t, m, dur || 0.18, g);
+      break;
+    case 'arp':
+      for (const m of notes) kit.pluck(t, m, g, n.x ?? 0.5, n.pan ?? 0);
+      break;
+    case 'pad':
+      kit.pad(t, notes, dur || 2, g);
+      break;
+    case 'whoosh':
+      kit.whoosh(t, dur || 0.4, g);
+      break;
+    case 'lock': {
+      // the two sides meet ON the beat: crack, tonal stab, sub drop (and a sparkle on your own)
+      const big = (n.x ?? 0) >= 1;
+      kit.noise(t, { gain: 0.3 * g, a: 0.0008, d: 0.05, r: 0.03, filter: { type: 'bandpass', f: 1900, q: 0.9 } }, t * 67);
+      kit.subDrop(t, g * (big ? 1.2 : 1), big ? 120 : 150, 36, big ? 0.6 : 0.32);
+      if (notes.length > 1) kit.stab(t, notes, g, 0.9, 1);
+      for (const m of notes.slice(0, 1)) {
+        const f = hz(m);
+        kit.tone(t, { f, type: 'square', gain: 0.1 * g, a: 0.001, d: 0.16, r: 0.06, filter: { type: 'lowpass', f: 2600 + 2400 * (n.x ?? 0), to: 900, q: 3 }, verb: 0.25 });
+        kit.tone(t, { f: f / 2, type: 'sawtooth', gain: 0.07 * g, a: 0.001, d: 0.12, r: 0.05, filter: { type: 'lowpass', f: 1800, to: 500 } });
+        kit.fm(t, { f: f * 2, ratio: 3.5, index: 1.4, gain: 0.04 * g, a: 0.001, d: 0.35, r: 0.2, verb: 0.35 });
+      }
+      if (n.mine) {
+        const top = notes[0] ?? 81;
+        [7, 12, 19, 24].forEach((s, i) => kit.bell(t + 0.06 + i * 0.06, top + s, 0.9, -0.3 + i * 0.2));
+      }
       break;
     }
-    case 'title':
-      // the round title slams in: low thud, crack, a bell
-      tone({ f: 180, to: 52, glide: 0.12, type: 'sine', gain: 0.6, a: 0.001, d: 0.24, r: 0.06 });
-      noise({ gain: 0.26, a: 0.001, d: 0.06, r: 0.05, filter: { type: 'bandpass', f: 2200, q: 1 } });
-      fm({ at: 0.02, f: mtof(81), ratio: 3.5, index: 1.6, gain: 0.05, a: 0.003, d: 0.6, r: 0.3, verb: 0.5 });
-      break;
-    case 'in':
-      // two whooshes from either side
-      noise({ gain: 0.14, a: 0.22, d: 0.04, r: 0.05, filter: { type: 'bandpass', f: 600, to: 3200, q: 1.3 }, pan: -0.7 });
-      noise({ at: 0.03, gain: 0.14, a: 0.2, d: 0.04, r: 0.05, filter: { type: 'bandpass', f: 700, to: 3400, q: 1.3 }, pan: 0.7 });
-      break;
-    case 'lock':
-      // the two sides meet: sub thud, crack, short ring
-      tone({ f: 150, to: 38, glide: 0.15, type: 'sine', gain: 0.72, a: 0.001, d: 0.3, r: 0.08 });
-      noise({ gain: 0.34, a: 0.001, d: 0.07, r: 0.05, filter: { type: 'bandpass', f: 1700, q: 0.9 } });
-      tone({ at: 0.03, f: mtof(76), type: 'triangle', gain: 0.07, a: 0.002, d: 0.32, r: 0.2, verb: 0.4 });
-      break;
     case 'stamp':
-      // the kick-off time stamped on
-      tone({ f: 260, to: 110, glide: 0.05, type: 'sine', gain: 0.32, a: 0.001, d: 0.09, r: 0.03 });
-      noise({ gain: 0.16, a: 0.001, d: 0.04, r: 0.03, filter: { type: 'bandpass', f: 2600, q: 2 } });
+      kit.stamp(t, g);
       break;
-    case 'fly':
-      noise({ gain: 0.1, a: 0.16, d: 0.04, r: 0.05, filter: { type: 'bandpass', f: 3800, to: 900, q: 1.4 }, verb: 0.2 });
-      tone({ at: 0.24, f: mtof(88), type: 'sine', gain: 0.045, a: 0.002, d: 0.18, r: 0.12, verb: 0.3 });
+    case 'whip':
+      kit.whip(t, dur || 0.3, g, n.pan ?? 0);
       break;
-    case 'final': {
-      // the final's card: a brass hit
-      const r = mtof(50);
-      chord(
-        [0, 7, 12, 16].map(n => semi(r, n)),
-        { type: 'sawtooth', gain: 0.13, a: 0.03, d: 0.9, s: 0.3, r: 0.8, filter: { type: 'lowpass', f: 1400, to: 3800 }, verb: 0.55, strum: 0.02 },
-      );
-      tone({ f: 90, to: 32, glide: 0.6, type: 'sine', gain: 0.7, a: 0.002, d: 0.7, r: 0.2 });
+    case 'cheer':
+      kit.cheer(t, dur || 2.5, g);
       break;
-    }
-    case 'outro': {
-      // the schedule settles: a warm chord and a shimmer
-      const r = mtof(62);
-      chord(
-        [0, 4, 7, 11, 14].map(n => semi(r, n)),
-        { type: 'triangle', gain: 0.09, a: 0.04, d: 1.4, s: 0.25, r: 1.2, verb: 0.6, strum: 0.05 },
-      );
-      for (let i = 0; i < 6; i++) tone({ at: 0.1 + i * 0.07, f: semi(mtof(86), [0, 4, 7, 12, 16, 19][i]), type: 'sine', gain: 0.035, a: 0.002, d: 0.3, r: 0.3, verb: 0.6 });
+    case 'bell':
+      for (const m of notes) kit.bell(t, m, g, n.pan ?? 0);
       break;
-    }
   }
 }
 
-/** Phone haptics: the viewer's own fixtures get the strong ones. */
-const HAPTIC: Partial<Record<FxCue, { mine: number[]; other: number[] }>> = {
+/* ------------------------------------------------------------------ the shared playback */
+
+interface Shared {
+  playback: ScorePlayback;
+  refs: number;
+  release: ReturnType<typeof setTimeout> | null;
+}
+
+const playing = new Map<string, Shared>();
+
+/**
+ * Play the score of the reveal `key` (one playback per key, however many hosts mount it; a
+ * StrictMode remount keeps the same one). Returns the release: the last release stops it, fading
+ * over `fadeSec` (a skip cuts it short; the natural end lets the tail ring).
+ */
+export function startFixturesScore(key: string, score: FixturesScore, elapsed: () => number, lateMs?: number): (fadeSec?: number) => void {
+  let s = playing.get(key);
+  if (s) {
+    s.refs++;
+    if (s.release) clearTimeout(s.release);
+    s.release = null;
+  } else {
+    s = { playback: playScore(score, renderScoreNote, { elapsed, lateMs }), refs: 1, release: null };
+    playing.set(key, s);
+  }
+  const mine = s;
+  let released = false;
+  return (fadeSec = 0.06) => {
+    if (released) return;
+    released = true;
+    mine.refs--;
+    if (mine.refs > 0) return;
+    // deferred: a remount in the same tick (StrictMode) picks it up again
+    mine.release = setTimeout(() => {
+      if (mine.refs > 0) return;
+      mine.playback.stop(fadeSec);
+      if (playing.get(key) === mine) playing.delete(key);
+    }, 0);
+  };
+}
+
+/* ------------------------------------------------------------------ haptics */
+
+export type FxCue = 'intro' | 'title' | 'lock' | 'stamp' | 'final' | 'outro';
+
+/** Phone haptics on the beats: the viewer's own fixtures get the strong ones. */
+const HAPTIC: Record<FxCue, { mine: number[]; other: number[] }> = {
   intro: { mine: [30], other: [30] },
-  lock: { mine: [90, 50, 180], other: [14] },
-  stamp: { mine: [40], other: [] },
-  final: { mine: [120, 60, 220], other: [30] },
-  outro: { mine: [60, 40, 120], other: [] },
+  title: { mine: [40], other: [24] },
+  lock: { mine: [90, 50, 160], other: [16] },
+  stamp: { mine: [30], other: [] },
+  final: { mine: [120, 60, 220], other: [40] },
+  outro: { mine: [70, 40, 120, 40, 200], other: [50] },
 };
 
-export function playFixturesCue(cue: FxCue, key: string, opts: { sound: boolean; vibrate: boolean; mine: boolean }): void {
-  if (!claimOnce(`fx:${cue}:${key}`, 60_000)) return;
-  if (opts.sound) {
-    try {
-      voice(cue);
-    } catch {
-      /* sound never breaks the screen */
-    }
-  }
+export function vibrateFixturesCue(cue: FxCue, key: string, mine: boolean): void {
+  if (!claimOnce(`fx:hap:${cue}:${key}`, 60_000)) return;
   const h = HAPTIC[cue];
-  const pattern = h ? (opts.mine ? h.mine : h.other) : null;
-  if (opts.vibrate && pattern && pattern.length) haptic(pattern);
+  const pattern = mine ? h.mine : h.other;
+  if (pattern.length) haptic(pattern);
 }

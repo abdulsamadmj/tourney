@@ -24,7 +24,8 @@ import {
   type FxCardStep,
   type FxState,
 } from './FixturesRevealModel';
-import { playFixturesCue } from './FixturesRevealSfx';
+import { fixturesScore, fixturesSting } from './FixturesRevealScore';
+import { startFixturesScore, vibrateFixturesCue } from './FixturesRevealSfx';
 
 const SPARKS = 22;
 const STEP_ORDER: FxCardStep[] = ['in', 'lock', 'stamp', 'fly'];
@@ -46,6 +47,9 @@ const MAX_COLS = 4;
  *            shows "your first match"; then the groups board / bracket underneath.
  *
  * Driven by the clock from `startedAt` (fxStateAt): a screen opened mid-way starts at that beat.
+ * Scored: the plan is tempo-locked (128 BPM) and the music (FixturesRevealScore) is written from the
+ * same plan, so every title slams on a downbeat and every lock hits on a beat; a late screen joins
+ * the music at the next bar. Reduced motion: one short sting.
  * Theme ink and fonts (rd-show family: --rd-dark / --rd-light, --accent, --font-*). Phone: one
  * round column at a time, the captain's own fixtures glow and vibrate. Reduced motion: the whole
  * schedule at once, held, then the board.
@@ -66,7 +70,8 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
   // Already over when this screen arrived: nothing to show. Over while watching: the last frame
   // stays until the parent removes it (its exit fades to the board underneath).
   const missed = mountT.current >= plan.end || model.cards.length === 0;
-  const { on: sound } = useSfxState();
+  // installs the first-gesture unlock (the score joins at the next bar once sound can play)
+  useSfxState();
   const { dark, light } = useShowInk();
 
   // The clock: re-render at each beat boundary only.
@@ -93,18 +98,30 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
   const mineIds = useMemo(() => new Set(mine.map(c => c.id)), [mine]);
   const card = s.card ? (model.cards.find(c => c.id === s.card!.id) ?? null) : null;
 
-  // Sounds and haptics per beat, from the beat this screen arrived at (claimed once per key).
+  // The score: scheduled ahead on the audio clock from the same plan (one playback per reveal).
+  const score = useMemo(() => (reduced ? fixturesSting(kind) : fixturesScore(model, plan, mineIds)), [reduced, kind, model, plan, mineIds]);
+  useEffect(() => {
+    if (missed || !score) return;
+    const release = startFixturesScore(`${key}:${reduced ? 'sting' : 'score'}`, score, elapsed, reduced ? 1200 : undefined);
+    // skipped: a quick fade; at the end: the tail rings under the exit
+    return () => release(elapsed() >= plan.outro ? 0.5 : 0.06);
+  }, [key, score, missed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Haptics on the beats the screen shows (claimed once per key), strong for the captain's own.
   const cueKey = s.phase === 'card' ? `${s.card!.id}:${s.step}` : `${s.phase}:${s.beat}`;
   useEffect(() => {
-    if (over) return;
-    const opts = { sound, vibrate: variant === 'phone', mine: false };
-    if (s.phase === 'intro' && t < 600) playFixturesCue('intro', key, opts);
-    else if (s.phase === 'title') playFixturesCue('title', `${key}:${s.beat}`, opts);
-    else if (s.phase === 'outro') playFixturesCue('outro', key, { ...opts, mine: mine.length > 0 });
-    else if (s.phase === 'card' && card && s.step) {
+    if (over || variant !== 'phone') return;
+    if (s.phase === 'intro' && t < plan.beatMs) {
+      // the intro's impact is on its second beat
+      const h = stageTimeout(() => vibrateFixturesCue('intro', key, false), Math.max(0, plan.beatMs - elapsed()));
+      return () => stageClearTimeout(h);
+    }
+    if (s.phase === 'title') vibrateFixturesCue('title', `${key}:${s.beat}`, false);
+    else if (s.phase === 'outro' && !reduced) vibrateFixturesCue('outro', key, mine.length > 0);
+    else if (s.phase === 'card' && card) {
       const isMine = mineIds.has(card.id);
-      playFixturesCue(s.step, `${key}:${card.id}`, { ...opts, mine: isMine });
-      if (s.step === 'lock' && card.final) playFixturesCue('final', `${key}:${card.id}`, { ...opts, mine: isMine });
+      if (s.step === 'lock') vibrateFixturesCue(card.final ? 'final' : 'lock', `${key}:${card.id}`, isMine);
+      else if (s.step === 'stamp') vibrateFixturesCue('stamp', `${key}:${card.id}`, isMine);
     }
   }, [cueKey, over]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -161,6 +178,7 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
             dark={dark}
             instant={mountT.current > s.card.in + 60}
             flyMs={Math.max(120, s.card.landed - s.card.fly)}
+            inMs={Math.max(120, s.card.lock - s.card.in)}
           />
         )}
         {s.phase === 'outro' && <Outro model={model} mine={mine} myTeamId={myTeamId} teamsById={teamsById} variant={variant} />}
@@ -260,7 +278,9 @@ const Lockup: React.FC<{
   dark: string;
   instant: boolean;
   flyMs: number;
-}> = ({ card, step, teamsById, mine, variant, dark, instant, flyMs }) => {
+  /** The sweep in lasts until the lock (on the beat). */
+  inMs: number;
+}> = ({ card, step, teamsById, mine, variant, dark, instant, flyMs, inMs }) => {
   const ref = useRef<HTMLDivElement>(null);
   const [fly, setFly] = useState<Fly | null>(null);
   const locked = atLeast(step, 'lock');
@@ -298,6 +318,7 @@ const Lockup: React.FC<{
       data-mine={mine ? '' : undefined}
       data-final={card.final ? '' : undefined}
       data-variant={variant}
+      style={{ '--fx-in': `${Math.round(inMs * 0.94)}ms` } as React.CSSProperties}
       initial={false}
       animate={fly ? { x: fly.x, y: fly.y, scale: fly.scale, opacity: 0.2 } : { x: 0, y: 0, scale: 1, opacity: 1 }}
       transition={fly ? { duration: flyMs / 1000, ease: [0.6, 0, 0.3, 1] } : { duration: 0 }}

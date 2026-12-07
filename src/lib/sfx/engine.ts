@@ -55,8 +55,74 @@ function writePref(p: SfxPref) {
   }
 }
 
-/** Perceptual volume curve. */
-const gainFor = (v: number) => Math.pow(Math.min(1, Math.max(0, v)), 1.6);
+/**
+ * The SFX graph on any context (the live AudioContext, or an OfflineAudioContext to render a
+ * score to a file): voices → dry bus ─┬──────────────→ compressor → master gain → destination,
+ * and a reverb send through a convolution-free room into the same compressor.
+ */
+export function createSfxGraph(ctx: BaseAudioContext, masterGain: number): { master: GainNode; dry: GainNode; verb: GainNode; noise: AudioBuffer } {
+  const master = ctx.createGain();
+  master.gain.value = masterGain;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -16;
+  comp.knee.value = 10;
+  comp.ratio.value = 5;
+  comp.attack.value = 0.003;
+  comp.release.value = 0.18;
+  comp.connect(master);
+  master.connect(ctx.destination);
+
+  const dry = ctx.createGain();
+  dry.gain.value = 0.9;
+  dry.connect(comp);
+
+  // Convolution-free room: pre-delay → 4 parallel damped feedback combs → allpass diffusion.
+  const send = ctx.createGain();
+  send.gain.value = 1;
+  const pre = ctx.createDelay(0.1);
+  pre.delayTime.value = 0.012;
+  send.connect(pre);
+  const sum = ctx.createGain();
+  sum.gain.value = 0.22;
+  const combs = [0.0297, 0.0371, 0.0411, 0.0437];
+  combs.forEach((t, i) => {
+    const d = ctx.createDelay(0.2);
+    d.delayTime.value = t;
+    const damp = ctx.createBiquadFilter();
+    damp.type = 'lowpass';
+    damp.frequency.value = 3400 - i * 300;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.72;
+    pre.connect(d);
+    d.connect(damp);
+    damp.connect(fb);
+    fb.connect(d);
+    damp.connect(sum);
+  });
+  const ap1 = ctx.createBiquadFilter();
+  ap1.type = 'allpass';
+  ap1.frequency.value = 900;
+  const ap2 = ctx.createBiquadFilter();
+  ap2.type = 'allpass';
+  ap2.frequency.value = 2600;
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass';
+  hp.frequency.value = 220;
+  sum.connect(ap1);
+  ap1.connect(ap2);
+  ap2.connect(hp);
+  hp.connect(comp);
+
+  const len = Math.floor(ctx.sampleRate * 2);
+  const noise = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = noise.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  return { master, dry, verb: send, noise };
+}
+
+/** Perceptual volume curve (0..1 preference → gain). */
+export const sfxGainFor = (v: number) => Math.pow(Math.min(1, Math.max(0, v)), 1.6);
+
 
 const GESTURES = ['pointerdown', 'keydown', 'touchend', 'mousedown'] as const;
 const MAX_VOICES = 56;
@@ -154,71 +220,14 @@ class SfxEngine {
   private build(ctx: AudioContext) {
     this.ctx = ctx;
     ctx.onstatechange = () => this.refresh();
-
-    const master = ctx.createGain();
-    master.gain.value = this.pref.on ? gainFor(this.pref.volume) * this.duck : 0;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.knee.value = 10;
-    comp.ratio.value = 5;
-    comp.attack.value = 0.003;
-    comp.release.value = 0.18;
-    comp.connect(master);
-    master.connect(ctx.destination);
-
-    const dry = ctx.createGain();
-    dry.gain.value = 0.9;
-    dry.connect(comp);
-
-    // Convolution-free room: pre-delay → 4 parallel damped feedback combs → allpass diffusion.
-    const send = ctx.createGain();
-    send.gain.value = 1;
-    const pre = ctx.createDelay(0.1);
-    pre.delayTime.value = 0.012;
-    send.connect(pre);
-    const sum = ctx.createGain();
-    sum.gain.value = 0.22;
-    const combs = [0.0297, 0.0371, 0.0411, 0.0437];
-    combs.forEach((t, i) => {
-      const d = ctx.createDelay(0.2);
-      d.delayTime.value = t;
-      const damp = ctx.createBiquadFilter();
-      damp.type = 'lowpass';
-      damp.frequency.value = 3400 - i * 300;
-      const fb = ctx.createGain();
-      fb.gain.value = 0.72;
-      pre.connect(d);
-      d.connect(damp);
-      damp.connect(fb);
-      fb.connect(d);
-      damp.connect(sum);
-    });
-    const ap1 = ctx.createBiquadFilter();
-    ap1.type = 'allpass';
-    ap1.frequency.value = 900;
-    const ap2 = ctx.createBiquadFilter();
-    ap2.type = 'allpass';
-    ap2.frequency.value = 2600;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 220;
-    sum.connect(ap1);
-    ap1.connect(ap2);
-    ap2.connect(hp);
-    hp.connect(comp);
-
-    const len = Math.floor(ctx.sampleRate * 2);
-    const noise = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = noise.getChannelData(0);
-    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-
-    this.master = master;
-    this.out = { ctx, dry, verb: send, noise };
+    const g = createSfxGraph(ctx, this.pref.on ? sfxGainFor(this.pref.volume) * this.duck : 0);
+    this.master = g.master;
+    this.out = { ctx, dry: g.dry, verb: g.verb, noise: g.noise };
   }
 
   private applyVolume(timeConstant = 0.03) {
     if (!this.ctx || !this.master) return;
-    const target = this.pref.on ? gainFor(this.pref.volume) * this.duck : 0;
+    const target = this.pref.on ? sfxGainFor(this.pref.volume) * this.duck : 0;
     const now = this.ctx.currentTime;
     this.master.gain.cancelScheduledValues(now);
     this.master.gain.setTargetAtTime(target, now, timeConstant);
@@ -243,6 +252,16 @@ class SfxEngine {
     if (!this.out || !this.ctx || !this.pref.on) return null;
     if (this.ctx.state !== 'running') return null;
     if (this.voices >= MAX_VOICES) return null;
+    return this.out;
+  }
+
+  /**
+   * Output nodes for a scheduled score (sound on, context running), ignoring the voice cap: a
+   * score schedules its own notes ahead and stops them itself.
+   */
+  scoreOut(): SfxOut | null {
+    if (!this.out || !this.ctx || !this.pref.on) return null;
+    if (this.ctx.state !== 'running') return null;
     return this.out;
   }
 
