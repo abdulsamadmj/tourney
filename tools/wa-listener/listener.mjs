@@ -27,7 +27,7 @@
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
-import { exec, execFile } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { unlinkSync } from 'node:fs';
 import makeWASocket, {
   Browsers,
@@ -123,8 +123,40 @@ function validRead(r) {
  * found), unless "claudeFallback": false.
  */
 const OCR_MODEL = config.ocrModel || 'glm-ocr';
+const OLLAMA_EXE = config.ollamaPath || join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe');
+let ollamaStarting = null;
+
+const ollamaUp = async () => {
+  try {
+    return (await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(3000) })).ok;
+  } catch {
+    return false;
+  }
+};
+
+/** Windows can skip Ollama's startup entry after an update or reboot: start the server ourselves. */
+function ensureOllama() {
+  ollamaStarting ??= (async () => {
+    if (await ollamaUp()) return;
+    log('ollama_starting', { exe: OLLAMA_EXE });
+    try {
+      spawn(OLLAMA_EXE, ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } catch (e) {
+      return log('ollama_start_failed', { message: String(e) });
+    }
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 1000));
+      if (await ollamaUp()) return log('ollama_started', {});
+    }
+    log('ollama_start_timeout', {});
+  })().finally(() => {
+    ollamaStarting = null;
+  });
+  return ollamaStarting;
+}
 
 async function ocrText(buf) {
+  await ensureOllama();
   const res = await fetch(`${OLLAMA_URL}/api/chat`, {
     method: 'POST',
     signal: AbortSignal.timeout(180_000),
@@ -172,10 +204,19 @@ function payeeFromText(text) {
   return null;
 }
 
+/** Words a payment receipt always has somewhere (GPay, PhonePe, Paytm, BHIM, bank apps). */
+const PAYMENT_CUE = /(paid to|sent to|payment|transaction|upi|banking name|debited|credited|completed|successful|ref(?:erence)?.? ?no|utr|google pay|gpay|phonepe|paytm|bhim)/i;
+
+/**
+ * An object (a payment) when an amount AND payment wording are on screen; { is_payment: false } when
+ * some text is readable but has no amount and no payment wording at all (a random screenshot: the
+ * caller drops it); null when unsure, so Claude decides.
+ */
 async function readWithOcr(buf) {
   const text = await ocrText(buf);
   const amount = amountFromText(text);
-  if (amount === null) return null; // not something we can read: let the fallback try
+  const cues = PAYMENT_CUE.test(text);
+  if (amount === null || !cues) return amount === null && !cues && text.trim().length >= 3 ? { is_payment: false } : null;
   return {
     is_payment: true,
     status: statusFromText(text),
@@ -292,6 +333,12 @@ async function handle(sock, msg) {
     }
     // A screenshot we could not fetch and no UTR: nothing for the organiser to check.
     if (!media && !UTR_RE.test(text)) return;
+    // Not a payment screenshot (and no UTR typed with it): it never leaves this machine.
+    if (read && read.is_payment === false && !UTR_RE.test(text)) {
+      log('skipped_not_payment', { id: key.id });
+      if (ts) saveSince(ts);
+      return;
+    }
   }
 
   const body = {

@@ -717,6 +717,10 @@ export async function bridgeWebhook(c: Ctx): Promise<Response> {
   const fresh = await c.env.DB.prepare('INSERT OR IGNORE INTO funding_events (id) VALUES (?)').bind(`bridge:${m.id}`).run();
   if (!fresh.meta.changes) return json({ ok: true, duplicate: true });
 
+  const read = screenshotReadOf(m.read);
+  // A screenshot that is not a payment and no UTR typed with it: nothing for the organiser to check
+  // (the listener filters these already; this covers an older one).
+  if (read && !read.is_payment && !parseUtr(m.text ?? '')) return json({ ok: true, ignored: 'not_a_payment' });
   const media = m.media?.data ? m.media : null;
   try {
     await ingestClaim(c.env, s, {
@@ -725,7 +729,7 @@ export async function bridgeWebhook(c: Ctx): Promise<Response> {
       profileName: m.profile_name ?? null,
       phoneNumberId: null,
       loadProof: media ? async () => proofFromBytes(base64Bytes(media.data!), media.mime ?? '') : null,
-      read: screenshotReadOf(m.read),
+      read,
       replyTo: typeof m.jid === 'string' && /^[0-9]{5,30}@(s\.whatsapp\.net|lid)$/.test(m.jid) ? m.jid : null,
     });
   } catch (e) {
