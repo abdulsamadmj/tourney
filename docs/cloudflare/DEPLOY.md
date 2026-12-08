@@ -89,7 +89,8 @@ cf "$CF_API/d1/database/$CF_DB/time_travel/bookmark" | jq -r .result.bookmark   
 d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"                     # 0019_player_accounts.sql
 ```
 
-**K2. Apply 0020** (safe with the live Worker: it never reads the columns):
+**K2. Apply 0020** (safe with the live Worker: it never reads the columns; required before K3: the
+new Worker's session lookup reads `players.user_id`):
 
 ```bash
 d1file migrations/0020_captain_is_player.sql
@@ -110,7 +111,12 @@ d1file migrations/backfill/0020_captain_is_player_dryrun.sql | jq '.result[1].re
 ```
 
 Expect for SpaceBar Cup (`db21484e-74c0-46f8-b38a-c2377f580d12`): 8 × `link` with
-`on_captain_team = 1`, 0 × `create`, 2 × `skip_orphan` (Aiwin Manuel Benny, Rahul Raj K). Read every
+`on_captain_team = 1`, 0 × `create`, 2 × `skip_orphan` (Aiwin Manuel Benny, Rahul Raj K). Referee
+accounts (0017, kind 'captain' with no tournament) and player logins (0019) are not captain accounts:
+they have no row (a row with an empty `tournament` would mean something else: stop and look). A
+`link` row with `player_login = 1` is a captain whose player already has a Players-page login: the
+backfill merges it into the captain account (its `player_login_links` open links and
+`player_login_sessions` sessions keep working and sign in as the captain from then on). Read every
 `create` row (a player will be added to that squad; `squad_full = 1` means past max_squad_size), any
 `link` with `on_captain_team = 0` (the captain's player plays elsewhere or is in the pool; linked
 anyway, squad not changed) and any `same_name_captains > 1`. Orphans are never touched: ask the owner
@@ -129,22 +135,26 @@ d1file migrations/backfill/0020_captain_is_player_backfill.sql
 d1file migrations/backfill/0020_captain_is_player_checks.sql | jq '[.result[] | .results]'
 ```
 
-Results 1 (team captain without player), 2 (flag mismatch) and 5 (cross-tournament link) must be
-empty. 3 and 4 are the warnings K4 already showed. 6 lists the orphans left unlinked, with their open
-link count. Then re-run the dry run's second query and compare with K4: `players_linked` and
-`players_flagged` went up by the links + creates; `squad_rows` and `players` went up by the creates
-only; `sold`, `spent_tokens` and `bids` are unchanged. The dry run's first query now says
+Results 1 (team captain without player), 2 (flag mismatch), 5 (cross-tournament link) and 7 (a
+player with two accounts) must be empty. 3 and 4 are the warnings K4 already showed. 6 lists the
+orphans left unlinked, with their open link count (no referees). Then re-run the dry run's second
+query and compare with K4: `players_linked` and `players_flagged` went up by the links + creates;
+`squad_rows` and `players` went up by the creates only; `player_logins` went down by the `link` rows
+with `player_login = 1`; `referee_accounts`, `sold`, `spent_tokens` and `bids` are unchanged. The dry run's first query now says
 `already_linked` for every team captain.
 
-Smoke: Admin → Players → filter **Captains** shows one per team with the crown badge; Admin →
-Captains shows the player's name and number; a captain link opened before the backfill still signs
-in and lands on My Squad; the auction console's captain links still copy.
+Smoke: Admin → Players → filter **Captains** shows one per team with the crown badge, and their
+key button says "Captain link"; Admin → Captains shows the player's name and number; a captain link
+opened before the backfill still signs in and lands on My Squad, whose rail has **My card** (their
+player page); a referee link still opens the referee console; the auction console's captain links
+still copy.
 
 **Rollback:** code: redeploy the previous Worker (it ignores the columns). Data:
 `d1 "UPDATE players SET user_id = NULL, is_captain = 0"` unlinks everything (players the backfill
 created have `id = user_id`; list them first with
 `d1 "SELECT id, tournament_id, full_name FROM players WHERE id = user_id"` and delete them only if the
-owner asks). Full undo: Time Travel restore to the K1 bookmark (loses every write since).
+owner asks). Merged player logins stay merged (their links sign in as the captain). Full undo:
+Time Travel restore to the K1 bookmark (loses every write since).
 
 ---
 

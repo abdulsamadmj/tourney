@@ -21,6 +21,13 @@ Types: `src/lib/matchday/contract.ts`. Builds on the tournament format work
 | Live match screen + narration | `src/features/matchday/live/**` (big screen + phone live match board), `src/lib/announcer` match script, dashboard wiring |
 | Fixture reveal | `src/features/tournament/live/visuals/FixturesReveal*` + theme hooks |
 
+A captain is a player (migration 0020, `docs/design/CAPTAIN_AS_PLAYER.md`): one person, one account.
+A player whose row is linked to a captain account (`players.user_id`) never gets a player login: the
+Players page "Captain link" makes links for that captain account, and a signed-in captain reaches
+their own player page (`/t/:slug/me`, `SessionPayload.player`) and changes their own photo. Making a
+player who has a player login captain turns that login into the captain account (its links keep
+working). Referee accounts are never players.
+
 Owner rules: no player ratings on auction screens (match stats in the player module are fine:
 goals, assists, cards, appearances); logos and photos bare; uncluttered; mobile first for the
 referee and captain screens; the admin-selected theme everywhere.
