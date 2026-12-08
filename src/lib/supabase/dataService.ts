@@ -153,9 +153,33 @@ function freshAuction(): Auction {
   return { ...clone(INITIAL_AUCTION), timer_started_at: now, started_at: now, updated_at: now };
 }
 
+/**
+ * "A captain is a player" (migration 0020) in the demo store: players.is_captain re-derived from
+ * teams.captain_user_id and players.user_id, as worker/db/captainLink.ts does on D1.
+ */
+function demoSyncCaptains(s: LocalSlice): void {
+  const captains = new Set(s.teams.map(t => t.captain_user_id).filter((id): id is string => !!id));
+  for (const p of s.players) {
+    const flag = !!p.user_id && captains.has(p.user_id);
+    if ((p.is_captain ?? false) !== flag) p.is_captain = flag;
+  }
+}
+
+/** Seed: the demo captain account signs in for the first player of the team it captains. */
+function linkSeedCaptains(s: LocalSlice): LocalSlice {
+  for (const t of s.teams) {
+    if (!t.captain_user_id || s.players.some(p => p.user_id === t.captain_user_id)) continue;
+    const first = s.teamMembers.find(m => m.team_id === t.id);
+    const player = first && s.players.find(p => p.id === first.player_id);
+    if (player && !player.user_id) player.user_id = t.captain_user_id;
+  }
+  demoSyncCaptains(s);
+  return s;
+}
+
 /** The seeded tournament. Every field is a deep copy so runtime mutations never leak into the seed constants. */
 function seedSlice(): LocalSlice {
-  return {
+  return linkSeedCaptains({
     tournament: clone(INITIAL_TOURNAMENT),
     settings: clone(INITIAL_SETTINGS),
     teams: clone(INITIAL_TEAMS),
@@ -171,7 +195,7 @@ function seedSlice(): LocalSlice {
     groups: clone(INITIAL_GROUPS),
     groupTeams: clone(INITIAL_GROUP_TEAMS),
     flow: null,
-  };
+  });
 }
 
 /** A saved slice, with the list fields defaulted. Null when it is not a slice at all. */
@@ -954,6 +978,18 @@ export interface ProvisionCaptainResult {
   error?: string;
 }
 
+/** Answer of "make captain" (POST /api/players/:id/captain, or the demo store). */
+export interface MakeCaptainResult {
+  captain_user_id: string;
+  player_id: string;
+  team_id: string;
+  team_name: string;
+  /** A sign-in account was created for the player (else their existing one was reused). */
+  created_account: boolean;
+  /** The team's captain before, whose account is kept (it captains nothing now). */
+  previous_captain_user_id: string | null;
+}
+
 /**
  * Supabase Storage upload (bucket player-photos / team-logos), after the same in-browser resize as
  * the Cloudflare backend. Without Supabase (the demo) the image is kept as a small data URL.
@@ -1671,7 +1707,28 @@ const legacyDataService = {
       if (error) throw error;
       return (data ?? []) as Profile[];
     }
-    return [];
+    // Demo: an account per team captain or linked player; name and phone are the player's.
+    const s = localStore.slice(_tournamentId);
+    const byUser = new Map(s.players.filter(p => p.user_id).map(p => [p.user_id!, p]));
+    const ids = [...new Set([...s.teams.map(t => t.captain_user_id), ...byUser.keys()].filter((id): id is string => !!id))];
+    const at = s.tournament.created_at;
+    return ids
+      .map((id): Profile => {
+        const p = byUser.get(id);
+        return {
+          id,
+          display_name: p?.full_name ?? 'Captain',
+          email: null,
+          avatar_url: null,
+          role: 'captain',
+          phone: p?.phone ?? null,
+          tournament_id: s.tournament.id,
+          player_id: p?.id ?? null,
+          created_at: at,
+          updated_at: at,
+        };
+      })
+      .sort((a, b) => a.display_name.localeCompare(b.display_name));
   },
 
   async createTeam(teamData: { tournament_id: string; name: string; primary_color?: string; logo_url?: string; captain_user_id?: string | null }): Promise<Team> {
@@ -1734,6 +1791,7 @@ const legacyDataService = {
     const idx = s.teams.findIndex(t => t.id === teamId);
     if (idx !== -1) {
       s.teams[idx] = { ...s.teams[idx], ...updates, updated_at: new Date().toISOString() };
+      if ('captain_user_id' in updates) demoSyncCaptains(s);
       localStore.saveToStorage(s);
       return s.teams[idx];
     }
@@ -1750,6 +1808,7 @@ const legacyDataService = {
     s.teams = s.teams.filter(t => t.id !== teamId);
     delete s.wallets[teamId];
     s.teamMembers = s.teamMembers.filter(m => m.team_id !== teamId);
+    demoSyncCaptains(s);
     localStore.saveToStorage(s);
   },
 
@@ -1838,7 +1897,16 @@ const legacyDataService = {
         member: s.teamMembers.find(m => m.player_id === playerId) ?? null,
         pool: s.auctionPlayers.some(ap => ap.player_id === playerId),
       };
-      const next = { ...prev, ...updates, updated_at: new Date().toISOString() };
+      // A team's captain stays on that team's squad (as the Worker answers).
+      const captainOf = prev.user_id ? s.teams.find(t => t.captain_user_id === prev.user_id) : undefined;
+      if (captainOf && before.member?.team_id === captainOf.id) {
+        const status = updates.registration_status ?? prev.registration_status;
+        const leaves = (teamId !== undefined && teamId !== captainOf.id) || (status !== prev.registration_status && status !== 'pre_registered' && before.member.assignment_type !== 'auction_acquired');
+        if (leaves) throw new LocalDemoError(409, 'conflict', `${prev.full_name} is the captain of ${captainOf.name}. Make another player captain first, then move them.`);
+      }
+      // Only the captain routes set these.
+      const { is_captain: _flag, user_id: _account, ...writable } = updates;
+      const next = { ...prev, ...writable, updated_at: new Date().toISOString() };
       placeLocally(s, next, before, teamId, 'player_number' in updates);
       s.players[idx] = next;
       localStore.saveToStorage(s);
@@ -1858,6 +1926,64 @@ const legacyDataService = {
     s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId);
     s.teamMembers = s.teamMembers.filter(tm => tm.player_id !== playerId);
     localStore.saveToStorage(s);
+  },
+
+  /**
+   * Make a player their team's captain (the offline twin of POST /api/players/:id/captain): on that
+   * team's squad, or on no team (then they join it, leaving the auction pool); the player's account is
+   * reused or made; the team's previous captain is kept but captains nothing.
+   */
+  async makeCaptain(playerId: string, teamId?: string | null): Promise<MakeCaptainResult> {
+    if (isSupabaseConfigured()) throw new Error('Make captain needs the Cloudflare backend or the offline demo.');
+    const s = localStore.sliceWith(x => x.players.some(p => p.id === playerId));
+    const player = s.players.find(p => p.id === playerId);
+    if (!player) throw new LocalDemoError(404, 'not_found', 'Player not found');
+    const member = s.teamMembers.find(m => m.player_id === playerId) ?? null;
+    const target = teamId || member?.team_id;
+    if (!target) throw new LocalDemoError(400, 'bad_request', `${player.full_name} is on no team: pick a team.`);
+    const team = s.teams.find(t => t.id === target);
+    if (!team) throw new LocalDemoError(400, 'bad_request', 'That team is not in this tournament.');
+    if (member && member.team_id !== team.id) {
+      const other = s.teams.find(t => t.id === member.team_id);
+      throw new LocalDemoError(409, 'conflict', `${player.full_name} plays for ${other?.name ?? 'another team'}. A captain captains their own team.`);
+    }
+    if (player.user_id && team.captain_user_id === player.user_id) {
+      return { captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: false, previous_captain_user_id: null };
+    }
+    const elsewhere = player.user_id ? s.teams.find(t => t.captain_user_id === player.user_id && t.id !== team.id) : undefined;
+    if (elsewhere) throw new LocalDemoError(409, 'conflict', `${player.full_name} already captains ${elsewhere.name}. Make someone else captain of ${elsewhere.name} first.`);
+    const now = new Date().toISOString();
+    if (!member) {
+      if (player.registration_status === 'withdrawn') throw new LocalDemoError(409, 'conflict', `${player.full_name} is withdrawn. Set them back to pre-registered first.`);
+      if (s.auction.current_player_id === playerId) throw new LocalDemoError(409, 'conflict', `${player.full_name} is in the auction ring. Sell or mark unsold first.`);
+      const n = s.teamMembers.filter(m => m.team_id === team.id).length;
+      const cap = s.settings.max_squad_size;
+      if (cap && n + 1 > cap) throw new LocalDemoError(409, 'conflict', `${team.name} already has ${n} players (max_squad_size is ${cap}).`);
+      if (player.registration_status === 'auction_pool') {
+        s.auctionPlayers = s.auctionPlayers.filter(ap => ap.player_id !== playerId || ap.status === 'sold');
+        player.registration_status = 'pre_registered';
+      }
+      s.teamMembers.push({
+        id: rowId('tm'),
+        tournament_id: player.tournament_id,
+        team_id: team.id,
+        player_id: player.id,
+        assignment_type: 'captain',
+        acquisition_price: 0,
+        jersey_number: player.player_number,
+        assigned_at: now,
+        player,
+      });
+    }
+    const createdAccount = !player.user_id;
+    if (!player.user_id) player.user_id = `demo-captain-${player.id}`;
+    player.updated_at = now;
+    const previous = team.captain_user_id && team.captain_user_id !== player.user_id ? team.captain_user_id : null;
+    team.captain_user_id = player.user_id;
+    team.updated_at = now;
+    demoSyncCaptains(s);
+    localStore.saveToStorage(s);
+    return { captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: createdAccount, previous_captain_user_id: previous };
   },
 
   async uploadPlayerPhoto(file: File, tournamentId: string, onProgress?: UploadProgressFn): Promise<string> {

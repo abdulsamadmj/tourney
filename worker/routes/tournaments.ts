@@ -41,6 +41,7 @@ import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
 import { prewarmOg } from '../og/prewarm';
 import { isReferee, mayBeReferee } from '../matchday/access';
+import { FLAGS_SQL, RECONCILE_SQL } from '../db/captainLink';
 
 const TEAM_RELATIONS = ['wallet', 'members', 'captain'] as const;
 
@@ -91,14 +92,22 @@ export function queryTournamentId(c: Ctx): string {
   return tournamentId;
 }
 
-/** 422 `bad_reference` unless `captainId` (when set) is a captain account of `tournamentId`. */
-async function assertCaptainOf(db: D1Database, captainId: unknown, tournamentId: string): Promise<void> {
+/**
+ * 422 `bad_reference` unless `captainId` (when set) is a captain account of `tournamentId`; 409 when
+ * that account already captains another team (`teamId`: the team being edited, if any). One team
+ * per captain: the account is one person's, their player (0020) plays for one team.
+ */
+async function assertCaptainOf(db: D1Database, captainId: unknown, tournamentId: string, teamId: string | null = null): Promise<void> {
   if (captainId === undefined || captainId === null) return;
-  const ok = await db
-    .prepare(`SELECT 1 FROM profiles WHERE id = ? AND role = 'captain' AND tournament_id = ?`)
-    .bind(String(captainId), tournamentId)
-    .first();
-  if (!ok) throw new HttpError(422, 'captain_user_id must be a captain of this tournament.', 'bad_reference');
+  const row = await db
+    .prepare(
+      `SELECT (SELECT t.name FROM teams t WHERE t.captain_user_id = p.id AND t.id IS NOT ?3 LIMIT 1) AS other_team
+         FROM profiles p WHERE p.id = ?1 AND p.role = 'captain' AND p.tournament_id = ?2`,
+    )
+    .bind(String(captainId), tournamentId, teamId)
+    .first<{ other_team: string | null }>();
+  if (!row) throw new HttpError(422, 'captain_user_id must be a captain of this tournament.', 'bad_reference');
+  if (row.other_team) throw conflict(`That captain already captains ${row.other_team}.`);
 }
 
 // ---------------------------------------------------------------- tournament & settings
@@ -419,6 +428,8 @@ export async function createTeam(c: Ctx): Promise<Response> {
          VALUES (?, ?, ?, 'initial_allocation', ?, 'Initial token budget', ?)`,
       )
       .bind(crypto.randomUUID(), tournamentId, teamId, settings.token_budget_per_team, now),
+    // A captain given here: their player's is_captain (0020).
+    db.prepare(FLAGS_SQL).bind(tournamentId),
   ]);
   notify(c, tournamentId, 'auction', 'team');
   prewarmOg(c, tournamentId);
@@ -450,19 +461,24 @@ export async function updateTeam(c: Ctx, p: Record<string, string>): Promise<Res
     allowed = CAPTAIN_TEAM_FIELDS;
   }
   const values = encodeOrThrow('teams', body, allowed, TEAM_RELATIONS);
-  if ('captain_user_id' in values && values.captain_user_id !== current.captain_user_id) {
-    await assertCaptainOf(db, values.captain_user_id, tournamentId);
-  }
+  const captainChanged = 'captain_user_id' in values && values.captain_user_id !== current.captain_user_id;
+  if (captainChanged) await assertCaptainOf(db, values.captain_user_id, tournamentId, p.id);
   const t = await updateRow<Team>(db, 'teams', { col: 'id', val: p.id }, values);
+  // The players behind the old and new captain accounts: is_captain follows (0020). The old
+  // account is kept, with its links; it just captains nothing now.
+  if (captainChanged) await db.prepare(FLAGS_SQL).bind(tournamentId).run();
   notify(c, t.tournament_id, 'auction', 'team');
   prewarmOg(c, t.tournament_id);
+  if (captainChanged) notify(c, t.tournament_id, 'auction', 'captain');
   return json(t);
 }
 
 /** DELETE /api/teams/:id */
 export async function deleteTeam(c: Ctx, p: Record<string, string>): Promise<Response> {
   const { tournamentId } = await requireRowRole(c, 'teams', p.id, 'admin');
-  await c.env.DB.prepare('DELETE FROM teams WHERE id = ?').bind(p.id).run();
+  const db = c.env.DB;
+  // The captain's player (if any) stops being captain; the account stays (0020).
+  await db.batch([db.prepare('DELETE FROM teams WHERE id = ?').bind(p.id), db.prepare(FLAGS_SQL).bind(tournamentId)]);
   notify(c, tournamentId, 'auction', 'team');
   prewarmOg(c, tournamentId);
   notify(c, tournamentId, 'matches', 'team');
@@ -504,20 +520,33 @@ interface Placement {
   status: string;
   /** Player name, for ledger descriptions. */
   name?: string;
+  /** The player's captain account (0020), and the team it captains with its name (null: none). */
+  userId?: string | null;
+  captainOf?: { id: string; name: string } | null;
   member: { team_id: string; assignment_type: string; acquisition_price?: number | null } | null;
   pool: { status: string } | null;
 }
 
 async function placementOf(db: D1Database, tournamentId: string, playerId: string): Promise<Placement> {
   const [p, m, a] = await db.batch([
-    db.prepare('SELECT registration_status AS status, full_name FROM players WHERE id = ?').bind(playerId),
+    db
+      .prepare(
+        `SELECT pl.registration_status AS status, pl.full_name, pl.user_id, t.id AS captain_team_id, t.name AS captain_team_name
+           FROM players pl LEFT JOIN teams t ON t.captain_user_id = pl.user_id AND t.tournament_id = pl.tournament_id
+          WHERE pl.id = ? LIMIT 1`,
+      )
+      .bind(playerId),
     db.prepare('SELECT team_id, assignment_type, acquisition_price FROM team_members WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
     db.prepare('SELECT status FROM auction_players WHERE tournament_id = ? AND player_id = ?').bind(tournamentId, playerId),
   ]);
-  const player = p.results[0] as { status?: string; full_name?: string } | undefined;
+  const player = p.results[0] as
+    | { status?: string; full_name?: string; user_id?: string | null; captain_team_id?: string | null; captain_team_name?: string | null }
+    | undefined;
   return {
     status: String(player?.status ?? 'auction_pool'),
     name: player?.full_name,
+    userId: player?.user_id ?? null,
+    captainOf: player?.captain_team_id ? { id: player.captain_team_id, name: String(player.captain_team_name) } : null,
     member: (m.results[0] as Placement['member']) ?? null,
     pool: (a.results[0] as Placement['pool']) ?? null,
   };
@@ -678,9 +707,15 @@ export async function createPlayer(c: Ctx): Promise<Response> {
     { registration_status: 'auction_pool', ...values, id: playerId, tournament_id: tournamentId, created_at: now, updated_at: now },
     true,
   );
-  if (plan.length) await db.batch(plan);
+  // A team captain account with this name (and no player yet) is linked to the new player (0020).
+  const res = await db.batch([
+    ...plan,
+    ...RECONCILE_SQL.map(sql => db.prepare(sql).bind(tournamentId)),
+    db.prepare('SELECT * FROM players WHERE id = ?').bind(playerId),
+  ]);
+  const linked = (res[res.length - 1].results as Record<string, unknown>[])[0];
   notify(c, tournamentId, 'auction', 'player');
-  return json(player, 201);
+  return json(linked ? decodeRow<Player>('players', linked, { keepPrivate: true }) : player, 201);
 }
 
 /**
@@ -696,12 +731,23 @@ export async function updatePlayer(c: Ctx, p: Record<string, string>): Promise<R
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
   const db = c.env.DB;
   const before = await placementOf(db, tournamentId, p.id);
+  // A team's captain stays on that team's squad: hand the captaincy on first (0020).
+  if (before.captainOf && before.member?.team_id === before.captainOf.id) {
+    const teamId = teamIdOf(body);
+    const status = values.registration_status === undefined ? before.status : String(values.registration_status);
+    const leaves = (teamId !== undefined && teamId !== before.captainOf.id) || (status !== before.status && status !== 'pre_registered' && before.member.assignment_type !== 'auction_acquired');
+    if (leaves) throw conflict(`${before.name ?? 'This player'} is the captain of ${before.captainOf.name}. Make another player captain first, then move them.`);
+  }
   const plan = await placementPlan(db, tournamentId, p.id, before, {
     status: String(values.registration_status ?? before.status),
     teamId: teamIdOf(body),
     jersey: 'player_number' in values ? (values.player_number as number | null) : undefined,
   });
   const player = await updateRow<Player>(db, 'players', { col: 'id', val: p.id }, values, true, true);
+  // The captain account's name follows the player's (bids, the platform console, the session).
+  if (before.userId && 'full_name' in values && values.full_name !== before.name) {
+    plan.push(db.prepare('UPDATE profiles SET display_name = ?, updated_at = ? WHERE id = ?').bind(String(values.full_name).trim(), nowIso(), before.userId));
+  }
   if (plan.length) await db.batch(plan);
   notify(c, player.tournament_id, 'auction', 'player');
   if (plan.length) notify(c, player.tournament_id, 'auction', 'team');

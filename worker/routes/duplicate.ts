@@ -16,7 +16,8 @@
  *   Captains: captain accounts belong to one tournament (profiles.tournament_id), so each captain
  *   gets a new captain account in the copy (same name, email and phone) linked to the copied team,
  *   with no invite link yet: the organiser shares fresh links from the copy's Captains page. The
- *   original captains' links keep opening the original only.
+ *   original captains' links keep opening the original only. A captain's player (0020) points at
+ *   the copy's account (players.user_id remapped) and keeps is_captain.
  *   Media: photo / logo / banner URLs are reused (no bytes copied); deleting the original keeps
  *   the objects the copy still shows (tenants.ts deleteTournament).
  *   Soundboard: the pads' sounds (per-tournament R2 keys) are copied with get + put, at most

@@ -33,7 +33,7 @@ import type {
 } from '@/types/tenancy';
 import type { WrappedStats } from '@/features/auction/wrapped/contract';
 import type { ReplayTimeline } from '@/lib/auction/replay';
-import type { DataService, PlayerUpdate, ProvisionCaptainInput, RandomiseResult, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
+import type { DataService, MakeCaptainResult, PlayerUpdate, ProvisionCaptainInput, RandomiseResult, ProvisionCaptainResult, SettingsUpdate } from '@/lib/supabase/dataService';
 import { getActiveSlug } from '@/lib/tournament/active';
 import { TournamentNotFound } from '@/lib/tournament/errors';
 import { compressImage, type ImageKind } from '@/lib/media/compress';
@@ -203,6 +203,10 @@ export function createCloudflareDataService(resetLocalDemo: (options?: { seededO
     },
     async deletePlayer(playerId: string) {
       await del(`/api/players/${enc(playerId)}`);
+    },
+    /** The player becomes their team's captain (`teamId` for a player on no team). */
+    async makeCaptain(playerId: string, teamId?: string | null) {
+      return post<MakeCaptainResult>(`/api/players/${enc(playerId)}/captain`, teamId ? { team_id: teamId } : {});
     },
     async uploadPlayerPhoto(file: File, tournamentId: string, onProgress?: UploadProgressFn) {
       return uploadImage('player-photos', 'photo', file, tournamentId, onProgress);

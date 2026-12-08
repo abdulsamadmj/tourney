@@ -7,9 +7,15 @@ export type InviteState = 'active' | 'revoked' | 'expired';
 
 export interface CaptainListItem {
   id: string;
+  /** The linked player's name (migration 0020), else the account's. */
   display_name: string;
+  /** The captain's player (players.user_id = id), or null for an account not linked to a player. */
+  player_id: string | null;
   email: string | null;
-  /** WhatsApp number, normalised (src/lib/phone.ts). Admin-only: never in a public answer. */
+  /**
+   * WhatsApp number, normalised (src/lib/phone.ts): the linked player's phone (one number). Admin-only:
+   * never in a public answer.
+   */
   phone: string | null;
   team_id: string | null;
   team_name: string | null;

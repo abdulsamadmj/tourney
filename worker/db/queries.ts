@@ -230,14 +230,16 @@ export async function getStandings(db: D1Database, tournamentId: string): Promis
 
 /**
  * Captain accounts bound to one tournament (profiles.tournament_id), phone included: for the
- * tournament's admins only (GET /api/captains checks the role).
+ * tournament's admins only (GET /api/captains checks the role). Name and phone are the linked
+ * player's (players.user_id, 0020) when there is one; `player_id` says which.
  */
 export async function listCaptains(db: D1Database, tournamentId: string): Promise<Profile[]> {
   const { results } = await db
     .prepare(
-      `SELECT p.id, p.display_name, p.email, p.avatar_url, p.role, p.created_at, p.updated_at, p.tournament_id,
-              ${captainPhoneSql('p')} AS phone
-         FROM profiles p WHERE p.role = 'captain' AND p.tournament_id = ? ORDER BY p.display_name`,
+      `SELECT p.id, ${captainNameSql('p')} AS display_name, p.email, p.avatar_url, p.role, p.created_at, p.updated_at, p.tournament_id,
+              ${captainPhoneSql('p')} AS phone, lp.id AS player_id
+         FROM profiles p ${CAPTAIN_PLAYER_JOIN('p')}
+        WHERE p.role = 'captain' AND p.tournament_id = ? ORDER BY display_name`,
     )
     .bind(tournamentId)
     .all<Row>();
@@ -245,22 +247,44 @@ export async function listCaptains(db: D1Database, tournamentId: string): Promis
 }
 
 /**
- * A captain's WhatsApp number: their own (profiles.phone), else the number on the player of the
- * same tournament with the same name. Organisers usually enter numbers on the players list, and
- * a captain account is a separate record from their player row. Admin-only queries use this
- * (the player's number is already visible to admins).
+ * The player behind captain account `alias` (0020: players.user_id), joined as `lp`. One at most
+ * (unique index). Pair with captainNameSql / captainPhoneSql.
+ */
+export const CAPTAIN_PLAYER_JOIN = (alias: string) => `LEFT JOIN players lp ON lp.user_id = ${alias}.id`;
+
+/** A captain's name: the linked player's (CAPTAIN_PLAYER_JOIN), else the account's. */
+export const captainNameSql = (alias: string) => `COALESCE(lp.full_name, ${alias}.display_name)`;
+
+/**
+ * A captain's WhatsApp number (needs CAPTAIN_PLAYER_JOIN). Linked to a player: the player's number,
+ * the only one (null when the player has none). Not linked (an account from before 0020, or one
+ * that captains no team): the account's own number (profiles.phone), else the number on the
+ * unlinked player of the same tournament with the same name, as before 0020. Admin-only queries
+ * use this (players' numbers are already visible to admins).
  */
 export function captainPhoneSql(alias: string): string {
-  return `COALESCE(NULLIF(${alias}.phone, ''), (SELECT pl.phone FROM players pl
-            WHERE pl.tournament_id = ${alias}.tournament_id AND pl.phone IS NOT NULL AND pl.phone <> ''
+  return `CASE WHEN lp.id IS NOT NULL THEN lp.phone ELSE COALESCE(NULLIF(${alias}.phone, ''), (SELECT pl.phone FROM players pl
+            WHERE pl.tournament_id = ${alias}.tournament_id AND pl.user_id IS NULL AND pl.phone IS NOT NULL AND pl.phone <> ''
               AND lower(trim(pl.full_name)) = lower(trim(${alias}.display_name))
-            ORDER BY pl.created_at LIMIT 1))`;
+            ORDER BY pl.created_at LIMIT 1)) END`;
 }
 
-/** A profile with its phone: only for the account itself (the session payload). */
+/**
+ * A profile with its phone: only for the account itself (the session payload). A captain linked to
+ * a player gets the player's name and number (the captain sees their own squad's numbers anyway).
+ */
 export async function getProfile(db: D1Database, userId: string): Promise<Profile | null> {
-  const row = await db.prepare('SELECT * FROM profiles WHERE id = ?').bind(userId).first<Row>();
-  return row ? decodeRow<Profile>('profiles', row, { keepPrivate: true }) : null;
+  const row = await db
+    .prepare(`SELECT p.*, lp.id AS lp__id, lp.full_name AS lp__name, lp.phone AS lp__phone FROM profiles p ${CAPTAIN_PLAYER_JOIN('p')} WHERE p.id = ?`)
+    .bind(userId)
+    .first<Row>();
+  if (!row) return null;
+  const { lp__id, lp__name, lp__phone, ...profileRow } = row;
+  const profile = decodeRow<Profile>('profiles', profileRow, { keepPrivate: true });
+  if (profile.role !== 'captain') return profile;
+  return lp__id
+    ? { ...profile, display_name: String(lp__name), phone: (lp__phone as string | null) ?? null, player_id: String(lp__id) }
+    : { ...profile, player_id: null };
 }
 
 export async function findCaptainTeam(db: D1Database, userId: string): Promise<Team | null> {

@@ -15,6 +15,7 @@
 import { INSERT_INVITES_SQL, NO_PASSWORD, inviteJson, inviteUrl, makeInvite, placeholderEmail } from '../auth/invite';
 import { notify, requireTournamentRole, requireUser, type Ctx } from '../context';
 import { findSettings } from '../db/queries';
+import { RECONCILE_SQL } from '../db/captainLink';
 import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../http';
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT } from '../limits';
 import type { CsvRecord } from '../../src/lib/import/csv';
@@ -159,6 +160,10 @@ export async function teams(c: Ctx): Promise<Response> {
     bulkInsert(db, 'team_wallets', ['id', 'tournament_id', 'team_id', 'allocated_tokens', 'spent_tokens', 'updated_at'], wallets),
     bulkInsert(db, 'token_transactions', ['id', 'tournament_id', 'team_id', 'transaction_type', 'amount', 'description', 'created_at'], ledger),
     db.prepare(INSERT_INVITES_SQL).bind(JSON.stringify(invites.map(inviteJson))),
+    // A captain is a player (0020): each new captain is linked to the player of the same name, if
+    // the players are already in. No player is created here, so a players CSV imported next does
+    // not duplicate the captains; it links them instead (below).
+    ...RECONCILE_SQL.map(sql => db.prepare(sql).bind(tournamentId)),
   ]);
   notify(c, tournamentId, 'auction', 'import');
   prewarmOg(c, tournamentId);
@@ -259,6 +264,8 @@ export async function players(c: Ctx): Promise<Response> {
     ),
     bulkInsert(db, 'auction_players', ['id', 'tournament_id', 'player_id', 'order_index', 'status', 'starting_bid'], catalogue),
     bulkInsert(db, 'team_members', ['id', 'tournament_id', 'team_id', 'player_id', 'assignment_type', 'acquisition_price', 'jersey_number', 'assigned_at'], members),
+    // Team captains not linked to a player yet get the imported player with their name (0020).
+    ...RECONCILE_SQL.map(sql => db.prepare(sql).bind(tournamentId)),
   ]);
   notify(c, tournamentId, 'auction', 'import');
   return json({ created: playerRows.length, auction_pool: catalogue.length, pre_registered: playerRows.length - catalogue.length, warnings: check.warnings }, 201);

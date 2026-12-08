@@ -220,6 +220,11 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     registration_status: text({ enum: REGISTRATION_STATUS }),
     // 0011_player_phone.sql: normalised by src/lib/phone.ts; private (PRIVATE_COLUMNS)
     phone: ntext(),
+    // 0020_captain_is_player.sql: the player's captain sign-in account, and whether that account
+    // captains a team now (re-derived from teams.captain_user_id by worker/db/captainLink.ts).
+    // Never written through encodeWrite (not in PLAYER_FIELDS): only the captain routes set them.
+    is_captain: bool(),
+    user_id: ref('profiles', true),
     created_at: ts(),
     updated_at: ts(),
   },

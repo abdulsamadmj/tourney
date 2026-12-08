@@ -34,6 +34,7 @@ import type { TournamentRole } from '../../src/types/tenancy';
 import { getEngine, googleConfigured, withCookies } from '../auth/engine';
 import { isPlaceholderEmail } from '../auth/invite';
 import { notify, requirePlatformAdmin, requireUser, type Ctx } from '../context';
+import { STALE_FLAGS_SQL } from '../db/captainLink';
 import { HttpError, badRequest, id, json, notFound, readJson } from '../http';
 import { GLOBAL_MEDIA_CAP_BYTES, LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
 import { auditStatement, decodeAudit, type AuditInput } from '../platform/audit';
@@ -367,8 +368,9 @@ export async function deleteUser(c: Ctx, p: Params): Promise<Response> {
       field: 'confirm_email',
     });
   }
-  // Cascades: profile, both session tables, sign-in accounts, memberships, captain invites.
-  await write(c, [c.env.DB.prepare(`DELETE FROM auth_users WHERE id = ? AND platform_role <> 'admin'`).bind(target.id)], {
+  // Cascades: profile, both session tables, sign-in accounts, memberships, captain invites. A
+  // captain's player stays (players.user_id set to NULL); its is_captain flag is cleared (0020).
+  await write(c, [c.env.DB.prepare(`DELETE FROM auth_users WHERE id = ? AND platform_role <> 'admin'`).bind(target.id), c.env.DB.prepare(STALE_FLAGS_SQL)], {
     action: 'user.delete',
     ...userTarget(target),
     detail: { kind: row.kind, co_admin_of: row.co_admin_count },

@@ -3,6 +3,8 @@ import type { RowIssue } from './rules';
 
 export interface InviteLink {
   captain_user_id: string;
+  /** The captain's player (migration 0020), when the link's account is linked to one. */
+  player_id?: string | null;
   display_name: string;
   email: string | null;
   team_id: string | null;

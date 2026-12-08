@@ -47,7 +47,8 @@ export interface DuplicateOptions {
   newId: () => string;
   /**
    * Old captain account id -> the copy's captain account. When given, a captain missing from the
-   * map is dropped (captain_user_id null); when absent, captain ids are kept as they are.
+   * map is dropped (teams.captain_user_id / players.user_id null, players.is_captain off); when
+   * absent, captain ids are kept as they are.
    */
   captainIds?: ReadonlyMap<string, string>;
 }
@@ -121,13 +122,21 @@ export function duplicateData(src: DuplicateSource, o: DuplicateOptions): Duplic
     player_id: playerIds.get(String(m.player_id))!,
   }));
 
-  const players = src.players.map(p => ({
-    ...strip(p),
-    id: playerIds.get(String(p.id))!,
-    tournament_id: T,
-    ...(released.has(String(p.id)) ? { registration_status: 'auction_pool' } : {}),
-    updated_at: o.now,
-  }));
+  // A captain's player (migration 0020: players.user_id / is_captain) follows its account like
+  // teams.captain_user_id does: remapped to the copy's account, or dropped with the flag off.
+  const players = src.players.map(p => {
+    const account = str(p.user_id);
+    const userId = account && o.captainIds ? o.captainIds.get(account) ?? null : account;
+    return {
+      ...strip(p),
+      id: playerIds.get(String(p.id))!,
+      tournament_id: T,
+      ...(released.has(String(p.id)) ? { registration_status: 'auction_pool' } : {}),
+      ...('user_id' in p ? { user_id: userId } : {}),
+      ...('is_captain' in p ? { is_captain: userId ? p.is_captain : typeof p.is_captain === 'boolean' ? false : 0 } : {}),
+      updated_at: o.now,
+    };
+  });
 
   // ---- auction catalogue
   const catalogueSrc = src.catalogue.filter(a => playerIds.has(String(a.player_id)) && !(o.resetPool && onTeam.has(String(a.player_id))));

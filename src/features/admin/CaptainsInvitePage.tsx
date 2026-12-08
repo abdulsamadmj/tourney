@@ -26,7 +26,11 @@ const STATE_TONE: Record<string, TagTone> = { active: 'good', revoked: 'bad', ex
 /**
  * Admin → Captains (Cloudflare backend): create captains, hand out private invite links
  * (copy / share / QR), see link status, regenerate or revoke, export links as CSV, and keep each
- * captain's WhatsApp number (profiles.phone, admin-only) for sending links from the Teams page.
+ * captain's WhatsApp number (admin-only) for sending links from the Teams page.
+ *
+ * A captain is a player (migration 0020): creating a captain by name makes the same-name player the
+ * captain, or adds a player to the team; the name and number shown are the player's, and editing the
+ * number here edits the player's (one number). Accounts not linked to a player say so.
  */
 export const CaptainsInvitePage: React.FC = () => {
   const { success, error } = useToast();
@@ -163,7 +167,7 @@ export const CaptainsInvitePage: React.FC = () => {
             <Field label={<>Email <span className="text-muted font-normal normal-case tracking-normal">(optional, for your records)</span></>}>
               <input type="email" maxLength={254} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="captain@example.com" className="tf-input w-full" />
             </Field>
-            <Field label={<>WhatsApp number <span className="text-muted font-normal normal-case tracking-normal">(optional, to send the link from Teams)</span></>}>
+            <Field label={<>WhatsApp number <span className="text-muted font-normal normal-case tracking-normal">(optional, saved on the captain's player)</span></>}>
               <input type="tel" inputMode="tel" maxLength={40} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+91 98765 43210" className="tf-input w-full font-mono" data-testid="captain-new-phone" />
             </Field>
             <Field label={<>Team <span className="text-bad">*</span></>}>
@@ -180,6 +184,10 @@ export const CaptainsInvitePage: React.FC = () => {
                 </select>
               )}
             </Field>
+            <p className="text-xs text-muted" data-testid="captain-player-note">
+              The captain is one of the players: a player with this name on the team (or on no team) becomes the captain; otherwise a
+              player is added to the team. To pick from the list instead, use Make captain on the Players page.
+            </p>
             <div className="flex justify-end">
               <Button type="submit" variant="primary" isLoading={busy === 'create'} disabled={!freeTeams.length}>
                 <UserPlus className="w-4 h-4" />
@@ -210,7 +218,19 @@ export const CaptainsInvitePage: React.FC = () => {
                     <tr key={c.id} className="border-t border-line align-top" data-captain={c.display_name}>
                       <td className="px-4 py-2.5">
                         <div className="font-semibold text-ink">{c.display_name}</div>
-                        <div className="text-xs text-muted">{c.team_name ?? 'No team'}{c.email ? ` · ${c.email}` : ''}</div>
+                        <div className="text-xs text-muted">
+                          {c.team_name ?? 'No team'}
+                          {c.email ? ` · ${c.email}` : ''}
+                          {!c.player_id && (
+                            <span
+                              className="text-warn"
+                              title="This sign-in is not linked to a player. Use Make captain on the Players page to give the team a captain from its squad."
+                              data-testid="captain-no-player"
+                            >
+                              {' '}· no player
+                            </span>
+                          )}
+                        </div>
                         <div className="mt-1 text-xs" data-testid="captain-phone">
                           {editingPhone === c.id ? (
                             <CaptainPhoneField

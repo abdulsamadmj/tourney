@@ -1,0 +1,166 @@
+/**
+ * "A captain is a player" (migration 0020, docs/design/CAPTAIN_AS_PLAYER.md): the SQL that links
+ * captain sign-in accounts to their player rows and keeps players.is_captain in step with
+ * teams.captain_user_id.
+ *
+ * The same statements serve the Worker (scoped to one tournament, `?1`) and the one-off backfill
+ * (every tournament): migrations/backfill/0020_captain_is_player_backfill.sql is generated from
+ * captainBackfillSql() and a unit test (worker/__tests__/captainBackfill.test.ts) keeps the two equal.
+ *
+ * Rules:
+ * - Only accounts that captain a team are linked automatically. An account that captains no team
+ *   (an orphan) is left alone: nothing is deleted, and the dry run lists it.
+ * - The player linked to a team captain's account: same tournament, same name (case and outer
+ *   spaces ignored), not linked to another account yet; one on the captain's team first, then one
+ *   on no team, then one on another team; the oldest first.
+ * - Linking copies the account's phone to the player only when the player has none. After that the
+ *   player's number is the captain's only number.
+ * - is_captain = 1 exactly when the player's account captains a team of the player's tournament.
+ *   teams.captain_user_id stays the source of truth (every existing query reads it).
+ * - Squads, sales, wallets and bids are never touched here. Only the backfill adds a squad row,
+ *   for a player it created itself (a team captain with no player row).
+ *
+ * Self-contained (no imports), so Node can load it directly with type stripping.
+ */
+
+/** Normalised name: case and outer spaces ignored. */
+const norm = (col: string) => `lower(trim(${col}))`;
+
+/** The CHECK of players.phone (0011): '+' and 8-15 digits. */
+const validPhone = (col: string) => `(${col} GLOB '+[1-9]*' AND length(${col}) BETWEEN 9 AND 16 AND substr(${col}, 2) NOT GLOB '*[^0-9]*')`;
+
+/**
+ * Preference key of a candidate player for the team `t`: on that team first ('0'), then on no team
+ * ('1'), then on another team ('2'); then the oldest; the id makes it unique. The smallest key wins.
+ * (A key and MIN instead of ORDER BY ... LIMIT 1: SQLite refuses outer columns in a subquery's
+ * ORDER BY.)
+ */
+const prefKey = (teamOfPlayer: string, player: string) =>
+  `(CASE WHEN ${teamOfPlayer} = t.id THEN '0' WHEN ${teamOfPlayer} IS NULL THEN '1' ELSE '2' END || ${player}.created_at || '|' || ${player}.id)`;
+
+/** Squad team of the row `players` (NULL when on no team). */
+const TEAM_OF_ROW = `(SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id)`;
+
+/**
+ * The team captain account the row `players` should be linked to, or NULL: a captain account of
+ * the player's tournament with the player's name, not linked yet, for which this row is the
+ * chosen player (see the rules above).
+ */
+const CAPTAIN_FOR_PLAYER = `(SELECT p.id FROM teams t JOIN profiles p ON p.id = t.captain_user_id AND p.role = 'captain'
+      WHERE t.tournament_id = players.tournament_id
+        AND ${norm('p.display_name')} = ${norm('players.full_name')}
+        AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND ${prefKey(TEAM_OF_ROW, 'players')} = (SELECT MIN(${prefKey('m.team_id', 'pl')})
+              FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
+              WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND ${norm('pl.full_name')} = ${norm('p.display_name')})
+      ORDER BY t.created_at, t.id LIMIT 1)`;
+
+/** True when the row `players` is linked to an account that captains a team of its tournament. */
+const CAPTAINS_A_TEAM = `(players.user_id IS NOT NULL AND EXISTS (SELECT 1 FROM teams t WHERE t.captain_user_id = players.user_id AND t.tournament_id = players.tournament_id))`;
+
+/**
+ * Which tournaments a statement covers: one bound as ?1 (the Worker), every one (the backfill
+ * file), or one given by id (the API test runs the backfill on its own tournament only).
+ */
+export type CaptainScope = 'tournament' | 'all' | { tournamentId: string };
+
+const lit = (v: string) => `'${v.replace(/'/g, "''")}'`;
+
+/** `col` restricted to the scope, as a WHERE term. */
+const scopeOn = (col: string, scope: CaptainScope) =>
+  scope === 'all' ? '1 = 1' : scope === 'tournament' ? `${col} = ?1` : `${col} = ${lit(scope.tournamentId)}`;
+const scopeSql = (scope: CaptainScope) => scopeOn('players.tournament_id', scope);
+
+/**
+ * Links team captain accounts to their same-name player (phone copied when the player has none).
+ * OR IGNORE: two accounts with the same name can never take one player (the unique index), and a
+ * second run links what a tie left over.
+ */
+export function linkSql(scope: CaptainScope): string {
+  return `UPDATE OR IGNORE players
+   SET user_id = ${CAPTAIN_FOR_PLAYER},
+       phone = COALESCE(players.phone, (SELECT CASE WHEN ${validPhone('a.phone')} THEN a.phone END FROM profiles a WHERE a.id = ${CAPTAIN_FOR_PLAYER}))
+ WHERE players.user_id IS NULL AND ${scopeSql(scope)}
+   AND ${CAPTAIN_FOR_PLAYER} IS NOT NULL`;
+}
+
+/** players.is_captain re-derived from teams.captain_user_id (only rows whose flag is wrong are written). */
+export function flagsSql(scope: CaptainScope): string {
+  return `UPDATE players SET is_captain = CASE WHEN is_captain = 1 THEN 0 ELSE 1 END
+ WHERE ${scopeSql(scope)} AND is_captain <> ${CAPTAINS_A_TEAM}`;
+}
+
+/**
+ * Backfill only: a player row for every team captain account that has none (name and phone from the
+ * account, pre-registered, all-rounder). Its id is the account id, so the squad statement below and
+ * the rollback can recognise the rows the backfill created.
+ */
+const createSql = (scope: CaptainScope) => `INSERT INTO players (id, tournament_id, full_name, position, registration_status, phone, user_id, is_captain, created_at, updated_at)
+SELECT p.id, t.tournament_id, trim(p.display_name), 'ALL_ROUNDER', 'pre_registered',
+       CASE WHEN ${validPhone('p.phone')} THEN p.phone END, p.id, 1,
+       strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM teams t JOIN profiles p ON p.id = t.captain_user_id AND p.role = 'captain'
+ WHERE NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id OR x.id = p.id)
+   AND t.id = (SELECT t2.id FROM teams t2 WHERE t2.captain_user_id = p.id ORDER BY t2.created_at, t2.id LIMIT 1)
+   AND ${scopeOn('t.tournament_id', scope)}`;
+
+/**
+ * Backfill only: the players it created join their captain's squad (assignment_type 'captain',
+ * price 0; no wallet change). Only rows nobody has edited since (created_at = updated_at), so a
+ * re-run never puts back a captain an organiser has moved since.
+ */
+const squadSql = (scope: CaptainScope) => `INSERT INTO team_members (tournament_id, team_id, player_id, assignment_type, acquisition_price, assigned_at)
+SELECT pl.tournament_id, t.id, pl.id, 'captain', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  FROM players pl JOIN teams t ON t.captain_user_id = pl.user_id AND t.tournament_id = pl.tournament_id
+ WHERE pl.id = pl.user_id AND pl.created_at = pl.updated_at
+   AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.tournament_id = pl.tournament_id AND m.player_id = pl.id)
+   AND t.id = (SELECT t2.id FROM teams t2 WHERE t2.captain_user_id = pl.user_id ORDER BY t2.created_at, t2.id LIMIT 1)
+   AND ${scopeOn('pl.tournament_id', scope)}`;
+
+const HEADER = `-- ============================================================================
+-- Backfill for 0020_captain_is_player.sql: link every team captain account to its player row.
+-- GENERATED from worker/db/captainLink.ts captainBackfillSql(), do not edit by hand
+-- (worker/__tests__/captainBackfill.test.ts fails when the two differ).
+--
+-- Run 0020_captain_is_player_dryrun.sql first (read-only) and review it. Then apply this file once:
+--   wrangler d1 execute tourney --remote --file migrations/backfill/0020_captain_is_player_backfill.sql
+-- Idempotent: a second run changes nothing. Never deletes a row, never touches sales, wallets,
+-- bids or existing squad rows. Captain accounts that captain no team are left unlinked.
+-- docs/design/CAPTAIN_AS_PLAYER.md has the rules, the checks and the rollback.
+-- ============================================================================`;
+
+/** The whole backfill file (every tournament; `scope` only for tests). */
+export function captainBackfillSql(scope: Exclude<CaptainScope, 'tournament'> = 'all'): string {
+  return [
+    HEADER,
+    '',
+    '-- 1. Link each team captain account to its same-name player (phone copied when the player has none).',
+    `${linkSql(scope)};`,
+    '',
+    '-- 1b. Again: links what a tie between two same-name captain accounts left over (normally changes nothing).',
+    `${linkSql(scope)};`,
+    '',
+    '-- 2. A team captain account with no player: a player row (id = the account id), pre-registered.',
+    `${createSql(scope)};`,
+    '',
+    "-- 3. ...on its captain's squad (assignment_type 'captain', price 0).",
+    `${squadSql(scope)};`,
+    '',
+    '-- 4. is_captain from teams.captain_user_id.',
+    `${flagsSql(scope)};`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * The Worker's statements after a captain or player change in one tournament (bind ?1 = the
+ * tournament id): link team captain accounts by name, then re-derive the flags. Never creates a
+ * player or touches a squad.
+ */
+export const RECONCILE_SQL: readonly string[] = [linkSql('tournament'), flagsSql('tournament')];
+
+/** Only the flags (bind ?1 = the tournament id). */
+export const FLAGS_SQL = flagsSql('tournament');
+
+/** Turns off flags whose account was deleted or captains nothing any more (every tournament; no bind). */
+export const STALE_FLAGS_SQL = `UPDATE players SET is_captain = 0 WHERE is_captain = 1 AND NOT ${CAPTAINS_A_TEAM}`;

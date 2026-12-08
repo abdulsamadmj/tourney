@@ -5,8 +5,8 @@ import type { Player, PlayerPosition, RegistrationStatus, Team, TeamMember } fro
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
-import { PositionBadge } from '@/components/ui/Badge';
-import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid, Phone } from 'lucide-react';
+import { PositionBadge, Tag } from '@/components/ui/Badge';
+import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid, Phone, Crown } from 'lucide-react';
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import { motion, useReducedMotion } from 'motion/react';
 import { FileSpreadsheet, Images } from 'lucide-react';
@@ -42,6 +42,8 @@ export const PlayersManagementPage: React.FC = () => {
   const [positionFilter, setPositionFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [teamFilter, setTeamFilter] = useState<string>('ALL');
+  /** ALL, CAPTAINS (players who captain a team) or PLAYERS (everyone else). */
+  const [roleFilter, setRoleFilter] = useState<string>('ALL');
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -71,6 +73,9 @@ export const PlayersManagementPage: React.FC = () => {
   const [maxSquad, setMaxSquad] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
+  /** "Make captain": the player, and the team picked for a player on no team. */
+  const [captainFor, setCaptainFor] = useState<Player | null>(null);
+  const [captainTeamId, setCaptainTeamId] = useState('');
 
   /** quiet: refresh without the full-page loader (keeps open dialogs mounted). */
   const loadPlayers = async (quiet = false) => {
@@ -273,10 +278,62 @@ export const PlayersManagementPage: React.FC = () => {
     const matchesTeam =
       teamFilter === 'ALL' ||
       (teamFilter === 'UNASSIGNED' ? !assignedTeam : assignedTeam?.id === teamFilter);
-    return matchesSearch && matchesPos && matchesStatus && matchesTeam;
+    const matchesRole = roleFilter === 'ALL' || (roleFilter === 'CAPTAINS') === !!p.is_captain;
+    return matchesSearch && matchesPos && matchesStatus && matchesTeam && matchesRole;
   });
 
   const statusLabel = (p: Player) => p.registration_status.replace('_', ' ');
+
+  /** The team this player captains (a captain is a player: players.is_captain, migration 0020). */
+  const captainedTeam = (p: Player) => (p.is_captain && p.user_id ? teams.find(t => t.captain_user_id === p.user_id) : undefined);
+  /** "Make captain" applies to players on a squad, and to pool / pre-registered players on no team. */
+  const canCaptain = (p: Player) => !captainedTeam(p) && (!!playerTeamMap[p.id] || p.registration_status !== 'withdrawn');
+  const openMakeCaptain = (p: Player) => {
+    setCaptainFor(p);
+    setCaptainTeamId(playerTeamMap[p.id]?.id ?? '');
+  };
+  /** The team the open "Make captain" dialog would give the player. */
+  const captainTarget = captainFor ? playerTeamMap[captainFor.id] ?? teams.find(t => t.id === captainTeamId) : undefined;
+  const currentCaptainOf = (team: Team | undefined) =>
+    team?.captain_user_id ? players.find(p => p.user_id === team.captain_user_id) : undefined;
+  const handleMakeCaptain = async () => {
+    if (!captainFor || !captainTarget) return;
+    try {
+      setIsSubmitting(true);
+      await dataService.makeCaptain(captainFor.id, playerTeamMap[captainFor.id] ? null : captainTarget.id);
+      success('Captain changed', `${captainFor.full_name} is the captain of ${captainTarget.name}. Send them their captain link from the Teams page.`);
+      setCaptainFor(null);
+      await loadPlayers(true);
+    } catch (err: any) {
+      error('Could not make captain', err.message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const captainBadge = (p: Player) => {
+    const team = captainedTeam(p);
+    return team ? (
+      <Tag tone="accent" title={`Captain of ${team.name}`} data-testid="player-captain-badge">
+        <Crown className="w-3 h-3 inline -mt-0.5 mr-0.5" aria-hidden="true" />
+        Captain
+      </Tag>
+    ) : null;
+  };
+
+  const makeCaptainButton = (p: Player) =>
+    canCaptain(p) ? (
+      <button
+        type="button"
+        onClick={() => openMakeCaptain(p)}
+        title={playerTeamMap[p.id] ? `Make ${p.full_name} captain of ${playerTeamMap[p.id].name}` : `Make ${p.full_name} a team's captain`}
+        aria-label={`Make ${p.full_name} captain`}
+        className="tf-btn tf-btn-quiet p-1.5 text-muted hover:text-ink cursor-pointer"
+        data-testid="player-make-captain"
+      >
+        <Crown className="w-3.5 h-3.5" />
+      </button>
+    ) : null;
 
   return (
     <div className="space-y-4">
@@ -370,6 +427,19 @@ export const PlayersManagementPage: React.FC = () => {
               ))}
             </select>
 
+            <select
+              value={roleFilter}
+              onChange={(e) => setRoleFilter(e.target.value)}
+              className="tf-input text-xs font-semibold uppercase font-display"
+              style={{ width: 'auto', minWidth: 120 }}
+              aria-label="Captains"
+              data-testid="player-role-filter"
+            >
+              <option value="ALL">Everyone</option>
+              <option value="CAPTAINS">Captains</option>
+              <option value="PLAYERS">Not captains</option>
+            </select>
+
             <div className="flex items-center rounded-card-sm border border-line overflow-hidden" role="group" aria-label="View">
               {([
                 ['table', LayoutList, 'Table view'],
@@ -430,7 +500,10 @@ export const PlayersManagementPage: React.FC = () => {
                             )}
                           </div>
                           <div className="min-w-0">
-                            <div className="font-semibold text-ink truncate">{player.full_name}</div>
+                            <div className="font-semibold text-ink truncate flex items-center gap-1.5">
+                              <span className="truncate">{player.full_name}</span>
+                              {captainBadge(player)}
+                            </div>
                             {player.nickname && <div className="text-[11px] text-muted truncate">&ldquo;{player.nickname}&rdquo;</div>}
                           </div>
                         </div>
@@ -468,6 +541,7 @@ export const PlayersManagementPage: React.FC = () => {
                       </td>
                       <td className="px-4 py-2">
                         <div className="flex items-center justify-end gap-1">
+                          {makeCaptainButton(player)}
                           <PlayerLinkButton player={player} team={assignedTeam} links={playerLinks} />
                           <button
                             type="button"
@@ -517,8 +591,10 @@ export const PlayersManagementPage: React.FC = () => {
                     ) : (
                       <span className="text-muted text-[11px]">Unassigned</span>
                     )}
+                    {captainBadge(player)}
 
                     <div className="flex items-center gap-1 flex-shrink-0">
+                      {makeCaptainButton(player)}
                       <PlayerLinkButton player={player} team={assignedTeam} links={playerLinks} compact />
                       <button
                         type="button"
@@ -740,6 +816,62 @@ export const PlayersManagementPage: React.FC = () => {
         </form>
       </Modal>
 
+      {/* MAKE CAPTAIN MODAL */}
+      <Modal isOpen={!!captainFor} onClose={() => setCaptainFor(null)} title={captainFor ? `Make ${captainFor.full_name} captain` : 'Make captain'} maxWidth="sm">
+        {captainFor && (
+          <div className="space-y-4 text-sm" data-testid="make-captain-dialog">
+            {playerTeamMap[captainFor.id] ? (
+              <p className="text-ink">
+                Captain of <strong>{playerTeamMap[captainFor.id].name}</strong>.
+              </p>
+            ) : (
+              <Field label="Team">
+                <select value={captainTeamId} onChange={(e) => setCaptainTeamId(e.target.value)} className="tf-input w-full" data-testid="make-captain-team">
+                  <option value="">Select a team</option>
+                  {teams.map((t) => {
+                    const n = (t.members || []).length;
+                    const full = maxSquad > 0 && n >= maxSquad;
+                    return (
+                      <option key={t.id} value={t.id} disabled={full}>
+                        {t.name}{full ? ' (full)' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </Field>
+            )}
+            <ul className="text-xs text-muted space-y-1 list-disc pl-4">
+              {!playerTeamMap[captainFor.id] && (
+                <li>
+                  They join the team's squad{captainFor.registration_status === 'auction_pool' ? ' and leave the auction pool' : ''}.
+                </li>
+              )}
+              {currentCaptainOf(captainTarget) ? (
+                <li>
+                  {currentCaptainOf(captainTarget)!.full_name} stops being captain: they stay on the squad, and their captain link no longer
+                  bids for the team (revoke it on the Captains page if needed).
+                </li>
+              ) : captainTarget?.captain_user_id ? (
+                <li>The team's current captain account stops being captain (it is kept; revoke its link on the Captains page if needed).</li>
+              ) : null}
+              <li>
+                {captainFor.user_id ? 'Their existing captain sign-in is used again.' : 'A captain sign-in is made for them.'} Send their link
+                from the Teams page; their WhatsApp number is the one on this list.
+              </li>
+            </ul>
+            <div className="flex justify-end gap-3">
+              <Button variant="ghost" onClick={() => setCaptainFor(null)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={() => void handleMakeCaptain()} isLoading={isSubmitting} disabled={!captainTarget} data-testid="make-captain-confirm">
+                <Crown className="w-4 h-4" />
+                Make captain{captainTarget ? ` of ${captainTarget.name}` : ''}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* DELETE MODAL */}
       <Modal
         isOpen={isDeleteModalOpen}
@@ -752,6 +884,9 @@ export const PlayersManagementPage: React.FC = () => {
             <AlertTriangle className="w-5 h-5 flex-shrink-0 text-bad" />
             <span>
               Are you sure you want to remove <strong>{selectedPlayer?.full_name}</strong>?
+              {selectedPlayer && captainedTeam(selectedPlayer) && (
+                <> They are the captain of {captainedTeam(selectedPlayer)!.name}: the team keeps their captain sign-in account, shown by its own name.</>
+              )}
             </span>
           </div>
 

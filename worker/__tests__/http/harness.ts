@@ -155,20 +155,31 @@ export async function createTournament(c: Client, over: Partial<CreateTournament
   return expectStatus(await c.post<TournamentBundle>('/api/tournaments', input), 201, `create tournament ${input.slug}`);
 }
 
-/** Creates a team, a captain for it, and signs the captain in through the invite link. */
+/**
+ * Creates a team, a captain for it (POST /api/admin/captains), and signs the captain in through the
+ * invite link.
+ *
+ * Since migration 0020 creating a captain by name also adds the captain's player to the team's
+ * squad. By default that player is removed again, leaving the shape every suite written before 0020
+ * expects and that production captains had before the backfill: a captain account with no player
+ * row and an empty squad (the account keeps captaining the team). `{ player: true }` keeps the
+ * captain's player (worker/__tests__/http/captainPlayer.api.ts covers that model).
+ */
 export async function addTeamWithCaptain(
   c: Client,
   tournamentId: string,
   name = `Team ${rand()}`,
-): Promise<{ team: Team; captain: Client; captainUserId: string }> {
+  o: { player?: boolean } = {},
+): Promise<{ team: Team; captain: Client; captainUserId: string; playerId: string | null }> {
   const team = expectStatus(await c.post<Team>('/api/teams', { tournament_id: tournamentId, name }), 201, `create team ${name}`);
   const link = expectStatus(
-    await c.post<{ captain_user_id: string; url: string }>('/api/admin/captains', { team_id: team.id, display_name: `Captain of ${name}` }),
+    await c.post<{ captain_user_id: string; player_id: string; url: string }>('/api/admin/captains', { team_id: team.id, display_name: `Captain of ${name}` }),
     201,
     `create captain for ${name}`,
   );
+  if (!o.player) expectStatus(await c.del(`/api/players/${link.player_id}`), 200, `remove the player of the captain of ${name}`);
   const token = link.url.split('#')[1] ?? '';
-  return { team, captain: await captain(token), captainUserId: link.captain_user_id };
+  return { team, captain: await captain(token), captainUserId: link.captain_user_id, playerId: o.player ? link.player_id : null };
 }
 
 /** POST /api/players (auction pool). */

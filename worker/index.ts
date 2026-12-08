@@ -132,6 +132,7 @@ route('GET', '/api/tournaments/:id/players', t.players);
 route('POST', '/api/players', t.createPlayer);
 route('PATCH', '/api/players/:id', t.updatePlayer);
 route('DELETE', '/api/players/:id', t.deletePlayer);
+route('POST', '/api/players/:id/captain', captains.makeCaptain);
 route('POST', '/api/media/:bucket', media.upload);
 
 // Player module (worker/routes/players.ts): sign-in links (admin), the player's own photo, match stats

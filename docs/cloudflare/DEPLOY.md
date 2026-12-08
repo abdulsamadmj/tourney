@@ -1,7 +1,8 @@
 # Deploying to Cloudflare
 
-Three runbooks in one page (plus the small additive rollouts, newest first: **Part J** player
-phone `0011`, **Part I** auction phases `0010`, **Part H** auction automation `0009`):
+Three runbooks in one page (plus the small additive rollouts, newest first: **Part K** captain is a
+player `0020` + backfill, **Part J** player phone `0011`, **Part I** auction phases `0010`,
+**Part H** auction automation `0009`):
 
 - **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
   passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
@@ -67,6 +68,83 @@ put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"
 ```
 
 A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part K: a captain is a player (0020 + backfill)
+
+Design: [../design/CAPTAIN_AS_PLAYER.md](../design/CAPTAIN_AS_PLAYER.md). Two steps with a review in
+between: the additive migration (before the deploy), then the backfill (after the deploy, after the
+owner has seen the dry run).
+
+| column | meaning |
+|---|---|
+| `players.is_captain` (0/1, default 0) | 1 while the player captains a team (derived from `teams.captain_user_id` by the Worker) |
+| `players.user_id` (NULL, unique, FK `profiles(id) ON DELETE SET NULL`) | the player's captain sign-in account |
+
+**K1. Bookmark and baseline** (Time Travel; keep the bookmark next to the earlier ones):
+
+```bash
+cf "$CF_API/d1/database/$CF_DB/time_travel/bookmark" | jq -r .result.bookmark   # write it down
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"                     # 0019_player_accounts.sql
+```
+
+**K2. Apply 0020** (safe with the live Worker: it never reads the columns):
+
+```bash
+d1file migrations/0020_captain_is_player.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0020_captain_is_player.sql')"
+d1 "SELECT COUNT(*) AS n, SUM(is_captain) AS flagged, COUNT(user_id) AS linked FROM players"   # flagged 0, linked 0
+d1 "SELECT name FROM sqlite_master WHERE name IN ('idx_players_user', 'idx_players_captain')"   # both
+```
+
+**K3. Deploy the Worker** (push the branch; Workers Builds deploys). Until the backfill, every
+captain is "not linked" and shows exactly as before (account name, account phone, same-name
+fallback). Smoke: Admin → Captains lists every captain; Teams shows names; a captain link signs in.
+
+**K4. Dry run (read-only), then show the owner:**
+
+```bash
+d1file migrations/backfill/0020_captain_is_player_dryrun.sql | jq '.result[0].results'   # one row per captain account
+d1file migrations/backfill/0020_captain_is_player_dryrun.sql | jq '.result[1].results'   # per-tournament totals: save them
+```
+
+Expect for SpaceBar Cup (`db21484e-74c0-46f8-b38a-c2377f580d12`): 8 × `link` with
+`on_captain_team = 1`, 0 × `create`, 2 × `skip_orphan` (Aiwin Manuel Benny, Rahul Raj K). Read every
+`create` row (a player will be added to that squad; `squad_full = 1` means past max_squad_size), any
+`link` with `on_captain_team = 0` (the captain's player plays elsewhere or is in the pool; linked
+anyway, squad not changed) and any `same_name_captains > 1`. Orphans are never touched: ask the owner
+what to do with them (keep, or delete the account in the platform console).
+
+**K5. Apply the backfill** (idempotent; never deletes; no sales, wallets, bids or existing squad
+rows change):
+
+```bash
+d1file migrations/backfill/0020_captain_is_player_backfill.sql
+```
+
+**K6. Checks:**
+
+```bash
+d1file migrations/backfill/0020_captain_is_player_checks.sql | jq '[.result[] | .results]'
+```
+
+Results 1 (team captain without player), 2 (flag mismatch) and 5 (cross-tournament link) must be
+empty. 3 and 4 are the warnings K4 already showed. 6 lists the orphans left unlinked, with their open
+link count. Then re-run the dry run's second query and compare with K4: `players_linked` and
+`players_flagged` went up by the links + creates; `squad_rows` and `players` went up by the creates
+only; `sold`, `spent_tokens` and `bids` are unchanged. The dry run's first query now says
+`already_linked` for every team captain.
+
+Smoke: Admin → Players → filter **Captains** shows one per team with the crown badge; Admin →
+Captains shows the player's name and number; a captain link opened before the backfill still signs
+in and lands on My Squad; the auction console's captain links still copy.
+
+**Rollback:** code: redeploy the previous Worker (it ignores the columns). Data:
+`d1 "UPDATE players SET user_id = NULL, is_captain = 0"` unlinks everything (players the backfill
+created have `id = user_id`; list them first with
+`d1 "SELECT id, tournament_id, full_name FROM players WHERE id = user_id"` and delete them only if the
+owner asks). Full undo: Time Travel restore to the K1 bookmark (loses every write since).
 
 ---
 

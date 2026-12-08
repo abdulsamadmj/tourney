@@ -90,6 +90,12 @@ export interface Profile {
    * Optional because the Supabase backend has no such column.
    */
   tournament_id?: string | null;
+  /**
+   * Captain accounts: the player this account signs in for (players.user_id, migration 0020), or
+   * null when it is not linked to a player. A linked captain's name and phone are the player's.
+   * Absent where the backend does not know it (Supabase, organiser accounts).
+   */
+  player_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -158,6 +164,13 @@ export interface Player {
    * (their own squad); everywhere else the key is absent.
    */
   phone?: string | null;
+  /**
+   * Migration 0020 ("a captain is a player"): true while this player is a team's captain, i.e. their
+   * sign-in account (`user_id`) is that team's `captain_user_id`. Optional: older backends omit it.
+   */
+  is_captain?: boolean;
+  /** The player's captain sign-in account (kept when they stop being captain), or null. */
+  user_id?: string | null;
   created_at: string;
   updated_at: string;
 }
