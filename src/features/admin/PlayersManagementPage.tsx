@@ -855,8 +855,12 @@ export const PlayersManagementPage: React.FC = () => {
                 <li>The team's current captain account stops being captain (it is kept; revoke its link on the Captains page if needed).</li>
               ) : null}
               <li>
-                {captainFor.user_id ? 'Their existing captain sign-in is used again.' : 'A captain sign-in is made for them.'} Send their link
-                from the Teams page; their WhatsApp number is the one on this list.
+                {captainFor.user_id
+                  ? 'Their existing captain sign-in is used again.'
+                  : playerLinks.status.get(captainFor.id)?.kind === 'player'
+                    ? 'Their player login becomes their captain sign-in: links already sent keep working and now also open the captain pages.'
+                    : 'A captain sign-in is made for them.'}{' '}
+                Send their link from the Teams page; their WhatsApp number is the one on this list.
               </li>
             </ul>
             <div className="flex justify-end gap-3">

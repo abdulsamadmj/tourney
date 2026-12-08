@@ -4,7 +4,7 @@ import { BACKEND } from '@/lib/backend';
 import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { workerAuth } from '@/lib/cloudflare/auth';
 import { dataService, localDemoMemberships, setLegacySessionAccount, subscribeLocalStore } from '@/lib/supabase/dataService';
-import { DEFAULT_TOURNAMENT_ID, INITIAL_PLAYERS, INITIAL_TEAM_MEMBERS, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { DEFAULT_TOURNAMENT_ID, INITIAL_PLAYERS, INITIAL_TEAMS, INITIAL_TEAM_MEMBERS, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { setDemoPlayerSession } from '@/lib/matchday/playerApi';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import type { Profile, Team, UserRole } from '@/types/database.types';
@@ -73,6 +73,17 @@ function demoPlayerFor(playerId: string | null): PlayerSession {
 }
 
 /**
+ * Demo captain's own player (a captain is a player, docs/design/CAPTAIN_AS_PLAYER.md): the first squad
+ * player of the team the demo captain captains, as the demo store's seed links them
+ * (src/lib/supabase/dataService.ts linkSeedCaptains). Null when the seed has no such player.
+ */
+function demoCaptainPlayer(): PlayerSession | null {
+  const team = INITIAL_TEAMS.find(t => t.captain_user_id === DEMO_CAPTAIN_ID);
+  const first = team && INITIAL_TEAM_MEMBERS.find(m => m.team_id === team.id);
+  return first ? demoPlayerFor(first.player_id) : null;
+}
+
+/**
  * Demo referee (`?as=referee`, docs/design/MATCHDAY.md): like a referee link account, kind 'captain'
  * with no tournament; referees the seeded tournament (src/lib/supabase/dataService.ts legacyViewer).
  */
@@ -88,8 +99,9 @@ const DEMO_REFEREE_PROFILE: Profile = {
   updated_at: new Date().toISOString(),
 };
 
+const DEMO_CAPTAIN_ID = '00000000-0000-0000-0000-000000000001';
 const DEMO_CAPTAIN_PROFILE: Profile = {
-  id: '00000000-0000-0000-0000-000000000001',
+  id: DEMO_CAPTAIN_ID,
   display_name: 'Demo Captain',
   email: 'demo-captain@tourney.dev',
   avatar_url: null,
@@ -215,8 +227,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (s.user && !s.profile && !s.player) {
       setAuthError('Account profile not found or missing role. Contact your administrator.');
     }
-    // A player account has no profile: signed in for the player module only.
-    setPlayer(s.user && !s.profile ? (s.player ?? null) : null);
+    // A player account has no profile: signed in for the player module only. A captain account
+    // linked to a player (a captain is a player) is that player too: their own player page.
+    setPlayer(s.user && (!s.profile || s.profile.role === 'captain') ? (s.player ?? null) : null);
     const signedIn = Boolean(s.user && s.profile);
     const captain = signedIn && s.profile?.role === 'captain';
     setUser(signedIn ? s.user : null);
@@ -295,6 +308,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (asParam === 'player') localStorage.setItem('tinker_demo_player', p.player_id);
       } else if (saved === 'captain') {
         setProfile(DEMO_CAPTAIN_PROFILE);
+        const own = demoCaptainPlayer();
+        setPlayer(own);
+        setDemoPlayerSession(own);
       } else if (saved === 'referee') {
         setProfile(DEMO_REFEREE_PROFILE);
       } else if (saved === 'coadmin') {
@@ -468,7 +484,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ------------------------------------------------------------------
   const switchDemoRole = (newRole: DemoRole) => {
     if (!DEMO_ACTIVE) return; // disabled in production
-    const demoPlayer = newRole === 'player' ? demoPlayerFor(localStorage.getItem('tinker_demo_player')) : null;
+    const demoPlayer =
+      newRole === 'player' ? demoPlayerFor(localStorage.getItem('tinker_demo_player')) : newRole === 'captain' ? demoCaptainPlayer() : null;
     setPlayer(demoPlayer);
     setDemoPlayerSession(demoPlayer);
     if (newRole === 'player') {

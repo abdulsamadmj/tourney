@@ -1,11 +1,13 @@
 /**
  * /t/:slug/me: a signed-in player's home (player link, or the demo's `?as=player`). Their card,
  * match stats, their team's next match, recent results with what they did, and the top scorers with
- * their rank. The only thing they can change is their photo ("Change photo").
+ * their rank. The only thing they can change is their photo ("Change photo"). A captain is a player
+ * (docs/design/CAPTAIN_AS_PLAYER.md): a signed-in captain whose account is linked to a player gets
+ * the same page for their own player, with a way back to the captain pages.
  */
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { KeyRound, LogOut } from 'lucide-react';
+import { Crown, KeyRound, LogOut } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { PageLoader } from '@/components/ui/Loader';
@@ -16,15 +18,28 @@ import { PlayerProfileView } from './PlayerProfile';
 import { usePlayerLookups, usePlayerModule } from './usePlayerModule';
 
 export const PlayerHomePage: React.FC = () => {
-  const { player: me, isLoading, signOut } = useAuth();
+  const { player: me, isLoading, signOut, isCaptain } = useAuth();
   const { tournament, path } = useTournament();
   const mine = !!me && me.tournament.id === tournament.id;
   if (isLoading) return <PageLoader label="Loading your card" />;
   if (!mine) return <NotSignedIn otherTournament={me ? me.tournament : null} />;
-  return <PlayerHome playerId={me.player_id} tournamentId={tournament.id} teamsPath={path('/teams')} onSignOut={() => void signOut()} />;
+  return (
+    <PlayerHome
+      playerId={me.player_id}
+      tournamentId={tournament.id}
+      teamsPath={path('/teams')}
+      captainPath={isCaptain ? path('/captain') : null}
+      onSignOut={() => void signOut()}
+    />
+  );
 };
 
-const PlayerHome: React.FC<{ playerId: string; tournamentId: string; teamsPath: string; onSignOut: () => void }> = ({ playerId, tournamentId, onSignOut }) => {
+const PlayerHome: React.FC<{ playerId: string; tournamentId: string; teamsPath: string; captainPath: string | null; onSignOut: () => void }> = ({
+  playerId,
+  tournamentId,
+  captainPath,
+  onSignOut,
+}) => {
   const data = usePlayerModule(tournamentId);
   const { playerById, teamById, memberOf } = usePlayerLookups(data);
   const [changing, setChanging] = useState(false);
@@ -42,11 +57,19 @@ const PlayerHome: React.FC<{ playerId: string; tournamentId: string; teamsPath: 
   return (
     <div className="flex flex-col gap-4" data-testid="player-home">
       <div className="flex items-center justify-between gap-3 max-w-3xl mx-auto w-full">
-        <p className="text-xs text-muted">Signed in as a player</p>
-        <button type="button" onClick={onSignOut} className="tf-btn tf-btn-quiet tf-btn-sm">
-          <LogOut />
-          Sign out
-        </button>
+        <p className="text-xs text-muted">{captainPath ? 'Signed in as captain' : 'Signed in as a player'}</p>
+        <span className="flex items-center gap-2">
+          {captainPath && (
+            <Link to={captainPath} className="tf-btn tf-btn-sm" data-testid="player-home-captain">
+              <Crown />
+              Captain pages
+            </Link>
+          )}
+          <button type="button" onClick={onSignOut} className="tf-btn tf-btn-quiet tf-btn-sm">
+            <LogOut />
+            Sign out
+          </button>
+        </span>
       </div>
       <PlayerProfileView
         player={player}

@@ -62,10 +62,14 @@ export interface PlayerLink {
   team_name: string | null;
   url: string;
   expires_at: string;
+  /** 'captain': the player's captain sign-in (a captain is a player: one person, one account). */
+  kind?: 'player' | 'captain';
 }
 
 export interface PlayerLinkStatus {
   player_id: string;
+  /** 'captain': the player's account is their captain account (players.user_id). */
+  kind?: 'player' | 'captain';
   active_sessions: number;
   invite: {
     state: 'active' | 'revoked' | 'expired';

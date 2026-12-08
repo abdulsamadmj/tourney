@@ -1,5 +1,5 @@
-import React from 'react';
-import { Trophy, Gavel, Calendar, Users, Coins } from 'lucide-react';
+import React, { useMemo } from 'react';
+import { Trophy, Gavel, Calendar, Users, Coins, IdCard } from 'lucide-react';
 import { useAuth } from '@/features/authentication/AuthContext';
 import { RailLayout, type RailItem } from './RailLayout';
 
@@ -11,11 +11,15 @@ const CAPTAIN_ITEMS: RailItem[] = [
   { label: 'Matches', title: 'Team matches', path: '/captain/fixtures', icon: Calendar },
 ];
 
+/** A captain is a player (docs/design/CAPTAIN_AS_PLAYER.md): their own player page, when linked. */
+const MY_CARD: RailItem = { label: 'My card', title: 'My player page', path: '/me', icon: IdCard };
+
 export const CaptainLayout: React.FC = () => {
-  const { profile, captainTeam } = useAuth();
+  const { profile, captainTeam, player } = useAuth();
+  const items = useMemo(() => (player ? [...CAPTAIN_ITEMS, MY_CARD] : CAPTAIN_ITEMS), [player]);
   return (
     <RailLayout
-      items={CAPTAIN_ITEMS}
+      items={items}
       area={captainTeam?.name ? `Captain · ${captainTeam.name}` : 'Captain'}
       identity={{
         name: profile?.display_name || 'Captain',

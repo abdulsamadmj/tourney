@@ -107,7 +107,9 @@ export interface SessionPayload {
   /**
    * A player account (migration 0019, player_accounts): the player they are and their tournament.
    * Such an account has no profile (`profile` null) and no tournament role; it may only change its
-   * own photo. Absent or null for everyone else (and on the demo / Supabase backends).
+   * own photo. Also set for a captain account linked to a player (migration 0020, a captain is a
+   * player: docs/design/CAPTAIN_AS_PLAYER.md): their own player page and photo, next to the captain
+   * pages. Absent or null for everyone else (and on the Supabase backend).
    */
   player?: PlayerSession | null;
   /**

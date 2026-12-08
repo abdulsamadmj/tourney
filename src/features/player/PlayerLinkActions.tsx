@@ -4,6 +4,11 @@
  * signs the player in to their page (/t/:slug/me), where the only thing they can change is their
  * photo. Like captain links: bearer tokens, never logged; a link made here is remembered while the
  * page is open so Copy and WhatsApp hand out the same one.
+ *
+ * A captain is a player (docs/design/CAPTAIN_AS_PLAYER.md): one person, one account. For a player
+ * with a captain sign-in (players.user_id) the same button is their "Captain link": the Worker makes
+ * the link for that captain account, which signs them in to the captain pages and to their own
+ * player page. No separate player login is ever made for them.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, KeyRound, Ban, Share2 } from 'lucide-react';
@@ -19,15 +24,27 @@ import { copyPendingText, openPendingTab } from '@/features/admin/CaptainLink';
 import type { Player, Team } from '@/types/database.types';
 
 /** "Hi Asha, here is your player link for Tourney Cup (Mavericks FC): <url> ..." (pure; the link is a secret: never log it). */
-export function playerLinkMessage(input: { playerName: string | null | undefined; tournamentName: string | null | undefined; teamName?: string | null; url: string }): string {
+export function playerLinkMessage(input: {
+  playerName: string | null | undefined;
+  tournamentName: string | null | undefined;
+  teamName?: string | null;
+  url: string;
+  /** The player's captain sign-in (a captain is a player). */
+  captain?: boolean;
+}): string {
   const name = input.playerName?.trim();
   const tournament = input.tournamentName?.trim() || 'the tournament';
   const team = input.teamName?.trim();
   return [
-    `Hi${name ? ` ${name}` : ''}, here is your player link for ${tournament}${team ? ` (${team})` : ''}: ${input.url}`,
-    'It opens your player page with your stats, where you can change your photo. No password. Please keep it private.',
+    `Hi${name ? ` ${name}` : ''}, here is your ${input.captain ? 'captain' : 'player'} link for ${tournament}${team ? ` (${team})` : ''}: ${input.url}`,
+    input.captain
+      ? 'It signs you in as captain and opens your player page with your stats, where you can change your photo. No password. Please keep it private.'
+      : 'It opens your player page with your stats, where you can change your photo. No password. Please keep it private.',
   ].join('\n\n');
 }
+
+/** The player signs in with their captain account (players.user_id, a captain is a player), not a player login. */
+export const usesCaptainLink = (player: Pick<Player, 'user_id'>, status?: PlayerLinkStatus) => !!player.user_id || status?.kind === 'captain';
 
 /** wa.me with the message: the player's chat when their number is usable, else WhatsApp's share sheet. */
 export function playerWhatsAppUrl(phone: string | null | undefined, message: string): string {
@@ -103,14 +120,15 @@ export const PlayerLinkButton: React.FC<{ player: Player; team: Team | null | un
   const [open, setOpen] = useState(false);
   const s = links.status.get(player.id);
   const signedIn = (s?.active_sessions ?? 0) > 0;
+  const kind = usesCaptainLink(player, s) ? 'Captain link' : 'Login link';
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
         className="tf-btn tf-btn-quiet relative inline-flex items-center gap-1 px-2 py-1 text-xs cursor-pointer"
-        title={`Login link for ${player.full_name}: ${statusLine(s).text}`}
-        aria-label={`Login link for ${player.full_name}`}
+        title={`${kind} for ${player.full_name}: ${statusLine(s).text}`}
+        aria-label={`${kind} for ${player.full_name}`}
         aria-haspopup="dialog"
         data-testid="player-link-button"
       >
@@ -131,8 +149,10 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const s = links.status.get(player.id);
   const line = statusLine(s);
+  const captain = usesCaptainLink(player, s);
+  const kind = captain ? 'Captain link' : 'Login link';
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const message = (url: string) => playerLinkMessage({ playerName: player.full_name, tournamentName: tournament.name, teamName: team?.name, url });
+  const message = (url: string) => playerLinkMessage({ playerName: player.full_name, tournamentName: tournament.name, teamName: team?.name, url, captain });
 
   /** Copies in the click's own gesture (a pending ClipboardItem: Safari), making the link first if needed. */
   const copy = async () => {
@@ -152,7 +172,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
     setBusy(link ? null : 'make');
     try {
       await copyPendingText(pending.then(l => l.url));
-      success('Login link copied', `Send it to ${player.full_name} privately.`);
+      success(`${kind} copied`, `Send it to ${player.full_name} privately.`);
     } catch (e) {
       if (linkError) error('Could not make the link', (linkError as Error).message);
       else error('Copy failed', 'Select the link and copy it by hand.');
@@ -178,7 +198,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
       const r = await links.revoke(player.id);
       setLink(null);
       setConfirmRevoke(false);
-      success('Login link revoked', r.sessions_ended ? `${player.full_name} was signed out.` : 'The links no longer work.');
+      success(`${kind} revoked`, r.sessions_ended ? `${player.full_name} was signed out.` : 'The links no longer work.');
     } catch (e) {
       error('Could not revoke', (e as Error).message);
     } finally {
@@ -188,7 +208,17 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
 
   const hasPhone = !!whatsappUrl(player.phone);
   return (
-    <Modal isOpen onClose={onClose} title={`Login link · ${player.full_name}`} description="A private link that signs the player in to their page: stats, fixtures and their photo, which is the only thing they can change." maxWidth="lg">
+    <Modal
+      isOpen
+      onClose={onClose}
+      title={`${kind} · ${player.full_name}`}
+      description={
+        captain
+          ? `${player.full_name} has a captain sign-in (a captain is a player), so this is their captain link: it signs them in to their captain pages and to their own player page (stats, photo). One account per person: there is no separate player link.`
+          : 'A private link that signs the player in to their page: stats, fixtures and their photo, which is the only thing they can change.'
+      }
+      maxWidth="lg"
+    >
       <div className="space-y-4" data-testid="player-link-dialog">
         <p className="flex items-center gap-2 text-sm">
           <span aria-hidden className={`w-2 h-2 rounded-full ${line.tone === 'good' ? 'bg-good' : line.tone === 'warn' ? 'bg-warn' : 'bg-line'}`} />
@@ -201,10 +231,10 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
         {link ? (
           <div className="flex flex-col sm:flex-row gap-4 items-start">
             <div className="shrink-0 rounded-card-sm overflow-hidden border border-line">
-              <QrCode value={link.url} size={168} title={`Login link QR code for ${player.full_name}`} />
+              <QrCode value={link.url} size={168} title={`${kind} QR code for ${player.full_name}`} />
             </div>
             <div className="min-w-0 flex-1 space-y-2">
-              <input readOnly value={link.url} onFocus={e => e.currentTarget.select()} className="tf-input w-full font-mono text-xs" aria-label="Login link" data-testid="player-link-url" />
+              <input readOnly value={link.url} onFocus={e => e.currentTarget.select()} className="tf-input w-full font-mono text-xs" aria-label={kind} data-testid="player-link-url" />
               <p className="text-xs text-muted">
                 Works on several devices until {fmtDate(link.expires_at)} or until you revoke it. <strong className="text-warn">It is shown only now</strong>: if it gets lost, make a new one (earlier links keep working).
               </p>
@@ -217,7 +247,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="primary" onClick={() => void copy()} isLoading={busy === 'make'} data-testid="player-link-copy">
             <Copy className="w-4 h-4" />
-            Copy login link
+            Copy {kind.toLowerCase()}
           </Button>
           <Button
             size="sm"
@@ -231,7 +261,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
             WhatsApp
           </Button>
           {canShare && link && (
-            <Button size="sm" variant="secondary" onClick={() => void navigator.share({ title: `Player link: ${player.full_name}`, text: message(link.url) }).catch(() => undefined)}>
+            <Button size="sm" variant="secondary" onClick={() => void navigator.share({ title: `${captain ? 'Captain' : 'Player'} link: ${player.full_name}`, text: message(link.url) }).catch(() => undefined)}>
               <Share2 className="w-4 h-4" />
               Share
             </Button>
@@ -239,7 +269,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
           <span className="flex-1" />
           {confirmRevoke ? (
             <span className="flex items-center gap-2">
-              <span className="text-xs text-muted">Sign {player.full_name} out everywhere?</span>
+              <span className="text-xs text-muted">Sign {player.full_name} out everywhere{captain ? ' (also as captain)' : ''}?</span>
               <Button size="sm" variant="ghost" onClick={() => setConfirmRevoke(false)} disabled={busy === 'revoke'}>
                 Keep
               </Button>

@@ -27,6 +27,10 @@
  * player's phone, one number: PATCH writes the player. Accounts not linked to a player (from before
  * 0020, or captaining no team) keep using profiles.phone and the account name.
  *
+ * One person, one account (player module, 0019): a player with a player login who is made captain
+ * keeps that account, converted into the captain account (its links keep working, now as the
+ * captain); a captain-player never gets a separate player login (worker/routes/players.ts).
+ *
  * Changing a team's captain never deletes the old account and never revokes a link: the old
  * account just captains nothing (it cannot bid; its player keeps `user_id`, so making them captain
  * again reuses the same account and links). Revoke its link on the Captains page if it should stop
@@ -54,7 +58,7 @@ import { EMAIL_RE } from './auth';
 import { queryTournamentId } from './tournaments';
 import { normalizePhone } from '../../src/lib/phone';
 import { CAPTAIN_PLAYER_JOIN, captainNameSql, captainPhoneSql } from '../db/queries';
-import { FLAGS_SQL } from '../db/captainLink';
+import { FLAGS_SQL, MERGE_LOGIN_SQL } from '../db/captainLink';
 import { MAX_PLAYERS_PER_TOURNAMENT } from '../limits';
 
 export interface InviteLink {
@@ -168,11 +172,14 @@ interface CaptainCandidate {
   team_name: string | null;
   pool_status: string | null;
   in_ring: number;
+  /** The player's own player login (0019 player_accounts), if any: it becomes the captain account. */
+  login_user_id?: string | null;
 }
 
 const CANDIDATE_SELECT = `SELECT pl.id, pl.tournament_id, pl.full_name, pl.user_id, pl.registration_status,
         m.team_id, mt.name AS team_name, a.status AS pool_status,
-        EXISTS (SELECT 1 FROM auctions au WHERE au.current_player_id = pl.id) AS in_ring
+        EXISTS (SELECT 1 FROM auctions au WHERE au.current_player_id = pl.id) AS in_ring,
+        (SELECT pa.user_id FROM player_accounts pa WHERE pa.player_id = pl.id) AS login_user_id
    FROM players pl
    LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
    LEFT JOIN teams mt ON mt.id = m.team_id
@@ -200,6 +207,8 @@ interface CaptainPlan {
   statements: D1PreparedStatement[];
   userId: string;
   createdAccount: boolean;
+  /** The player's own player login (0019) became the captain account (its links keep working). */
+  convertedLogin: boolean;
   previousCaptainId: string | null;
 }
 
@@ -209,8 +218,13 @@ interface CaptainPlan {
  *   'captain', price 0, within max_squad_size), leaving the auction catalogue if they were in the
  *   pool (as Assign to team does; refused while they are in the ring). Withdrawn players and
  *   players on another team are refused;
- * - the account behind the player is reused (players.user_id), else created (auth_users + profiles,
- *   no password, the player's name; no invite link yet: share one from the Teams or Captains page);
+ * - the account behind the player is reused (players.user_id); else their own player login (0019
+ *   player_accounts, the Players page link) becomes the captain account: a captain profile is added
+ *   to that same auth user, so the links and sessions they already have keep working and now sign
+ *   in as the captain (one person, one account), and the player_accounts row goes once the profile
+ *   exists (the 0019 trigger never deletes an account with a profile); else an account is created
+ *   (auth_users + profiles, no password, the player's name; no invite link yet: share one from the
+ *   Teams or Captains page);
  * - teams.captain_user_id points at it; the previous captain's account is kept and captains nothing;
  * - players.is_captain re-derived for the tournament.
  * `phone` (undefined = leave) sets the player's number; `email` is recorded on the account.
@@ -263,8 +277,19 @@ async function captainPlan(
       .first<{ name: string }>();
     if (other) throw conflict(`${player.full_name} already captains ${other.name}. Make someone else captain of ${other.name} first.`);
   }
-  const createdAccount = !userId;
-  if (!userId) {
+  const login = userId ? null : (player.login_user_id ?? null);
+  const createdAccount = !userId && !login;
+  if (!userId && login) {
+    userId = login;
+    out.push(
+      db
+        .prepare(`INSERT INTO profiles (id, display_name, email, phone, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, NULL, 'captain', ?, ?, ?)`)
+        .bind(userId, player.full_name.trim(), o.email || null, T, o.now, o.now),
+      // Lost a race: the player was linked to another account, or their login was revoked away, meanwhile.
+      abortWhen(db, 'players', 'id = ? AND user_id IS NOT NULL', player.id),
+      abortWhen(db, 'players', 'id = ? AND NOT EXISTS (SELECT 1 FROM player_accounts WHERE player_id = ? AND user_id = ?)', player.id, player.id, userId),
+    );
+  } else if (!userId) {
     userId = crypto.randomUUID();
     out.push(
       db
@@ -289,8 +314,18 @@ async function captainPlan(
   out.push(
     db.prepare('UPDATE teams SET captain_user_id = ?, updated_at = ? WHERE id = ?').bind(userId, o.now, team.id),
     db.prepare(FLAGS_SQL).bind(T),
+    // One person, one account: a converted login loses its player_accounts row (the profile above
+    // exists by now, so the 0019 trigger keeps the user); a login left next to an existing captain
+    // account is merged into it (links and sessions move over).
+    ...MERGE_LOGIN_SQL.map(q => db.prepare(q).bind(T)),
   );
-  return { statements: out, userId, createdAccount, previousCaptainId: team.captain_user_id && team.captain_user_id !== userId ? team.captain_user_id : null };
+  return {
+    statements: out,
+    userId,
+    createdAccount,
+    convertedLogin: !!login,
+    previousCaptainId: team.captain_user_id && team.captain_user_id !== userId ? team.captain_user_id : null,
+  };
 }
 
 /**
@@ -388,7 +423,8 @@ export async function create(c: Ctx): Promise<Response> {
  * POST /api/players/:id/captain {team_id?}: this player becomes the captain of their team (the
  * tournament's owner / co-admins). `team_id` defaults to the player's squad; a player on no team
  * names the team and joins its squad (captainPlan has the rules). The account behind the player is
- * reused or created; the team's previous captain keeps their account and links but captains nothing.
+ * reused (or their player login converted, see captainPlan) or created; the team's previous captain
+ * keeps their account and links but captains nothing.
  * No invite link is made here: share one from the Teams page (captains.share) when needed.
  */
 export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Response> {
@@ -406,7 +442,7 @@ export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Re
   if (!team) throw badRequest('That team is not in this tournament.');
   const now = nowIso();
   if (player.user_id && team.captain_user_id === player.user_id) {
-    return json({ captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: false, previous_captain_user_id: null });
+    return json({ captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: false, converted_player_login: false, previous_captain_user_id: null });
   }
   const plan = await captainPlan(db, player, team, { now });
   try {
@@ -423,6 +459,7 @@ export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Re
     team_id: team.id,
     team_name: team.name,
     created_account: plan.createdAccount,
+    converted_player_login: plan.convertedLogin,
     previous_captain_user_id: plan.previousCaptainId,
   });
 }

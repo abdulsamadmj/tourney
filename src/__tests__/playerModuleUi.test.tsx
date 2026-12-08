@@ -5,7 +5,7 @@
 import React from 'react';
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { playerLinkMessage, playerWhatsAppUrl } from '@/features/player/PlayerLinkActions';
+import { playerLinkMessage, playerWhatsAppUrl, usesCaptainLink } from '@/features/player/PlayerLinkActions';
 import { disciplineBoard } from '@/features/player/StatsPage';
 import { PlayerStatsGrid } from '@/features/player/PlayerProfile';
 import type { PlayerStats } from '@/lib/matchday/contract';
@@ -31,6 +31,15 @@ describe('player link message', () => {
     expect(m).toContain('Hi Asha, here is your player link for Tourney Cup (Mavericks FC): https://x.test/invite#tok');
     expect(m).toMatch(/change your photo/);
     expect(playerLinkMessage({ playerName: null, tournamentName: '', url: 'u' })).toContain('Hi, here is your player link for the tournament: u');
+  });
+  it('a captain-player gets their captain link (a captain is a player: one person, one account)', () => {
+    const m = playerLinkMessage({ playerName: 'Asha', tournamentName: 'Tourney Cup', teamName: 'Mavericks FC', url: 'u', captain: true });
+    expect(m).toContain('Hi Asha, here is your captain link for Tourney Cup (Mavericks FC): u');
+    expect(m).toMatch(/signs you in as captain and opens your player page/);
+    expect(usesCaptainLink({ user_id: 'acc-1' })).toBe(true);
+    expect(usesCaptainLink({ user_id: null }, { player_id: 'p', kind: 'captain', active_sessions: 0, invite: null })).toBe(true);
+    expect(usesCaptainLink({ user_id: null }, { player_id: 'p', kind: 'player', active_sessions: 0, invite: null })).toBe(false);
+    expect(usesCaptainLink({ user_id: null })).toBe(false);
   });
   it('WhatsApp: the player chat with a usable number, else the share sheet', () => {
     expect(playerWhatsAppUrl('+919876500000', 'hi')).toBe('https://wa.me/919876500000?text=hi');

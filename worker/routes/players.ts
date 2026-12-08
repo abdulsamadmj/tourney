@@ -19,6 +19,15 @@
  * it is Actor role 'player': no tournament role, so every admin and captain route refuses it
  * (requireTournamentRole, scopedActor, requireOrganiser, the AuctionRoom), and it never sees phones.
  *
+ * A captain is a player (0020, docs/design/CAPTAIN_AS_PLAYER.md). One person, one account: a player
+ * linked to a captain account (players.user_id, kept after the captaincy ends) never gets a player
+ * login of their own. For them the link routes work on that captain account instead ("Captain
+ * link" on the Players page: the same invites as the Captains page; revoke signs them out as
+ * captain too), and the session of a captain account linked to a player carries the player
+ * (SessionPayload.player, Actor.player), so the captain reaches /t/<slug>/me and changes their own
+ * photo like any player. Making a player with a login captain converts the login into the captain
+ * account (worker/routes/captains.ts captainPlan).
+ *
  * Links are bearer tokens: never logged. Routes on one player answer 404 when the caller does not
  * manage the player's tournament (ids of other tournaments cannot be probed).
  */
@@ -49,17 +58,22 @@ const photoRateRule = (playerId: string): RateRule => ({
 
 /* ------------------------------------------------------------------ session helpers */
 
-/** SessionPayload.player for a profile-less account, or null (no link, or 0019 not applied). */
-export async function playerSessionInfo(db: D1Database, userId: string): Promise<PlayerSession | null> {
+/**
+ * SessionPayload.player: for a profile-less account its player login (0019), for a captain account
+ * the player linked to it (0020 players.user_id). Null when there is none (or the table / column is
+ * not there yet).
+ */
+export async function playerSessionInfo(db: D1Database, userId: string, via: 'login' | 'captain' = 'login'): Promise<PlayerSession | null> {
   try {
+    const source = via === 'login' ? 'player_accounts a JOIN players pl ON pl.id = a.player_id' : 'players pl';
+    const account = via === 'login' ? 'a.user_id' : 'pl.user_id';
     const row = await db
       .prepare(
-        `SELECT pl.id AS player_id, pl.full_name, pl.photo_url, tm.team_id, t.id AS tournament_id, t.slug, t.name
-           FROM player_accounts a
-           JOIN players pl ON pl.id = a.player_id
-           JOIN tournaments t ON t.id = a.tournament_id
-           LEFT JOIN team_members tm ON tm.player_id = pl.id AND tm.tournament_id = a.tournament_id
-          WHERE a.user_id = ?`,
+        `SELECT pl.id AS player_id, pl.full_name, pl.photo_url,
+                (SELECT tm.team_id FROM team_members tm WHERE tm.player_id = pl.id AND tm.tournament_id = pl.tournament_id) AS team_id,
+                t.id AS tournament_id, t.slug, t.name
+           FROM ${source} JOIN tournaments t ON t.id = pl.tournament_id
+          WHERE ${account} = ?`,
       )
       .bind(userId)
       .first<{ player_id: string; full_name: string; photo_url: string | null; team_id: string | null; tournament_id: string; slug: string; name: string }>();
@@ -89,14 +103,17 @@ interface ManagedPlayer {
   full_name: string;
   tournament_id: string;
   team_name: string | null;
+  /** The player login (0019 player_accounts), if any. */
   user_id: string | null;
+  /** The captain account linked to the player (0020 players.user_id), if any: it is their account. */
+  captain_user_id: string | null;
 }
 
 /** A player of a tournament the caller manages, with their account if any. 401 signed out, 404 otherwise. */
 async function managedPlayer(c: Ctx, playerId: string): Promise<ManagedPlayer> {
   requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.full_name, p.tournament_id, t.name AS team_name, a.user_id
+    `SELECT p.id, p.full_name, p.tournament_id, t.name AS team_name, a.user_id, p.user_id AS captain_user_id
        FROM players p
        LEFT JOIN team_members tm ON tm.player_id = p.id AND tm.tournament_id = p.tournament_id
        LEFT JOIN teams t ON t.id = tm.team_id
@@ -110,8 +127,13 @@ async function managedPlayer(c: Ctx, playerId: string): Promise<ManagedPlayer> {
   return row;
 }
 
-/** The player's account: the existing one, or a new auth user (placeholder email, no password, no profile). */
+/**
+ * The player's account: their captain account (0020) when they have one, else their player login,
+ * else a new player login (placeholder email, no password, no profile). A login is never made for a
+ * player linked to a captain account, even in a race with Make captain.
+ */
 async function ensureAccount(c: Ctx, player: ManagedPlayer): Promise<string> {
+  if (player.captain_user_id) return player.captain_user_id;
   if (player.user_id) return player.user_id;
   const db = c.env.DB;
   const userId = crypto.randomUUID();
@@ -121,14 +143,20 @@ async function ensureAccount(c: Ctx, player: ManagedPlayer): Promise<string> {
       .prepare('INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(userId, placeholderEmail(userId), NO_PASSWORD, player.full_name.slice(0, 120), now, now),
     db
-      .prepare('INSERT OR IGNORE INTO player_accounts (player_id, user_id, tournament_id, created_by, created_at) VALUES (?, ?, ?, ?, ?)')
+      .prepare(
+        `INSERT OR IGNORE INTO player_accounts (player_id, user_id, tournament_id, created_by, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM players WHERE id = ?1 AND user_id IS NOT NULL)`,
+      )
       .bind(player.id, userId, player.tournament_id, c.session?.actor.userId ?? null, now),
   ]);
   if (linked.meta.changes === 1) return userId;
-  // Another admin made it in between: drop ours (it has no link row), use theirs.
+  // Another admin made it (or made the player captain) in between: drop ours (it has no link row), use theirs.
   await db.prepare('DELETE FROM auth_users WHERE id = ?').bind(userId).run();
-  const row = await db.prepare('SELECT user_id FROM player_accounts WHERE player_id = ?').bind(player.id).first<{ user_id: string }>();
-  if (!row) throw new HttpError(409, 'The player changed while making the link. Try again.', 'conflict');
+  const row = await db
+    .prepare('SELECT COALESCE(pl.user_id, a.user_id) AS user_id FROM players pl LEFT JOIN player_accounts a ON a.player_id = pl.id WHERE pl.id = ?')
+    .bind(player.id)
+    .first<{ user_id: string | null }>();
+  if (!row?.user_id) throw new HttpError(409, 'The player changed while making the link. Try again.', 'conflict');
   return row.user_id;
 }
 
@@ -138,6 +166,8 @@ export interface PlayerLink {
   team_name: string | null;
   url: string;
   expires_at: string;
+  /** 'captain': the player's captain account (0020); the link signs them in as captain and to their page. */
+  kind: 'player' | 'captain';
 }
 
 /** POST /api/admin/players/:id/login-link: a new sign-in link (nobody signed out; the oldest beyond MAX_PLAYER_LINKS retire). */
@@ -163,24 +193,31 @@ export async function shareLink(c: Ctx, p: Record<string, string>): Promise<Resp
     team_name: player.team_name,
     url: inviteUrl(c.url.origin, invite.token),
     expires_at: invite.expiresAt,
+    kind: player.captain_user_id ? 'captain' : 'player',
   };
   return json(link, 201);
 }
 
-/** DELETE /api/admin/players/:id/login-link: every link stops working and the player's sessions end. */
+/**
+ * DELETE /api/admin/players/:id/login-link: every link stops working and the player's sessions end.
+ * For a player with a captain account that is the captain account (as Revoke on the Captains page).
+ */
 export async function revokeLink(c: Ctx, p: Record<string, string>): Promise<Response> {
   const player = await managedPlayer(c, p.id);
-  if (!player.user_id) return json({ success: true, revoked: 0, sessions_ended: 0 });
+  const account = player.captain_user_id ?? player.user_id;
+  if (!account) return json({ success: true, revoked: 0, sessions_ended: 0 });
   const db = c.env.DB;
   const [revoked, ended] = await db.batch([
-    db.prepare('UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = ?').bind(nowIso(), player.user_id),
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(player.user_id),
+    db.prepare('UPDATE invites SET revoked_at = ? WHERE revoked_at IS NULL AND user_id = ?').bind(nowIso(), account),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(account),
   ]);
   return json({ success: true, revoked: revoked.meta.changes, sessions_ended: ended.meta.changes });
 }
 
 export interface PlayerLinkStatus {
   player_id: string;
+  /** 'captain': the player's captain account (0020) is their account. */
+  kind: 'player' | 'captain';
   active_sessions: number;
   invite: {
     state: 'active' | 'revoked' | 'expired';
@@ -191,6 +228,14 @@ export interface PlayerLinkStatus {
   } | null;
 }
 
+/**
+ * The tournament's player accounts (bind ?1 = tournament id): player logins (0019) and the captain
+ * accounts linked to players (0020). A player has at most one of the two.
+ */
+const ACCOUNTS_SQL = `SELECT player_id, user_id, 'player' AS kind FROM player_accounts WHERE tournament_id = ?1
+   UNION ALL SELECT id, user_id, 'captain' FROM players WHERE tournament_id = ?1 AND user_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM player_accounts x WHERE x.player_id = players.id)`;
+
 /** GET /api/admin/player-links?tournament_id=: players with an account, their latest link and active sessions. */
 export async function links(c: Ctx): Promise<Response> {
   requireUser(c);
@@ -199,17 +244,17 @@ export async function links(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const now = nowIso();
   const [accounts, invites, sessions] = await db.batch([
-    db.prepare('SELECT player_id, user_id FROM player_accounts WHERE tournament_id = ?').bind(tournamentId),
+    db.prepare(ACCOUNTS_SQL).bind(tournamentId),
     db
       .prepare(
         `SELECT i.id, i.user_id, i.created_at, i.expires_at, i.revoked_at, i.last_used_at, i.use_count
-           FROM invites i JOIN player_accounts a ON a.user_id = i.user_id AND a.tournament_id = ?
+           FROM invites i JOIN (${ACCOUNTS_SQL}) a ON a.user_id = i.user_id
           ORDER BY i.created_at DESC`,
       )
       .bind(tournamentId),
     db
       .prepare(
-        `SELECT s.user_id, COUNT(*) AS n FROM sessions s JOIN player_accounts a ON a.user_id = s.user_id AND a.tournament_id = ?1
+        `SELECT s.user_id, COUNT(*) AS n FROM sessions s JOIN (${ACCOUNTS_SQL}) a ON a.user_id = s.user_id
           WHERE s.expires_at > ?2 GROUP BY s.user_id`,
       )
       .bind(tournamentId, now),
@@ -219,10 +264,11 @@ export async function links(c: Ctx): Promise<Response> {
   const sessionCount = new Map((sessions.results as { user_id: string; n: number }[]).map(r => [r.user_id, r.n]));
   const at = Date.now();
   return json(
-    (accounts.results as { player_id: string; user_id: string }[]).map((a): PlayerLinkStatus => {
+    (accounts.results as { player_id: string; user_id: string; kind: 'player' | 'captain' }[]).map((a): PlayerLinkStatus => {
       const inv = latest.get(a.user_id);
       return {
         player_id: a.player_id,
+        kind: a.kind,
         active_sessions: sessionCount.get(a.user_id) ?? 0,
         invite: inv
           ? { state: inviteState(inv, at), created_at: inv.created_at, expires_at: inv.expires_at, last_used_at: inv.last_used_at, use_count: inv.use_count }
@@ -239,11 +285,12 @@ export async function links(c: Ctx): Promise<Response> {
  * Content-Length, already square-cropped and resized by the browser). Stored like any player photo
  * (quota, the tournament's own bucket when connected), then set as the player's photo_url. Only a
  * player account can call it, and only for itself: the player id comes from the session, never the
- * request. 403 `player_only` for everyone else (admins change photos on the Players page).
+ * request. A captain linked to a player (0020) is that player and may change their own photo too.
+ * 403 `player_only` for everyone else (admins change photos on the Players page).
  */
 export async function photo(c: Ctx): Promise<Response> {
   const actor = requireUser(c);
-  const me = actor.role === 'player' ? actor.player : null;
+  const me = actor.role === 'player' || actor.role === 'captain' ? (actor.player ?? null) : null;
   if (!me) throw new HttpError(403, 'Only a signed-in player can change their photo here.', 'player_only');
   if (blockedByDisable(actor, me.tournamentId)) throw new HttpError(403, 'This tournament has been disabled by the platform.', 'tournament_disabled');
   await enforceRate(c, [photoRateRule(me.playerId)]);

@@ -46,7 +46,11 @@ export interface Actor {
    * (tournaments.disabled_at). context.ts answers 403 tournament_disabled for them.
    */
   disabledTournaments?: string[];
-  /** Player accounts only: the players row they are and its tournament (player_accounts). */
+  /**
+   * The players row this account is, and its tournament: a player account's (0019 player_accounts),
+   * or a captain account's linked player (0020 players.user_id: a captain is a player). Only
+   * POST /api/player/photo reads it (their own photo); it grants nothing else.
+   */
   player?: { playerId: string; tournamentId: string } | null;
 }
 
@@ -273,6 +277,9 @@ interface LegacyRow extends ActorRow {
   id: string;
   expires_at: string;
   last_seen_at: string;
+  /** Captain accounts: the player linked to the account (0020 players.user_id), or null. */
+  linked_player_id: string | null;
+  linked_player_tournament_id: string | null;
 }
 
 const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u.name, u.platform_role,
@@ -391,10 +398,12 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
   if (!token || token.length > 100) return null;
   const sessionId = await sha256Hex(token);
   const row = await env.DB.prepare(
-    `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS}
+    `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS},
+            lp.id AS linked_player_id, lp.tournament_id AS linked_player_tournament_id
        FROM sessions s
        JOIN auth_users u ON u.id = s.user_id
        LEFT JOIN profiles p ON p.id = u.id
+       LEFT JOIN players lp ON lp.user_id = u.id AND p.role = 'captain'
       WHERE s.id = ?`,
   )
     .bind(sessionId)
@@ -418,13 +427,12 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
     actor.disabledTournaments = player.tournament_disabled ? [player.tournament_id] : [];
     return { sessionId, kind: 'legacy', impersonatedBy: null, expiresAt: row.expires_at, actor };
   }
-  return {
-    sessionId,
-    kind: 'legacy',
-    impersonatedBy: null,
-    expiresAt: row.expires_at,
-    actor: toActor(row, row.role!, row.display_name ?? ''),
-  };
+  const actor = toActor(row, row.role!, row.display_name ?? '');
+  // A captain is a player (0020): the captain account's player, for their own player page and photo.
+  if (row.role === 'captain' && row.linked_player_id && row.linked_player_tournament_id) {
+    actor.player = { playerId: row.linked_player_id, tournamentId: row.linked_player_tournament_id };
+  }
+  return { sessionId, kind: 'legacy', impersonatedBy: null, expiresAt: row.expires_at, actor };
 }
 
 export async function destroySession(env: Env, request: Request): Promise<void> {

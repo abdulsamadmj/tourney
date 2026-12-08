@@ -113,8 +113,9 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
   } | null;
   const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
   const isCaptain = profile?.role === 'captain';
-  // A profile-less invite-link account is a player (0019): who they are, for the player home.
-  const player = profile ? null : await playerSessionInfo(db, userId);
+  // A profile-less invite-link account is a player (0019): who they are, for the player home. A
+  // captain account linked to a player (0020: a captain is a player) is that player too.
+  const player = profile ? (isCaptain ? await playerSessionInfo(db, userId, 'captain') : null) : await playerSessionInfo(db, userId);
   // A referee account (kind 'captain' without a tournament, 0017): its tournaments. Asked only for
   // such accounts, so nobody else's session depends on the referee table.
   const refereeTournaments =
@@ -235,7 +236,9 @@ export async function invite(c: Ctx): Promise<Response> {
         .prepare(
           `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role,
                   t.slug AS tournament_slug,
-                  EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = t.id AND a.status = 'active') AS auction_live
+                  EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = t.id AND a.status = 'active') AS auction_live,
+                  (p.role = 'captain' AND NOT EXISTS (SELECT 1 FROM teams ct WHERE ct.captain_user_id = u.id)
+                     AND EXISTS (SELECT 1 FROM players lp WHERE lp.user_id = u.id AND lp.tournament_id = t.id)) AS player_only_captain
              FROM invites i JOIN auth_users u ON u.id = i.user_id LEFT JOIN profiles p ON p.id = u.id
              LEFT JOIN tournaments t ON t.id = p.tournament_id
             WHERE i.token_hash = ?`,
@@ -251,6 +254,7 @@ export async function invite(c: Ctx): Promise<Response> {
           role: string | null;
           tournament_slug: string | null;
           auction_live: number;
+          player_only_captain: number | null;
         }>()
     : null;
   // No profile: a player link (0019 player_accounts), or nothing usable.
@@ -283,9 +287,12 @@ export async function invite(c: Ctx): Promise<Response> {
           .bind(row.user_id)
           .first<{ slug: string }>())?.slug ?? null)
       : null;
+  // A captain account that captains no team any more but is a player (0020): their player page.
   const redirect = player
     ? await playerLanding(db, player.tournament_id)
-    : refereeSlug
+    : row.player_only_captain === 1 && row.tournament_slug
+      ? `/t/${encodeURIComponent(row.tournament_slug)}/me`
+      : refereeSlug
       ? `/t/${encodeURIComponent(refereeSlug)}/referee`
       : inviteLanding(row.role ?? undefined, row.tournament_slug, row.auction_live === 1);
   if (isForm) {
