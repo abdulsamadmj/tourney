@@ -1,7 +1,10 @@
 /**
- * Rows for the captain-is-player backfill tests (worker/__tests__/captainBackfill.test.ts on
- * node:sqlite, worker/__tests__/http/captainPlayer.api.ts on the local D1), shaped like the real
- * "SpaceBar Cup" (2026-12-06):
+ * Rows in the 0020 shape (captain accounts = auth_users + profiles role 'captain',
+ * teams.captain_user_id, bids.captain_user_id), shaped like production, for the captain migration
+ * tests: the 0020 backfill (worker/__tests__/captainBackfill.test.ts) and 0021, captains only as
+ * players (worker/__tests__/playersOnlyCaptains.test.ts on node:sqlite, and the API tests' local D1,
+ * worker/__tests__/http/globalSetup.ts + playersOnlyCaptains.api.ts). The real "SpaceBar Cup"
+ * (2026-12-06):
  *
  *   cup   8 teams, each captained by an account whose name matches a pre-registered player on that
  *         team (case and spaces differ for two); 10 captain accounts: the 8 above, "Aiwin Manuel
@@ -18,6 +21,11 @@
  *     merged into Kiran's captain account by the backfill;
  *   - a player login for a squad player who captains nothing ("FC Barca squad 2"): left alone.
  *
+ * With `second`: another 8-team cup ("Bar Cup", captains named like the cup's with " B") the way
+ * production has more than one tournament with captains.
+ * With `links`: every captain account of the cups has an open sign-in link (an invite; its token
+ * from `links` when given, so a test can sign in with it) and an open session, as captains do.
+ *
  * The tournaments, their settings and auctions must exist already (ids given). Names only: no real
  * phone numbers (the +4477009000xx range is reserved for fiction).
  */
@@ -27,6 +35,9 @@ export interface CaptainFixtureInput {
   edgeId: string;
   at?: string;
   matchday?: boolean;
+  second?: { id: string; auctionId: string };
+  /** Invite tokens (and their SHA-256) to hand out to captain accounts, in order; fake hashes when absent or used up. */
+  links?: true | Array<{ token: string; tokenHash: string }>;
 }
 
 /** The `matchday` rows: referee and player-login account ids, and the login links / sessions. */
@@ -36,15 +47,18 @@ export interface MatchdayFixture {
   kiranLogin: string;
   kiranInvite: string;
   kiranSession: string;
-  /** A squad player's login (kept), and its invite id. */
+  /** A squad player's login (kept), its invite id, and its token when `links` had one left. */
   squadLogin: string;
   squadInvite: string;
+  squadToken: string | null;
 }
 
 export interface CaptainFixture {
   sql: string;
   /** Captain account ids by name. */
   captains: Record<string, string>;
+  /** `links`: the invite and session ids of each cup captain account, and the token when one was given. */
+  captainLinks: Record<string, { invite: string; session: string; token: string | null }>;
   /** Team ids by name. */
   teams: Record<string, string>;
   /** Player ids by name (first of a name; `dupOnTeam` / `dupInPool` for the duplicate pair). */
@@ -82,6 +96,20 @@ export function captainFixtureSql(input: CaptainFixtureInput): CaptainFixture {
   const captains: Record<string, string> = {};
   const teams: Record<string, string> = {};
   const players: Record<string, string> = {};
+  const captainLinks: CaptainFixture['captainLinks'] = {};
+  const tokens = Array.isArray(input.links) ? [...input.links] : [];
+  const far = new Date(base + 30 * 86_400_000).toISOString();
+  /** An open sign-in link and session for a captain account (`links`). */
+  const linkUp = (name: string, accountId: string) => {
+    if (!input.links) return;
+    const invite = uuid();
+    const session = `fixture-session-${uuid()}`;
+    const t = tokens.shift();
+    const at = ts();
+    insert('invites', { id: invite, user_id: accountId, token_hash: t?.tokenHash ?? `fixture-${invite}`, created_at: at, expires_at: far, use_count: 1, last_used_at: at });
+    insert('sessions', { id: session, user_id: accountId, created_at: at, expires_at: far, last_seen_at: at, invite_id: invite });
+    captainLinks[name] = { invite, session, token: t?.token ?? null };
+  };
 
   const account = (tournamentId: string, name: string, phone: string | null = null) => {
     const id = uuid();
@@ -109,26 +137,33 @@ export function captainFixtureSql(input: CaptainFixtureInput): CaptainFixture {
   const member = (tournamentId: string, teamId: string, playerId: string, type: 'pre_registered' | 'auction_acquired', price = 0) =>
     insert('team_members', { id: uuid(), tournament_id: tournamentId, team_id: teamId, player_id: playerId, assignment_type: type, acquisition_price: price, assigned_at: ts() });
 
+  /** An 8-team cup: each captain a pre-registered player on their team, two sales per team with a bid each. */
+  const cup = (C: string, auctionId: string, suffix: string) =>
+    CUP_CAPTAINS.forEach((row, i) => {
+      const captainName = `${row.captain}${suffix}`;
+      const teamName = `${row.team}${suffix}`;
+      const phone = suffix ? null : row.captain === 'Mohammed Shan' ? PHONES.shanAccount : row.captain === 'Arun Baby' ? PHONES.arunAccount : null;
+      const capId = account(C, captainName, phone);
+      linkUp(captainName, capId);
+      const teamId = team(C, teamName, capId, 100 + i * 10);
+      const capPlayer = player(C, `${row.player}${suffix}`, 'pre_registered', !suffix && row.captain === 'Arun Baby' ? PHONES.arunPlayer : null);
+      member(C, teamId, capPlayer, 'pre_registered');
+      for (let k = 1; k <= 3; k++) member(C, teamId, player(C, `${teamName} squad ${k}`, 'pre_registered'), 'pre_registered');
+      // Two sold at auction per team, with the captain's winning bid each.
+      for (let k = 1; k <= 2; k++) {
+        const sold = player(C, `${teamName} buy ${k}`, 'auction_pool');
+        member(C, teamId, sold, 'auction_acquired', 50);
+        insert('auction_players', { id: uuid(), tournament_id: C, player_id: sold, order_index: i * 10 + k, status: 'sold', starting_bid: 50, final_price: 50, winning_team_id: teamId, auctioned_at: ts() });
+        insert('bids', { id: uuid(), tournament_id: C, auction_id: auctionId, player_id: sold, team_id: teamId, captain_user_id: capId, amount: 50, created_at: ts() });
+      }
+    });
+
   // ---- cup
   const C = input.cupId;
-  CUP_CAPTAINS.forEach((row, i) => {
-    const phone = row.captain === 'Mohammed Shan' ? PHONES.shanAccount : row.captain === 'Arun Baby' ? PHONES.arunAccount : null;
-    const capId = account(C, row.captain, phone);
-    const teamId = team(C, row.team, capId, 100 + i * 10);
-    const capPlayer = player(C, row.player, 'pre_registered', row.captain === 'Arun Baby' ? PHONES.arunPlayer : null);
-    member(C, teamId, capPlayer, 'pre_registered');
-    for (let k = 1; k <= 3; k++) member(C, teamId, player(C, `${row.team} squad ${k}`, 'pre_registered'), 'pre_registered');
-    // Two sold at auction per team, with a bid each.
-    for (let k = 1; k <= 2; k++) {
-      const sold = player(C, `${row.team} buy ${k}`, 'auction_pool');
-      member(C, teamId, sold, 'auction_acquired', 50);
-      insert('auction_players', { id: uuid(), tournament_id: C, player_id: sold, order_index: i * 10 + k, status: 'sold', starting_bid: 50, final_price: 50, winning_team_id: teamId, auctioned_at: ts() });
-      insert('bids', { id: uuid(), tournament_id: C, auction_id: input.cupAuctionId, player_id: sold, team_id: teamId, captain_user_id: capId, amount: 50, created_at: ts() });
-    }
-  });
+  cup(C, input.cupAuctionId, '');
   // The orphans: Aiwin (no team, no player), Rahul (no team; a player sold to Switch FC).
-  account(C, 'Aiwin Manuel Benny');
-  account(C, 'Rahul Raj K');
+  linkUp('Aiwin Manuel Benny', account(C, 'Aiwin Manuel Benny'));
+  linkUp('Rahul Raj K', account(C, 'Rahul Raj K'));
   const rahul = player(C, 'Rahul Raj K', 'auction_pool');
   member(C, teams['Switch FC'], rahul, 'auction_acquired', 80);
   insert('auction_players', { id: uuid(), tournament_id: C, player_id: rahul, order_index: 99, status: 'sold', starting_bid: 50, final_price: 80, winning_team_id: teams['Switch FC'], auctioned_at: ts() });
@@ -153,10 +188,12 @@ export function captainFixtureSql(input: CaptainFixtureInput): CaptainFixture {
   insert('auction_players', { id: uuid(), tournament_id: E, player_id: poolGuy, order_index: 1, status: 'upcoming', starting_bid: 50 });
   member(E, e1, player(E, 'Other Team Guy', 'pre_registered'), 'pre_registered');
 
+  // ---- a second cup
+  if (input.second) cup(input.second.id, input.second.auctionId, ' B');
+
   // ---- match day accounts (0017 referees, 0019 player logins)
   let matchday: MatchdayFixture | null = null;
   if (input.matchday) {
-    const far = new Date(base + 30 * 86_400_000).toISOString();
     const referee = uuid();
     let at = ts();
     insert('auth_users', { id: referee, email: `${referee}@invite.invalid`, password_hash: '!no-password', name: 'Pool 1', created_at: at, updated_at: at });
@@ -168,15 +205,16 @@ export function captainFixtureSql(input: CaptainFixtureInput): CaptainFixture {
       at = ts();
       insert('auth_users', { id, email: `${id}@invite.invalid`, password_hash: '!no-password', name: playerName, created_at: at, updated_at: at });
       insert('player_accounts', { player_id: players[playerName], user_id: id, tournament_id: C, created_at: at });
-      insert('invites', { id: invite, user_id: id, token_hash: `fixture-${invite}`, created_at: at, expires_at: far });
-      return { id, invite };
+      const t = tokens.shift();
+      insert('invites', { id: invite, user_id: id, token_hash: t?.tokenHash ?? `fixture-${invite}`, created_at: at, expires_at: far });
+      return { id, invite, token: t?.token ?? null };
     };
     const kiran = login('Kiran');
     const kiranSession = `fixture-session-${uuid()}`;
     insert('sessions', { id: kiranSession, user_id: kiran.id, created_at: at, expires_at: far, last_seen_at: at, invite_id: kiran.invite });
     const squad = login('FC Barca squad 2');
-    matchday = { referee, kiranLogin: kiran.id, kiranInvite: kiran.invite, kiranSession, squadLogin: squad.id, squadInvite: squad.invite };
+    matchday = { referee, kiranLogin: kiran.id, kiranInvite: kiran.invite, kiranSession, squadLogin: squad.id, squadInvite: squad.invite, squadToken: squad.token };
   }
 
-  return { sql: lines.join('\n'), captains, teams, players, dupOnTeam, dupInPool, matchday };
+  return { sql: lines.join('\n'), captains, captainLinks, teams, players, dupOnTeam, dupInPool, matchday };
 }

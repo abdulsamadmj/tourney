@@ -1,7 +1,8 @@
 /**
- * The captain-is-player backfill (migrations/backfill/0020_*) and the Worker's reconcile SQL
- * (worker/db/captainLink.ts), on node:sqlite with every migration applied and a fixture shaped like
- * production (worker/__tests__/captainFixture.ts): what gets linked, created and skipped, that the
+ * The captain-is-player backfill (migrations/backfill/0020_*, applied in production on 2026-12-09)
+ * and the 0020 Worker's reconcile SQL (frozen in worker/__tests__/captainLink0020.ts: the Worker
+ * itself no longer links accounts since 0021), on node:sqlite with migrations 0001-0020 applied and
+ * a fixture shaped like production (worker/__tests__/captainFixture.ts): what gets linked, created and skipped, that the
  * dry run predicts it, that nothing else moves (sales, purses, bids, squads), and that a second run
  * changes nothing.
  */
@@ -9,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { FLAGS_SQL, MERGE_LOGIN_SQL, RECONCILE_SQL, STALE_FLAGS_SQL, captainBackfillSql } from '../db/captainLink';
+import { FLAGS_SQL, MERGE_LOGIN_SQL, RECONCILE_SQL, STALE_FLAGS_SQL, captainBackfillSql } from './captainLink0020';
 import { CUP_CAPTAINS, PHONES, captainFixtureSql, type CaptainFixture } from './captainFixture';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -32,7 +33,8 @@ const statements = (sql: string) =>
 function freshDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  for (const f of readdirSync(join(ROOT, 'migrations')).filter(f => /^\d{4}_.*\.sql$/.test(f)).sort()) {
+  // The schema these files ran on in production: 0001-0020 (0021 replaced the captain accounts).
+  for (const f of readdirSync(join(ROOT, 'migrations')).filter(f => /^\d{4}_.*\.sql$/.test(f) && f < '0021').sort()) {
     db.exec(readFileSync(join(ROOT, 'migrations', f), 'utf8'));
   }
   return db;
@@ -89,7 +91,7 @@ const playersOf = (db: DatabaseSync, tournamentId: string) =>
   }[];
 
 describe('backfill file', () => {
-  it('is the generated SQL (edit worker/db/captainLink.ts, then regenerate the file)', () => {
+  it('is the generated SQL (worker/__tests__/captainLink0020.ts, frozen)', () => {
     expect(readFileSync(BACKFILL, 'utf8')).toBe(captainBackfillSql());
   });
 });

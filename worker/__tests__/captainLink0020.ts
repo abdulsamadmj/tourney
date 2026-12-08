@@ -1,5 +1,10 @@
 /**
- * "A captain is a player" (migration 0020, docs/design/CAPTAIN_AS_PLAYER.md): the SQL that links
+ * FROZEN (history): the 0020 generator of migrations/backfill/0020_captain_is_player_backfill.sql,
+ * applied in production on 2026-12-09, kept so worker/__tests__/captainBackfill.test.ts can prove
+ * the file is what it says. The Worker no longer uses any of this: since migration 0021 a captain is
+ * only a player with players.is_captain (worker/db/captains.ts, docs/design/CAPTAIN_AS_PLAYER.md).
+ *
+ * "A captain is a player" (migration 0020): the SQL that links
  * captain sign-in accounts to their player rows and keeps players.is_captain in step with
  * teams.captain_user_id.
  *
