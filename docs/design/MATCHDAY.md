@@ -17,16 +17,18 @@ Types: `src/lib/matchday/contract.ts`. Builds on the tournament format work
 |---|---|
 | Referee + live match engine | `migrations/0017_match_live.sql`, match live/clock/event routes, AuctionRoom snapshot `liveMatches`, demo store parity, referee invite links, `src/features/referee/**`, `src/lib/matchday/clock.ts`, `src/lib/matchday/events.ts` |
 | Captain lineups | `migrations/0018_lineups.sql`, lineup routes, `src/features/matchday/lineup/**` (LineupPitch, LineupEditor), captain pages |
-| Player module | `migrations/0019_player_accounts.sql`, player links + photo route, `src/features/player/**`, player stats (`src/lib/matchday/stats.ts`), public player page |
+| Player module | `migrations/0019_player_accounts.sql` (its links are `players.user_id` since 0021), player links + photo route, `src/features/player/**`, player stats (`src/lib/matchday/stats.ts`), public player page |
 | Live match screen + narration | `src/features/matchday/live/**` (big screen + phone live match board), `src/lib/announcer` match script, dashboard wiring |
 | Fixture reveal | `src/features/tournament/live/visuals/FixturesReveal*` + theme hooks |
 
-A captain is a player (migration 0020, `docs/design/CAPTAIN_AS_PLAYER.md`): one person, one account.
-A player whose row is linked to a captain account (`players.user_id`) never gets a player login: the
-Players page "Captain link" makes links for that captain account, and a signed-in captain reaches
-their own player page (`/t/:slug/me`, `SessionPayload.player`) and changes their own photo. Making a
-player who has a player login captain turns that login into the captain account (its links keep
-working). Referee accounts are never players.
+A captain is a player, and only a player (migration 0021, `docs/design/CAPTAIN_AS_PLAYER.md`): the
+flag `players.is_captain` on the squad player is the only record of captaincy. One person, one
+account: every player's sign-in account is `players.user_id` (0021 moved the 0019 `player_accounts`
+links there and dropped the table). The same link signs a player in as captain while they are
+flagged (their team's pages, bidding, their squad's phones) and as a player otherwise (their page
+`/t/:slug/me`, `SessionPayload.player`, their own photo); a captain reaches their player page too.
+On the Players page the link of a captain says "Captain link". Referees are profile-less accounts in
+`tournament_referees`, never players.
 
 Owner rules: no player ratings on auction screens (match stats in the player module are fine:
 goals, assists, cards, appearances); logos and photos bare; uncluttered; mobile first for the
@@ -92,10 +94,11 @@ minute with stoppage, live actions), `events.ts` (kinds, validation, score, own 
   minutes after being played live), `GET /api/matches/:id/live`, `GET /api/tournaments/:id/referee`
   (console board). The live snapshot carries `liveMatches`.
 - Referees: `GET|POST /api/tournaments/:id/referees`, `POST .../referees/:userId/link`,
-  `DELETE .../referees/:userId` (owner / co-admins; Admin -> Members). A referee account is a
-  profiles row of kind `captain` with no tournament plus a `tournament_referees` row: no captain or
-  admin rights anywhere; the invite link lands on `/t/<slug>/referee`. Session payload
-  `refereeTournaments`, bundle `viewer.referee`.
+  `DELETE .../referees/:userId` (owner / co-admins; Admin -> Members). A referee account is an auth
+  user with no profile and no player plus a `tournament_referees` row (0021; Actor role `referee`):
+  no captain or admin rights anywhere; the invite link lands on `/t/<slug>/referee`. Session payload
+  `refereeTournaments` (and, for the SPA, a built profile of kind `captain` with no tournament, as
+  since 0017), bundle `viewer.referee`.
 - Client: `src/lib/matchday/liveApi.ts` (both backends), `useLiveMatches(tournamentId)` /
   `useMatchClock(clock)` in `src/lib/matchday/useLiveMatches.ts`. Demo: `?as=referee`.
 

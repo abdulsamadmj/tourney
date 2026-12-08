@@ -1,8 +1,8 @@
 # Deploying to Cloudflare
 
-Three runbooks in one page (plus the small additive rollouts, newest first: **Part K** captain is a
-player `0020` + backfill, **Part J** player phone `0011`, **Part I** auction phases `0010`,
-**Part H** auction automation `0009`):
+Three runbooks in one page (plus the small rollouts, newest first: **Part L** captains are players
+only `0021`, **Part K** captain is a player `0020` + backfill, **Part J** player phone `0011`,
+**Part I** auction phases `0010`, **Part H** auction automation `0009`):
 
 - **Part G: Google-only rollout** (migration `0008`: organisers sign in with Google only, no
   passwords, a break-glass recovery link). Production today has `0001`-`0007`. **Next to run.**
@@ -68,6 +68,93 @@ put_secret() { jq -n --arg n "$1" '{name: $n, text: env[$n], type: "secret_text"
 ```
 
 A successful `d1` response has `"success": true` and one entry in `result` per statement.
+
+---
+
+# Part L: captains are players, and only players (0021)
+
+Design: [../design/CAPTAIN_AS_PLAYER.md](../design/CAPTAIN_AS_PLAYER.md). Needs the owner's go-ahead
+for the migration and for the push. **0021 first, the Worker right after** (the new Worker needs the
+new schema; the old one cannot sign captains in once 0021 ran). Pick a quiet time: no live auction,
+not during matches.
+
+| change | effect |
+|---|---|
+| `players.user_id` → `auth_users(id)` (was `profiles`), `bids.captain_user_id` → `auth_users(id)` | re-pointed in place, same values |
+| `teams.captain_user_id` | dropped: the flag `players.is_captain` is the only record of a captain |
+| `player_accounts` (0019) | dropped: its links became `players.user_id` |
+| `profiles` | organisers only (captain and referee rows gone; `phone`, `tournament_id` gone) |
+| five triggers | a captain is on a squad, one per squad, leaving the squad ends it, a deleted player takes their account |
+
+Every `auth_users` row stays (same ids), so every captain and player link and every open session
+keeps working. Bids and who bid are unchanged.
+
+**L1. Bookmark and baseline** (keep the bookmark; it is the rollback):
+
+```bash
+cf "$CF_API/d1/database/$CF_DB/time_travel/bookmark" | jq -r .result.bookmark   # write it down
+d1 "SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1"                     # 0020_captain_is_player.sql
+```
+
+**L2. Preflight (read-only), save the output, show the owner anything unusual:**
+
+```bash
+d1file migrations/backfill/0021_players_only_captains_preflight.sql | jq '[.result[] | .results]' > preflight-0021.json
+```
+
+`[0]` per-tournament totals and `[1]` overall totals: the checks print the same columns. `[2]`-`[6]`
+(3a-3e) list what 0021 does beyond re-pointing: expected **empty** on production (every captain
+account linked by the 0020 backfill; 0 player logins; every bid by a linked captain). A
+`3b_team_loses_captain` row means a team whose captain plays for another team or is withdrawn: fix it
+first with Make captain, or accept that the team has no captain afterwards. `[7]` (4) counts what is
+dropped on purpose: captain emails typed on the Captains page (nothing used them), account phones
+that differ from the player's (the player's number already is the captain's number since 0020),
+referee profiles.
+
+**L3. Apply 0021, record it:**
+
+```bash
+d1file migrations/0021_players_only_captains.sql
+d1 "INSERT INTO d1_migrations (name) VALUES ('0021_players_only_captains.sql')"
+```
+
+If the apply errors, nothing is recorded: restore the L1 bookmark before trying again (a partly
+applied run cannot be repeated: its first column changes would already be there).
+
+**L4. Push the Worker** (the merge to `main`; Workers Builds deploys in a few minutes). Between L3 and
+the deploy, the old Worker shows captains as signed out (cookies stay; they are signed in again once
+the new Worker is live), says captain links are invalid (open again after the deploy), cannot make
+captains, and its team / auction captain columns may answer 500. Organisers, public pages and
+matches are unaffected.
+
+**L5. Checks (read-only), compare with L2:**
+
+```bash
+d1file migrations/backfill/0021_players_only_captains_checks.sql | jq '[.result[] | .results]' > checks-0021.json
+```
+
+`[0]` and `[1]` equal the preflight's `[0]` and `[1]` (`teams_with_captain`, `linked_accounts`,
+`bids`, `bids_by_an_account`, `bid_tokens`, `referees`; `auth_users`, `invites`, `open_invites`,
+`sessions`, `organiser_profiles`, `bids`), except `players` / `squad_rows` by what 3a-3c listed and
+`captain_profiles` / `player_logins` (now 0). `[2]` lists two rows (`bids.captain_user_id` and
+`players.user_id` → `auth_users`); `[3]` says `teams_captain_column 0`, `player_accounts_table 0`,
+`profile_captain_columns 0` and the five triggers. `[4]`-`[9]` and `[11]`-`[13]` must be **empty**
+(a captain off a squad, two captains on a squad, orphan accounts, a person with an organiser
+profile, a referee who is a player, a non-organiser profile, a captain with no account, a bid
+nobody placed, `foreign_key_check`); `[10]` lists teams with no captain (information; expected
+empty).
+
+**L6. Smoke** (live site): a captain's link (one they already have) signs in and lands on their
+squad, which shows their players and WhatsApp buttons; Admin → Captains lists one captain per team
+with their links active; Admin → Teams → edit a team: the captain picker lists players; Admin →
+Players: the crown on each captain, "Captain link" on them, "Player link" on the others; a player's
+link opens `/t/<slug>/me`; the public tournament page and `/t/<slug>/live`.
+
+**Rollback:** code alone is not enough after L3 (the previous Worker needs the captain profiles,
+`teams.captain_user_id` and `player_accounts`). Restore D1 Time Travel to the **L1 bookmark**, then
+redeploy the previous Worker (revert the merge on `main` and push): every write since L1 is lost, so
+keep L3-L6 short and note anything organisers changed meanwhile. Before L4 is pushed, restoring the
+bookmark is enough.
 
 ---
 

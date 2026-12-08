@@ -235,7 +235,7 @@ Roles inside one tournament:
 |---|---|---|
 | `owner` | `tournament_members.role = 'owner'` | Everything, plus: slug, visibility, members, transfer, delete. |
 | `admin` (co-admin) | `tournament_members.role = 'admin'` | Run the tournament: settings, teams, players, captains, import, media, auction, fixtures, matches. |
-| `captain` | `profiles.role = 'captain'` and `profiles.tournament_id = tournament` | Read the tournament (also when private), bid for the team they captain, edit that team's name / colours / logo. |
+| `captain` | since 0021: the account's player (`players.user_id`) is flagged `is_captain` on a squad of the tournament (before: `profiles.role = 'captain'` and `profiles.tournament_id`; see CAPTAIN_AS_PLAYER.md) | Read the tournament (also when private), bid for the team they captain, edit that team's name / colours / logo. |
 | public | anyone | Read tournaments where `is_public = 1`. |
 
 Platform admin (`auth_users.is_platform_admin = 1`) resolves to `owner` everywhere.

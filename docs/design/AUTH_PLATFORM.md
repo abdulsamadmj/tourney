@@ -57,8 +57,9 @@ extension (older than a day). A normal API request never touches it.
   `checkOrigin` (every non-GET request).
 - A browser holds one identity: an organiser sign-in clears `tf_session` and deletes that row; an
   invite sign-in clears the organiser cookies and deletes that `auth_sessions` row.
-- A captain account (`profiles.role = 'captain'`, placeholder email `...@invite.invalid`) can never
-  get an organiser session (Google refuses it, recovery links are never minted for it).
+- A captain's or player's account (since 0021 `players.user_id`, no profile; before, `profiles.role =
+  'captain'`), or a referee's, can never get an organiser session (Google refuses it, recovery links
+  are never minted for it).
 - `loadSession` also: verifies the HMAC with WebCrypto (key imported once per isolate), refuses
   expired sessions and disabled users (`disabled = 1` unless `disabled_until` has passed), and
   inserts a missing `profiles` row for an organiser (self-heal; D1 has no transactions across
