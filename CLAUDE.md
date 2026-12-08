@@ -63,3 +63,10 @@ Design docs live in `docs/design/` (start with `TOURNAMENT_FORMAT.md`, `MATCHDAY
 ## Repository
 
 GitHub: `abdulsamadmj/tourney` (renamed from `tinkerspaceFootball`; the old URL redirects).
+
+## This branch: `feat/ml-matchday`
+
+Malayalam commentary for the tournament dashboard (draws, fixtures, match day, champions), rendered
+on the owner's Windows laptop GPU. Start with `docs/handoff/MALAYALAM_MATCHDAY.md`: the goal, the
+owner's decisions, the work list, the render kit and the estimates. Merge into `main` only when the
+owner says so (a push to `main` deploys).
