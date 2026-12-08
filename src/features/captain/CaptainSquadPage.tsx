@@ -9,7 +9,7 @@ import { useSquadPhones } from './useSquadPhones';
 import { PlayerDetailsDialog, toEntries, usePlayerDetails } from './PlayerDetailsDialog';
 
 export const CaptainSquadPage: React.FC = () => {
-  const { profile } = useAuth();
+  const { profile, captainTeam } = useAuth();
   const [team, setTeam] = useState<Team | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -21,9 +21,10 @@ export const CaptainSquadPage: React.FC = () => {
         setError(null);
         const { tournament } = await dataService.getTournament();
         const teams = await dataService.getTeams(tournament.id);
-        const myTeam = teams.find((t) => t.captain_user_id === profile?.id);
+        // The team their player captains (players.is_captain): the session's captainTeam.
+        const myTeam = teams.find((t) => t.id === captainTeam?.id) ?? teams.find((t) => t.captain_user_id === profile?.id);
         if (!myTeam) {
-          setError('No team is assigned to your captain account. Please contact the tournament administrator.');
+          setError('You are not the captain of a team. Please contact the tournament administrator.');
           return;
         }
         setTeam(myTeam);
@@ -35,7 +36,7 @@ export const CaptainSquadPage: React.FC = () => {
       }
     };
     fetchTeam();
-  }, [profile]);
+  }, [profile, captainTeam?.id]);
 
   // WhatsApp buttons: phones of this captain's own squad only (see useSquadPhones).
   const squadIds = useMemo(() => (team?.members ?? []).map(m => m.player_id), [team]);

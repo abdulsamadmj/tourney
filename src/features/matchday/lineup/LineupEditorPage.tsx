@@ -101,7 +101,7 @@ export const LineupEditorPage: React.FC<{ mode: 'captain' | 'admin' }> = ({ mode
     (!lineupsAvailable ? 'Lineups need the live site.' : null) ??
     lineups.error ??
     (!match ? 'Match not found.' : null) ??
-    (mode === 'captain' && !myTeamId ? 'No team is assigned to your captain account.' : null) ??
+    (mode === 'captain' && !myTeamId ? 'You are not the captain of a team.' : null) ??
     (!side ? (mode === 'captain' ? 'Your team is not playing in this match.' : 'This match has no teams yet.') : null);
   if (problem || !match || !team || !data) {
     return (

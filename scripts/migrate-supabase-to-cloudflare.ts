@@ -17,8 +17,9 @@
  *   data.sql         D1 import: every table, FKs deferred, media URLs rewritten to R2
  *   accounts.csv     email,role,sign_in for every migrated account. Nobody gets a password
  *                    (Google-only): organisers sign in with "Continue with Google" using the
- *                    same address (marked verified here, so it links itself), captains need a
- *                    new invite link (scripts/cf-invite.ts).
+ *                    same address (marked verified here, so it links itself). Captain
+ *                    accounts are not migrated (0021: a captain is only a player, made again
+ *                    with "Make captain" on the Players page, which also makes their link).
  *   media/<key>      storage objects downloaded from Supabase (skipped with --dry-run)
  *   report.json      counts, rewritten URLs, dangling references that were fixed
  *
@@ -38,7 +39,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { NO_PASSWORD } from '../worker/auth/invite.ts';
 import { D1_ONLY_TABLES, MEDIA_BUCKETS, TABLE_ORDER, type TableName } from '../worker/schema.ts';
-import { buildSql, rewriteMediaUrls, sanitizeForeignKeys, type Row, type StorageRef, type Tables, type Warning } from './lib/transform.ts';
+import { buildSql, dropLegacyCaptains, rewriteMediaUrls, sanitizeForeignKeys, type Row, type StorageRef, type Tables, type Warning } from './lib/transform.ts';
 
 // ------------------------------------------------------------------ args
 
@@ -214,7 +215,8 @@ log('Exporting...');
 const exp = source === 'demo' ? await fromDemo() : source === 'psql' ? await fromPsql() : await fromSupabase();
 
 const warnings: Warning[] = [];
-const tables: Tables = { ...exp.tables };
+// No captain profiles or teams.captain_user_id in D1 since 0021 (a captain is only a player).
+const tables: Tables = dropLegacyCaptains({ ...exp.tables }, warnings);
 
 // Auth users -> auth_users without passwords (only users that have a profile). Organiser addresses
 // are marked verified: Supabase Auth delivered their invites, and a verified address is what lets

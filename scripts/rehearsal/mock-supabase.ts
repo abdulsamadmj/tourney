@@ -8,8 +8,8 @@
  *     node scripts/migrate-supabase-to-cloudflare.ts --out .migration/rehearsal --apply --local --persist-to .wrangler/rehearsal
  *
  * Serves the demo seed shaped like PostgREST output (Postgres booleans, JSON objects,
- * +00:00 timestamps), two auth users with profiles (an admin and a captain linked to a
- * team), and Storage objects: a player photo and a team logo whose public URLs are in
+ * +00:00 timestamps), two auth users with profiles (an admin, and a captain linked to a team
+ * the old Supabase way, which the migration drops since 0021: a captain is only a player), and Storage objects: a player photo and a team logo whose public URLs are in
  * the data, plus an orphan object nothing references. Implements only the endpoints the
  * migration script calls: /rest/v1/<table>, /auth/v1/admin/users,
  * /storage/v1/object/list/<bucket> and /storage/v1/object/<bucket>/<path>.

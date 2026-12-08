@@ -37,6 +37,7 @@ import { useOptionalTournament } from '@/features/tournament/TournamentContext';
 import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
 import { TournamentPanel } from '@/features/tournament/admin/TournamentPanel';
 import { resolveFormat } from '@/features/tournament/bracket/labels';
+import { teamHasCaptain } from '@/lib/teamCaptain';
 
 type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
 
@@ -1233,8 +1234,8 @@ const TeamsColumn: React.FC<{
                     <button
                       type="button"
                       onClick={() => setShareFor(team)}
-                      disabled={!team.captain_user_id}
-                      title={team.captain_user_id ? `Captain link for ${team.name}: share it so they can bid` : 'No captain yet: add one on the Captains page'}
+                      disabled={!teamHasCaptain(team)}
+                      title={teamHasCaptain(team) ? `Captain link for ${team.name}: share it so they can bid` : 'No captain yet: add one on the Captains page'}
                       aria-label={`Captain link for ${team.name}`}
                       data-testid="team-captain-link"
                       className="tf-btn tf-btn-quiet inline-flex items-center justify-center p-1 text-muted hover:text-ink disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"

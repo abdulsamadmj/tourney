@@ -4,7 +4,7 @@ import { BACKEND } from '@/lib/backend';
 import { DEMO_SWITCHING } from '@/lib/demoFlags';
 import { workerAuth } from '@/lib/cloudflare/auth';
 import { dataService, localDemoMemberships, setLegacySessionAccount, subscribeLocalStore } from '@/lib/supabase/dataService';
-import { DEFAULT_TOURNAMENT_ID, INITIAL_PLAYERS, INITIAL_TEAMS, INITIAL_TEAM_MEMBERS, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
+import { DEFAULT_TOURNAMENT_ID, DEMO_CAPTAIN_ACCOUNT_ID, DEMO_CAPTAIN_PLAYER_ID, INITIAL_PLAYERS, INITIAL_TEAM_MEMBERS, INITIAL_TOURNAMENT } from '@/lib/demo/seed';
 import { setDemoPlayerSession } from '@/lib/matchday/playerApi';
 import { APP_LIMITS } from '@/lib/tournament/limits';
 import type { Profile, Team, UserRole } from '@/types/database.types';
@@ -73,14 +73,12 @@ function demoPlayerFor(playerId: string | null): PlayerSession {
 }
 
 /**
- * Demo captain's own player (a captain is a player, docs/design/CAPTAIN_AS_PLAYER.md): the first squad
- * player of the team the demo captain captains, as the demo store's seed links them
- * (src/lib/supabase/dataService.ts linkSeedCaptains). Null when the seed has no such player.
+ * Demo captain's own player (a captain is only a player, docs/design/CAPTAIN_AS_PLAYER.md): the
+ * seeded player flagged is_captain whose sign-in account is the demo captain's.
  */
 function demoCaptainPlayer(): PlayerSession | null {
-  const team = INITIAL_TEAMS.find(t => t.captain_user_id === DEMO_CAPTAIN_ID);
-  const first = team && INITIAL_TEAM_MEMBERS.find(m => m.team_id === team.id);
-  return first ? demoPlayerFor(first.player_id) : null;
+  const p = INITIAL_PLAYERS.find(x => x.is_captain && x.user_id === DEMO_CAPTAIN_ACCOUNT_ID);
+  return p ? demoPlayerFor(p.id) : null;
 }
 
 /**
@@ -99,15 +97,17 @@ const DEMO_REFEREE_PROFILE: Profile = {
   updated_at: new Date().toISOString(),
 };
 
-const DEMO_CAPTAIN_ID = '00000000-0000-0000-0000-000000000001';
+const DEMO_CAPTAIN_ID = DEMO_CAPTAIN_ACCOUNT_ID;
+/** Built from the demo captain's player, as the Worker builds a captain's session profile (0021: no stored profile). */
 const DEMO_CAPTAIN_PROFILE: Profile = {
   id: DEMO_CAPTAIN_ID,
-  display_name: 'Demo Captain',
-  email: 'demo-captain@tourney.dev',
+  display_name: INITIAL_PLAYERS.find(p => p.user_id === DEMO_CAPTAIN_ACCOUNT_ID)?.full_name ?? 'Demo Captain',
+  email: null,
   avatar_url: null,
   role: 'captain',
   phone: null,
   tournament_id: DEFAULT_TOURNAMENT_ID,
+  player_id: DEMO_CAPTAIN_PLAYER_ID,
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
 };
@@ -138,7 +138,7 @@ interface AuthContextType {
   role: UserRole | null;
   /** Tournaments this account manages (owner first). Empty for captains and visitors. */
   memberships: Membership[];
-  /** The tournament a captain account belongs to. */
+  /** The tournament of a captain's player. */
   captainTournament: { id: string; slug: string; name: string } | null;
   /** A signed-in player account (player link, or the demo's `?as=player`): who they are. Null otherwise. */
   player: PlayerSession | null;
@@ -227,8 +227,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (s.user && !s.profile && !s.player) {
       setAuthError('Account profile not found or missing role. Contact your administrator.');
     }
-    // A player account has no profile: signed in for the player module only. A captain account
-    // linked to a player (a captain is a player) is that player too: their own player page.
+    // A player who captains nothing has no profile: signed in for the player module only. A captain
+    // (a player flagged is_captain; the Worker builds their profile) is that player too: their own player page.
     setPlayer(s.user && (!s.profile || s.profile.role === 'captain') ? (s.player ?? null) : null);
     const signedIn = Boolean(s.user && s.profile);
     const captain = signedIn && s.profile?.role === 'captain';

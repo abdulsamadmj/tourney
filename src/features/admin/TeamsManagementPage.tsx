@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
-import type { Team, TeamMember, Profile } from '@/types/database.types';
+import type { Team, TeamMember, Profile, Player } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { PlayerCard } from '@/components/ui/PlayerCard';
@@ -83,6 +83,8 @@ export const TeamsManagementPage: React.FC = () => {
   const [copying, setCopying] = useState<string | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [captains, setCaptains] = useState<Profile[]>([]);
+  /** The tournament's players: the captain pickers offer squad players and players on no team. */
+  const [players, setPlayers] = useState<Player[]>([]);
   const [loading, setLoading] = useState(true);
   const reduce = useReducedMotion();
 
@@ -100,32 +102,26 @@ export const TeamsManagementPage: React.FC = () => {
   const [logoUrl, setLogoUrl] = useState('');
   const [primaryColor, setPrimaryColor] = useState('#10b981');
   const [secondaryColor, setSecondaryColor] = useState('#064e3b');
-  const [captainUserId, setCaptainUserId] = useState<string>('');
+  /** Add dialog: the captain picked, a player on no team ('' = none). */
+  const [newCaptainId, setNewCaptainId] = useState<string>('');
   /**
-   * Edit dialog: the captain picked, as `player:<id>` (a squad player: Make captain), `account:<id>`
-   * (a captain account with no player, kept from before migration 0020) or '' (no captain).
+   * Edit dialog: the captain picked, a player id (one of the squad, or a player on no team, who then
+   * joins the squad) or '' (no captain). A captain is only a player with is_captain (migration 0021).
    */
   const [captainChoice, setCaptainChoice] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
-  /** The edit dialog's value for the team's current captain (see captainChoice). */
-  const choiceOf = (team: Team): string => {
-    if (!team.captain_user_id) return '';
-    const cap = captains.find((c) => c.id === team.captain_user_id);
-    const playerId = cap?.player_id ?? team.members?.find((m) => m.player?.user_id === team.captain_user_id)?.player_id;
-    return playerId && team.members?.some((m) => m.player_id === playerId) ? `player:${playerId}` : `account:${team.captain_user_id}`;
+  /** The team's captain player (derived from players.is_captain), else ''. */
+  const choiceOf = (team: Team): string =>
+    team.captain_player_id ?? team.members?.find((m) => m.player?.is_captain)?.player_id ?? '';
+  /** Id for the captain link routes: the captain's account, else their player (the Worker makes the account). */
+  const captainKey = (team: Team): string | null => team.captain_user_id ?? (choiceOf(team) || null);
+  /** Players on no team (not withdrawn): a captain picked from them joins the squad. */
+  const freePlayers = (): Player[] => {
+    const onTeam = new Set(teams.flatMap((t) => (t.members ?? []).map((m) => m.player_id)));
+    return players.filter((p) => !onTeam.has(p.id) && p.registration_status !== 'withdrawn').sort((a, b) => a.full_name.localeCompare(b.full_name));
   };
-  /**
-   * Captain sign-ins the edit dialog offers besides the squad: accounts with no player that captain no
-   * other team (from before migration 0020), and the team's own captain when it is not a squad player.
-   */
-  const captainAccountsFor = (team: Team | null): Profile[] =>
-    captains.filter(
-      (c) =>
-        (c.id === team?.captain_user_id && choiceOf(team).startsWith('account:')) ||
-        (!c.player_id && !teams.some((t) => t.captain_user_id === c.id && t.id !== team?.id) && c.id !== team?.captain_user_id),
-    );
 
   const uploadLogo = async (file: File, onProgress: UploadProgressFn) => {
     const { tournament } = await dataService.getTournament();
@@ -167,12 +163,14 @@ export const TeamsManagementPage: React.FC = () => {
     try {
       if (!quiet) setLoading(true);
       const { tournament } = await dataService.getTournament();
-      const [teamsData, captainsData] = await Promise.all([
+      const [teamsData, captainsData, playersData] = await Promise.all([
         dataService.getTeams(tournament.id),
         dataService.getCaptains(tournament.id).catch(() => [] as Profile[]),
+        dataService.getPlayers(tournament.id).catch(() => [] as Player[]),
       ]);
       setTeams(teamsData);
       setCaptains(captainsData);
+      setPlayers(playersData);
     } catch (err: any) {
       error('Failed to load teams', err.message);
     } finally {
@@ -189,7 +187,7 @@ export const TeamsManagementPage: React.FC = () => {
     setLogoUrl('');
     setPrimaryColor('#10b981');
     setSecondaryColor('#064e3b');
-    setCaptainUserId('');
+    setNewCaptainId('');
     setIsAddModalOpen(true);
   };
 
@@ -199,7 +197,6 @@ export const TeamsManagementPage: React.FC = () => {
     setLogoUrl(team.logo_url || '');
     setPrimaryColor(team.primary_color || '#10b981');
     setSecondaryColor(team.secondary_color || '#064e3b');
-    setCaptainUserId(team.captain_user_id || '');
     setCaptainChoice(choiceOf(team));
     setIsEditModalOpen(true);
   };
@@ -224,7 +221,7 @@ export const TeamsManagementPage: React.FC = () => {
         name: teamName,
         logo_url: logoUrl || undefined,
         primary_color: primaryColor,
-        captain_user_id: captainUserId || null,
+        captain_player_id: newCaptainId || null,
       });
       success('Team Created', `${teamName} has been registered to the tournament.`);
       setIsAddModalOpen(false);
@@ -242,16 +239,15 @@ export const TeamsManagementPage: React.FC = () => {
     try {
       setIsSubmitting(true);
       const changed = captainChoice !== choiceOf(selectedTeam);
-      const [kind, chosenId] = captainChoice ? (captainChoice.split(':') as ['player' | 'account', string]) : [null, null];
+      // A captain is a player (0021): the picked player is flagged (joining the squad if on no team;
+      // their sign-in account is reused or made), '' leaves the team without a captain.
       await dataService.updateTeam(selectedTeam.id, {
         name: teamName,
         logo_url: logoUrl || null,
         primary_color: primaryColor,
         secondary_color: secondaryColor,
-        ...(changed && kind !== 'player' ? { captain_user_id: kind === 'account' ? chosenId : null } : {}),
+        ...(changed ? { captain_player_id: captainChoice || null } : {}),
       });
-      // A squad player becomes captain: their sign-in account is reused or made (a captain is a player).
-      if (changed && kind === 'player' && chosenId) await dataService.makeCaptain(chosenId, selectedTeam.id);
       success('Team Updated', 'Changes saved successfully.');
       setIsEditModalOpen(false);
       loadTeams();
@@ -264,9 +260,10 @@ export const TeamsManagementPage: React.FC = () => {
 
   /** One-click copy of the team captain's shared link (made on first use, then remembered). */
   const handleCopyLink = async (team: Team, captain: Profile | undefined) => {
-    if (!team.captain_user_id || copying) return;
+    const key = captainKey(team);
+    if (!key || copying) return;
     setCopying(team.id);
-    const link = captainLinks.get(team.captain_user_id);
+    const link = captainLinks.get(key);
     try {
       await copyPendingText(link.then(l => l.url));
       success('Link copied', `Send it to ${captain?.display_name ?? `${team.name}'s captain`} privately.`);
@@ -311,14 +308,21 @@ export const TeamsManagementPage: React.FC = () => {
     );
   }
 
-  // The captain is a player (migration 0020): the captain list carries the player's name and phone
-  // (player_id set), else the account's.
-  const captainOf = (team: Team) => (team.captain_user_id ? captains.find((c) => c.id === team.captain_user_id) : undefined);
-  const captainName = (team: Team) => (team.captain_user_id ? captainOf(team)?.display_name || 'Assigned' : null);
+  // A captain is a player (migration 0021): the captain list carries the player's name and phone.
+  const captainOf = (team: Team) => {
+    const playerId = choiceOf(team);
+    return playerId ? captains.find((c) => c.player_id === playerId) : undefined;
+  };
+  const captainName = (team: Team) => {
+    const playerId = choiceOf(team);
+    if (!playerId) return null;
+    return captainOf(team)?.display_name || team.members?.find((m) => m.player_id === playerId)?.player?.full_name || 'Assigned';
+  };
   const contactOf = (team: Team): CaptainContact | null => {
-    if (!team.captain_user_id) return null;
+    const key = captainKey(team);
+    if (!key) return null;
     const c = captainOf(team);
-    return { id: team.captain_user_id, display_name: c?.display_name || 'Captain', phone: c?.phone ?? null };
+    return { id: key, display_name: c?.display_name || captainName(team) || 'Captain', phone: c?.phone ?? null };
   };
   const linkCaptain = linkFor ? contactOf(linkFor) : null;
 
@@ -398,11 +402,6 @@ export const TeamsManagementPage: React.FC = () => {
                       {captain ? (
                         <span className="text-ink inline-flex items-center gap-1.5" data-testid="team-captain">
                           {captain}
-                          {captainOf(team)?.player_id === null && (
-                            <span className="text-muted" title="This captain sign-in is not linked to a player. Edit the team and pick the captain from its squad, or use Make captain on the Players page.">
-                              (no player)
-                            </span>
-                          )}
                         </span>
                       ) : (
                         <span className="text-muted" data-testid="team-no-captain">
@@ -527,20 +526,19 @@ export const TeamsManagementPage: React.FC = () => {
 
           <Field label="Assign Captain (Optional)">
             <select
-              value={captainUserId}
-              onChange={(e) => setCaptainUserId(e.target.value)}
+              value={newCaptainId}
+              onChange={(e) => setNewCaptainId(e.target.value)}
               className="tf-input w-full"
+              data-testid="new-team-captain-select"
             >
               <option value="">— No Captain Assigned —</option>
-              {captains.map((cap) => {
-                const assignedTo = teams.find((t) => t.captain_user_id === cap.id);
-                return (
-                  <option key={cap.id} value={cap.id} disabled={Boolean(assignedTo)}>
-                    {cap.display_name}{cap.email ? ` (${cap.email})` : ''}{assignedTo ? ` — ${assignedTo.name}` : ''}
-                  </option>
-                );
-              })}
+              {freePlayers().map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.full_name}
+                </option>
+              ))}
             </select>
+            <p className="text-xs text-muted pt-1">A player on no team; they join the new squad as its captain.</p>
           </Field>
 
           <ColorField label="Primary Kit Color" value={primaryColor} onChange={setPrimaryColor} />
@@ -582,25 +580,25 @@ export const TeamsManagementPage: React.FC = () => {
               {(selectedTeam?.members ?? []).length > 0 && (
                 <optgroup label="Squad">
                   {(selectedTeam?.members ?? []).map((m) => (
-                    <option key={m.player_id} value={`player:${m.player_id}`}>
+                    <option key={m.player_id} value={m.player_id}>
                       {m.player?.full_name || 'Player'}
                     </option>
                   ))}
                 </optgroup>
               )}
-              {captainAccountsFor(selectedTeam).length > 0 && (
-                <optgroup label="Other captain sign-ins">
-                  {captainAccountsFor(selectedTeam).map((cap) => (
-                    <option key={cap.id} value={`account:${cap.id}`}>
-                      {cap.display_name}{cap.email ? ` (${cap.email})` : ''}
+              {freePlayers().length > 0 && (
+                <optgroup label="On no team (joins the squad)">
+                  {freePlayers().map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.full_name}
                     </option>
                   ))}
                 </optgroup>
               )}
             </select>
             <p className="text-xs text-muted pt-1">
-              The captain is one of the team's players: they get a captain sign-in (the previous captain's is kept but captains
-              nothing). Their WhatsApp number is the one on the Players page.
+              The captain is one of the team's players. Their own sign-in link makes them captain while they captain (the
+              previous captain's link keeps working, as a player). Their WhatsApp number is the one on the Players page.
             </p>
           </Field>
 

@@ -10,6 +10,7 @@ import { downloadInviteLinks } from '@/lib/import/download';
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
 import { CaptainPhoneField, InviteLinkCard } from './CaptainLink';
+import { teamHasCaptain } from '@/lib/teamCaptain';
 
 const Field: React.FC<{ label: React.ReactNode; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block">
@@ -28,9 +29,9 @@ const STATE_TONE: Record<string, TagTone> = { active: 'good', revoked: 'bad', ex
  * (copy / share / QR), see link status, regenerate or revoke, export links as CSV, and keep each
  * captain's WhatsApp number (admin-only) for sending links from the Teams page.
  *
- * A captain is a player (migration 0020): creating a captain by name makes the same-name player the
- * captain, or adds a player to the team; the name and number shown are the player's, and editing the
- * number here edits the player's (one number). Accounts not linked to a player say so.
+ * A captain is only a player (migration 0021): the list is the players flagged captain, creating a
+ * captain by name makes the same-name player the captain (or adds a player to the team), and the
+ * number shown and edited here is the player's (one number). There is no captain email.
  */
 export const CaptainsInvitePage: React.FC = () => {
   const { success, error } = useToast();
@@ -38,7 +39,7 @@ export const CaptainsInvitePage: React.FC = () => {
   const [teams, setTeams] = useState<Team[]>([]);
   const [tournamentId, setTournamentId] = useState('');
   const [loading, setLoading] = useState(true);
-  const [form, setForm] = useState({ display_name: '', email: '', phone: '', team_id: '' });
+  const [form, setForm] = useState({ display_name: '', phone: '', team_id: '' });
   /** The captain whose phone is being edited in its row. */
   const [editingPhone, setEditingPhone] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -81,12 +82,11 @@ export const CaptainsInvitePage: React.FC = () => {
       const link = await captainsApi.create({
         team_id: form.team_id,
         display_name: form.display_name.trim(),
-        email: form.email.trim() || undefined,
         phone: phone.value ?? undefined,
       });
       remember(link);
       setShown(link);
-      setForm({ display_name: '', email: '', phone: '', team_id: '' });
+      setForm({ display_name: '', phone: '', team_id: '' });
       await load();
     } catch (err) {
       error('Could not create captain', (err as Error).message);
@@ -137,7 +137,7 @@ export const CaptainsInvitePage: React.FC = () => {
     }
   };
 
-  const freeTeams = teams.filter(t => !t.captain_user_id);
+  const freeTeams = teams.filter(t => !teamHasCaptain(t));
 
   return (
     <div className="space-y-4">
@@ -163,9 +163,6 @@ export const CaptainsInvitePage: React.FC = () => {
           <form onSubmit={create} className="p-4 sm:p-5 space-y-3.5">
             <Field label={<>Name <span className="text-bad">*</span></>}>
               <input required maxLength={120} value={form.display_name} onChange={e => setForm({ ...form, display_name: e.target.value })} placeholder="Captain's name" className="tf-input w-full" data-testid="captain-name" />
-            </Field>
-            <Field label={<>Email <span className="text-muted font-normal normal-case tracking-normal">(optional, for your records)</span></>}>
-              <input type="email" maxLength={254} value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="captain@example.com" className="tf-input w-full" />
             </Field>
             <Field label={<>WhatsApp number <span className="text-muted font-normal normal-case tracking-normal">(optional, saved on the captain's player)</span></>}>
               <input type="tel" inputMode="tel" maxLength={40} value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value })} placeholder="+91 98765 43210" className="tf-input w-full font-mono" data-testid="captain-new-phone" />
@@ -220,16 +217,7 @@ export const CaptainsInvitePage: React.FC = () => {
                         <div className="font-semibold text-ink">{c.display_name}</div>
                         <div className="text-xs text-muted">
                           {c.team_name ?? 'No team'}
-                          {c.email ? ` · ${c.email}` : ''}
-                          {!c.player_id && (
-                            <span
-                              className="text-warn"
-                              title="This sign-in is not linked to a player. Use Make captain on the Players page to give the team a captain from its squad."
-                              data-testid="captain-no-player"
-                            >
-                              {' '}· no player
-                            </span>
-                          )}
+
                         </div>
                         <div className="mt-1 text-xs" data-testid="captain-phone">
                           {editingPhone === c.id ? (

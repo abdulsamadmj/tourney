@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/Button';
 
 export const CaptainOverview: React.FC = () => {
   const path = useTournamentPath();
-  const { profile } = useAuth();
+  const { profile, captainTeam } = useAuth();
   const [team, setTeam] = useState<Team | null>(null);
   const [auction, setAuction] = useState<Auction | null>(null);
   const [teamMatches, setTeamMatches] = useState<Match[]>([]);
@@ -31,9 +31,10 @@ export const CaptainOverview: React.FC = () => {
           dataService.getMatches(tournament.id),
         ]);
 
-        const myTeam = teams.find((t) => t.captain_user_id === profile?.id);
+        // The team their player captains (players.is_captain): the session's captainTeam.
+        const myTeam = teams.find((t) => t.id === captainTeam?.id) ?? teams.find((t) => t.captain_user_id === profile?.id);
         if (!myTeam) {
-          setError('No team is assigned to your captain account. Please contact the tournament administrator.');
+          setError('You are not the captain of a team. Please contact the tournament administrator.');
           setTeam(null);
           return;
         }
@@ -53,7 +54,7 @@ export const CaptainOverview: React.FC = () => {
       }
     };
     loadCaptainData();
-  }, [profile]);
+  }, [profile, captainTeam?.id]);
 
   if (loading) {
     return (
@@ -70,7 +71,7 @@ export const CaptainOverview: React.FC = () => {
         <div className="tf-panel p-4 max-w-md text-center border-l-4 border-l-bad">
           <p className="text-bad font-semibold text-sm">Unable to open Captain Hub</p>
           <p className="text-muted text-xs mt-2">
-            {error ?? 'Your captain account has not been assigned to a team yet. Please contact the tournament administrator.'}
+            {error ?? 'You are not the captain of a team yet. Please contact the tournament administrator.'}
           </p>
         </div>
       </div>

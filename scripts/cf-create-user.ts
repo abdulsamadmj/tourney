@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 /**
- * Create an account in D1 (first admin bootstrap, an organiser, or a captain), or give an existing
- * organiser a role in a tournament. Nobody has a password: organisers sign in with Google,
- * captains with invite links (scripts/cf-invite.ts).
+ * Create an organiser account in D1 (first admin bootstrap, or an organiser), or give an existing
+ * organiser a role in a tournament. Nobody has a password: organisers sign in with Google.
+ * Captains are not made here: a captain is only a player (migration 0021) with their own sign-in
+ * link: `npm run cf:invite -- --team <slug> --name "Captain"` (scripts/cf-invite.ts).
  *
  *   node scripts/cf-create-user.ts --email you@gmail.com --name "Your Name" [--role admin] [--remote]
  *   node scripts/cf-create-user.ts --email you@gmail.com --name "Co Admin" --tournament <slug> [--tournament-role admin|owner]
- *   node scripts/cf-create-user.ts --email cap@club.com --name "Cap" --role captain --team <team_id>
- *   node scripts/cf-create-user.ts --email cap@club.com --name "Cap" --role captain --tournament <slug>
  *   node scripts/cf-create-user.ts --email you@gmail.com --add-membership --tournament <slug> [--tournament-role owner]
  *
  * Organisers (role admin):
@@ -21,8 +20,6 @@
  *   - with --tournament <slug|id>, also get that role there (default admin). An owner role is
  *     only given when the tournament has no owner, otherwise the account becomes a co-admin;
  *     the script prints the role that resulted.
- * Captains are bound to one tournament (profiles.tournament_id): the --team's tournament, or
- * --tournament. One of the two is required. They sign in with invite links only.
  * A locked-out organiser (lost Google account): `node scripts/cf-platform.ts recovery-link <email>`.
  *
  * Options: --local (default) | --remote, --db <name> (default tourney), --persist-to <dir> (local state)
@@ -54,15 +51,13 @@ const persistTo = opt('persist-to');
 const localState = target === '--local' && persistTo ? ['--persist-to', persistTo] : [];
 const addMembership = flag('add-membership');
 const role = opt('role') ?? 'admin';
-if (!['admin', 'captain'].includes(role)) fail('--role must be admin or captain');
-const team = opt('team');
-if (team && !ID_RE.test(team)) fail('invalid --team');
+if (role === 'captain') fail('captains are players with a sign-in link (migration 0021): npm run cf:invite -- --team <slug|id> --name "Captain Name"');
+if (role !== 'admin') fail('--role must be admin');
 const tournamentRef = opt('tournament');
 if (tournamentRef && !ID_RE.test(tournamentRef)) fail('invalid --tournament (a slug or id)');
 const tournamentRole = opt('tournament-role') ?? 'admin';
 if (!['admin', 'owner'].includes(tournamentRole)) fail('--tournament-role must be admin or owner');
 if (addMembership && !tournamentRef) fail('--add-membership needs --tournament <slug|id>');
-if (role === 'captain' && !team && !tournamentRef) fail('captains belong to one tournament: pass --team <team_id> or --tournament <slug|id>');
 
 function d1<T>(sql: string): T[] {
   const out = execFileSync('npx', ['wrangler', 'd1', 'execute', db, target, ...localState, '--json', '--command', sql], {
@@ -110,7 +105,7 @@ if (addMembership) {
   const user =
     d1<{ id: string; role: string }>(`SELECT u.id, p.role FROM auth_users u JOIN profiles p ON p.id = u.id WHERE u.email = ${q(email)}`)[0] ??
     fail(`no account with email ${email}`);
-  if (user.role !== 'admin') fail(`${email} is a captain account; only organisers can manage tournaments`);
+  if (user.role !== 'admin') fail(`${email} is not an organiser account; only organisers can manage tournaments`);
   d1File(membershipSql(tournament!.id, q(user.id)), 'adding the membership');
   const got = roleIn(user.id, tournament!.id) ?? fail('the membership was not written');
   console.log(`${email} is ${got} of ${tournament!.name} (${tournament!.slug}).`);
@@ -120,30 +115,16 @@ if (addMembership) {
 
 // ---------------------------------------------------------------- create
 if (flag('reset-password')) fail('passwords were removed: organisers sign in with Google. A locked-out organiser: node scripts/cf-platform.ts recovery-link <email>');
-let captainTournamentId: string | null = null;
-if (role === 'captain') {
-  if (team) {
-    const t = d1<{ tournament_id: string; captain_user_id: string | null }>(`SELECT tournament_id, captain_user_id FROM teams WHERE id = ${q(team)}`)[0] ?? fail(`no team with id ${team}`);
-    if (tournament && tournament.id !== t.tournament_id) fail(`team ${team} is not in tournament ${tournament.slug}`);
-    if (t.captain_user_id) fail(`team ${team} already has a captain`);
-    captainTournamentId = t.tournament_id;
-  } else {
-    captainTournamentId = tournament!.id;
-  }
-}
 
 const name = opt('name')?.trim() || email;
 const userId = crypto.randomUUID();
 const id = q(userId);
 // Organisers: email_verified = 1 (see the header), so their first Google sign-in links in.
 let sql = `INSERT INTO auth_users (id, email, password_hash, name, email_verified, email_verified_at, created_at, updated_at)
-  VALUES (${id}, ${q(email)}, ${q(NO_PASSWORD)}, ${q(name)}, ${role === 'admin' ? 1 : 0}, ${q(now)}, ${q(now)}, ${q(now)});
-INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at)
-  VALUES (${id}, ${q(name)}, ${q(email)}, ${q(role)}, ${captainTournamentId ? q(captainTournamentId) : 'NULL'}, ${q(now)}, ${q(now)});`;
-if (role === 'captain' && team) {
-  sql += `\nUPDATE teams SET captain_user_id = ${id}, updated_at = ${q(now)} WHERE id = ${q(team)} AND captain_user_id IS NULL;`;
-}
-if (role === 'admin') {
+  VALUES (${id}, ${q(email)}, ${q(NO_PASSWORD)}, ${q(name)}, 1, ${q(now)}, ${q(now)}, ${q(now)});
+INSERT INTO profiles (id, display_name, email, role, created_at, updated_at)
+  VALUES (${id}, ${q(name)}, ${q(email)}, 'admin', ${q(now)}, ${q(now)});`;
+{
   sql += `
 INSERT INTO tournament_members (tournament_id, user_id, role, created_at)
   SELECT t.id, ${id}, 'owner', ${q(now)} FROM tournaments t
@@ -163,8 +144,8 @@ const check = d1<{ n: number; platform: number }>(
 )[0];
 if (check?.n !== 1) fail(`the account ${email} was not written`);
 
-console.log(`Created ${role} ${email} in ${target.slice(2)} D1 "${db}"${team ? `, captain of team ${team}` : ''}.`);
-if (role === 'admin') {
+console.log(`Created organiser ${email} in ${target.slice(2)} D1 "${db}".`);
+{
   const owned = d1<{ slug: string; role: string }>(
     `SELECT t.slug, m.role FROM tournament_members m JOIN tournaments t ON t.id = m.tournament_id WHERE m.user_id = ${q(userId)} ORDER BY m.role DESC, t.slug`,
   );
@@ -174,6 +155,4 @@ if (role === 'admin') {
     console.log(`note: asked for ${tournamentRole} of ${tournament.slug}; it already has an owner, so the account is ${roleIn(userId, tournament.id) ?? 'not a member'} there.`);
   }
 }
-if (captainTournamentId) console.log(`Bound to tournament ${captainTournamentId}.`);
-if (role === 'admin') console.log(`Sign in with "Continue with Google" as ${email} (the address must be that Google account's).`);
-else console.log('Give the captain an invite link: node scripts/cf-invite.ts.');
+console.log(`Sign in with "Continue with Google" as ${email} (the address must be that Google account's).`);

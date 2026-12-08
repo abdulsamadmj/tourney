@@ -80,8 +80,9 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
 
   const myTeam: Team | null =
     demoTeam ??
+    (captainTeam ? live.teamsById[captainTeam.id] : undefined) ??
     live.teams.find(t => t.captain_user_id === profile?.id) ??
-    (captainTeam ? live.teamsById[captainTeam.id] ?? null : null);
+    null;
 
   // After the auction (tournament_flow.stage past setup): the draws, groups and bracket on the phone
   // (docs/design/TOURNAMENT_FORMAT.md section 5). Hooks run before the early returns.
@@ -128,7 +129,7 @@ export const CaptainAuctionBiddingPage: React.FC = () => {
     return (
       <ConsoleMessage
         title="No team assigned"
-        body="No team is assigned to your captain account. Contact the tournament administrator."
+        body="You are not the captain of a team. Contact the tournament administrator."
       />
     );
   }

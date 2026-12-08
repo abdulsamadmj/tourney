@@ -36,10 +36,10 @@ describe('player link message', () => {
     const m = playerLinkMessage({ playerName: 'Asha', tournamentName: 'Tourney Cup', teamName: 'Mavericks FC', url: 'u', captain: true });
     expect(m).toContain('Hi Asha, here is your captain link for Tourney Cup (Mavericks FC): u');
     expect(m).toMatch(/signs you in as captain and opens your player page/);
-    expect(usesCaptainLink({ user_id: 'acc-1' })).toBe(true);
-    expect(usesCaptainLink({ user_id: null }, { player_id: 'p', kind: 'captain', active_sessions: 0, invite: null })).toBe(true);
-    expect(usesCaptainLink({ user_id: null }, { player_id: 'p', kind: 'player', active_sessions: 0, invite: null })).toBe(false);
-    expect(usesCaptainLink({ user_id: null })).toBe(false);
+    expect(usesCaptainLink({ is_captain: true })).toBe(true);
+    expect(usesCaptainLink({ is_captain: false }, { player_id: 'p', kind: 'captain', active_sessions: 0, invite: null })).toBe(true);
+    expect(usesCaptainLink({ is_captain: false }, { player_id: 'p', kind: 'player', active_sessions: 0, invite: null })).toBe(false);
+    expect(usesCaptainLink({ is_captain: false })).toBe(false);
   });
   it('WhatsApp: the player chat with a usable number, else the share sheet', () => {
     expect(playerWhatsAppUrl('+919876500000', 'hi')).toBe('https://wa.me/919876500000?text=hi');

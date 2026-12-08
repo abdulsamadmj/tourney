@@ -284,8 +284,8 @@ export const PlayersManagementPage: React.FC = () => {
 
   const statusLabel = (p: Player) => p.registration_status.replace('_', ' ');
 
-  /** The team this player captains (a captain is a player: players.is_captain, migration 0020). */
-  const captainedTeam = (p: Player) => (p.is_captain && p.user_id ? teams.find(t => t.captain_user_id === p.user_id) : undefined);
+  /** The team this player captains (a captain is only a player: players.is_captain on their squad, migration 0021). */
+  const captainedTeam = (p: Player) => (p.is_captain ? playerTeamMap[p.id] : undefined);
   /** "Make captain" applies to players on a squad, and to pool / pre-registered players on no team. */
   const canCaptain = (p: Player) => !captainedTeam(p) && (!!playerTeamMap[p.id] || p.registration_status !== 'withdrawn');
   const openMakeCaptain = (p: Player) => {
@@ -294,8 +294,10 @@ export const PlayersManagementPage: React.FC = () => {
   };
   /** The team the open "Make captain" dialog would give the player. */
   const captainTarget = captainFor ? playerTeamMap[captainFor.id] ?? teams.find(t => t.id === captainTeamId) : undefined;
-  const currentCaptainOf = (team: Team | undefined) =>
-    team?.captain_user_id ? players.find(p => p.user_id === team.captain_user_id) : undefined;
+  const currentCaptainOf = (team: Team | undefined) => {
+    const id = team?.captain_player_id ?? team?.members?.find(m => m.player?.is_captain)?.player_id;
+    return id ? players.find(p => p.id === id) : undefined;
+  };
   const handleMakeCaptain = async () => {
     if (!captainFor || !captainTarget) return;
     try {
@@ -848,18 +850,14 @@ export const PlayersManagementPage: React.FC = () => {
               )}
               {currentCaptainOf(captainTarget) ? (
                 <li>
-                  {currentCaptainOf(captainTarget)!.full_name} stops being captain: they stay on the squad, and their captain link no longer
-                  bids for the team (revoke it on the Captains page if needed).
+                  {currentCaptainOf(captainTarget)!.full_name} stops being captain: they stay on the squad, and their link signs them in as
+                  a player (no bidding for the team; revoke it here if needed).
                 </li>
-              ) : captainTarget?.captain_user_id ? (
-                <li>The team's current captain account stops being captain (it is kept; revoke its link on the Captains page if needed).</li>
               ) : null}
               <li>
                 {captainFor.user_id
-                  ? 'Their existing captain sign-in is used again.'
-                  : playerLinks.status.get(captainFor.id)?.kind === 'player'
-                    ? 'Their player login becomes their captain sign-in: links already sent keep working and now also open the captain pages.'
-                    : 'A captain sign-in is made for them.'}{' '}
+                  ? 'Their own sign-in is used: links already sent keep working and now open the captain pages.'
+                  : 'A sign-in is made for them.'}{' '}
                 Send their link from the Teams page; their WhatsApp number is the one on this list.
               </li>
             </ul>
@@ -889,7 +887,7 @@ export const PlayersManagementPage: React.FC = () => {
             <span>
               Are you sure you want to remove <strong>{selectedPlayer?.full_name}</strong>?
               {selectedPlayer && captainedTeam(selectedPlayer) && (
-                <> They are the captain of {captainedTeam(selectedPlayer)!.name}: the team keeps their captain sign-in account, shown by its own name.</>
+                <> They are the captain of {captainedTeam(selectedPlayer)!.name}: the team will have no captain, and their sign-in link stops working.</>
               )}
             </span>
           </div>

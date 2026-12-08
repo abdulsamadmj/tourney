@@ -16,6 +16,7 @@ import { captainsApi, type InviteLink } from '@/lib/cloudflare/captains';
 import { captainWhatsAppShareUrl, captainWhatsAppUrl } from '@/lib/captainLinkMessage';
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
+import { captainLinkKey } from '@/lib/teamCaptain';
 
 const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -298,9 +299,10 @@ export const CaptainLinkDialog: React.FC<{
   useEffect(() => {
     setLink(null);
     setFailure(null);
-    if (!team?.captain_user_id) return;
+    const key = captainLinkKey(team);
+    if (!key) return;
     let cancelled = false;
-    getLink(team.captain_user_id)
+    getLink(key)
       .then(l => !cancelled && setLink(l))
       .catch((e: Error) => !cancelled && setFailure(e.message));
     return () => {

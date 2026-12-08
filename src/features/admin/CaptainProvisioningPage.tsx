@@ -7,6 +7,7 @@ import { motion, AnimatePresence, useReducedMotion } from 'motion/react';
 import { Button } from '@/components/ui/Button';
 import { BACKEND } from '@/lib/backend';
 import { CaptainsInvitePage } from './CaptainsInvitePage';
+import { teamHasCaptain } from '@/lib/teamCaptain';
 
 interface ProvisionResult {
   success: boolean;
@@ -53,7 +54,7 @@ const SupabaseCaptainProvisioning: React.FC = () => {
         const { tournament } = await dataService.getTournament();
         const allTeams = await dataService.getTeams(tournament.id);
         // Only show teams that have no captain yet
-        setTeams(allTeams.filter((t) => !t.captain_user_id));
+        setTeams(allTeams.filter((t) => !teamHasCaptain(t)));
       } catch (err) {
         console.error('Failed to load teams:', err);
       } finally {
@@ -83,7 +84,7 @@ const SupabaseCaptainProvisioning: React.FC = () => {
         // Reload teams to remove the now-assigned one
         const { tournament } = await dataService.getTournament();
         const allTeams = await dataService.getTeams(tournament.id);
-        setTeams(allTeams.filter((t) => !t.captain_user_id));
+        setTeams(allTeams.filter((t) => !teamHasCaptain(t)));
         setForm({ email: '', display_name: '', team_id: '', temporary_password: '' });
       }
     } catch (err: any) {

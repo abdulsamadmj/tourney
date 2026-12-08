@@ -6,14 +6,17 @@ const OLD = 'old-t';
 function source(): DuplicateSource {
   return {
     teams: [
-      { id: 'tA', tournament_id: OLD, name: 'A', captain_user_id: 'capA' },
-      { id: 'tB', tournament_id: OLD, name: 'B', captain_user_id: null },
+      // Derived captain fields of an API answer (0021): never copied.
+      { id: 'tA', tournament_id: OLD, name: 'A', captain_user_id: 'capA', captain_player_id: 'p1' },
+      { id: 'tB', tournament_id: OLD, name: 'B', captain_user_id: null, captain_player_id: 'p3' },
     ],
     wallets: [{ id: 'wA', tournament_id: OLD, team_id: 'tA', allocated_tokens: 1000, spent_tokens: 300 }],
     players: [
-      { id: 'p1', tournament_id: OLD, registration_status: 'pre_registered' },
+      // p1 captains A (pre-registered, stays on the squad); p3 captains B but was placed by the
+      // randomiser (leaves the squad on a reset). Accounts are never copied.
+      { id: 'p1', tournament_id: OLD, registration_status: 'pre_registered', is_captain: 1, user_id: 'capA' },
       { id: 'p2', tournament_id: OLD, registration_status: 'auction_pool' },
-      { id: 'p3', tournament_id: OLD, registration_status: 'auction_pool' },
+      { id: 'p3', tournament_id: OLD, registration_status: 'auction_pool', is_captain: 1, user_id: 'capB' },
       { id: 'p4', tournament_id: OLD, registration_status: 'auction_pool' },
       { id: 'p5', tournament_id: OLD, registration_status: 'auction_pool' },
     ],
@@ -45,10 +48,9 @@ const opts = (resetPool: boolean) => ({
   minStartingBid: 50,
   now: '2026-12-05T00:00:00.000Z',
   newId: () => `n${++n}`,
-  captainIds: new Map([['capA', 'capA2']]),
 });
 
-const OLD_IDS = ['old-t', 'tA', 'tB', 'p1', 'p2', 'p3', 'p4', 'p5', 'g1', 'mx1', 'mx2', 'capA', 'm1', 'm2', 'm3', 'a2', 'a4', 'a5', 'wA', 'gt1', 'e1'];
+const OLD_IDS = ['old-t', 'tA', 'tB', 'p1', 'p2', 'p3', 'p4', 'p5', 'g1', 'mx1', 'mx2', 'capA', 'capB', 'm1', 'm2', 'm3', 'a2', 'a4', 'a5', 'wA', 'gt1', 'e1'];
 
 function expectNoOldIds(out: unknown) {
   const text = JSON.stringify(out);
@@ -65,7 +67,12 @@ describe('duplicateData', () => {
     expect(out.catalogue).toHaveLength(3);
     expect(out.events).toHaveLength(1);
     const teamA = out.teams.find(t => t.name === 'A')!;
-    expect(teamA.captain_user_id).toBe('capA2');
+    expect('captain_user_id' in teamA || 'captain_player_id' in teamA).toBe(false);
+    // Captains stay captain of their copied squad, unflagged and account-less in the rows (the
+    // caller flags them after the squads are in).
+    expect(out.captains).toEqual([out.players[0].id, out.players[2].id]);
+    for (const p of out.players) expect(p).toMatchObject(p.is_captain === undefined ? {} : { is_captain: 0 });
+    expect(out.players.filter(p => 'user_id' in p).every(p => p.user_id === null)).toBe(true);
     expect(out.wallets.find(w => w.team_id === teamA.id)).toMatchObject({ allocated_tokens: 1000, spent_tokens: 300 });
     // Team B had no wallet: it gets the configured budget.
     expect(out.wallets).toHaveLength(2);
@@ -86,6 +93,8 @@ describe('duplicateData', () => {
   it('reset pool: base squads stay, bought / randomiser players go back to the pool, purses and results reset', () => {
     const out = duplicateData(source(), opts(true));
     expectNoOldIds(out);
+    // B's captain was placed by the randomiser: back in the pool, so no longer a captain.
+    expect(out.captains).toEqual([out.players[0].id]);
     expect(out.members).toHaveLength(1);
     expect(out.members[0].assignment_type).toBe('pre_registered');
     const status = (i: number) => out.players[i].registration_status;

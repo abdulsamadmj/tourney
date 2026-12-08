@@ -3,14 +3,17 @@
  * Create a captain for a team and print their private invite link, or issue a new link.
  * Also prints co-admin invite links for a tournament.
  *
- *   npm run cf:invite -- --team <slug|id> --name "Captain Name" [--email cap@club.com] [--tournament <slug|id>] [--remote]
+ *   npm run cf:invite -- --team <slug|id> --name "Captain Name" [--tournament <slug|id>] [--remote]
  *   npm run cf:invite -- --team <slug|id> --regenerate [--remote]     # new link, old one stops working
  *   npm run cf:invite -- --team <slug|id> --revoke [--remote]         # turn the link off
  *   npm run cf:invite -- --co-admin --tournament <slug|id> [--label "Treasurer"] [--remote]
  *
- * Captain links are https://<origin>/invite#<token>; the captain is bound to the team's
- * tournament (profiles.tournament_id). Team slugs are unique only inside a tournament, so pass
- * --tournament when a slug matches teams in several tournaments.
+ * Captain links are https://<origin>/invite#<token>. A captain is only a player (migration 0021,
+ * docs/design/CAPTAIN_AS_PLAYER.md): --name picks the player of that name on the team (or on no
+ * team: they join the squad), else adds one; the player is flagged players.is_captain and signs in
+ * with their own account (players.user_id, made here when missing). No profile is written. Team
+ * slugs are unique only inside a tournament, so pass --tournament when a slug matches teams in
+ * several tournaments.
  * Co-admin links are https://<origin>/join#<token>: single use, 7 days, accepted by a signed-in
  * organiser account.
  * The token is generated here and only its SHA-256 is written to D1, so a link is printed once:
@@ -95,8 +98,10 @@ if (coAdmin) {
   process.exit(0);
 }
 
-const teams = d1<{ id: string; name: string; tournament_id: string; captain_user_id: string | null }>(
-  `SELECT tm.id, tm.name, tm.tournament_id, tm.captain_user_id FROM teams tm
+const captainOf = (col: string) =>
+  `(SELECT cp.${col} FROM team_members cm JOIN players cp ON cp.id = cm.player_id WHERE cm.team_id = tm.id AND cp.is_captain = 1)`;
+const teams = d1<{ id: string; name: string; tournament_id: string; captain_player_id: string | null; captain_user_id: string | null }>(
+  `SELECT tm.id, tm.name, tm.tournament_id, ${captainOf('id')} AS captain_player_id, ${captainOf('user_id')} AS captain_user_id FROM teams tm
     WHERE (tm.slug = ${q(teamRef)} OR tm.id = ${q(teamRef)})${
       tournamentRef ? ` AND tm.tournament_id IN (SELECT id FROM tournaments WHERE slug = ${q(tournamentRef)} OR id = ${q(tournamentRef)})` : ''
     }`,
@@ -115,35 +120,60 @@ const revokeSql = (userId: string) =>
   `UPDATE invites SET revoked_at = ${q(iso)} WHERE user_id = ${q(userId)} AND revoked_at IS NULL;
 DELETE FROM sessions WHERE user_id = ${q(userId)} AND invite_id IS NOT NULL;`;
 
+/** SQL that gives player `playerId` the new sign-in account `userId` (a credential only: no profile). */
+const accountSql = (userId: string, playerId: string, name: string) =>
+  `INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at)
+  VALUES (${q(userId)}, ${q(placeholderEmail(userId))}, ${q(NO_PASSWORD)}, ${q(name)}, ${q(iso)}, ${q(iso)});
+UPDATE players SET user_id = ${q(userId)}, updated_at = ${q(iso)} WHERE id = ${q(playerId)} AND user_id IS NULL;`;
+
 /** The invite INSERT with its JSON parameter inlined (wrangler --file takes no bindings). */
 const insertSql = (invite: Awaited<ReturnType<typeof makeInvite>>) =>
   INSERT_INVITES_SQL.replace('json_each(?)', `json_each(${q(JSON.stringify([inviteJson(invite)]))})`) + ';';
 
 if (mode === 'create') {
-  if (team.captain_user_id) fail(`team "${team.name}" already has a captain; use --regenerate for a new link`);
+  if (team.captain_player_id) fail(`team "${team.name}" already has a captain; use --regenerate for a new link`);
   const name = opt('name')?.trim() || fail('--name is required');
-  const email = opt('email')?.trim().toLowerCase();
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('invalid --email');
-  const userId = crypto.randomUUID();
+  if (opt('email')) console.error('note: --email is ignored (a captain has no profile to keep it on).');
+  // The captain's player: same name on this team, else on no team (not withdrawn), else a new one.
+  const same = d1<{ id: string; full_name: string; user_id: string | null; registration_status: string; team_id: string | null }>(
+    `SELECT pl.id, pl.full_name, pl.user_id, pl.registration_status, m.team_id
+       FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id
+      WHERE pl.tournament_id = ${q(team.tournament_id)} AND lower(trim(pl.full_name)) = lower(${q(name)})
+      ORDER BY CASE WHEN m.team_id = ${q(team.id)} THEN 0 WHEN m.team_id IS NULL THEN 1 ELSE 2 END, pl.created_at, pl.id`,
+  );
+  const found = same.find(p => p.team_id === team.id || (!p.team_id && p.registration_status !== 'withdrawn')) ?? null;
+  if (!found && same.length) fail(`a player called ${same[0].full_name} plays for another team (or is withdrawn); pick another name or fix the player first`);
+  const playerId = found?.id ?? crypto.randomUUID();
+  const userId = found?.user_id ?? crypto.randomUUID();
   const invite = await makeInvite(userId, now);
-  d1File(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at)
-  VALUES (${q(userId)}, ${q(placeholderEmail(userId))}, ${q(NO_PASSWORD)}, ${q(iso)}, ${q(iso)});
-INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at)
-  VALUES (${q(userId)}, ${q(name)}, ${email ? q(email) : 'NULL'}, 'captain', ${q(team.tournament_id)}, ${q(iso)}, ${q(iso)});
-UPDATE teams SET captain_user_id = ${q(userId)}, updated_at = ${q(iso)} WHERE id = ${q(team.id)} AND captain_user_id IS NULL;
-${insertSql(invite)}`);
-  console.log(`Created captain ${name} for ${team.name} in ${target.slice(2)} D1 "${db}".`);
+  const sql: string[] = [];
+  if (!found) {
+    sql.push(`INSERT INTO players (id, tournament_id, full_name, position, registration_status, created_at, updated_at)
+  VALUES (${q(playerId)}, ${q(team.tournament_id)}, ${q(name)}, 'ALL_ROUNDER', 'pre_registered', ${q(iso)}, ${q(iso)});`);
+  }
+  if (!found?.user_id) sql.push(accountSql(userId, playerId, found?.full_name ?? name));
+  if (!found || !found.team_id) {
+    sql.push(`DELETE FROM auction_players WHERE player_id = ${q(playerId)} AND status <> 'sold';
+UPDATE players SET registration_status = 'pre_registered', updated_at = ${q(iso)} WHERE id = ${q(playerId)} AND registration_status = 'auction_pool';
+INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, assigned_at)
+  VALUES (${q(crypto.randomUUID())}, ${q(team.tournament_id)}, ${q(team.id)}, ${q(playerId)}, 'captain', 0, ${q(iso)});`);
+  }
+  // After the squad row: the database refuses a captain on no squad, or a second captain.
+  sql.push(`UPDATE players SET is_captain = 1, updated_at = ${q(iso)} WHERE id = ${q(playerId)};`, insertSql(invite));
+  d1File(sql.join('\n'));
+  console.log(`${found ? 'Made' : 'Created'} captain ${found?.full_name ?? name} of ${team.name} in ${target.slice(2)} D1 "${db}".`);
   console.log(`Invite link (shown once, valid until ${invite.expiresAt.slice(0, 10)}):\n${inviteUrl(origin, invite.token)}`);
 } else {
-  const userId = team.captain_user_id ?? fail(`team "${team.name}" has no captain; create one with --name`);
+  const playerId = team.captain_player_id ?? fail(`team "${team.name}" has no captain; create one with --name`);
   if (mode === 'revoke') {
-    d1File(revokeSql(userId));
+    if (!team.captain_user_id) fail(`${team.name}'s captain has no sign-in yet; nothing to revoke`);
+    d1File(revokeSql(team.captain_user_id!));
     console.log(`Revoked the invite link of ${team.name}'s captain; their link-based sessions are signed out.`);
   } else {
+    const userId = team.captain_user_id ?? crypto.randomUUID();
     const invite = await makeInvite(userId, now);
-    // Also binds a captain made before multi-tenancy to the team's tournament.
-    d1File(`${revokeSql(userId)}
-UPDATE profiles SET tournament_id = ${q(team.tournament_id)} WHERE id = ${q(userId)} AND role = 'captain' AND tournament_id IS NULL;
+    const nameRow = d1<{ full_name: string }>(`SELECT full_name FROM players WHERE id = ${q(playerId)}`)[0];
+    d1File(`${team.captain_user_id ? revokeSql(userId) : accountSql(userId, playerId, nameRow?.full_name ?? 'Captain')}
 ${insertSql(invite)}`);
     console.log(`New invite link for ${team.name}'s captain (the old one no longer works), valid until ${invite.expiresAt.slice(0, 10)}:`);
     console.log(inviteUrl(origin, invite.token));

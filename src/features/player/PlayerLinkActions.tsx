@@ -5,10 +5,10 @@
  * photo. Like captain links: bearer tokens, never logged; a link made here is remembered while the
  * page is open so Copy and WhatsApp hand out the same one.
  *
- * A captain is a player (docs/design/CAPTAIN_AS_PLAYER.md): one person, one account. For a player
- * with a captain sign-in (players.user_id) the same button is their "Captain link": the Worker makes
- * the link for that captain account, which signs them in to the captain pages and to their own
- * player page. No separate player login is ever made for them.
+ * A captain is only a player (docs/design/CAPTAIN_AS_PLAYER.md): one person, one account
+ * (players.user_id). While a player captains their team (players.is_captain) the same button is their
+ * "Captain link": the same account's link, which signs them in to the captain pages and to their own
+ * player page. When they stop captaining, the same links sign them in as a player.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, KeyRound, Ban, Share2 } from 'lucide-react';
@@ -29,7 +29,7 @@ export function playerLinkMessage(input: {
   tournamentName: string | null | undefined;
   teamName?: string | null;
   url: string;
-  /** The player's captain sign-in (a captain is a player). */
+  /** The player captains their team (players.is_captain): the link also opens the captain pages. */
   captain?: boolean;
 }): string {
   const name = input.playerName?.trim();
@@ -43,8 +43,8 @@ export function playerLinkMessage(input: {
   ].join('\n\n');
 }
 
-/** The player signs in with their captain account (players.user_id, a captain is a player), not a player login. */
-export const usesCaptainLink = (player: Pick<Player, 'user_id'>, status?: PlayerLinkStatus) => !!player.user_id || status?.kind === 'captain';
+/** The player captains their team (players.is_captain): their one link signs them in as captain. */
+export const usesCaptainLink = (player: Pick<Player, 'is_captain'>, status?: PlayerLinkStatus) => !!player.is_captain || status?.kind === 'captain';
 
 /** wa.me with the message: the player's chat when their number is usable, else WhatsApp's share sheet. */
 export function playerWhatsAppUrl(phone: string | null | undefined, message: string): string {
@@ -214,7 +214,7 @@ export const PlayerLinkDialog: React.FC<{ player: Player; team: Team | null; lin
       title={`${kind} · ${player.full_name}`}
       description={
         captain
-          ? `${player.full_name} has a captain sign-in (a captain is a player), so this is their captain link: it signs them in to their captain pages and to their own player page (stats, photo). One account per person: there is no separate player link.`
+          ? `${player.full_name} captains their team, so their link signs them in to the captain pages and to their own player page (stats, photo). One account per person: the same link signs them in as a player if they stop being captain.`
           : 'A private link that signs the player in to their page: stats, fixtures and their photo, which is the only thing they can change.'
       }
       maxWidth="lg"

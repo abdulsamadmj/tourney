@@ -6,11 +6,13 @@ export type { InviteLink };
 export type InviteState = 'active' | 'revoked' | 'expired';
 
 export interface CaptainListItem {
+  /** The captain's sign-in account, or their player id while they have none (the routes take either). */
   id: string;
-  /** The linked player's name (migration 0020), else the account's. */
+  /** The captain player's name (a captain is only a player, migration 0021). */
   display_name: string;
-  /** The captain's player (players.user_id = id), or null for an account not linked to a player. */
+  /** The captain's player. */
   player_id: string | null;
+  /** Always null since 0021 (a captain has no profile to keep an email on). */
   email: string | null;
   /**
    * WhatsApp number, normalised (src/lib/phone.ts): the linked player's phone (one number). Admin-only:
@@ -41,6 +43,7 @@ export const captainsApi = {
    */
   list: (tournamentId?: string) =>
     get<CaptainListItem[]>(`/api/admin/captains${tournamentId ? `?tournament_id=${enc(tournamentId)}` : ''}`),
+  /** A captain by name: the same-name player (on the team or on no team) or a new one, flagged; `email` is not stored (0021). */
   create: (input: { team_id: string; display_name: string; email?: string; phone?: string }) => post<InviteLink>('/api/admin/captains', input),
   /** The captain's WhatsApp number (normalised by the Worker; null or '' clears it). */
   setPhone: (captainId: string, phone: string | null) =>

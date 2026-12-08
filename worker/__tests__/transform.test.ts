@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSql, encodeRow, rewriteMediaUrls, rewriteStorageUrl, sanitizeForeignKeys, sqlLiteral, type Tables, type Warning } from '../../scripts/lib/transform';
+import { buildSql, dropLegacyCaptains, encodeRow, rewriteMediaUrls, rewriteStorageUrl, sanitizeForeignKeys, sqlLiteral, type Tables, type Warning } from '../../scripts/lib/transform';
 import { demoSeedTables } from '../../src/lib/demo/seed';
 
 const SUPA = 'https://abcd.supabase.co';
@@ -32,15 +32,37 @@ describe('Supabase export -> D1 rows', () => {
     const tables: Tables = {
       tournaments: [{ id: 't1' }],
       teams: [
-        { id: 'a', tournament_id: 't1', captain_user_id: 'ghost' },
+        { id: 'a', tournament_id: 't1' },
         { id: 'b', tournament_id: 'gone' },
       ],
       team_wallets: [{ id: 'w', tournament_id: 't1', team_id: 'b' }],
+      matches: [{ id: 'm', tournament_id: 't1', home_team_id: 'ghost' }],
     };
     const out = sanitizeForeignKeys(tables, warnings);
-    expect(out.teams).toEqual([{ id: 'a', tournament_id: 't1', captain_user_id: null }]);
+    expect(out.teams).toEqual([{ id: 'a', tournament_id: 't1' }]);
     expect(out.team_wallets).toEqual([]); // its team was dropped
+    expect(out.matches).toEqual([{ id: 'm', tournament_id: 't1', home_team_id: null }]);
     expect(warnings).toHaveLength(3);
+  });
+
+  it('drops the old captain profiles and teams.captain_user_id (0021: a captain is only a player)', () => {
+    const warnings: Warning[] = [];
+    const out = dropLegacyCaptains(
+      {
+        profiles: [
+          { id: 'org', display_name: 'Organiser', role: 'admin' },
+          { id: 'cap', display_name: 'Captain', role: 'captain', tournament_id: 't1' },
+        ],
+        teams: [{ id: 'a', tournament_id: 't1', captain_user_id: 'cap' }, { id: 'b', tournament_id: 't1', captain_user_id: null }],
+        players: [{ id: 'p', tournament_id: 't1', user_id: 'cap', is_captain: true }],
+      },
+      warnings,
+    );
+    expect(out.profiles).toEqual([{ id: 'org', display_name: 'Organiser', role: 'admin' }]);
+    expect(out.teams).toEqual([{ id: 'a', tournament_id: 't1' }, { id: 'b', tournament_id: 't1' }]);
+    expect(out.players).toEqual([{ id: 'p', tournament_id: 't1', is_captain: false }]);
+    expect(warnings.map(w => w.table)).toEqual(['profiles', 'teams']);
+    expect(buildSql(out)).not.toMatch(/captain_user_id|'captain'/);
   });
 
   it('keeps self references between matches', () => {
@@ -76,7 +98,9 @@ describe('Supabase export -> D1 rows', () => {
     expect(sql).not.toMatch(/BEGIN|COMMIT/);
     expect(sql.indexOf('DELETE FROM match_events')).toBeLessThan(sql.indexOf('DELETE FROM tournaments'));
     expect((sql.match(/INSERT INTO players /g) ?? []).length).toBe(28); // 16 pool + 12 squad players (8 teams)
-    // The demo captain id has no account behind it in D1: it is cleared, not imported dangling.
-    expect(warnings.map(w => w.message)).toEqual([expect.stringMatching(/captain_user_id -> missing profiles/)]);
+    // A captain is only a player (0021): no team captain column, no sign-in account, no flag in the seed.
+    expect(warnings).toEqual([]);
+    expect(sql).not.toMatch(/captain_user_id/);
+    expect(sql).not.toMatch(/INSERT INTO players \([^)]*user_id/);
   });
 });

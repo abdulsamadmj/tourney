@@ -64,8 +64,9 @@ export function demoSaveLineup(matchId: string, teamId: string, body: unknown): 
   const { s, m } = sliceOf(matchId);
   if (teamId !== m.home_team_id && teamId !== m.away_team_id) throw new LocalDemoError(404, 'not_found', 'That team is not playing in this match.');
   if (!account.organiser) {
-    const team = s.teams.find(t => t.id === teamId);
-    if (!team || team.captain_user_id !== account.userId) throw new LocalDemoError(403, 'forbidden', 'You can only set your own team’s lineup.');
+    // A captain is a player (0021): the account's player is flagged on this team's squad.
+    const me = s.players.find(p => p.user_id === account.userId && p.is_captain);
+    if (!me || !s.teamMembers.some(m => m.team_id === teamId && m.player_id === me.id)) throw new LocalDemoError(403, 'forbidden', 'You can only set your own team’s lineup.');
     if (isLineupLocked(m.status)) throw new LocalDemoError(409, 'lineup_locked', 'This match is over: its lineups are locked.');
   }
   const squad = s.teamMembers.filter(tm => tm.team_id === teamId).map(tm => tm.player_id);

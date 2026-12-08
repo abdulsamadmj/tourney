@@ -28,7 +28,7 @@
  * use; it replaces any earlier unused link of that account and writes an audit row
  * (`user.recovery_link`). Opening <origin>/recover#<token> signs that organiser in once (audit
  * `user.recovery_login`) and lands on /account, where they connect a Google account. Organisers
- * only (never captains). Origin: the second argument, else https://tourney.samadmj4.workers.dev.
+ * only (never captains, players or referees: they have no profile). Origin: the second argument, else https://tourney.samadmj4.workers.dev.
  */
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -65,8 +65,8 @@ function platformSql(cmd: string | undefined, target: () => string, extra?: stri
        (SELECT group_concat(a.provider_id) FROM auth_accounts a WHERE a.user_id = u.id) AS methods,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'owner') AS owns,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'admin') AS co_admin_of
-  FROM auth_users u LEFT JOIN profiles p ON p.id = u.id
- WHERE COALESCE(p.role, 'admin') = 'admin'
+  FROM auth_users u JOIN profiles p ON p.id = u.id
+ WHERE p.role = 'admin'
  ORDER BY u.created_at DESC;`;
     case 'tournaments':
       return `SELECT t.slug, t.name, t.is_public, t.status, t.disabled_at, t.created_at, u.email AS owner,
@@ -92,7 +92,7 @@ ${auditUser('user.enable', e)}`;
     case 'make-platform-admin': {
       const e = q(target());
       return `UPDATE auth_users SET platform_role = 'admin', is_platform_admin = 1, updated_at = ${NOW}
- WHERE email = ${e} AND id NOT IN (SELECT id FROM profiles WHERE role = 'captain');
+ WHERE email = ${e} AND id IN (SELECT id FROM profiles WHERE role = 'admin');
 ${auditUser('user.platform_admin.grant', e, "platform_role = 'admin'")}`;
     }
     case 'revoke-platform-admin': {

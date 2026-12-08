@@ -9,6 +9,7 @@ import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { CsvImportDialog, type ImportKind } from '@/features/admin/import/CsvImportDialog';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import type { Auction } from '@/types/database.types';
+import { teamHasCaptain } from '@/lib/teamCaptain';
 
 interface Counts {
   teams: number;
@@ -97,7 +98,7 @@ export const SetupPage: React.FC = () => {
       ]);
       setCounts({
         teams: teams.length,
-        teamsWithCaptain: teams.filter((t) => t.captain_user_id).length,
+        teamsWithCaptain: teams.filter((t) => teamHasCaptain(t)).length,
         players: players.length,
         auction: auction?.status ?? null,
       });

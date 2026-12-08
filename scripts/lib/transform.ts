@@ -86,6 +86,34 @@ export function encodeRow(table: TableName, row: Row): Record<string, string | n
 }
 
 /**
+ * Captains as the old Supabase schema had them (a profiles row with role 'captain', named by
+ * teams.captain_user_id) have no place in D1 since migration 0021: a captain is only a player with
+ * players.is_captain, and only organisers have a profile (docs/design/CAPTAIN_AS_PLAYER.md). This
+ * drops the captain profiles (their auth users are then not migrated: no profile) and the teams'
+ * captain_user_id, with one warning each; the organiser makes each captain again from the Players
+ * page ("Make captain", which also makes their sign-in link). Player sign-in columns are cleared
+ * too (no account comes with them). Returns new tables; mutates nothing.
+ */
+export function dropLegacyCaptains(tables: Tables, warnings: Warning[]): Tables {
+  const out: Tables = { ...tables };
+  if (tables.profiles) {
+    out.profiles = tables.profiles.filter(p => {
+      if (p.role === 'admin' || p.role === undefined) return true;
+      warnings.push({ table: 'profiles', id: String(p.id), message: `${String(p.display_name ?? '')}: a captain account (role ${String(p.role)}) is not migrated; make the captain on the Players page` });
+      return false;
+    });
+  }
+  if (tables.teams) {
+    out.teams = tables.teams.map(({ captain_user_id, captain_player_id: _derived, ...t }) => {
+      if (captain_user_id) warnings.push({ table: 'teams', id: String(t.id), message: `captain_user_id ${String(captain_user_id)} dropped; make the captain on the Players page` });
+      return t;
+    });
+  }
+  if (tables.players) out.players = tables.players.map(({ user_id: _account, ...p }) => ('is_captain' in p ? { ...p, is_captain: false } : p));
+  return out;
+}
+
+/**
  * Null out (nullable) or drop (required) foreign keys pointing at rows that are not in
  * the export. Tables are processed parents-first, so dropping a parent also drops
  * children that require it. Mutates nothing; returns the cleaned tables.

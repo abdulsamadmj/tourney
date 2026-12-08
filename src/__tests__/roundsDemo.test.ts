@@ -33,11 +33,14 @@ async function errorOf(p: Promise<unknown>): Promise<Error & { code?: string; st
   throw new Error('expected a rejection');
 }
 
-/** A tournament with teams A (captained by CAPTAIN) and B, and `n` unsold players. */
+/**
+ * A tournament with teams A and B, and `n` unsold players. The demo captain (CAPTAIN) acts for
+ * whichever team the page shows, so A needs no captain player here (demo openPack checks the turn).
+ */
 async function setup(n: number, maxSquad = 10) {
   const settings = { min_squad_size: Math.min(5, maxSquad), max_squad_size: maxSquad };
   const t = (await dataService.createTournament({ name: `Rounds ${n}`, slug: `rounds-${n}-${maxSquad}`, settings })).tournament;
-  const a = await dataService.updateTeam((await dataService.createTeam({ tournament_id: t.id, name: 'A' })).id, { captain_user_id: CAPTAIN.userId });
+  const a = await dataService.createTeam({ tournament_id: t.id, name: 'A' });
   const b = await dataService.createTeam({ tournament_id: t.id, name: 'B' });
   const ids: string[] = [];
   for (let i = 0; i < n; i++) {

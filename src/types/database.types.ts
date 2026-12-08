@@ -86,16 +86,18 @@ export interface Profile {
   role: UserRole;
   phone: string | null;
   /**
-   * The tournament a captain account belongs to (migration 0005). Null for organisers.
+   * Captains: the tournament of their player (a captain has no stored profile since 0021; the
+   * Worker builds this one). Null for organisers and referees.
    * Optional because the Supabase backend has no such column.
    */
   tournament_id?: string | null;
   /**
-   * Captain accounts: the player this account signs in for (players.user_id, migration 0020), or
-   * null when it is not linked to a player. A linked captain's name and phone are the player's.
-   * Absent where the backend does not know it (Supabase, organiser accounts).
+   * Captains: the player this account signs in for (players.user_id). Captains have no stored
+   * profile (0021): the Worker builds this profile from the player. Absent for organisers.
    */
   player_id?: string | null;
+  /** Captain rows of GET /api/captains: the team they captain. */
+  team_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -108,7 +110,14 @@ export interface Team {
   logo_url: string | null;
   primary_color: string;
   secondary_color: string;
-  captain_user_id: string | null;
+  /**
+   * Derived, never stored (migration 0021: a captain is only a player with `is_captain`): the
+   * sign-in account of the team's captain player, or null (no captain, or a captain with no
+   * account yet). Use `captain_player_id` to ask "does the team have a captain".
+   */
+  captain_user_id?: string | null;
+  /** Derived, never stored: the squad player with `is_captain`, or null. Older backends omit it. */
+  captain_player_id?: string | null;
   status: 'active' | 'inactive' | 'disqualified';
   created_at: string;
   updated_at: string;
@@ -165,11 +174,11 @@ export interface Player {
    */
   phone?: string | null;
   /**
-   * Migration 0020 ("a captain is a player"): true while this player is a team's captain, i.e. their
-   * sign-in account (`user_id`) is that team's `captain_user_id`. Optional: older backends omit it.
+   * Migrations 0020/0021 ("a captain is a player"): true while this player captains the team of
+   * their squad. The only record of captaincy. Optional: older backends omit it.
    */
   is_captain?: boolean;
-  /** The player's captain sign-in account (kept when they stop being captain), or null. */
+  /** The player's sign-in account (captain or not; kept when they stop being captain), or null. */
   user_id?: string | null;
   created_at: string;
   updated_at: string;

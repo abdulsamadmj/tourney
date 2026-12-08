@@ -92,6 +92,14 @@ export const INITIAL_SETTINGS: TournamentSettings = {
  * Club badges: sample SVGs under public/samples/badges (square shield, wide wordmark, tall white
  * badge on transparent, opaque square). Two clubs have none, so the monogram fallback shows too.
  */
+/**
+ * The demo captain's sign-in account (AuthContext `?as=captain`). A captain is only a player
+ * (migration 0021): the seeded player Aiden Walker signs in with it and is flagged is_captain on
+ * Neon Strikers FC. Teams hold no captain field of their own.
+ */
+export const DEMO_CAPTAIN_ACCOUNT_ID = '00000000-0000-0000-0000-000000000001';
+export const DEMO_CAPTAIN_PLAYER_ID = 'e0000000-0000-0000-0001-000000000001';
+
 export const INITIAL_TEAMS: Team[] = [
   {
     id: 'b0000000-0000-0000-0000-000000000001',
@@ -101,7 +109,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: '/samples/badges/neon-strikers.svg',
     primary_color: '#10b981',
     secondary_color: '#064e3b',
-    captain_user_id: '00000000-0000-0000-0000-000000000001',
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -114,7 +121,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: '/samples/badges/red-titans.svg',
     primary_color: '#ef4444',
     secondary_color: '#7f1d1d',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -127,7 +133,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: '/samples/badges/blue-thunder.svg',
     primary_color: '#06b6d4',
     secondary_color: '#164e63',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -140,7 +145,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: '/samples/badges/golden-hawks.svg',
     primary_color: '#f59e0b',
     secondary_color: '#78350f',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -153,7 +157,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: null,
     primary_color: '#8b5cf6',
     secondary_color: '#4c1d95',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -166,7 +169,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: null,
     primary_color: '#f97316',
     secondary_color: '#7c2d12',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -180,7 +182,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: null,
     primary_color: '#64748b',
     secondary_color: '#1e293b',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -193,7 +194,6 @@ export const INITIAL_TEAMS: Team[] = [
     logo_url: null,
     primary_color: '#0ea5e9',
     secondary_color: '#0c4a6e',
-    captain_user_id: null,
     status: 'active',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -376,6 +376,8 @@ export const INITIAL_PLAYERS: Player[] = [
     stats: { pace: 85, shooting: 86, passing: 78, defense: 50, physical: 80 },
     notes: 'Captain of Neon Strikers FC.',
     registration_status: 'pre_registered',
+    is_captain: true,
+    user_id: DEMO_CAPTAIN_ACCOUNT_ID,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   },
@@ -727,7 +729,9 @@ export function demoSeedTables(): Record<string, Record<string, unknown>[]> {
     tournament_settings: rows([INITIAL_SETTINGS]),
     teams: rows(INITIAL_TEAMS),
     team_wallets: rows(Object.values(INITIAL_WALLETS)),
-    players: rows(INITIAL_PLAYERS),
+    // No sign-in accounts in the D1 demo seed, so no captain either (the database refuses a
+    // captain flag on insert; it is set after the squads, by the Captains page).
+    players: rows(INITIAL_PLAYERS).map(({ user_id: _u, ...p }) => ({ ...p, is_captain: false })),
     team_members: rows(INITIAL_TEAM_MEMBERS),
     auctions: rows([{ ...INITIAL_AUCTION, timer_started_at: now, started_at: now, updated_at: now }]),
     auction_players: rows(INITIAL_AUCTION_PLAYERS),

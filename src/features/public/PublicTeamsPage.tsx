@@ -11,6 +11,7 @@ import { Stat } from '@/components/ui/Stat';
 import { PlayerPhoto } from '@/components/ui/PlayerCard';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { walletLeft } from '@/features/auction/live/teamIdentity';
+import { teamHasCaptain } from '@/lib/teamCaptain';
 
 export const PublicTeamsPage: React.FC = () => {
   const path = useTournamentPath();
@@ -63,7 +64,7 @@ export const PublicTeamsPage: React.FC = () => {
                   <Crest team={team} size={64} />
                   <div className="min-w-0">
                     <h2 className="tf-display text-[26px] [[data-theme=matchday-press]_&]:text-[20px] leading-[0.95] line-clamp-2">{team.name}</h2>
-                    <p className="tf-label !text-[10px] mt-2">{team.captain_user_id ? 'Captain confirmed' : 'Captain to be named'}</p>
+                    <p className="tf-label !text-[10px] mt-2">{teamHasCaptain(team) ? 'Captain confirmed' : 'Captain to be named'}</p>
                   </div>
                 </div>
 
