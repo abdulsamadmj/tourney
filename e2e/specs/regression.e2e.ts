@@ -525,7 +525,17 @@ describe('automation and the unsold-player randomiser', () => {
       for (const c of captains) if (await c.page.getByTestId('final-squad-player').count()) return c.page;
       return null;
     }, 15_000);
-    const row = withSquad.getByTestId('final-squad-player').first();
+    // A bought / drawn player (the captain is on the squad too: a captain is a player, 0021).
+    const captainNames = new Set(ctx.prod.captains.map(c => c.name));
+    const rows = withSquad.getByTestId('final-squad-player');
+    let pick = 0;
+    for (let i = 0; i < (await rows.count()); i++) {
+      if (!captainNames.has(((await rows.nth(i).locator('p').first().textContent()) ?? '').trim())) {
+        pick = i;
+        break;
+      }
+    }
+    const row = rows.nth(pick);
     assert.equal(await row.getAttribute('aria-haspopup'), 'dialog');
     const rowName = ((await row.locator('p').first().textContent()) ?? '').trim();
     await row.click();

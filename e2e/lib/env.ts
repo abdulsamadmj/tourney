@@ -29,6 +29,12 @@ export interface ProdSeed {
   admin: { email: string; google: { sub: string; email: string } };
   captains: { name: string; team: string; token: string }[];
   players: string[];
+  /**
+   * Added in the 0020 shape before migration 0021 (lib/db.ts prod0020Sql): a pre-registered player
+   * on the first Sim team's squad with a phone and a player sign-in link (0019 player_accounts),
+   * and the first captain's account number. 0021 makes the player's login its players.user_id.
+   */
+  squadMate: { name: string; team: string; phone: string; token: string };
 }
 
 export interface E2EContext {

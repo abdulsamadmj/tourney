@@ -7,10 +7,12 @@
  *
  * 1. Builds the SPA twice (Cloudflare backend into dist/, public demo into dist-demo/).
  * 2. Creates a local D1 in a temp dir the way production got there: 0001-0004 by hand, a
- *    production-like seed (lib/db.ts), then `wrangler d1 migrations apply`: every later migration
- *    (0005 multi-tenant, 0006 auth platform, 0007 bring-your-own storage, 0008 Google-only) with
- *    their backfills; then the admin's linked Google account and Google switched on, as in
- *    production (Google is the only organiser sign-in).
+ *    production-like seed (lib/db.ts), 0005-0020 (recorded in d1_migrations, as production applied
+ *    them), the admin's linked Google account and Google switched on (Google is the only organiser
+ *    sign-in), what the 0019 / 0020 code added in production (lib/db.ts prod0020Sql: a squad player
+ *    with a phone and a player sign-in link, a captain's account number), then
+ *    `wrangler d1 migrations apply`: 0021 (captains are players only) and anything after. Every
+ *    spec runs against the database 0021 produced; the seeded captain links were made before it.
  * 3. Starts the fake Google and the fake S3 (lib/fakes.ts), `wrangler dev` (SPA + API, RATE_LIMITS
  *    off, Google pointed at the fake, the storage test loopback on) and `vite preview` of the demo build.
  * 4. Runs e2e/specs/*.e2e.ts (not *.spec.ts, so vitest never picks them up) with `node --test`, one file at a time.
@@ -24,7 +26,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { adminGoogleSql, applyByHand, execFile, migrate, prodSeedSql } from './lib/db.ts';
+import { MIGRATIONS, adminGoogleSql, applyByHand, applyRange, execFile, migrate, prod0020Sql, prodSeedSql } from './lib/db.ts';
 import { startFakeGoogle, startFakeS3 } from './lib/fakes.ts';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET } from '../worker/__tests__/http/fakeGoogle.ts';
 import { PORTS, RESERVED_PORTS, ROOT, VITE, WRANGLER, type E2EContext } from './lib/env.ts';
@@ -124,19 +126,22 @@ try {
     });
   }
 
-  log('local D1: 0001-0004 by hand, production-like seed, then wrangler d1 migrations apply (0005-)');
+  log('local D1: 0001-0004 by hand, production-like seed, 0005-0020, production data of 0019/0020, then wrangler d1 migrations apply (0021-)');
   applyByHand(persist, tmp, '0004_fresh_start.sql');
   const { sql, seed } = await prodSeedSql();
   const seedFile = join(tmp, 'prod-seed.sql');
   writeFileSync(seedFile, sql);
   execFile(persist, seedFile);
-  const applied = migrate(persist);
-  for (const m of ['0005_multi_tenant', '0006_auth_platform', '0007_byo_storage', '0008_google_only']) {
-    if (!applied.includes(m)) throw new Error(`${m} was not applied:\n${applied}`);
-  }
+  const last0020 = MIGRATIONS.filter(f => f < '0021').at(-1)!;
+  applyRange(persist, tmp, '0005_multi_tenant.sql', last0020);
   const googleFile = join(tmp, 'admin-google.sql');
   writeFileSync(googleFile, adminGoogleSql(seed));
   execFile(persist, googleFile);
+  const prodFile = join(tmp, 'prod-0020.sql');
+  writeFileSync(prodFile, await prod0020Sql(seed));
+  execFile(persist, prodFile);
+  const applied = migrate(persist);
+  if (!applied.includes('0021_players_only_captains')) throw new Error(`0021 was not applied:\n${applied}`);
 
   log(`starting the fake Google on ${PORTS.google} and the fake S3 on ${PORTS.s3}`);
   const google = await startFakeGoogle(PORTS.google);

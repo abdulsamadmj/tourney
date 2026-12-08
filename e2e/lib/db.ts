@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { makeInvite } from '../../worker/auth/invite.ts';
+import { makeInvite, sha256Hex } from '../../worker/auth/invite.ts';
 import { ROOT, WRANGLER, type ProdSeed } from './env.ts';
 
 const ENV = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: '1', NO_COLOR: '1' };
@@ -33,6 +33,12 @@ export function migrate(persist: string): string {
 /** Run a SQL file. */
 export function execFile(persist: string, file: string): void {
   wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--file', file]);
+}
+
+/** Rows of every statement of a SQL file (read-only files: preflight and checks). */
+export function queryFile<T = Record<string, unknown>>(persist: string, file: string): T[][] {
+  const out = wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--json', '--file', file]);
+  return (JSON.parse(out.slice(out.indexOf('['))) as { results: T[] }[]).map(r => r.results);
 }
 
 /** Rows of the last statement of `sql`. */
@@ -121,6 +127,7 @@ export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
     raw('auction_players', ['id', 'tournament_id', 'player_id', 'order_index', 'status', 'starting_bid'], [q(crypto.randomUUID()), T, q(playerId), String(i + 1), q('upcoming'), '50']);
   });
 
+  const mateToken = (await makeInvite(crypto.randomUUID(), now)).token;
   return {
     sql: lines.join('\n') + '\n',
     seed: {
@@ -129,8 +136,39 @@ export async function prodSeedSql(): Promise<{ sql: string; seed: ProdSeed }> {
       admin: { email: admin.email, google: { sub: 'google-sub-tourney-owner', email: 'owner.personal@gmail.example' } },
       captains,
       players,
+      squadMate: { name: 'Sim Squad Mate', team: teams[0].name, phone: '+447700900901', token: mateToken },
     },
   };
+}
+
+/**
+ * Production as of 0020 (2026-12-09), on top of prodSeedSql after 0005-0020: what the 0019 and 0020
+ * code added there before migration 0021, in their shape. A pre-registered player on the first Sim
+ * team's squad with a phone, and their player sign-in link (0019 player_accounts: a profile-less
+ * account) with an open session; the first captain's account number (profiles.phone). Run after
+ * 0020, before `wrangler d1 migrations apply` gives 0021.
+ */
+export async function prod0020Sql(seed: ProdSeed): Promise<string> {
+  const now = new Date();
+  const at = now.toISOString();
+  const later = new Date(now.getTime() + 20 * 86_400_000).toISOString();
+  const T = `(SELECT id FROM tournaments WHERE slug = ${q(seed.slug)})`;
+  const team = `(SELECT id FROM teams WHERE name = ${q(seed.squadMate.team)} AND tournament_id = ${T})`;
+  const mate = crypto.randomUUID();
+  const login = crypto.randomUUID();
+  const invite = crypto.randomUUID();
+  const tokenHash = await sha256Hex(seed.squadMate.token);
+  return `
+INSERT INTO players (id, tournament_id, full_name, position, registration_status, phone, created_at, updated_at)
+  VALUES (${q(mate)}, ${T}, ${q(seed.squadMate.name)}, 'DEF', 'pre_registered', ${q(seed.squadMate.phone)}, ${q(at)}, ${q(at)});
+INSERT INTO team_members (id, tournament_id, team_id, player_id, assignment_type, acquisition_price, assigned_at)
+  VALUES (${q(crypto.randomUUID())}, ${T}, ${team}, ${q(mate)}, 'pre_registered', 0, ${q(at)});
+INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (${q(login)}, ${q(`${login}@invite.invalid`)}, '!no-password', ${q(seed.squadMate.name)}, ${q(at)}, ${q(at)});
+INSERT INTO player_accounts (player_id, user_id, tournament_id, created_at) VALUES (${q(mate)}, ${q(login)}, ${T}, ${q(at)});
+INSERT INTO invites (id, user_id, token_hash, created_at, expires_at) VALUES (${q(invite)}, ${q(login)}, ${q(tokenHash)}, ${q(at)}, ${q(later)});
+INSERT INTO sessions (id, user_id, created_at, expires_at, last_seen_at, invite_id) VALUES (${q(`e2e-mate-${invite}`)}, ${q(login)}, ${q(at)}, ${q(later)}, ${q(at)}, ${q(invite)});
+UPDATE profiles SET phone = '+919876500001' WHERE role = 'captain' AND display_name = ${q(seed.captains[0].name)};
+`;
 }
 
 /**

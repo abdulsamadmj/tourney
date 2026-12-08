@@ -26,7 +26,7 @@ const RULES: Record<ImportKind, string[]> = {
   teams: [
     'name, primary_color, secondary_color (hex, e.g. #10b981) are required.',
     'short_code: optional, becomes the team slug (letters, digits, hyphens).',
-    'captain_name (+ optional captain_email) creates the captain and a private invite link.',
+    'captain_name makes that player the team captain (the same-name player on no team, or a new one) with a private sign-in link. captain_email is not kept.',
   ],
   players: [
     'full_name and position (GK, DEF, MID, FWD, ALL_ROUNDER) are required.',
@@ -34,6 +34,7 @@ const RULES: Record<ImportKind, string[]> = {
     'team (name or short code) only for pre_registered; starting_bid only for auction_pool.',
     'rating 40–99 (default 75); auction order follows the file.',
     `phone: optional; spaces and dashes are fine, 10 digits without a country code get +${DEFAULT_COUNTRY_CODE}. Only admins and the player's captain see it.`,
+    'A row named like a team captain updates that captain (no second player).',
   ],
 };
 
