@@ -1,7 +1,8 @@
 -- ============================================================================
 -- CHECKS after 0020_captain_is_player_backfill.sql (read-only, no phone numbers). Queries 1, 2 and 5
--- should return no rows. 3 and 4 are warnings the dry run already showed (a captain whose player is
--- not on their own squad). 6 lists the captain accounts left unlinked on purpose.
+-- should return no rows, and so should 7. 3 and 4 are warnings the dry run already showed (a captain
+-- whose player is not on their own squad). 6 lists the captain accounts left unlinked on purpose
+-- (referee accounts and player logins are not captain accounts and are not listed).
 --
 --   wrangler d1 execute tourney --remote --file migrations/backfill/0020_captain_is_player_checks.sql
 -- ============================================================================
@@ -42,4 +43,14 @@ SELECT 'unlinked_account' AS note, tr.name AS tournament, p.display_name AS capt
        (SELECT COUNT(*) FROM invites i WHERE i.user_id = p.id AND i.revoked_at IS NULL AND i.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) AS open_links
   FROM profiles p LEFT JOIN tournaments tr ON tr.id = p.tournament_id
  WHERE p.role = 'captain' AND NOT EXISTS (SELECT 1 FROM players pl WHERE pl.user_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
  ORDER BY tr.name, p.display_name;
+
+-- 7. One person, one account: a player with a captain account and a player login of their own
+--    (0019 player_accounts), or a referee account linked to a player. Should be empty.
+SELECT 'two_accounts' AS problem, tr.name AS tournament, pl.full_name AS player
+  FROM players pl JOIN tournaments tr ON tr.id = pl.tournament_id
+ WHERE pl.user_id IS NOT NULL
+   AND (EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.player_id = pl.id)
+        OR EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = pl.user_id));

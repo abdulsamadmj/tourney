@@ -11,6 +11,13 @@
  *         two same-name players (the one on the captain's team wins), a captain who is only in the
  *         auction pool, a captain whose only same-name player plays for another team.
  *
+ * With `matchday` (the accounts that came with 0017 and 0019, SpaceBar Cup had none on 2026-12-06):
+ *   - a referee account of the cup (kind 'captain', no tournament, no team) named like an unlinked
+ *     cup player ("Pool 1"): never linked, never given a player, not an orphan;
+ *   - a player login (0019 player_accounts) for Kiran's player, with an open link and a session:
+ *     merged into Kiran's captain account by the backfill;
+ *   - a player login for a squad player who captains nothing ("FC Barca squad 2"): left alone.
+ *
  * The tournaments, their settings and auctions must exist already (ids given). Names only: no real
  * phone numbers (the +4477009000xx range is reserved for fiction).
  */
@@ -19,6 +26,19 @@ export interface CaptainFixtureInput {
   cupAuctionId: string;
   edgeId: string;
   at?: string;
+  matchday?: boolean;
+}
+
+/** The `matchday` rows: referee and player-login account ids, and the login links / sessions. */
+export interface MatchdayFixture {
+  referee: string;
+  /** Kiran's player login (merged), its invite and session ids. */
+  kiranLogin: string;
+  kiranInvite: string;
+  kiranSession: string;
+  /** A squad player's login (kept), and its invite id. */
+  squadLogin: string;
+  squadInvite: string;
 }
 
 export interface CaptainFixture {
@@ -31,6 +51,7 @@ export interface CaptainFixture {
   players: Record<string, string>;
   dupOnTeam: string;
   dupInPool: string;
+  matchday: MatchdayFixture | null;
 }
 
 export const CUP_CAPTAINS: ReadonlyArray<{ team: string; captain: string; player: string }> = [
@@ -132,5 +153,30 @@ export function captainFixtureSql(input: CaptainFixtureInput): CaptainFixture {
   insert('auction_players', { id: uuid(), tournament_id: E, player_id: poolGuy, order_index: 1, status: 'upcoming', starting_bid: 50 });
   member(E, e1, player(E, 'Other Team Guy', 'pre_registered'), 'pre_registered');
 
-  return { sql: lines.join('\n'), captains, teams, players, dupOnTeam, dupInPool };
+  // ---- match day accounts (0017 referees, 0019 player logins)
+  let matchday: MatchdayFixture | null = null;
+  if (input.matchday) {
+    const far = new Date(base + 30 * 86_400_000).toISOString();
+    const referee = uuid();
+    let at = ts();
+    insert('auth_users', { id: referee, email: `${referee}@invite.invalid`, password_hash: '!no-password', name: 'Pool 1', created_at: at, updated_at: at });
+    insert('profiles', { id: referee, display_name: 'Pool 1', email: null, phone: null, role: 'captain', tournament_id: null, created_at: at, updated_at: at });
+    insert('tournament_referees', { tournament_id: C, user_id: referee, label: 'Pool 1', created_at: at });
+    const login = (playerName: string) => {
+      const id = uuid();
+      const invite = uuid();
+      at = ts();
+      insert('auth_users', { id, email: `${id}@invite.invalid`, password_hash: '!no-password', name: playerName, created_at: at, updated_at: at });
+      insert('player_accounts', { player_id: players[playerName], user_id: id, tournament_id: C, created_at: at });
+      insert('invites', { id: invite, user_id: id, token_hash: `fixture-${invite}`, created_at: at, expires_at: far });
+      return { id, invite };
+    };
+    const kiran = login('Kiran');
+    const kiranSession = `fixture-session-${uuid()}`;
+    insert('sessions', { id: kiranSession, user_id: kiran.id, created_at: at, expires_at: far, last_seen_at: at, invite_id: kiran.invite });
+    const squad = login('FC Barca squad 2');
+    matchday = { referee, kiranLogin: kiran.id, kiranInvite: kiran.invite, kiranSession, squadLogin: squad.id, squadInvite: squad.invite };
+  }
+
+  return { sql: lines.join('\n'), captains, teams, players, dupOnTeam, dupInPool, matchday };
 }

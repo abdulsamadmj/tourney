@@ -10,7 +10,7 @@
 -- 'player'); the only thing a player can write is their own players.photo_url
 -- (POST /api/player/photo, worker/routes/players.ts).
 --
--- Additive only: one new table, one trigger. Independent of 0012 (captains as players,
+-- Additive only: one new table, one trigger. Independent of 0020 (captains as players,
 -- players.is_captain), 0017 (match_live) and 0018 (lineups). Older code never reads it.
 -- ============================================================================
 

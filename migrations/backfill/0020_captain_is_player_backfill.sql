@@ -5,8 +5,11 @@
 --
 -- Run 0020_captain_is_player_dryrun.sql first (read-only) and review it. Then apply this file once:
 --   wrangler d1 execute tourney --remote --file migrations/backfill/0020_captain_is_player_backfill.sql
--- Idempotent: a second run changes nothing. Never deletes a row, never touches sales, wallets,
--- bids or existing squad rows. Captain accounts that captain no team are left unlinked.
+-- Idempotent: a second run changes nothing. Never touches sales, wallets, bids or existing squad
+-- rows. Captain accounts that captain no team, referee accounts and player logins are never linked.
+-- The only rows it deletes: the player_accounts rows (0019) of players it links to a captain
+-- account, after moving their links and sessions to that account (one person, one account; the
+-- 0019 trigger then removes the emptied profile-less login user).
 -- docs/design/CAPTAIN_AS_PLAYER.md has the rules, the checks and the rollback.
 -- ============================================================================
 
@@ -16,6 +19,7 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
@@ -24,6 +28,7 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
@@ -33,6 +38,7 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
@@ -44,6 +50,7 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
@@ -52,6 +59,7 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
@@ -61,10 +69,22 @@ UPDATE OR IGNORE players
       WHERE t.tournament_id = players.tournament_id
         AND lower(trim(p.display_name)) = lower(trim(players.full_name))
         AND NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
         AND (CASE WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) = t.id THEN '0' WHEN (SELECT m2.team_id FROM team_members m2 WHERE m2.player_id = players.id AND m2.tournament_id = players.tournament_id) IS NULL THEN '1' ELSE '2' END || players.created_at || '|' || players.id) = (SELECT MIN((CASE WHEN m.team_id = t.id THEN '0' WHEN m.team_id IS NULL THEN '1' ELSE '2' END || pl.created_at || '|' || pl.id))
               FROM players pl LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
               WHERE pl.tournament_id = t.tournament_id AND pl.user_id IS NULL AND lower(trim(pl.full_name)) = lower(trim(p.display_name)))
       ORDER BY t.created_at, t.id LIMIT 1) IS NOT NULL;
+
+-- 1c. One person, one account: a linked player's own player login (0019) is merged into the captain
+--     account: its links, then its sessions, move over; then its player_accounts row goes.
+UPDATE invites SET user_id = (SELECT pl.user_id FROM player_accounts a JOIN players pl ON pl.id = a.player_id WHERE a.user_id = invites.user_id)
+ WHERE user_id IN (SELECT a.user_id FROM player_accounts a JOIN players pl ON pl.id = a.player_id
+      WHERE pl.user_id IS NOT NULL AND pl.user_id <> a.user_id AND 1 = 1);
+UPDATE sessions SET user_id = (SELECT pl.user_id FROM player_accounts a JOIN players pl ON pl.id = a.player_id WHERE a.user_id = sessions.user_id)
+ WHERE user_id IN (SELECT a.user_id FROM player_accounts a JOIN players pl ON pl.id = a.player_id
+      WHERE pl.user_id IS NOT NULL AND pl.user_id <> a.user_id AND 1 = 1);
+DELETE FROM player_accounts
+ WHERE player_id IN (SELECT pl.id FROM players pl WHERE pl.user_id IS NOT NULL AND 1 = 1);
 
 -- 2. A team captain account with no player: a player row (id = the account id), pre-registered.
 INSERT INTO players (id, tournament_id, full_name, position, registration_status, phone, user_id, is_captain, created_at, updated_at)
@@ -73,6 +93,7 @@ SELECT p.id, t.tournament_id, trim(p.display_name), 'ALL_ROUNDER', 'pre_register
        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   FROM teams t JOIN profiles p ON p.id = t.captain_user_id AND p.role = 'captain'
  WHERE NOT EXISTS (SELECT 1 FROM players x WHERE x.user_id = p.id OR x.id = p.id)
+   AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id) AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
    AND t.id = (SELECT t2.id FROM teams t2 WHERE t2.captain_user_id = p.id ORDER BY t2.created_at, t2.id LIMIT 1)
    AND 1 = 1;
 

@@ -4,7 +4,9 @@
 --
 --   wrangler d1 execute tourney --remote --file migrations/backfill/0020_captain_is_player_dryrun.sql
 --
--- One row per captain account (profiles.role = 'captain'), what the backfill would do with it:
+-- One row per captain account (profiles.role = 'captain'; referee accounts of 0017
+-- tournament_referees and player logins of 0019 player_accounts are not captain accounts and are
+-- left out: the backfill never links them or makes a player for them), what the backfill would do:
 --   already_linked  a player already points at this account (nothing to do)
 --   link            the account captains a team, this same-name player gets linked (and flagged)
 --   create          the account captains a team but no player has its name: a player row is
@@ -16,6 +18,10 @@
 --   same_name_captains > 1: two team captain accounts share the name (the backfill links them in
 --                   creation order, check by hand)
 --   squad_full = 1 for a 'create' row: the new captain player takes the squad past max_squad_size
+--   player_login = 1 for a 'link' row: that player already has a player login (0019, Players page
+--                   link). One person, one account: the backfill moves its links (player_login_links
+--                   still open) and sessions (player_login_sessions) to the captain account, so they
+--                   keep working and sign in as the captain, then drops the login.
 -- ============================================================================
 
 -- 1. Per captain account.
@@ -26,6 +32,8 @@ WITH cap AS (
          (p.phone IS NOT NULL AND p.phone GLOB '+[1-9]*' AND length(p.phone) BETWEEN 9 AND 16 AND substr(p.phone, 2) NOT GLOB '*[^0-9]*') AS account_has_phone
     FROM profiles p
    WHERE p.role = 'captain'
+     AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = p.id)
+     AND NOT EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = p.id)
 ),
 keyed AS (
   -- The player the backfill would choose: same name, not linked, on the captain's team first, then
@@ -64,7 +72,12 @@ SELECT tr.name AS tournament,
        plan.same_name_captains,
        plan.same_name_players,
        CASE WHEN plan.linked_player_id IS NULL AND plan.team_id IS NOT NULL AND plan.match_player_id IS NULL
-             AND (SELECT COUNT(*) FROM team_members x WHERE x.team_id = plan.team_id) + 1 > COALESCE(st.max_squad_size, 999) THEN 1 ELSE 0 END AS squad_full
+             AND (SELECT COUNT(*) FROM team_members x WHERE x.team_id = plan.team_id) + 1 > COALESCE(st.max_squad_size, 999) THEN 1 ELSE 0 END AS squad_full,
+       CASE WHEN pl.id IS NULL OR plan.team_id IS NULL THEN 0 ELSE EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.player_id = pl.id) END AS player_login,
+       CASE WHEN pl.id IS NULL OR plan.team_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM invites i JOIN player_accounts pa ON pa.user_id = i.user_id
+             WHERE pa.player_id = pl.id AND i.revoked_at IS NULL AND i.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) END AS player_login_links,
+       CASE WHEN pl.id IS NULL OR plan.team_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM sessions s JOIN player_accounts pa ON pa.user_id = s.user_id
+             WHERE pa.player_id = pl.id AND s.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) END AS player_login_sessions
   FROM plan
   LEFT JOIN tournaments tr ON tr.id = plan.tournament_id
   LEFT JOIN tournament_settings st ON st.tournament_id = plan.tournament_id
@@ -74,15 +87,18 @@ SELECT tr.name AS tournament,
   LEFT JOIN teams pt ON pt.id = m.team_id
  ORDER BY tr.name, action, ct.name, plan.display_name;
 
--- 2. Per tournament: how many of each action, and the squad / sale / wallet / bid totals the
---    backfill must leave as they are, except squad_rows (+1 per 'create'). Run again after
---    applying and compare.
+-- 2. Per tournament: the squad / sale / wallet / bid totals the backfill must leave as they are,
+--    except squad_rows (+1 per 'create'), and player_logins (-1 per 'link' row with
+--    player_login = 1). referee_accounts is shown for reference: those accounts are never touched.
+--    Run again after applying and compare.
 SELECT tr.name AS tournament, tr.id AS tournament_id,
        (SELECT COUNT(*) FROM profiles p WHERE p.role = 'captain' AND p.tournament_id = tr.id) AS captain_accounts,
        (SELECT COUNT(*) FROM teams t WHERE t.tournament_id = tr.id AND t.captain_user_id IS NOT NULL) AS teams_with_captain,
        (SELECT COUNT(*) FROM players pl WHERE pl.tournament_id = tr.id) AS players,
        (SELECT COUNT(*) FROM players pl WHERE pl.tournament_id = tr.id AND pl.user_id IS NOT NULL) AS players_linked,
        (SELECT COUNT(*) FROM players pl WHERE pl.tournament_id = tr.id AND pl.is_captain = 1) AS players_flagged,
+       (SELECT COUNT(*) FROM player_accounts pa WHERE pa.tournament_id = tr.id) AS player_logins,
+       (SELECT COUNT(*) FROM tournament_referees r WHERE r.tournament_id = tr.id) AS referee_accounts,
        (SELECT COUNT(*) FROM team_members m WHERE m.tournament_id = tr.id) AS squad_rows,
        (SELECT COUNT(*) FROM auction_players a WHERE a.tournament_id = tr.id AND a.status = 'sold') AS sold,
        (SELECT COALESCE(SUM(w.spent_tokens), 0) FROM team_wallets w WHERE w.tournament_id = tr.id) AS spent_tokens,

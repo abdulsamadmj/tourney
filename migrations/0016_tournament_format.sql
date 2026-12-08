@@ -1,7 +1,7 @@
 -- ============================================================================
 -- Tournament format and live draws (docs/design/TOURNAMENT_FORMAT.md; types in
 -- src/lib/tournament/format/contract.ts). Additive only: new table, new nullable columns.
--- Safe on a live database with data; does not depend on 0012. Older code keeps working (it never
+-- Safe on a live database with data; does not depend on 0020 (captains as players). Older code keeps working (it never
 -- reads these columns, and a tournament without a tournament_flow row is at stage 'setup').
 --
 -- Notes:

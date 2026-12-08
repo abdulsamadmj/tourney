@@ -9,7 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { FLAGS_SQL, RECONCILE_SQL, STALE_FLAGS_SQL, captainBackfillSql } from '../db/captainLink';
+import { FLAGS_SQL, MERGE_LOGIN_SQL, RECONCILE_SQL, STALE_FLAGS_SQL, captainBackfillSql } from '../db/captainLink';
 import { CUP_CAPTAINS, PHONES, captainFixtureSql, type CaptainFixture } from './captainFixture';
 
 const ROOT = resolve(import.meta.dirname, '../..');
@@ -42,7 +42,7 @@ const CUP = 'db21484e-74c0-46f8-b38a-c2377f580d12';
 const EDGE = 'e0000000-0000-4000-8000-000000000002';
 const AUCTION = 'a0000000-0000-4000-8000-0000000000a1';
 
-function seeded(): { db: DatabaseSync; fx: CaptainFixture } {
+function seeded(o: { matchday?: boolean } = {}): { db: DatabaseSync; fx: CaptainFixture } {
   const db = freshDb();
   const at = '2026-12-05T09:00:00.000Z';
   db.exec(`
@@ -52,7 +52,7 @@ function seeded(): { db: DatabaseSync; fx: CaptainFixture } {
     INSERT INTO tournament_settings (id, tournament_id, max_squad_size, created_at, updated_at) VALUES ('s2', '${EDGE}', 12, '${at}', '${at}');
     INSERT INTO auctions (id, tournament_id, status, updated_at) VALUES ('${AUCTION}', '${CUP}', 'completed', '${at}');
   `);
-  const fx = captainFixtureSql({ cupId: CUP, cupAuctionId: AUCTION, edgeId: EDGE });
+  const fx = captainFixtureSql({ cupId: CUP, cupAuctionId: AUCTION, edgeId: EDGE, matchday: o.matchday });
   db.exec(fx.sql);
   return { db, fx };
 }
@@ -161,8 +161,8 @@ describe('backfill on a production-shaped fixture', () => {
     expect(after.players.filter(p => (p as Row).id !== nobodyId)).toEqual(before.players);
 
     // Checks: no errors; the captains not on their own squad are listed as warnings; the orphans as unlinked.
-    const [noPlayer, mismatch, twoCaptains, offSquad, crossLink, unlinked] = selectAll(db, readFileSync(CHECKS, 'utf8'));
-    expect([noPlayer, mismatch, crossLink]).toEqual([[], [], []]);
+    const [noPlayer, mismatch, twoCaptains, offSquad, crossLink, unlinked, twoAccounts] = selectAll(db, readFileSync(CHECKS, 'utf8'));
+    expect([noPlayer, mismatch, crossLink, twoAccounts]).toEqual([[], [], [], []]);
     expect(offSquad.map(r => r.player).sort()).toEqual(['Other Team Guy', 'Pool Guy']);
     // "Other Team Guy" captains Edge Four but plays for Edge One, next to Edge One's own captain.
     expect(twoCaptains).toEqual([{ problem: 'two_flagged_on_a_squad', tournament: 'Edge Cup', team: 'Edge One', flagged: 2 }]);
@@ -236,5 +236,104 @@ describe("the Worker's reconcile SQL", () => {
     const { db, fx } = seeded();
     runFile(db, readFileSync(BACKFILL, 'utf8'));
     expect(() => db.prepare('UPDATE players SET user_id = ? WHERE id = ?').run(fx.captains['Kiran'], fx.players['Pool 1'])).toThrow(/UNIQUE/);
+  });
+});
+
+describe('referee accounts (0017) and player logins (0019)', () => {
+  const one = (db: DatabaseSync, q: string, ...args: string[]) => db.prepare(q).get(...args) as Row | undefined;
+
+  it('dry run: referees are not captain accounts (no row, no orphan); a captain whose player has a login says so', () => {
+    const { db, fx } = seeded({ matchday: true });
+    const md = fx.matchday!;
+    const [detail, summary] = selectAll(db, readFileSync(DRYRUN, 'utf8'));
+    // Same plan as without them: 8 links, 2 orphans, and no row for the referee (no tournament, no team).
+    const cup = detail.filter(r => r.tournament === 'SpaceBar Cup');
+    expect(cup.filter(r => r.action === 'link')).toHaveLength(8);
+    expect(cup.filter(r => r.action === 'skip_orphan').map(r => r.captain).sort()).toEqual(['Aiwin Manuel Benny', 'Rahul Raj K']);
+    expect(detail.filter(r => r.tournament === null)).toEqual([]);
+    expect(detail.filter(r => r.captain === 'Pool 1')).toEqual([]);
+    // Kiran's player has a login with an open link and a session: the backfill merges it.
+    expect(cup.find(r => r.captain === 'Kiran')).toMatchObject({ action: 'link', player_login: 1, player_login_links: 1, player_login_sessions: 1 });
+    expect(cup.filter(r => r.player_login === 1).map(r => r.captain)).toEqual(['Kiran']);
+    expect(summary.find(r => r.tournament === 'SpaceBar Cup')).toMatchObject({ captain_accounts: 10, player_logins: 2, referee_accounts: 1 });
+    expect(md.referee).toBeTruthy();
+  });
+
+  it('backfill: the referee is untouched; the captain gets one account (the login merged in), other logins stay', () => {
+    const { db, fx } = seeded({ matchday: true });
+    const md = fx.matchday!;
+    const kiranCaptain = fx.captains['Kiran'];
+    runFile(db, readFileSync(BACKFILL, 'utf8'));
+
+    // Referee: still an account, still refereeing, no player linked to it, its same-name player untouched.
+    expect(one(db, 'SELECT role, tournament_id FROM profiles WHERE id = ?', md.referee)).toEqual({ role: 'captain', tournament_id: null });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM tournament_referees WHERE user_id = ?', md.referee)).toEqual({ n: 1 });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM players WHERE user_id = ? OR id = ?', md.referee, md.referee)).toEqual({ n: 0 });
+    expect(one(db, 'SELECT user_id, is_captain FROM players WHERE id = ?', fx.players['Pool 1'])).toEqual({ user_id: null, is_captain: 0 });
+
+    // Kiran: one account. The login's link and session now belong to the captain account (still
+    // valid, same ids), the login row and the emptied login user are gone, the captain account stays.
+    expect(one(db, 'SELECT user_id, is_captain FROM players WHERE id = ?', fx.players['Kiran'])).toEqual({ user_id: kiranCaptain, is_captain: 1 });
+    expect(one(db, 'SELECT user_id, revoked_at FROM invites WHERE id = ?', md.kiranInvite)).toEqual({ user_id: kiranCaptain, revoked_at: null });
+    expect(one(db, 'SELECT user_id, invite_id FROM sessions WHERE id = ?', md.kiranSession)).toEqual({ user_id: kiranCaptain, invite_id: md.kiranInvite });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM player_accounts WHERE player_id = ?', fx.players['Kiran'])).toEqual({ n: 0 });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM auth_users WHERE id = ?', md.kiranLogin)).toEqual({ n: 0 });
+    expect(one(db, 'SELECT role FROM profiles WHERE id = ?', kiranCaptain)).toEqual({ role: 'captain' });
+
+    // A player who captains nothing keeps their own login.
+    expect(one(db, 'SELECT user_id FROM player_accounts WHERE player_id = ?', fx.players['FC Barca squad 2'])).toEqual({ user_id: md.squadLogin });
+    expect(one(db, 'SELECT user_id FROM invites WHERE id = ?', md.squadInvite)).toEqual({ user_id: md.squadLogin });
+    expect(one(db, 'SELECT user_id FROM players WHERE id = ?', fx.players['FC Barca squad 2'])).toEqual({ user_id: null });
+
+    // Checks: no errors, no two-account player, and the orphans are still only the two captains.
+    const [noPlayer, mismatch, , , crossLink, unlinked, twoAccounts] = selectAll(db, readFileSync(CHECKS, 'utf8'));
+    expect([noPlayer, mismatch, crossLink, twoAccounts]).toEqual([[], [], [], []]);
+    expect(unlinked.map(r => r.captain).sort()).toEqual(['Aiwin Manuel Benny', 'Rahul Raj K']);
+
+    // Idempotent with them too.
+    const snap = () => db.prepare('SELECT id, user_id, is_captain FROM players ORDER BY id').all().concat(db.prepare('SELECT id, user_id FROM invites ORDER BY id').all(), db.prepare('SELECT * FROM player_accounts ORDER BY player_id').all());
+    const once = snap();
+    runFile(db, readFileSync(BACKFILL, 'utf8'));
+    expect(snap()).toEqual(once);
+  });
+
+  it("the Worker's reconcile merges a linked player's login the same way", () => {
+    const { db, fx } = seeded({ matchday: true });
+    const md = fx.matchday!;
+    for (const q of RECONCILE_SQL) db.prepare(q).run(CUP);
+    expect(one(db, 'SELECT user_id FROM players WHERE id = ?', fx.players['Kiran'])).toEqual({ user_id: fx.captains['Kiran'] });
+    expect(one(db, 'SELECT user_id FROM invites WHERE id = ?', md.kiranInvite)).toEqual({ user_id: fx.captains['Kiran'] });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM player_accounts WHERE user_id = ?', md.kiranLogin)).toEqual({ n: 0 });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM player_accounts WHERE user_id = ?', md.squadLogin)).toEqual({ n: 1 });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM players WHERE user_id = ?', md.referee)).toEqual({ n: 0 });
+  });
+
+  it('a referee account that somehow captains a team is still never linked nor given a player', () => {
+    const { db, fx } = seeded({ matchday: true });
+    const md = fx.matchday!;
+    // Not possible through the API (a team captain must be a captain of the tournament), forced here.
+    db.prepare('UPDATE teams SET captain_user_id = ? WHERE id = ?').run(md.referee, fx.teams['Edge Two']);
+    runFile(db, readFileSync(BACKFILL, 'utf8'));
+    expect(one(db, 'SELECT COUNT(*) AS n FROM players WHERE user_id = ? OR id = ?', md.referee, md.referee)).toEqual({ n: 0 });
+  });
+
+  it('converting a login into the captain account: the 0019 trigger keeps the account (it has a profile)', () => {
+    const { db, fx } = seeded({ matchday: true });
+    const md = fx.matchday!;
+    const squadPlayer = fx.players['FC Barca squad 2'];
+    // As captains.ts does: a captain profile for the login's own user, the player points at it, the team too.
+    db.exec(`INSERT INTO profiles (id, display_name, role, tournament_id, created_at, updated_at) VALUES ('${md.squadLogin}', 'FC Barca squad 2', 'captain', '${CUP}', 'x', 'x')`);
+    db.prepare('UPDATE players SET user_id = ? WHERE id = ?').run(md.squadLogin, squadPlayer);
+    db.prepare('UPDATE teams SET captain_user_id = ? WHERE id = ?').run(md.squadLogin, fx.teams['FC Barca']);
+    for (const q of MERGE_LOGIN_SQL) db.prepare(q).run(CUP);
+    db.prepare(FLAGS_SQL).run(CUP);
+    expect(one(db, 'SELECT COUNT(*) AS n FROM player_accounts WHERE player_id = ?', squadPlayer)).toEqual({ n: 0 });
+    expect(one(db, 'SELECT COUNT(*) AS n FROM auth_users WHERE id = ?', md.squadLogin)).toEqual({ n: 1 });
+    expect(one(db, 'SELECT user_id, revoked_at FROM invites WHERE id = ?', md.squadInvite)).toEqual({ user_id: md.squadLogin, revoked_at: null });
+    expect(one(db, 'SELECT is_captain FROM players WHERE id = ?', squadPlayer)).toEqual({ is_captain: 1 });
+    // Deleting the player later never removes the captain account either.
+    db.prepare('DELETE FROM team_members WHERE player_id = ?').run(squadPlayer);
+    db.prepare('DELETE FROM players WHERE id = ?').run(squadPlayer);
+    expect(one(db, 'SELECT COUNT(*) AS n FROM auth_users WHERE id = ?', md.squadLogin)).toEqual({ n: 1 });
   });
 });
