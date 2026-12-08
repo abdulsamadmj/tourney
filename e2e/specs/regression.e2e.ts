@@ -525,8 +525,9 @@ describe('automation and the unsold-player randomiser', () => {
       for (const c of captains) if (await c.page.getByTestId('final-squad-player').count()) return c.page;
       return null;
     }, 15_000);
-    // A bought / drawn player (the captain is on the squad too: a captain is a player, 0021).
-    const captainNames = new Set(ctx.prod.captains.map(c => c.name));
+    // A bought / drawn player: not the captain (on the squad too: a captain is a player, 0021) nor
+    // the squad player registered before the auction (lib/db.ts prod0020Sql).
+    const captainNames = new Set([...ctx.prod.captains.map(c => c.name), ctx.prod.squadMate.name]);
     const rows = withSquad.getByTestId('final-squad-player');
     let pick = 0;
     for (let i = 0; i < (await rows.count()); i++) {
