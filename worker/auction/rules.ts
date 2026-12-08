@@ -39,6 +39,7 @@ export interface BidSettings {
 export interface TeamState {
   id: string;
   tournament_id: string;
+  /** The sign-in account of the team's captain: its flagged player's players.user_id (0021), or null. */
   captain_user_id: string | null;
 }
 

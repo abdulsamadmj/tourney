@@ -16,14 +16,15 @@ import {
   createSession,
   destroyOrganiserSession,
   destroySession,
-  findPlayerLink,
   sessionCookie,
   ttlDays,
 } from '../auth/session';
-import { playerLanding, playerSessionInfo } from './players';
+import { ACCOUNT_PERSON_COLUMNS, ACCOUNT_PERSON_JOIN, accountKind, type AccountPersonRow } from '../db/captains';
+import { playerSessionInfo } from './players';
 import { SETTINGS_SQL, getSettings, parseSettingRows, signupModeVar, stricterMode } from '../platform/settings';
 import type { PlatformSettings } from '../../src/types/platform';
 import type { AppConfig, Membership, SessionPayload } from '../../src/types/tenancy';
+import type { Profile } from '../../src/types/database.types';
 import type { Ctx } from '../context';
 import { findCaptainTeam, getProfile } from '../db/queries';
 import { HttpError, badRequest, json, readJson } from '../http';
@@ -70,26 +71,29 @@ export async function signedOutPayload(c: Ctx): Promise<SessionPayload> {
 /**
  * Session payload for /api/auth/me, /login, /signup and /invite: profile, captain team and
  * tournament, memberships (owner first, then newest) and the platform config.
+ *
+ * Only organisers have a profile row. A captain, a player and a referee are worked out from the
+ * person behind the account (0021, docs/design/CAPTAIN_AS_PLAYER.md); the SPA still reads a captain
+ * or referee session through `profile`, so one is built for them here (never stored):
+ *   captain   profile {role 'captain', the player's name, photo, phone, tournament, player_id},
+ *             captainTeam (their squad's team), captainTournament, player;
+ *   player    no profile, player (a former captain too: their link still signs them in, as a player);
+ *   referee   profile {role 'captain', no tournament, the referee label}, refereeTournaments
+ *             (the SPA's referee check, unchanged since 0017).
  */
 export async function sessionPayload(c: Ctx, userId: string, email: string): Promise<SessionPayload> {
   const db = c.env.DB;
-  const [profile, captainTeam, extra] = await Promise.all([
-    getProfile(db, userId),
-    findCaptainTeam(db, userId),
+  const [extra, profileRow] = await Promise.all([
     db.batch([
       db
         .prepare(
-          `SELECT u.email_verified, u.platform_role, u.image, a.id AS google_id, a.email AS google_email
+          `SELECT u.email_verified, u.platform_role, u.image, u.created_at, u.updated_at, a.id AS google_id, a.email AS google_email,
+                  ${ACCOUNT_PERSON_COLUMNS}, lp.photo_url AS player_photo, lp.phone AS player_phone
              FROM auth_users u
+             ${ACCOUNT_PERSON_JOIN}
              LEFT JOIN auth_accounts a ON a.user_id = u.id AND a.provider_id = 'google'
             WHERE u.id = ?
             ORDER BY a.updated_at DESC LIMIT 1`,
-        )
-        .bind(userId),
-      db
-        .prepare(
-          `SELECT t.id, t.slug, t.name FROM profiles p JOIN tournaments t ON t.id = p.tournament_id
-            WHERE p.id = ? AND p.role = 'captain'`,
         )
         .bind(userId),
       db
@@ -102,24 +106,28 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
         .bind(userId),
       db.prepare(SETTINGS_SQL),
     ]),
+    getProfile(db, userId),
   ]);
-  const settings = parseSettingRows((extra[3].results ?? []) as { key: string; value: string }[]);
-  const user = (extra[0].results[0] ?? null) as {
-    email_verified: number;
-    platform_role: string;
-    image: string | null;
-    google_id: string | null;
-    google_email: string | null;
-  } | null;
-  const captainTournament = (extra[1].results[0] ?? null) as { id: string; slug: string; name: string } | null;
-  const isCaptain = profile?.role === 'captain';
-  // A profile-less invite-link account is a player (0019): who they are, for the player home. A
-  // captain account linked to a player (0020: a captain is a player) is that player too.
-  const player = profile ? (isCaptain ? await playerSessionInfo(db, userId, 'captain') : null) : await playerSessionInfo(db, userId);
-  // A referee account (kind 'captain' without a tournament, 0017): its tournaments. Asked only for
-  // such accounts, so nobody else's session depends on the referee table.
+  const settings = parseSettingRows((extra[2].results ?? []) as { key: string; value: string }[]);
+  const user = (extra[0].results[0] ?? null) as
+    | (AccountPersonRow & {
+        email_verified: number;
+        platform_role: string;
+        image: string | null;
+        created_at: string;
+        updated_at: string;
+        google_id: string | null;
+        google_email: string | null;
+        player_photo: string | null;
+        player_phone: string | null;
+      })
+    | null;
+  const kind = profileRow || !user ? null : accountKind(user);
+  const player = kind === 'captain' || kind === 'player' ? await playerSessionInfo(db, userId) : null;
+  const captainTeam = kind === 'captain' ? await findCaptainTeam(db, userId) : null;
+  const captainTournament = kind === 'captain' && player ? player.tournament : null;
   const refereeTournaments =
-    isCaptain && !captainTournament
+    kind === 'referee'
       ? ((
           await db
             .prepare(
@@ -130,6 +138,26 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
             .all<{ id: string; slug: string; name: string }>()
         ).results ?? [])
       : [];
+  const at = user?.created_at ?? new Date(0).toISOString();
+  const built = (display_name: string, more: Partial<Profile>): Profile => ({
+    id: userId,
+    display_name,
+    email: null,
+    avatar_url: null,
+    role: 'captain',
+    phone: null,
+    tournament_id: null,
+    created_at: at,
+    updated_at: user?.updated_at ?? at,
+    ...more,
+  });
+  const profile: Profile | null =
+    profileRow ??
+    (kind === 'captain' && player
+      ? built(player.full_name, { avatar_url: user?.player_photo ?? null, phone: user?.player_phone ?? null, tournament_id: player.tournament.id, player_id: player.player_id })
+      : kind === 'referee'
+        ? built(user?.referee_label ?? 'Referee', {})
+        : null);
   return {
     user: {
       id: userId,
@@ -144,9 +172,9 @@ export async function sessionPayload(c: Ctx, userId: string, email: string): Pro
         ? { by_email: c.session.impersonatorEmail ?? '', expires_at: c.session.expiresAt }
         : null,
     profile,
-    captainTeam: isCaptain ? captainTeam : null,
-    captainTournament: isCaptain ? captainTournament : null,
-    memberships: isCaptain || player ? [] : (extra[2].results as unknown as Membership[]),
+    captainTeam,
+    captainTournament,
+    memberships: profileRow ? (extra[1].results as unknown as Membership[]) : [],
     config: buildAppConfig(c, settings),
     player,
     ...(refereeTournaments.length ? { refereeTournaments } : {}),
@@ -234,32 +262,31 @@ export async function invite(c: Ctx): Promise<Response> {
   const row = isInviteToken(token)
     ? await db
         .prepare(
-          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role,
-                  t.slug AS tournament_slug,
-                  EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = t.id AND a.status = 'active') AS auction_live,
-                  (p.role = 'captain' AND NOT EXISTS (SELECT 1 FROM teams ct WHERE ct.captain_user_id = u.id)
-                     AND EXISTS (SELECT 1 FROM players lp WHERE lp.user_id = u.id AND lp.tournament_id = t.id)) AS player_only_captain
+          `SELECT i.id, i.user_id, i.expires_at, i.revoked_at, u.email, u.disabled, p.role, ${ACCOUNT_PERSON_COLUMNS},
+                  (SELECT t.slug FROM tournaments t WHERE t.id = lp.tournament_id) AS tournament_slug,
+                  EXISTS (SELECT 1 FROM auctions a WHERE a.tournament_id = lp.tournament_id AND a.status = 'active') AS auction_live
              FROM invites i JOIN auth_users u ON u.id = i.user_id LEFT JOIN profiles p ON p.id = u.id
-             LEFT JOIN tournaments t ON t.id = p.tournament_id
+             ${ACCOUNT_PERSON_JOIN}
             WHERE i.token_hash = ?`,
         )
         .bind(await hashInviteToken(token))
-        .first<{
-          id: string;
-          user_id: string;
-          expires_at: string;
-          revoked_at: string | null;
-          email: string;
-          disabled: number;
-          role: string | null;
-          tournament_slug: string | null;
-          auction_live: number;
-          player_only_captain: number | null;
-        }>()
+        .first<
+          AccountPersonRow & {
+            id: string;
+            user_id: string;
+            expires_at: string;
+            revoked_at: string | null;
+            email: string;
+            disabled: number;
+            role: string | null;
+            tournament_slug: string | null;
+            auction_live: number;
+          }
+        >()
     : null;
-  // No profile: a player link (0019 player_accounts), or nothing usable.
-  const player = row && !row.role ? await findPlayerLink(db, row.user_id) : null;
-  const state = !row || row.disabled === 1 || (!row.role && !player) ? 'invalid' : inviteState(row, Date.now());
+  // Who the link is for: an organiser (profile), or the person behind the account (0021).
+  const kind = row && !row.role ? accountKind(row) : null;
+  const state = !row || row.disabled === 1 || (!row.role && !kind) ? 'invalid' : inviteState(row, Date.now());
   if (!row || state !== 'active') {
     await db.prepare('INSERT INTO login_attempts (email, ip, attempted_at) VALUES (?, ?, ?)').bind(INVITE_FAIL_KEY, ip, new Date().toISOString()).run();
     throw new HttpError(401, INVITE_ERRORS[state === 'active' ? 'invalid' : state], `invite_${state === 'active' ? 'invalid' : state}`);
@@ -278,7 +305,7 @@ export async function invite(c: Ctx): Promise<Response> {
   const cookies = withCookies({ 'set-cookie': cookie }, clearOrganiserCookies(c.request));
   // A referee link (0017): the referee console of the referee's tournament.
   const refereeSlug =
-    row.role === 'captain' && !row.tournament_slug
+    kind === 'referee'
       ? ((await db
           .prepare(
             `SELECT t.slug FROM tournament_referees r JOIN tournaments t ON t.id = r.tournament_id
@@ -287,14 +314,13 @@ export async function invite(c: Ctx): Promise<Response> {
           .bind(row.user_id)
           .first<{ slug: string }>())?.slug ?? null)
       : null;
-  // A captain account that captains no team any more but is a player (0020): their player page.
-  const redirect = player
-    ? await playerLanding(db, player.tournament_id)
-    : row.player_only_captain === 1 && row.tournament_slug
+  // A player who captains nothing (a former captain too): their player page.
+  const redirect =
+    kind === 'player' && row.tournament_slug
       ? `/t/${encodeURIComponent(row.tournament_slug)}/me`
       : refereeSlug
-      ? `/t/${encodeURIComponent(refereeSlug)}/referee`
-      : inviteLanding(row.role ?? undefined, row.tournament_slug, row.auction_live === 1);
+        ? `/t/${encodeURIComponent(refereeSlug)}/referee`
+        : inviteLanding(row.role ?? kind ?? undefined, row.tournament_slug, row.auction_live === 1);
   if (isForm) {
     cookies.set('location', redirect);
     cookies.set('cache-control', 'no-store');

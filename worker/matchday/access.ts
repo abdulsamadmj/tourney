@@ -1,9 +1,9 @@
 /**
  * Who may run a match (docs/design/MATCHDAY.md, roles): the tournament's owner, its co-admins,
  * platform admins, and its active referees (tournament_referees, 0017). A referee account is an
- * auth user with a profiles row of kind 'captain' and NO tournament, so every other check in the app
- * (tournamentRole, scopedActor, captain routes, admin routes) gives it nothing; only the routes that
- * call these helpers let it in.
+ * auth user with no profile and no player (0021), Actor role 'referee', so every other check in the
+ * app (tournamentRole, scopedActor, captain routes, admin routes) gives it nothing; only the routes
+ * that call these helpers let it in.
  */
 import type { Tournament } from '../../src/types/database.types';
 import { blockedByDisable, roleAtLeast, tournamentRole, viewError, type Ctx } from '../context';
@@ -21,10 +21,9 @@ export async function isReferee(db: D1Database, userId: string, tournamentId: st
   return !!row;
 }
 
-/** A referee-shaped account: kind 'captain' without a captain tournament (organisers and captains never are). */
+/** A referee account (Actor role 'referee': in tournament_referees, no profile, no player). */
 export function mayBeReferee(c: Ctx): boolean {
-  const a = c.session?.actor;
-  return !!a && a.role === 'captain' && !a.captainTournamentId;
+  return c.session?.actor.role === 'referee';
 }
 
 /** The session's match-control role in a tournament, or null. One D1 read for non-admins. */

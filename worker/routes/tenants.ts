@@ -328,7 +328,17 @@ export async function deleteTournament(c: Ctx, tournamentId: string, opts: Delet
       ]
     : [];
   const [captains] = await db.batch([
-    db.prepare(`DELETE FROM auth_users WHERE id IN (SELECT id FROM profiles WHERE role = 'captain' AND tournament_id = ?)`).bind(tournamentId),
+    // The tournament's sign-in accounts: its players' (captains included) and its referees' (unless
+    // they referee another tournament). Never an organiser (profile) or a platform admin.
+    db
+      .prepare(
+        `DELETE FROM auth_users
+          WHERE platform_role <> 'admin' AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.id = auth_users.id)
+            AND (id IN (SELECT user_id FROM players WHERE tournament_id = ?1 AND user_id IS NOT NULL)
+                 OR (id IN (SELECT user_id FROM tournament_referees WHERE tournament_id = ?1)
+                     AND NOT EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = auth_users.id AND r.tournament_id <> ?1)))`,
+      )
+      .bind(tournamentId),
     ...handOver,
     db.prepare('DELETE FROM tournaments WHERE id = ?').bind(tournamentId),
     ...(opts.extra?.(t) ?? []),

@@ -4,7 +4,8 @@
  *   organiser  created by the auth engine (Google sign-in, a recovery link, "view as"); row in
  *              `auth_sessions` (raw 32-char token); cookie `tf.session_token` (`__Secure-` on
  *              https) = token + '.' + base64(HMAC-SHA256(BETTER_AUTH_SECRET, token)), SameSite=Lax.
- *   legacy     captains (invite links) and organiser sessions opened before phase 2; row in
+ *   legacy     invite links (captains, players, referees: the person behind the account, 0021) and
+ *              organiser sessions opened before phase 2; row in
  *              `sessions` (SHA-256 of the token); cookie `tf_session`, SameSite=Strict.
  *
  * loadSession reads either with ONE SQL query of our own: the engine never runs on a normal API
@@ -12,6 +13,7 @@
  */
 import type { UserRole } from '../../src/types/database.types';
 import type { TournamentRole } from '../../src/types/tenancy';
+import { ACCOUNT_PERSON_COLUMNS, ACCOUNT_PERSON_JOIN, accountKind, type AccountPersonRow } from '../db/captains';
 import { isPlaceholderEmail, randomToken, sha256Hex } from './invite';
 
 export { sha256Hex };
@@ -23,33 +25,38 @@ export const BA_COOKIE = 'tf.session_token';
 export const BA_COOKIE_SECURE = `__Secure-${BA_COOKIE}`;
 
 /**
- * Account kind: profiles.role, or 'player' for a player account (0019 player_accounts: an auth user
- * with no profile, linked to one players row). 'player' matches no `role === 'admin' | 'captain'`
- * check anywhere, so it grants nothing beyond worker/routes/players.ts.
+ * Account kind. 'admin': an organiser account (a profiles row; only organisers have one). The others
+ * have no profile and are worked out from the person behind the account (0021,
+ * docs/design/CAPTAIN_AS_PLAYER.md): 'captain' when the account's player (players.user_id) is
+ * flagged is_captain on a squad, 'player' for any other linked player (a former captain too),
+ * 'referee' for an account in tournament_referees (0017). 'player' and 'referee' match no
+ * `role === 'admin' | 'captain'` check anywhere, so they grant nothing beyond their own routes.
  */
-export type ActorRole = UserRole | 'player';
+export type ActorRole = UserRole | 'player' | 'referee';
 
 export interface Actor {
   userId: string;
   email: string;
-  /** Account kind (profiles.role, or 'player'). NOT an authorisation decision outside scopedActor(). */
+  /** Account kind (see ActorRole). NOT an authorisation decision outside scopedActor(). */
   role: ActorRole;
   displayName: string;
   /** auth_users.platform_role === 'admin': acts as owner of every tournament, opens /platform. */
   isPlatformAdmin: boolean;
   /** tournament id -> role, from tournament_members. Empty for captains. */
   memberships: Record<string, TournamentRole>;
-  /** profiles.tournament_id; set for captain accounts only. */
+  /** Captains only: the tournament of the captain's player (players.tournament_id). */
   captainTournamentId: string | null;
+  /** Captains only: the team they captain (their squad; players.is_captain). */
+  captainTeamId?: string | null;
   /**
    * Tournaments among the actor's memberships / captain tournament that the platform disabled
    * (tournaments.disabled_at). context.ts answers 403 tournament_disabled for them.
    */
   disabledTournaments?: string[];
   /**
-   * The players row this account is, and its tournament: a player account's (0019 player_accounts),
-   * or a captain account's linked player (0020 players.user_id: a captain is a player). Only
-   * POST /api/player/photo reads it (their own photo); it grants nothing else.
+   * The players row this account is (players.user_id), and its tournament: set for captains and
+   * players. POST /api/player/photo reads it (their own photo), isPlayerOf (read access to a private
+   * tournament); it grants nothing else.
    */
   player?: { playerId: string; tournamentId: string } | null;
 }
@@ -244,10 +251,9 @@ interface ActorRow {
   disabled_until: string | null;
   name: string;
   platform_role: string;
-  /** Null when the profile row is missing (a partial write; loadSession self-heals it). */
-  role: UserRole | null;
+  /** 'admin' for an organiser; null without a profile (captains, players, referees, or a partial write). */
+  role: 'admin' | null;
   display_name: string | null;
-  captain_tournament_id: string | null;
   /** JSON object tournament id -> role (json_group_object). */
   memberships: string | null;
   /** JSON array of disabled tournament ids. */
@@ -265,7 +271,7 @@ export function parseIdList(raw: string | null | undefined): string[] {
   }
 }
 
-interface OrganiserRow extends ActorRow {
+interface OrganiserRow extends ActorRow, AccountPersonRow {
   id: string;
   expires_at: string;
   updated_at: string;
@@ -273,21 +279,24 @@ interface OrganiserRow extends ActorRow {
   impersonator_email: string | null;
 }
 
-interface LegacyRow extends ActorRow {
+interface LegacyRow extends ActorRow, AccountPersonRow {
   id: string;
   expires_at: string;
   last_seen_at: string;
-  /** Captain accounts: the player linked to the account (0020 players.user_id), or null. */
-  linked_player_id: string | null;
-  linked_player_tournament_id: string | null;
 }
 
 const ACTOR_COLUMNS = `u.id AS user_id, u.email, u.disabled, u.disabled_until, u.name, u.platform_role,
-            p.role, p.display_name, p.tournament_id AS captain_tournament_id,
+            p.role, p.display_name,
             (SELECT json_group_object(m.tournament_id, m.role) FROM tournament_members m WHERE m.user_id = u.id) AS memberships,
             (SELECT json_group_array(t.id) FROM tournaments t
               WHERE t.disabled_at IS NOT NULL
-                AND (t.id = p.tournament_id OR t.id IN (SELECT m2.tournament_id FROM tournament_members m2 WHERE m2.user_id = u.id))) AS disabled_tournaments`;
+                AND t.id IN (SELECT m2.tournament_id FROM tournament_members m2 WHERE m2.user_id = u.id)) AS disabled_tournaments,
+            ${ACCOUNT_PERSON_COLUMNS}`;
+
+/** The account is a person's sign-in (a player, captain or not) or a referee's: never an organiser. */
+export function isPersonAccount(row: Pick<AccountPersonRow, 'player_id' | 'is_referee'>): boolean {
+  return !!row.player_id || row.is_referee === 1;
+}
 
 function toActor(row: ActorRow, role: ActorRole, displayName: string): Actor {
   return {
@@ -297,9 +306,27 @@ function toActor(row: ActorRow, role: ActorRole, displayName: string): Actor {
     displayName,
     isPlatformAdmin: row.platform_role === 'admin',
     memberships: role === 'admin' ? parseMemberships(row.memberships) : {},
-    captainTournamentId: role === 'captain' ? (row.captain_tournament_id ?? null) : null,
+    captainTournamentId: null,
     disabledTournaments: parseIdList(row.disabled_tournaments),
   };
+}
+
+/**
+ * The Actor of a profile-less account (0021): the player behind it, captain or not, or a referee.
+ * Null when it is neither (it cannot sign in).
+ */
+function personActor(row: ActorRow & AccountPersonRow): Actor | null {
+  const kind = accountKind(row);
+  if (!kind) return null;
+  if (kind === 'referee') return { ...toActor(row, 'referee', row.referee_label ?? 'Referee'), disabledTournaments: [] };
+  const actor = toActor(row, kind, row.player_name ?? '');
+  actor.player = { playerId: row.player_id!, tournamentId: row.player_tournament_id! };
+  actor.disabledTournaments = row.player_tournament_disabled ? [row.player_tournament_id!] : [];
+  if (kind === 'captain') {
+    actor.captainTournamentId = row.player_tournament_id;
+    actor.captainTeamId = row.player_team_id;
+  }
+  return actor;
 }
 
 function later(ctx: ExecutionContext | undefined, p: Promise<unknown>): Promise<unknown> | undefined {
@@ -332,15 +359,16 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
        FROM auth_sessions s
        JOIN auth_users u ON u.id = s.user_id
        LEFT JOIN profiles p ON p.id = u.id
+       ${ACCOUNT_PERSON_JOIN}
       WHERE s.token = ?`,
   )
     .bind(token)
     .first<OrganiserRow>();
   if (!row) return null;
   const now = Date.now();
-  // Captains never hold an organiser session (the engine refuses them); drop any.
-  const captainOrOrphan = row.role === 'captain' || (row.role === null && isPlaceholderEmail(row.email));
-  if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now) || captainOrOrphan) {
+  // Captains, players and referees never hold an organiser session (the engine refuses them); drop any.
+  const person = row.role === null && (isPersonAccount(row) || isPlaceholderEmail(row.email));
+  if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now) || person) {
     await later(ctx, env.DB.prepare('DELETE FROM auth_sessions WHERE id = ?').bind(row.id).run());
     return null;
   }
@@ -367,51 +395,25 @@ async function loadOrganiserSession(env: Env, request: Request, raw: string, ctx
   };
 }
 
-/**
- * The player a profile-less account is (player_accounts, 0019), with its tournament and whether the
- * platform disabled that tournament. Null when there is no link, or before 0019 is applied (the
- * table is missing: captains and organisers never get here, so they are unaffected either way).
- */
-export async function findPlayerLink(
-  db: D1Database,
-  userId: string,
-): Promise<{ player_id: string; tournament_id: string; full_name: string; tournament_disabled: number } | null> {
-  try {
-    return await db
-      .prepare(
-        `SELECT a.player_id, a.tournament_id, pl.full_name, (t.disabled_at IS NOT NULL) AS tournament_disabled
-           FROM player_accounts a
-           JOIN players pl ON pl.id = a.player_id
-           JOIN tournaments t ON t.id = a.tournament_id
-          WHERE a.user_id = ?`,
-      )
-      .bind(userId)
-      .first();
-  } catch {
-    return null;
-  }
-}
-
-/** Branch 2: tf_session -> sessions (captains, player accounts, organiser sessions from before phase 2). */
+/** Branch 2: tf_session -> sessions (captains, players and referees by invite link; organiser sessions from before phase 2). */
 async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionContext): Promise<SessionInfo | null> {
   const token = readCookie(request, SESSION_COOKIE);
   if (!token || token.length > 100) return null;
   const sessionId = await sha256Hex(token);
   const row = await env.DB.prepare(
-    `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS},
-            lp.id AS linked_player_id, lp.tournament_id AS linked_player_tournament_id
+    `SELECT s.id, s.expires_at, s.last_seen_at, ${ACTOR_COLUMNS}
        FROM sessions s
        JOIN auth_users u ON u.id = s.user_id
        LEFT JOIN profiles p ON p.id = u.id
-       LEFT JOIN players lp ON lp.user_id = u.id AND p.role = 'captain'
+       ${ACCOUNT_PERSON_JOIN}
       WHERE s.id = ?`,
   )
     .bind(sessionId)
     .first<LegacyRow>();
   if (!row) return null;
-  // No profile: only a player account (an invite-link account linked in player_accounts) may sign in.
-  const player = row.role ? null : isPlaceholderEmail(row.email) ? await findPlayerLink(env.DB, row.user_id) : null;
-  if (!row.role && !player) return null;
+  // An organiser (profile), or the person behind the account (a player, captain or not; a referee).
+  const actor = row.role === 'admin' ? toActor(row, 'admin', row.display_name ?? '') : personActor(row);
+  if (!actor) return null;
   const now = Date.now();
   if (Date.parse(row.expires_at) <= now || isDisabled(row.disabled, row.disabled_until, now)) {
     await later(ctx, env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(sessionId).run());
@@ -420,17 +422,6 @@ async function loadLegacySession(env: Env, request: Request, ctx?: ExecutionCont
   if (now - Date.parse(row.last_seen_at) > TOUCH_INTERVAL_MS) {
     const touch = env.DB.prepare('UPDATE sessions SET last_seen_at = ? WHERE id = ?').bind(new Date(now).toISOString(), sessionId).run();
     if (ctx) ctx.waitUntil(touch);
-  }
-  if (player) {
-    const actor = toActor(row, 'player', player.full_name);
-    actor.player = { playerId: player.player_id, tournamentId: player.tournament_id };
-    actor.disabledTournaments = player.tournament_disabled ? [player.tournament_id] : [];
-    return { sessionId, kind: 'legacy', impersonatedBy: null, expiresAt: row.expires_at, actor };
-  }
-  const actor = toActor(row, row.role!, row.display_name ?? '');
-  // A captain is a player (0020): the captain account's player, for their own player page and photo.
-  if (row.role === 'captain' && row.linked_player_id && row.linked_player_tournament_id) {
-    actor.player = { playerId: row.linked_player_id, tournamentId: row.linked_player_tournament_id };
   }
   return { sessionId, kind: 'legacy', impersonatedBy: null, expiresAt: row.expires_at, actor };
 }

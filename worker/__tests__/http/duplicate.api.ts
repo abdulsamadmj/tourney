@@ -98,7 +98,7 @@ describe('duplicate tournament', () => {
 
     const teamA = copy.teams.find(t => t.name === w.a.team.name)!;
     const byName = (n: string) => copy.players.find(p => p.full_name === n)!;
-    expect(teamA.members?.map(m => m.assignment_type).sort()).toEqual(['auction_acquired', 'pre_registered']);
+    expect(teamA.members?.map(m => m.assignment_type).sort()).toEqual(['auction_acquired', 'captain', 'pre_registered']);
     expect(teamA.wallet).toMatchObject({ allocated_tokens: 1000, spent_tokens: w.price });
     expect(copy.pool.find(p => p.player_id === byName('Bought Player').id)).toMatchObject({ status: 'sold', final_price: w.price, winning_team_id: teamA.id });
     expect(copy.auction).toMatchObject({ status: 'pending', current_player_id: null, phase: 'auction', phase_state: null, timer_seconds: before.auction.timer_seconds });
@@ -110,7 +110,8 @@ describe('duplicate tournament', () => {
     expect(await snapshot(owner, w.T)).toEqual(before);
     // The copy is on the owner's dashboard.
     const list = (await owner.get<TournamentSummary[]>('/api/tournaments')).body;
-    expect(list.find(t => t.tournament_id === C)).toMatchObject({ role: 'owner', team_count: 2, player_count: 4 });
+    // 4 players and the two captains (players too).
+    expect(list.find(t => t.tournament_id === C)).toMatchObject({ role: 'owner', team_count: 2, player_count: 6 });
   });
 
   it('captains: new captain accounts in the copy; old links do not reach it, fresh links do', async () => {
@@ -158,7 +159,12 @@ describe('duplicate tournament', () => {
 
     const byName = (n: string) => copy.players.find(p => p.full_name === n)!;
     const teamA = copy.teams.find(t => t.name === w.a.team.name)!;
-    expect(teamA.members?.map(m => [m.player_id, m.assignment_type])).toEqual([[byName('Base Player').id, 'pre_registered']]);
+    // The base squad: the captain (still its captain in the copy, with a new account) and the base player.
+    expect(teamA.members?.map(m => [m.player_id, m.assignment_type]).sort()).toEqual(
+      [[byName(`Captain of ${w.a.team.name}`).id, 'captain'], [byName('Base Player').id, 'pre_registered']].sort(),
+    );
+    expect(teamA.captain_player_id).toBe(byName(`Captain of ${w.a.team.name}`).id);
+    expect(teamA.captain_user_id).toBeTruthy();
     for (const t of copy.teams) expect(t.wallet).toMatchObject({ allocated_tokens: 1000, spent_tokens: 0 });
     expect(byName('Bought Player').registration_status).toBe('auction_pool');
     expect(byName('Base Player').registration_status).toBe('pre_registered');

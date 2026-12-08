@@ -55,8 +55,8 @@ export async function put(c: Ctx, p: Record<string, string>): Promise<Response> 
   if (!admin && role !== 'captain') throw forbidden('You do not manage this tournament.');
   if (p.teamId !== m.home_team_id && p.teamId !== m.away_team_id) throw notFound('That team is not playing in this match.');
   if (!admin) {
-    const team = await db.prepare('SELECT captain_user_id FROM teams WHERE id = ? AND tournament_id = ?').bind(p.teamId, m.tournament_id).first<{ captain_user_id: string | null }>();
-    if (!team || team.captain_user_id !== actor.userId) throw forbidden('You can only set your own team’s lineup.');
+    // A captain's team: their player's squad (players.is_captain), from this request's session.
+    if (actor.captainTeamId !== p.teamId) throw forbidden('You can only set your own team’s lineup.');
     if (isLineupLocked(m.status)) throw new HttpError(409, 'This match is over: its lineups are locked.', 'lineup_locked');
   }
 

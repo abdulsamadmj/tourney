@@ -77,12 +77,15 @@ describe('player sign-in links', () => {
     expect(second.payload.player?.player_id).toBe(w.star.id);
     expect((await client.get<SessionPayload>('/api/auth/me')).body.player?.player_id).toBe(w.star.id);
 
-    const list = await w.owner.get<{ player_id: string; active_sessions: number; invite: { state: string; use_count: number } | null }[]>(
+    const list = await w.owner.get<{ player_id: string; kind: string; active_sessions: number; invite: { state: string; use_count: number } | null }[]>(
       `/api/admin/player-links?tournament_id=${w.T}`,
     );
     expect(list.status).toBe(200);
-    expect(list.body).toHaveLength(1);
-    expect(list.body[0]).toMatchObject({ player_id: w.star.id, active_sessions: 2, invite: { state: 'active', use_count: 1 } });
+    // The two captains are players with an account too (kind 'captain'); Star is the one player.
+    expect(list.body.filter(l => l.kind === 'captain').map(l => l.player_id).sort()).toEqual([w.a.playerId, w.b.playerId].sort());
+    const players = list.body.filter(l => l.kind === 'player');
+    expect(players).toHaveLength(1);
+    expect(players[0]).toMatchObject({ player_id: w.star.id, active_sessions: 2, invite: { state: 'active', use_count: 1 } });
     expect(JSON.stringify(list.body)).not.toMatch(/invite#|token|phone/);
   });
 
@@ -103,8 +106,8 @@ describe('player sign-in links', () => {
     expect((await w.owner.del(`/api/players/${w.mate.id}`)).status).toBe(200);
     expect((await mate.client.get<SessionPayload>('/api/auth/me')).body.user).toBeNull();
     expect((await new Client().post('/api/auth/invite', { token: tokenOf(fresh.url) })).status).toBe(401);
-    const left = (await w.owner.get<{ player_id: string }[]>(`/api/admin/player-links?tournament_id=${w.T}`)).body;
-    expect(left.map(l => l.player_id)).toEqual([w.star.id]);
+    const left = (await w.owner.get<{ player_id: string; kind: string }[]>(`/api/admin/player-links?tournament_id=${w.T}`)).body;
+    expect(left.filter(l => l.kind === 'player').map(l => l.player_id)).toEqual([w.star.id]);
   });
 
   it('only the tournament managers can make, revoke or list links (404 for other organisers, refused for captains and players)', async () => {
@@ -170,13 +173,14 @@ describe('a player changes only their own photo', () => {
     expect(teams.find(t => t.id === w.a.team.id)?.members.map(m => m.player_id)).toContain(w.star.id);
   });
 
-  it('organisers, captains and visitors cannot use the player photo route', async () => {
+  it('organisers and visitors cannot use the player photo route; a captain (a player) changes only their own', async () => {
     const w = await world('route');
-    for (const c of [w.owner, w.a.captain]) {
-      const r = await uploadPhoto(c);
-      expect([r.status, r.body.code]).toEqual([403, 'player_only']);
-    }
+    const r = await uploadPhoto(w.owner);
+    expect([r.status, r.body.code]).toEqual([403, 'player_only']);
     expect((await uploadPhoto(anon())).status).toBe(401);
+    const own = await uploadPhoto(w.a.captain);
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    expect(own.body.player.id).toBe(w.a.playerId);
   });
 });
 

@@ -13,20 +13,14 @@
  *                                                   players.photo_url. Nothing else is writable.
  *   GET    /api/tournaments/:id/player-stats        public (tournament visibility): PlayerStats per player
  *
- * A player account (0019 player_accounts) is an auth_users row with a placeholder email, no
- * password and no profile, linked to one players row. It signs in through the captains' invite
- * machinery (/invite#<token>, invites + sessions tables) and lands on /t/<slug>/me. With no profile
- * it is Actor role 'player': no tournament role, so every admin and captain route refuses it
- * (requireTournamentRole, scopedActor, requireOrganiser, the AuctionRoom), and it never sees phones.
- *
- * A captain is a player (0020, docs/design/CAPTAIN_AS_PLAYER.md). One person, one account: a player
- * linked to a captain account (players.user_id, kept after the captaincy ends) never gets a player
- * login of their own. For them the link routes work on that captain account instead ("Captain
- * link" on the Players page: the same invites as the Captains page; revoke signs them out as
- * captain too), and the session of a captain account linked to a player carries the player
- * (SessionPayload.player, Actor.player), so the captain reaches /t/<slug>/me and changes their own
- * photo like any player. Making a player with a login captain converts the login into the captain
- * account (worker/routes/captains.ts captainPlan).
+ * A player's sign-in account is players.user_id (0021, docs/design/CAPTAIN_AS_PLAYER.md): an
+ * auth_users row with a placeholder email, no password and no profile, a credential only. It signs
+ * in through the invite machinery (/invite#<token>, invites + sessions tables). Captain or not, a
+ * player has this one account: a captain is only a player with players.is_captain = 1, so the same
+ * link signs them in as captain (Actor role 'captain': their team's pages and bidding) while they
+ * captain, and as a player (Actor role 'player': /t/<slug>/me, their own photo) otherwise. A player
+ * has no tournament role, so every admin and captain route refuses them (requireTournamentRole,
+ * scopedActor, requireOrganiser, the AuctionRoom), and they never see phones.
  *
  * Links are bearer tokens: never logged. Routes on one player answer 404 when the caller does not
  * manage the player's tournament (ids of other tournaments cannot be probed).
@@ -58,36 +52,26 @@ const photoRateRule = (playerId: string): RateRule => ({
 
 /* ------------------------------------------------------------------ session helpers */
 
-/**
- * SessionPayload.player: for a profile-less account its player login (0019), for a captain account
- * the player linked to it (0020 players.user_id). Null when there is none (or the table / column is
- * not there yet).
- */
-export async function playerSessionInfo(db: D1Database, userId: string, via: 'login' | 'captain' = 'login'): Promise<PlayerSession | null> {
-  try {
-    const source = via === 'login' ? 'player_accounts a JOIN players pl ON pl.id = a.player_id' : 'players pl';
-    const account = via === 'login' ? 'a.user_id' : 'pl.user_id';
-    const row = await db
-      .prepare(
-        `SELECT pl.id AS player_id, pl.full_name, pl.photo_url,
-                (SELECT tm.team_id FROM team_members tm WHERE tm.player_id = pl.id AND tm.tournament_id = pl.tournament_id) AS team_id,
-                t.id AS tournament_id, t.slug, t.name
-           FROM ${source} JOIN tournaments t ON t.id = pl.tournament_id
-          WHERE ${account} = ?`,
-      )
-      .bind(userId)
-      .first<{ player_id: string; full_name: string; photo_url: string | null; team_id: string | null; tournament_id: string; slug: string; name: string }>();
-    if (!row) return null;
-    return {
-      player_id: row.player_id,
-      full_name: row.full_name,
-      photo_url: row.photo_url,
-      team_id: row.team_id,
-      tournament: { id: row.tournament_id, slug: row.slug, name: row.name },
-    };
-  } catch {
-    return null;
-  }
+/** SessionPayload.player: the player behind a sign-in account (players.user_id), or null. */
+export async function playerSessionInfo(db: D1Database, userId: string): Promise<PlayerSession | null> {
+  const row = await db
+    .prepare(
+      `SELECT pl.id AS player_id, pl.full_name, pl.photo_url,
+              (SELECT tm.team_id FROM team_members tm WHERE tm.player_id = pl.id AND tm.tournament_id = pl.tournament_id) AS team_id,
+              t.id AS tournament_id, t.slug, t.name
+         FROM players pl JOIN tournaments t ON t.id = pl.tournament_id
+        WHERE pl.user_id = ?`,
+    )
+    .bind(userId)
+    .first<{ player_id: string; full_name: string; photo_url: string | null; team_id: string | null; tournament_id: string; slug: string; name: string }>();
+  if (!row) return null;
+  return {
+    player_id: row.player_id,
+    full_name: row.full_name,
+    photo_url: row.photo_url,
+    team_id: row.team_id,
+    tournament: { id: row.tournament_id, slug: row.slug, name: row.name },
+  };
 }
 
 /** Where a player lands after their link: their home in the tournament. */
@@ -103,21 +87,19 @@ interface ManagedPlayer {
   full_name: string;
   tournament_id: string;
   team_name: string | null;
-  /** The player login (0019 player_accounts), if any. */
+  /** The player's sign-in account (players.user_id), if any. */
   user_id: string | null;
-  /** The captain account linked to the player (0020 players.user_id), if any: it is their account. */
-  captain_user_id: string | null;
+  is_captain: number;
 }
 
 /** A player of a tournament the caller manages, with their account if any. 401 signed out, 404 otherwise. */
 async function managedPlayer(c: Ctx, playerId: string): Promise<ManagedPlayer> {
   requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, p.full_name, p.tournament_id, t.name AS team_name, a.user_id, p.user_id AS captain_user_id
+    `SELECT p.id, p.full_name, p.tournament_id, t.name AS team_name, p.user_id, p.is_captain
        FROM players p
        LEFT JOIN team_members tm ON tm.player_id = p.id AND tm.tournament_id = p.tournament_id
        LEFT JOIN teams t ON t.id = tm.team_id
-       LEFT JOIN player_accounts a ON a.player_id = p.id
       WHERE p.id = ?`,
   )
     .bind(playerId)
@@ -128,34 +110,34 @@ async function managedPlayer(c: Ctx, playerId: string): Promise<ManagedPlayer> {
 }
 
 /**
- * The player's account: their captain account (0020) when they have one, else their player login,
- * else a new player login (placeholder email, no password, no profile). A login is never made for a
- * player linked to a captain account, even in a race with Make captain.
+ * Statements that give player `player` the new sign-in account `userId` (an auth_users row with a
+ * placeholder email and no password: a credential only, no profile) in one batch. Aborts the batch
+ * when the player got another account meanwhile (a lost race), so no account is left unlinked.
  */
+export function newAccountStatements(db: D1Database, userId: string, player: { id: string; full_name: string }, now: string): D1PreparedStatement[] {
+  return [
+    db
+      .prepare('INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(userId, placeholderEmail(userId), NO_PASSWORD, player.full_name.trim().slice(0, 120), now, now),
+    db.prepare('UPDATE players SET user_id = ?, updated_at = ? WHERE id = ? AND user_id IS NULL').bind(userId, now, player.id),
+    // Guard: a NOT NULL violation aborts the batch when the player is linked to another account.
+    db.prepare('UPDATE players SET full_name = NULL WHERE id = ? AND user_id IS NOT ?').bind(player.id, userId),
+  ];
+}
+
+/** The player's account (players.user_id), made now when they have none. */
 async function ensureAccount(c: Ctx, player: ManagedPlayer): Promise<string> {
-  if (player.captain_user_id) return player.captain_user_id;
   if (player.user_id) return player.user_id;
   const db = c.env.DB;
   const userId = crypto.randomUUID();
-  const now = nowIso();
-  const [, linked] = await db.batch([
-    db
-      .prepare('INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(userId, placeholderEmail(userId), NO_PASSWORD, player.full_name.slice(0, 120), now, now),
-    db
-      .prepare(
-        `INSERT OR IGNORE INTO player_accounts (player_id, user_id, tournament_id, created_by, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM players WHERE id = ?1 AND user_id IS NOT NULL)`,
-      )
-      .bind(player.id, userId, player.tournament_id, c.session?.actor.userId ?? null, now),
-  ]);
-  if (linked.meta.changes === 1) return userId;
-  // Another admin made it (or made the player captain) in between: drop ours (it has no link row), use theirs.
-  await db.prepare('DELETE FROM auth_users WHERE id = ?').bind(userId).run();
-  const row = await db
-    .prepare('SELECT COALESCE(pl.user_id, a.user_id) AS user_id FROM players pl LEFT JOIN player_accounts a ON a.player_id = pl.id WHERE pl.id = ?')
-    .bind(player.id)
-    .first<{ user_id: string | null }>();
+  try {
+    await db.batch(newAccountStatements(db, userId, player, nowIso()));
+    return userId;
+  } catch (e) {
+    if (!/NOT NULL constraint failed: players\.full_name/i.test(String(e))) throw e;
+  }
+  // Another admin made it in between: use theirs.
+  const row = await db.prepare('SELECT user_id FROM players WHERE id = ?').bind(player.id).first<{ user_id: string | null }>();
   if (!row?.user_id) throw new HttpError(409, 'The player changed while making the link. Try again.', 'conflict');
   return row.user_id;
 }
@@ -166,7 +148,7 @@ export interface PlayerLink {
   team_name: string | null;
   url: string;
   expires_at: string;
-  /** 'captain': the player's captain account (0020); the link signs them in as captain and to their page. */
+  /** 'captain' while the player captains their team (players.is_captain): the link signs them in as captain. */
   kind: 'player' | 'captain';
 }
 
@@ -193,18 +175,18 @@ export async function shareLink(c: Ctx, p: Record<string, string>): Promise<Resp
     team_name: player.team_name,
     url: inviteUrl(c.url.origin, invite.token),
     expires_at: invite.expiresAt,
-    kind: player.captain_user_id ? 'captain' : 'player',
+    kind: player.is_captain ? 'captain' : 'player',
   };
   return json(link, 201);
 }
 
 /**
- * DELETE /api/admin/players/:id/login-link: every link stops working and the player's sessions end.
- * For a player with a captain account that is the captain account (as Revoke on the Captains page).
+ * DELETE /api/admin/players/:id/login-link: every link stops working and the player's sessions end
+ * (a captain's too: it is the same account, as Revoke on the Captains page). The account stays.
  */
 export async function revokeLink(c: Ctx, p: Record<string, string>): Promise<Response> {
   const player = await managedPlayer(c, p.id);
-  const account = player.captain_user_id ?? player.user_id;
+  const account = player.user_id;
   if (!account) return json({ success: true, revoked: 0, sessions_ended: 0 });
   const db = c.env.DB;
   const [revoked, ended] = await db.batch([
@@ -216,7 +198,7 @@ export async function revokeLink(c: Ctx, p: Record<string, string>): Promise<Res
 
 export interface PlayerLinkStatus {
   player_id: string;
-  /** 'captain': the player's captain account (0020) is their account. */
+  /** 'captain' while the player captains their team. */
   kind: 'player' | 'captain';
   active_sessions: number;
   invite: {
@@ -228,13 +210,9 @@ export interface PlayerLinkStatus {
   } | null;
 }
 
-/**
- * The tournament's player accounts (bind ?1 = tournament id): player logins (0019) and the captain
- * accounts linked to players (0020). A player has at most one of the two.
- */
-const ACCOUNTS_SQL = `SELECT player_id, user_id, 'player' AS kind FROM player_accounts WHERE tournament_id = ?1
-   UNION ALL SELECT id, user_id, 'captain' FROM players WHERE tournament_id = ?1 AND user_id IS NOT NULL
-     AND NOT EXISTS (SELECT 1 FROM player_accounts x WHERE x.player_id = players.id)`;
+/** The tournament's players with a sign-in account (bind ?1 = tournament id). */
+const ACCOUNTS_SQL = `SELECT id AS player_id, user_id, CASE WHEN is_captain = 1 THEN 'captain' ELSE 'player' END AS kind
+   FROM players WHERE tournament_id = ?1 AND user_id IS NOT NULL`;
 
 /** GET /api/admin/player-links?tournament_id=: players with an account, their latest link and active sessions. */
 export async function links(c: Ctx): Promise<Response> {
@@ -285,7 +263,7 @@ export async function links(c: Ctx): Promise<Response> {
  * Content-Length, already square-cropped and resized by the browser). Stored like any player photo
  * (quota, the tournament's own bucket when connected), then set as the player's photo_url. Only a
  * player account can call it, and only for itself: the player id comes from the session, never the
- * request. A captain linked to a player (0020) is that player and may change their own photo too.
+ * request. A captain is a player and may change their own photo too.
  * 403 `player_only` for everyone else (admins change photos on the Players page).
  */
 export async function photo(c: Ctx): Promise<Response> {

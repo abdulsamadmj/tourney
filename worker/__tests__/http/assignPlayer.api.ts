@@ -129,7 +129,8 @@ describe('assign to team', () => {
     expect((await owner.patch(`/api/tournaments/${T}/settings`, { min_squad_size: 5, max_squad_size: 5 })).status).toBe(200);
     const a = await addTeamWithCaptain(owner, T, 'Assign Full');
     const b = await addTeamWithCaptain(owner, T, 'Assign Purse');
-    for (let i = 1; i <= 5; i++) {
+    // The captain is on the squad (a captain is a player): 4 more fill it.
+    for (let i = 1; i <= 4; i++) {
       const r = await owner.post('/api/players', { tournament_id: T, full_name: `Full ${i}`, position: 'DEF', registration_status: 'pre_registered', team_id: a.team.id });
       expect(r.status).toBe(201);
     }
@@ -150,7 +151,8 @@ describe('assign to team', () => {
 
     // Nothing changed: still in the pool, on no team, purse untouched.
     expect((await poolOf(owner, T)).find(row => row.player_id === p)?.status).toBe('upcoming');
-    expect((await teamOf(owner, T, b.team.id)).members ?? []).toHaveLength(0);
+    // Only its captain (a captain is a player on the squad).
+    expect(((await teamOf(owner, T, b.team.id)).members ?? []).map(m => m.player_id)).toEqual([b.playerId]);
     expect((await teamOf(owner, T, b.team.id)).wallet?.spent_tokens).toBe(purse.spent_tokens);
     expect(ledger(b.team.id)).toEqual([]);
 

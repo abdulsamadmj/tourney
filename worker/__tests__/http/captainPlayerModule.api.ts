@@ -1,20 +1,18 @@
 /**
- * A captain is a player (0020) meets the player module (0019 player_accounts) and referees (0017),
- * docs/design/CAPTAIN_AS_PLAYER.md "Player logins and referees":
- *   - one person, one account: a captain-player's Players-page link is their captain link (no
- *     second, player-only account), and the captain session carries their player (/me, photo);
- *   - making a player with a player login captain converts that login into the captain account: the
- *     links and sessions they already have keep working and now sign in as the captain;
- *   - create captain by name on such a player does the same;
- *   - a captain account that captains nothing any more lands on its player page;
+ * A captain is a player, and only a player (0021, docs/design/CAPTAIN_AS_PLAYER.md), with the player
+ * module (sign-in links, own photo) and referees:
+ *   - one person, one account (players.user_id): a player's link made BEFORE they are made captain
+ *     is the same account, so it signs them in as captain afterwards (and as a player again when the
+ *     captaincy moves on), without any conversion;
+ *   - the Players-page link of a captain is their captain link; the captain session carries their
+ *     player (/me, photo);
  *   - the captain-player is in their squad for lineups and stats like any player;
- *   - referee accounts are never linked to a player nor given one by the backfill.
+ *   - referee accounts have no profile and no player.
  */
 import { describe, expect, it } from 'vitest';
 import type { Match, Player, Team } from '../../../src/types/database.types';
 import type { SessionPayload } from '../../../src/types/tenancy';
-import { captainBackfillSql } from '../../db/captainLink';
-import { BASE, Client, captain, createTournament, signUp, type ApiResult } from './harness';
+import { BASE, Client, createTournament, signUp, type ApiResult } from './harness';
 import { lit, sql } from './localD1';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 1, 2, 3, 4]);
@@ -22,7 +20,6 @@ const tokenOf = (url: string) => url.split('#')[1] ?? '';
 type Link = { player_id: string; display_name: string; url: string; kind: 'player' | 'captain' };
 type Status = { player_id: string; kind: 'player' | 'captain'; active_sessions: number; invite: { state: string } | null };
 type Made = { captain_user_id: string; player_id: string; created_account: boolean; converted_player_login: boolean };
-type CaptainLink = { captain_user_id: string; player_id: string; url: string };
 type Signed = SessionPayload & { redirect?: string };
 type Err = { error: string; code: string };
 
@@ -56,7 +53,7 @@ async function world(tag: string) {
 }
 
 const statuses = async (owner: Client, T: string) => new Map(ok(await owner.get<Status[]>(`/api/admin/player-links?tournament_id=${T}`)).map(s => [s.player_id, s]));
-const loginRows = (playerId: string) => sql<{ n: number }>(`SELECT COUNT(*) AS n FROM player_accounts WHERE player_id = ${lit(playerId)}`)[0].n;
+const accountOf = (playerId: string) => sql<{ user_id: string | null }>(`SELECT user_id FROM players WHERE id = ${lit(playerId)}`)[0].user_id;
 
 describe('one person, one account', () => {
   it("a captain-player's Players-page link is their captain link; the captain session carries their player", async () => {
@@ -66,7 +63,7 @@ describe('one person, one account', () => {
 
     const link = ok(await w.owner.post<Link>(`/api/admin/players/${w.ana.id}/login-link`, {}), 201);
     expect(link).toMatchObject({ player_id: w.ana.id, kind: 'captain' });
-    expect(loginRows(w.ana.id)).toBe(0);
+    expect(accountOf(w.ana.id)).toBe(made.captain_user_id);
     // It is a link of the captain account: the Captains page sees it.
     const captains = ok(await w.owner.get<{ id: string; invite: { state: string } | null }[]>(`/api/admin/captains?tournament_id=${w.T}`));
     expect(captains.find(c => c.id === made.captain_user_id)?.invite?.state).toBe('active');
@@ -95,73 +92,61 @@ describe('one person, one account', () => {
     expect(ok(await client.get<SessionPayload>('/api/auth/me')).user).toBeNull();
   });
 
-  it('making a player with a player login captain converts the login: old links and sessions keep working, now as the captain', async () => {
+  it("a player's link made before they are captain is the same account: it signs them in as captain, then as a player again", async () => {
     const w = await world('cv');
     const first = ok(await w.owner.post<Link>(`/api/admin/players/${w.ben.id}/login-link`, {}), 201);
     expect(first.kind).toBe('player');
+    const account = accountOf(w.ben.id)!;
     const before = await signIn(first.url);
+    expect(before.body.redirect).toBe(`/t/${w.slug}/me`);
     expect(before.body.profile).toBeNull();
-    expect(before.body.player?.player_id).toBe(w.ben.id);
-    const loginUser = sql<{ user_id: string }>(`SELECT user_id FROM player_accounts WHERE player_id = ${lit(w.ben.id)}`)[0].user_id;
 
     const made = ok(await w.owner.post<Made>(`/api/players/${w.ben.id}/captain`, {}));
-    expect(made).toMatchObject({ captain_user_id: loginUser, created_account: false, converted_player_login: true });
-    expect(loginRows(w.ben.id)).toBe(0);
-    expect(sql(`SELECT id FROM auth_users WHERE id = ${lit(loginUser)}`)).toHaveLength(1);
-
-    // The session opened as a player is now the captain's (same account), not signed out.
+    expect(made).toMatchObject({ captain_user_id: account, created_account: false, converted_player_login: false });
+    // The session opened before is now a captain's; the old link too.
     const me = ok(await before.client.get<SessionPayload>('/api/auth/me'));
-    expect(me.profile).toMatchObject({ id: loginUser, role: 'captain' });
+    expect(me.profile).toMatchObject({ id: account, role: 'captain' });
     expect(me.captainTeam?.id).toBe(w.team.id);
-    expect(me.player?.player_id).toBe(w.ben.id);
-    // The link sent before the change still signs in, now to the captain pages.
     const again = await signIn(first.url);
     expect(again.body.redirect).toBe(`/t/${w.slug}/captain/squad`);
-    expect(again.body.captainTeam?.id).toBe(w.team.id);
-    // A new link from the Players page is a captain link of the same account.
-    const next = ok(await w.owner.post<Link>(`/api/admin/players/${w.ben.id}/login-link`, {}), 201);
-    expect(next.kind).toBe('captain');
-    expect(loginRows(w.ben.id)).toBe(0);
     expect((await statuses(w.owner, w.T)).get(w.ben.id)).toMatchObject({ kind: 'captain', active_sessions: 2 });
-    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM players WHERE user_id = ${lit(loginUser)}`)[0].n).toBe(1);
+    // One account for one person: no other account was made.
+    expect(sql<{ n: number }>(`SELECT COUNT(*) AS n FROM players WHERE user_id = ${lit(account)}`)[0].n).toBe(1);
 
-    // Captaincy handed on: the account captains nothing, its links still sign in, to the player page.
+    // The captaincy moves on: the same link signs Ben in as a player again.
     ok(await w.owner.post<Made>(`/api/players/${w.cal.id}/captain`, {}));
-    const after = await signIn(next.url);
-    expect(after.body.redirect).toBe(`/t/${w.slug}/me`);
-    expect(after.body.captainTeam).toBeNull();
-    expect(after.body.player?.player_id).toBe(w.ben.id);
-    // ...and making them captain again reuses that one account.
-    expect(ok(await w.owner.post<Made>(`/api/players/${w.ben.id}/captain`, {}))).toMatchObject({ captain_user_id: loginUser, created_account: false, converted_player_login: false });
+    const after = ok(await before.client.get<SessionPayload>('/api/auth/me'));
+    expect(after.profile).toBeNull();
+    expect(after.player).toMatchObject({ player_id: w.ben.id });
+    expect((await signIn(first.url)).body.redirect).toBe(`/t/${w.slug}/me`);
   });
 
-  it('create captain by name on a player with a login converts it too', async () => {
+  it('create captain by name on a player who has a link keeps that account', async () => {
     const w = await world('cn');
     const first = ok(await w.owner.post<Link>(`/api/admin/players/${w.cal.id}/login-link`, {}), 201);
-    const loginUser = sql<{ user_id: string }>(`SELECT user_id FROM player_accounts WHERE player_id = ${lit(w.cal.id)}`)[0].user_id;
-    const made = ok(await w.owner.post<CaptainLink>('/api/admin/captains', { team_id: w.team.id, display_name: w.cal.full_name }), 201);
-    expect(made).toMatchObject({ captain_user_id: loginUser, player_id: w.cal.id });
-    expect(loginRows(w.cal.id)).toBe(0);
-    const viaOld = await signIn(first.url);
-    expect(viaOld.body.captainTeam?.id).toBe(w.team.id);
-    expect(viaOld.body.player?.player_id).toBe(w.cal.id);
+    const account = accountOf(w.cal.id);
+    ok(await w.owner.post<Made>(`/api/players/${w.ana.id}/captain`, {}));
+    // Ana captains this team; a second team for Cal is not possible (he plays here): make him captain here instead.
+    ok(await w.owner.patch(`/api/teams/${w.team.id}`, { captain_player_id: null }));
+    const created = ok(await w.owner.post<{ captain_user_id: string; player_id: string; url: string }>('/api/admin/captains', { team_id: w.team.id, display_name: w.cal.full_name }), 201);
+    expect(created).toMatchObject({ captain_user_id: account, player_id: w.cal.id });
+    expect((await signIn(first.url)).body.profile).toMatchObject({ id: account, role: 'captain' });
   });
 
-  it('a login is never made for a player linked to a captain account; players and organisers still cannot use the captain route', async () => {
+  it('players and organisers cannot use the captain routes; a referee or an organiser cannot use the photo route', async () => {
     const w = await world('nl');
     ok(await w.owner.post<Made>(`/api/players/${w.ana.id}/captain`, {}));
     for (let i = 0; i < 2; i++) expect(ok(await w.owner.post<Link>(`/api/admin/players/${w.ana.id}/login-link`, {}), 201).kind).toBe('captain');
-    expect(loginRows(w.ana.id)).toBe(0);
-    // A plain player's login still grants only their page.
+    // A plain player's login grants only their page.
     const plain = await signIn(ok(await w.owner.post<Link>(`/api/admin/players/${w.ben.id}/login-link`, {}), 201).url);
     expect(plain.body.profile).toBeNull();
     expect((await plain.client.get(`/api/admin/captains?tournament_id=${w.T}`)).status).toBe(403);
-    // A captain with no player (from before 0020) still cannot use the player photo route.
-    const noPlayer = await w.owner.post<CaptainLink>('/api/admin/captains', { team_id: ok(await w.owner.post<Team>('/api/teams', { tournament_id: w.T, name: 'Other nl' }), 201).id, display_name: 'Lonely Captain nl' });
-    ok(await w.owner.del(`/api/players/${ok(noPlayer, 201).player_id}`));
-    const lonely = await captain(tokenOf(noPlayer.body.url));
-    const r = await uploadPhoto(lonely);
+    expect((await plain.client.patch(`/api/teams/${w.team.id}`, { name: 'Hijacked' })).status).toBe(403);
+    const ref = ok(await w.owner.post<{ user_id: string; url: string }>(`/api/tournaments/${w.T}/referees`, { label: 'Ref nl' }), 201);
+    const r = await uploadPhoto((await signIn(ref.url)).client);
     expect([r.status, r.body.code]).toEqual([403, 'player_only']);
+    const o = await uploadPhoto(w.owner);
+    expect([o.status, o.body.code]).toEqual([403, 'player_only']);
   });
 });
 
@@ -190,22 +175,20 @@ describe('the captain is in their squad like any player', () => {
 });
 
 describe('referee accounts', () => {
-  it('are never linked to a player nor given one by the backfill, even with a same-name player', async () => {
+  it('have no profile and no player, even when named like a player; they sign in to the referee console', async () => {
     const w = await world('rf');
     const ref = ok(await w.owner.post<{ user_id: string; url: string }>(`/api/tournaments/${w.T}/referees`, { label: w.ana.full_name }), 201);
     ok(await w.owner.post<Made>(`/api/players/${w.ben.id}/captain`, {}));
-    const count = () => sql<{ n: number }>(`SELECT COUNT(*) AS n FROM players WHERE tournament_id = ${lit(w.T)}`)[0].n;
-    const before = count();
-    const noComments = (q: string) => q.split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
-    sql(noComments(captainBackfillSql({ tournamentId: w.T })));
-    expect(count()).toBe(before);
+    expect(sql(`SELECT id FROM profiles WHERE id = ${lit(ref.user_id)}`)).toEqual([]);
     expect(sql(`SELECT id FROM players WHERE user_id = ${lit(ref.user_id)} OR id = ${lit(ref.user_id)}`)).toEqual([]);
-    // The referee still signs in to the referee console, with no player.
-    const { body } = await signIn(ref.url);
+    const { client, body } = await signIn(ref.url);
     expect(body.redirect).toBe(`/t/${w.slug}/referee`);
     expect(body.player ?? null).toBeNull();
-    // Not listed as a captain either.
+    expect(body.profile).toMatchObject({ role: 'captain', tournament_id: null, display_name: w.ana.full_name });
+    expect(body.refereeTournaments?.map(t => t.id)).toEqual([w.T]);
+    // No captain rights: not listed, cannot bid or edit a team.
     const captains = ok(await w.owner.get<{ id: string }[]>(`/api/admin/captains?tournament_id=${w.T}`));
     expect(captains.map(c => c.id)).not.toContain(ref.user_id);
+    expect((await client.patch(`/api/teams/${w.team.id}`, { name: 'Ref FC' })).status).toBe(403);
   });
 });

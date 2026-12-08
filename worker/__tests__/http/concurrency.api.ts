@@ -201,9 +201,11 @@ describe('two live auctions at the same time (section 8.3 part 1)', () => {
       for (const t of teams) {
         const won = sales.filter(x => x.teamId === t.id);
         expect(t.wallet?.spent_tokens ?? 0).toBe(won.reduce((n, x) => n + x.price, 0));
-        expect((t.members ?? []).map(m => m.player_id).sort()).toEqual(
+        // The squad: what the team won, plus its captain (a captain is a player on the squad).
+        expect((t.members ?? []).filter(m => m.assignment_type !== 'captain').map(m => m.player_id).sort()).toEqual(
           s.playerIds.slice(0, ROUNDS).filter((_, i) => sales[i].teamId === t.id).sort(),
         );
+        expect((t.members ?? []).filter(m => m.assignment_type === 'captain')).toHaveLength(1);
       }
     }
 

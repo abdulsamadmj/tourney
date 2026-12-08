@@ -1,9 +1,9 @@
 /**
- * Captains and their invite links (the tournament's owner and co-admins only).
+ * Captains and their sign-in links (the tournament's owner and co-admins only).
  *
- *   GET    /api/admin/captains?tournament_id=     that tournament's captains with team, player and link status
- *   POST   /api/admin/captains                    {team_id, display_name, email?, phone?} -> captain + invite link
- *                                                 (links the same-name player, or adds one to the team)
+ *   GET    /api/admin/captains?tournament_id=     the tournament's captain players, team and link status
+ *   POST   /api/admin/captains                    {team_id, display_name, phone?} -> captain + sign-in link
+ *                                                 (the same-name player, or a new one on the team)
  *   POST   /api/players/:id/captain               {team_id?} make this player their team's captain
  *   PATCH  /api/admin/captains/:id                {phone} the captain's WhatsApp number (null or '' clears it)
  *   POST   /api/admin/captains/:id/invite         regenerate: revokes the old link(s), returns a new one
@@ -11,61 +11,42 @@
  *   DELETE /api/admin/captains/:id/invite         revoke (the link stops working, its sessions end)
  *   POST   /api/admin/invites/regenerate          {tournament_id} new links for every captain (CSV export)
  *
- * A captain belongs to the tournament in profiles.tournament_id. Routes on one captain answer
- * 404 when the caller does not manage that tournament, so captain ids of other tournaments
- * cannot be probed.
+ * A captain is a player, and only a player (migration 0021, docs/design/CAPTAIN_AS_PLAYER.md):
+ * the player row flagged players.is_captain on their team's squad. There is no captain table, no
+ * captain profile and no teams.captain_user_id. A captain signs in with their player's account
+ * (players.user_id: an auth_users row, a credential only, with its invites and sessions), the same
+ * account a non-captain player signs in with (worker/routes/players.ts). Making a player captain
+ * never makes a second account: theirs is reused, or one is made for them.
  *
- * Links are shown once: only their SHA-256 is stored, so a lost link is regenerated, not
- * looked up. Captains created here have no password (NO_PASSWORD); an email is optional and
- * only recorded on the profile.
+ * `:id` on the routes below is the captain's account id (GET's `id`, a Team's derived
+ * `captain_user_id`) or their player id. Routes answer 404 when the caller does not manage the
+ * captain's tournament, so ids of other tournaments cannot be probed.
  *
- * A captain is a player (migration 0020, docs/design/CAPTAIN_AS_PLAYER.md): the account (auth_users +
- * profiles) is only the credential behind the player row that has `user_id` = the account id. The
- * person (name, phone, photo, squad) is the player. teams.captain_user_id still names the account
- * (every existing query, the auction room and the captain pages read it), and players.is_captain is
- * re-derived from it after every change (worker/db/captainLink.ts). A captain's number is their
- * player's phone, one number: PATCH writes the player. Accounts not linked to a player (from before
- * 0020, or captaining no team) keep using profiles.phone and the account name.
+ * Changing a team's captain never deletes an account and never revokes a link: the old captain is
+ * a player again (Actor role 'player': their link keeps signing them in, to their player page; it
+ * no longer bids or sees squad phones). Revoke it on the Players page if it should stop.
  *
- * One person, one account (player module, 0019): a player with a player login who is made captain
- * keeps that account, converted into the captain account (its links keep working, now as the
- * captain); a captain-player never gets a separate player login (worker/routes/players.ts).
- *
- * Changing a team's captain never deletes the old account and never revokes a link: the old
- * account just captains nothing (it cannot bid; its player keeps `user_id`, so making them captain
- * again reuses the same account and links). Revoke its link on the Captains page if it should stop
- * signing in. Other captains' links and sessions are never touched.
- *
- * Phone numbers are normalised like player phones (src/lib/phone.ts) and private
- * (worker/schema.ts PRIVATE_COLUMNS): only these admin routes and GET /api/captains (also
- * admin-only) return a captain's number.
+ * Links are shown once: only their SHA-256 is stored, so a lost link is regenerated, not looked up.
+ * A captain's number is their player's phone (private: worker/schema.ts PRIVATE_COLUMNS); only these
+ * admin routes and GET /api/captains (also admin-only) return it.
  */
-import {
-  INSERT_INVITES_SQL,
-  NO_PASSWORD,
-  inviteJson,
-  inviteState,
-  inviteUrl,
-  isPlaceholderEmail,
-  makeInvite,
-  placeholderEmail,
-  type InviteRow,
-  type NewInvite,
-} from '../auth/invite';
+import { INSERT_INVITES_SQL, inviteJson, inviteState, inviteUrl, makeInvite, type InviteRow, type NewInvite } from '../auth/invite';
 import { notify, requireRowRole, requireTournamentRole, requireUser, roleAtLeast, tournamentRole, type Ctx } from '../context';
 import { HttpError, badRequest, conflict, id, json, notFound, nowIso, readJson, str } from '../http';
 import { EMAIL_RE } from './auth';
 import { queryTournamentId } from './tournaments';
 import { normalizePhone } from '../../src/lib/phone';
-import { CAPTAIN_PLAYER_JOIN, captainNameSql, captainPhoneSql } from '../db/queries';
-import { FLAGS_SQL, MERGE_LOGIN_SQL } from '../db/captainLink';
+import { setCaptainStatements, teamCaptainPlayerSql } from '../db/captains';
 import { MAX_PLAYERS_PER_TOURNAMENT } from '../limits';
+import { newAccountStatements } from './players';
 
 export interface InviteLink {
+  /** The captain's sign-in account. */
   captain_user_id: string;
-  /** The captain's player (0020); absent on links of accounts not linked to a player. */
+  /** The captain's player. */
   player_id?: string | null;
   display_name: string;
+  /** Always null: a captain has no email on file (0021: no captain profile). Kept for the API shape. */
   email: string | null;
   team_id: string | null;
   team_name: string | null;
@@ -73,7 +54,7 @@ export interface InviteLink {
   expires_at: string;
 }
 
-/** Revoke a user's open links and end the sessions they opened. */
+/** Revoke an account's open links and end the sessions they opened. */
 function revokeStatements(db: D1Database, userIds: string[], now: string): D1PreparedStatement[] {
   const ids = JSON.stringify(userIds);
   return [
@@ -84,17 +65,26 @@ function revokeStatements(db: D1Database, userIds: string[], now: string): D1Pre
 
 const insertInvites = (db: D1Database, invites: NewInvite[]) => db.prepare(INSERT_INVITES_SQL).bind(JSON.stringify(invites.map(inviteJson)));
 
+/** A captain as the routes answer them (the shape of the old captain profile list, from the player). */
 interface CaptainRow {
+  /** The sign-in account, or the player id while the player has none. */
   id: string;
+  user_id: string | null;
   display_name: string;
-  email: string | null;
+  email: null;
   phone: string | null;
-  /** The linked player (0020), or null. */
-  player_id: string | null;
-  team_id: string | null;
-  team_name: string | null;
-  team_slug: string | null;
+  player_id: string;
+  team_id: string;
+  team_name: string;
+  team_slug: string;
 }
+
+/** Captain players of tournament ?1 (with team), `extra` narrows (binds from ?2). */
+const captainsSql = (extra = '') => `SELECT COALESCE(pl.user_id, pl.id) AS id, pl.user_id, pl.full_name AS display_name, NULL AS email, pl.phone,
+        pl.id AS player_id, t.id AS team_id, t.name AS team_name, t.slug AS team_slug
+   FROM players pl JOIN team_members m ON m.player_id = pl.id JOIN teams t ON t.id = m.team_id
+  WHERE pl.tournament_id = ?1 AND pl.is_captain = 1 ${extra}
+  ORDER BY t.name, pl.full_name`;
 
 /** GET /api/admin/captains?tournament_id=: the tournament's captains, their team, latest link and active sessions. */
 export async function list(c: Ctx): Promise<Response> {
@@ -103,40 +93,27 @@ export async function list(c: Ctx): Promise<Response> {
   requireTournamentRole(c, tournamentId, 'admin');
   const db = c.env.DB;
   const now = nowIso();
+  const accounts = `SELECT user_id FROM players WHERE tournament_id = ?1 AND is_captain = 1 AND user_id IS NOT NULL`;
   const [captains, invites, sessions] = await db.batch([
-    db
-      .prepare(
-        `SELECT p.id, ${captainNameSql('p')} AS display_name, p.email, ${captainPhoneSql('p')} AS phone, lp.id AS player_id,
-                t.id AS team_id, t.name AS team_name, t.slug AS team_slug
-           FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id ${CAPTAIN_PLAYER_JOIN('p')}
-          WHERE p.role = 'captain' AND p.tournament_id = ?1 ORDER BY t.name IS NULL, t.name, display_name`,
-      )
-      .bind(tournamentId),
+    db.prepare(captainsSql()).bind(tournamentId),
     db
       .prepare(
         `SELECT i.id, i.user_id, i.created_at, i.expires_at, i.revoked_at, i.last_used_at, i.use_count
-           FROM invites i JOIN profiles p ON p.id = i.user_id AND p.role = 'captain' AND p.tournament_id = ?1
-          ORDER BY i.created_at DESC`,
+           FROM invites i WHERE i.user_id IN (${accounts}) ORDER BY i.created_at DESC`,
       )
       .bind(tournamentId),
-    db
-      .prepare(
-        `SELECT s.user_id, COUNT(*) AS n FROM sessions s JOIN profiles p ON p.id = s.user_id AND p.role = 'captain' AND p.tournament_id = ?1
-          WHERE s.expires_at > ?2 GROUP BY s.user_id`,
-      )
-      .bind(tournamentId, now),
+    db.prepare(`SELECT s.user_id, COUNT(*) AS n FROM sessions s WHERE s.user_id IN (${accounts}) AND s.expires_at > ?2 GROUP BY s.user_id`).bind(tournamentId, now),
   ]);
   const latest = new Map<string, InviteRow>();
   for (const i of invites.results as unknown as InviteRow[]) if (!latest.has(i.user_id)) latest.set(i.user_id, i);
   const sessionCount = new Map((sessions.results as { user_id: string; n: number }[]).map(r => [r.user_id, r.n]));
   const at = Date.now();
   return json(
-    (captains.results as unknown as CaptainRow[]).map(r => {
-      const inv = latest.get(r.id);
+    (captains.results as unknown as CaptainRow[]).map(({ user_id, ...r }) => {
+      const inv = user_id ? latest.get(user_id) : undefined;
       return {
         ...r,
-        email: isPlaceholderEmail(r.email) ? null : r.email,
-        active_sessions: sessionCount.get(r.id) ?? 0,
+        active_sessions: user_id ? (sessionCount.get(user_id) ?? 0) : 0,
         invite: inv
           ? {
               id: inv.id,
@@ -161,55 +138,61 @@ function bodyPhone(body: Record<string, unknown>): string | null | undefined {
   return r.value;
 }
 
-/** A player as the captain routes need it: squad team, auction catalogue state, account. */
-interface CaptainCandidate {
+/** A player as the captain routes need it: squad team, auction catalogue state, account, flag. */
+export interface CaptainCandidate {
   id: string;
   tournament_id: string;
   full_name: string;
   user_id: string | null;
+  is_captain: number;
   registration_status: string;
   team_id: string | null;
   team_name: string | null;
   pool_status: string | null;
   in_ring: number;
-  /** The player's own player login (0019 player_accounts), if any: it becomes the captain account. */
-  login_user_id?: string | null;
 }
 
-const CANDIDATE_SELECT = `SELECT pl.id, pl.tournament_id, pl.full_name, pl.user_id, pl.registration_status,
+export const CANDIDATE_SELECT = `SELECT pl.id, pl.tournament_id, pl.full_name, pl.user_id, pl.is_captain, pl.registration_status,
         m.team_id, mt.name AS team_name, a.status AS pool_status,
-        EXISTS (SELECT 1 FROM auctions au WHERE au.current_player_id = pl.id) AS in_ring,
-        (SELECT pa.user_id FROM player_accounts pa WHERE pa.player_id = pl.id) AS login_user_id
+        EXISTS (SELECT 1 FROM auctions au WHERE au.current_player_id = pl.id) AS in_ring
    FROM players pl
    LEFT JOIN team_members m ON m.player_id = pl.id AND m.tournament_id = pl.tournament_id
    LEFT JOIN teams mt ON mt.id = m.team_id
    LEFT JOIN auction_players a ON a.player_id = pl.id AND a.tournament_id = pl.tournament_id`;
 
-interface CaptainTeam {
+export interface CaptainTeam {
   id: string;
   name: string;
   tournament_id: string;
+  /** The current captain player (derived from the flag), or null. */
+  captain_player_id: string | null;
+  /** That player's account, or null. */
   captain_user_id: string | null;
 }
+
+export const CAPTAIN_TEAM_SELECT = `SELECT t.id, t.name, t.tournament_id, ${teamCaptainPlayerSql('t')} AS captain_player_id,
+        (SELECT cp.user_id FROM players cp WHERE cp.id = ${teamCaptainPlayerSql('t')}) AS captain_user_id
+   FROM teams t`;
 
 /**
  * A statement that aborts the whole D1 batch (a NOT NULL violation, "guard failed") when `when` holds:
  * D1 batches are transactions, so a lost race undoes every write of the batch instead of leaving
  * half of them. `when` is a WHERE clause on teams / players with its binds.
  */
-function abortWhen(db: D1Database, table: 'teams' | 'players', when: string, ...binds: unknown[]): D1PreparedStatement {
+export function abortWhen(db: D1Database, table: 'teams' | 'players', when: string, ...binds: unknown[]): D1PreparedStatement {
   const col = table === 'teams' ? 'name' : 'full_name';
   return db.prepare(`UPDATE ${table} SET ${col} = NULL WHERE ${when}`).bind(...binds);
 }
-const isGuardAbort = (e: unknown) => /NOT NULL constraint failed: (teams\.name|players\.full_name)/i.test(String(e));
+export const isGuardAbort = (e: unknown) => /NOT NULL constraint failed: (teams\.name|players\.full_name)|captain_not_on_squad|team_has_captain/i.test(String(e));
 
-interface CaptainPlan {
+export interface CaptainPlan {
   statements: D1PreparedStatement[];
+  /** The captain's sign-in account (existing, or made by these statements). */
   userId: string;
   createdAccount: boolean;
-  /** The player's own player login (0019) became the captain account (its links keep working). */
-  convertedLogin: boolean;
-  previousCaptainId: string | null;
+  /** The team's previous captain player, if another. */
+  previousCaptainPlayerId: string | null;
+  previousCaptainUserId: string | null;
 }
 
 /**
@@ -217,23 +200,17 @@ interface CaptainPlan {
  * - the player must be on that team's squad, or on no team: then they join it (assignment_type
  *   'captain', price 0, within max_squad_size), leaving the auction catalogue if they were in the
  *   pool (as Assign to team does; refused while they are in the ring). Withdrawn players and
- *   players on another team are refused;
- * - the account behind the player is reused (players.user_id); else their own player login (0019
- *   player_accounts, the Players page link) becomes the captain account: a captain profile is added
- *   to that same auth user, so the links and sessions they already have keep working and now sign
- *   in as the captain (one person, one account), and the player_accounts row goes once the profile
- *   exists (the 0019 trigger never deletes an account with a profile); else an account is created
- *   (auth_users + profiles, no password, the player's name; no invite link yet: share one from the
- *   Teams or Captains page);
- * - teams.captain_user_id points at it; the previous captain's account is kept and captains nothing;
- * - players.is_captain re-derived for the tournament.
- * `phone` (undefined = leave) sets the player's number; `email` is recorded on the account.
+ *   players on another team are refused (409);
+ * - their sign-in account is players.user_id, or a new one (no password; no link yet: share one
+ *   from the Teams, Captains or Players page);
+ * - the team's previous captain is unflagged, this player flagged (players.is_captain).
+ * `phone` (undefined = leave) sets the player's number.
  */
-async function captainPlan(
+export async function captainPlan(
   db: D1Database,
   player: CaptainCandidate,
   team: CaptainTeam,
-  o: { email?: string | null; phone?: string | null; now: string; requireFreeTeam?: boolean },
+  o: { phone?: string | null; now: string; requireFreeTeam?: boolean },
 ): Promise<CaptainPlan> {
   const T = team.tournament_id;
   if (player.tournament_id !== T) throw badRequest('That team is not in this tournament.');
@@ -268,73 +245,38 @@ async function captainPlan(
     );
   }
 
-  // The account: the player's own, else a new one.
+  // The account: the player's own, else a new one (a credential only).
   let userId = player.user_id;
-  if (userId) {
-    const other = await db
-      .prepare('SELECT name FROM teams WHERE captain_user_id = ? AND id <> ? LIMIT 1')
-      .bind(userId, team.id)
-      .first<{ name: string }>();
-    if (other) throw conflict(`${player.full_name} already captains ${other.name}. Make someone else captain of ${other.name} first.`);
-  }
-  const login = userId ? null : (player.login_user_id ?? null);
-  const createdAccount = !userId && !login;
-  if (!userId && login) {
-    userId = login;
-    out.push(
-      db
-        .prepare(`INSERT INTO profiles (id, display_name, email, phone, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, NULL, 'captain', ?, ?, ?)`)
-        .bind(userId, player.full_name.trim(), o.email || null, T, o.now, o.now),
-      // Lost a race: the player was linked to another account, or their login was revoked away, meanwhile.
-      abortWhen(db, 'players', 'id = ? AND user_id IS NOT NULL', player.id),
-      abortWhen(db, 'players', 'id = ? AND NOT EXISTS (SELECT 1 FROM player_accounts WHERE player_id = ? AND user_id = ?)', player.id, player.id, userId),
-    );
-  } else if (!userId) {
+  const createdAccount = !userId;
+  if (!userId) {
     userId = crypto.randomUUID();
-    out.push(
-      db
-        .prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(userId, placeholderEmail(userId), NO_PASSWORD, o.now, o.now),
-      db
-        .prepare(`INSERT INTO profiles (id, display_name, email, phone, role, tournament_id, created_at, updated_at) VALUES (?, ?, ?, NULL, 'captain', ?, ?, ?)`)
-        .bind(userId, player.full_name.trim(), o.email || null, T, o.now, o.now),
-      // Lost a race: someone linked this player to another account meanwhile.
-      abortWhen(db, 'players', 'id = ? AND user_id IS NOT NULL', player.id),
-    );
-  } else if (o.email) {
-    out.push(db.prepare('UPDATE profiles SET email = ?, updated_at = ? WHERE id = ?').bind(o.email, o.now, userId));
+    out.push(...newAccountStatements(db, userId, player, o.now));
   }
-  out.push(
-    o.phone !== undefined
-      ? db.prepare('UPDATE players SET user_id = ?, phone = ?, updated_at = ? WHERE id = ?').bind(userId, o.phone, o.now, player.id)
-      : db.prepare('UPDATE players SET user_id = ?, updated_at = ? WHERE id = ?').bind(userId, o.now, player.id),
-  );
+  if (o.phone !== undefined) out.push(db.prepare('UPDATE players SET phone = ?, updated_at = ? WHERE id = ?').bind(o.phone, o.now, player.id));
   // Create (by name) only fills a team with no captain: lost a race with another admin -> abort.
-  if (o.requireFreeTeam) out.push(abortWhen(db, 'teams', 'id = ? AND captain_user_id IS NOT NULL AND captain_user_id <> ?', team.id, userId));
-  out.push(
-    db.prepare('UPDATE teams SET captain_user_id = ?, updated_at = ? WHERE id = ?').bind(userId, o.now, team.id),
-    db.prepare(FLAGS_SQL).bind(T),
-    // One person, one account: a converted login loses its player_accounts row (the profile above
-    // exists by now, so the 0019 trigger keeps the user); a login left next to an existing captain
-    // account is merged into it (links and sessions move over).
-    ...MERGE_LOGIN_SQL.map(q => db.prepare(q).bind(T)),
-  );
-  return {
-    statements: out,
-    userId,
-    createdAccount,
-    convertedLogin: !!login,
-    previousCaptainId: team.captain_user_id && team.captain_user_id !== userId ? team.captain_user_id : null,
-  };
+  if (o.requireFreeTeam) {
+    out.push(
+      abortWhen(
+        db,
+        'teams',
+        'id = ?1 AND EXISTS (SELECT 1 FROM team_members m JOIN players p ON p.id = m.player_id WHERE m.team_id = ?1 AND p.is_captain = 1 AND p.id <> ?2)',
+        team.id,
+        player.id,
+      ),
+    );
+  }
+  out.push(...setCaptainStatements(db, team.id, player.id, o.now));
+  const previous = team.captain_player_id && team.captain_player_id !== player.id ? team.captain_player_id : null;
+  return { statements: out, userId, createdAccount, previousCaptainPlayerId: previous, previousCaptainUserId: previous ? team.captain_user_id : null };
 }
 
 /**
- * POST /api/admin/captains {team_id, display_name, email?, phone?}: the team's captain by name, with
- * an invite link (shown once). The captain is a player: the player of this tournament with that
- * name (case and outer spaces ignored) on this team, else on no team, becomes the captain (joining
- * the squad if needed, see captainPlan); with none, a player is added to the team (pre-registered,
- * all-rounder). A same-name player on another team is refused (409) rather than duplicated. `phone`
- * becomes the player's number.
+ * POST /api/admin/captains {team_id, display_name, phone?}: the team's captain by name, with a
+ * sign-in link (shown once). The player of this tournament with that name (case and outer spaces
+ * ignored) on this team, else on no team, becomes the captain (joining the squad if needed, see
+ * captainPlan); with none, a player is added to the team (pre-registered, all-rounder). A same-name
+ * player on another team is refused (409) rather than duplicated. `phone` becomes the player's
+ * number. `email` is still accepted (validated) but not stored: a captain has no profile.
  */
 export async function create(c: Ctx): Promise<Response> {
   requireUser(c);
@@ -347,23 +289,10 @@ export async function create(c: Ctx): Promise<Response> {
   const phone = bodyPhone(body);
 
   const db = c.env.DB;
-  const team = await db.prepare('SELECT id, name, tournament_id, captain_user_id FROM teams WHERE id = ?').bind(teamId).first<CaptainTeam>();
+  const team = await db.prepare(`${CAPTAIN_TEAM_SELECT} WHERE t.id = ?`).bind(teamId).first<CaptainTeam>();
   if (!team) throw notFound('Team not found');
   requireTournamentRole(c, team.tournament_id, 'admin');
-  if (team.captain_user_id) throw conflict(`Team "${team.name}" already has a captain.`);
-  // The email is contact information for this tournament only: the captain signs in with the
-  // invite link and the account's sign-in email is a placeholder. Checking it against every
-  // account would leak other tournaments' captains and let one organiser squat an address
-  // (blocking that person's own sign-up), so only this tournament's captains can clash.
-  if (
-    rawEmail &&
-    (await db
-      .prepare(`SELECT 1 FROM profiles WHERE role = 'captain' AND tournament_id = ? AND email = ?`)
-      .bind(team.tournament_id, rawEmail)
-      .first())
-  ) {
-    throw conflict(`${rawEmail} is already a captain in this tournament.`);
-  }
+  if (team.captain_player_id) throw conflict(`Team "${team.name}" already has a captain.`);
 
   // The captain's player: same name on this team, else on no team.
   const { results: sameName } = await db
@@ -394,10 +323,10 @@ export async function create(c: Ctx): Promise<Response> {
         )
         .bind(playerId, team.tournament_id, displayName, phone ?? null, now, now),
     );
-    player = { id: playerId, tournament_id: team.tournament_id, full_name: displayName, user_id: null, registration_status: 'pre_registered', team_id: null, team_name: null, pool_status: null, in_ring: 0 };
+    player = { id: playerId, tournament_id: team.tournament_id, full_name: displayName, user_id: null, is_captain: 0, registration_status: 'pre_registered', team_id: null, team_name: null, pool_status: null, in_ring: 0 };
   }
 
-  const plan = await captainPlan(db, player, team, { email: rawEmail || null, phone, now, requireFreeTeam: true });
+  const plan = await captainPlan(db, player, team, { phone, now, requireFreeTeam: true });
   const invite = await makeInvite(plan.userId);
   try {
     await db.batch([...statements, ...plan.statements, insertInvites(db, [invite])]);
@@ -410,7 +339,7 @@ export async function create(c: Ctx): Promise<Response> {
     captain_user_id: plan.userId,
     player_id: player.id,
     display_name: player.full_name.trim(),
-    email: rawEmail || null,
+    email: null,
     team_id: team.id,
     team_name: team.name,
     url: inviteUrl(c.url.origin, invite.token),
@@ -422,10 +351,9 @@ export async function create(c: Ctx): Promise<Response> {
 /**
  * POST /api/players/:id/captain {team_id?}: this player becomes the captain of their team (the
  * tournament's owner / co-admins). `team_id` defaults to the player's squad; a player on no team
- * names the team and joins its squad (captainPlan has the rules). The account behind the player is
- * reused (or their player login converted, see captainPlan) or created; the team's previous captain
- * keeps their account and links but captains nothing.
- * No invite link is made here: share one from the Teams page (captains.share) when needed.
+ * names the team and joins its squad (captainPlan has the rules). Their sign-in account is reused
+ * or made; the team's previous captain is a player again (account and links kept).
+ * No sign-in link is made here: share one from the Teams page (captains.share) when needed.
  */
 export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Response> {
   const { tournamentId } = await requireRowRole(c, 'players', p.id, 'admin');
@@ -435,14 +363,11 @@ export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Re
   if (!player) throw notFound('Player not found');
   const teamId = (body.team_id === undefined || body.team_id === null || body.team_id === '' ? null : id(body, 'team_id')) ?? player.team_id;
   if (!teamId) throw badRequest(`${player.full_name} is on no team: send team_id.`);
-  const team = await db
-    .prepare('SELECT id, name, tournament_id, captain_user_id FROM teams WHERE id = ? AND tournament_id = ?')
-    .bind(teamId, tournamentId)
-    .first<CaptainTeam>();
+  const team = await db.prepare(`${CAPTAIN_TEAM_SELECT} WHERE t.id = ? AND t.tournament_id = ?`).bind(teamId, tournamentId).first<CaptainTeam>();
   if (!team) throw badRequest('That team is not in this tournament.');
   const now = nowIso();
-  if (player.user_id && team.captain_user_id === player.user_id) {
-    return json({ captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: false, converted_player_login: false, previous_captain_user_id: null });
+  if (team.captain_player_id === player.id && player.user_id) {
+    return json({ captain_user_id: player.user_id, player_id: player.id, team_id: team.id, team_name: team.name, created_account: false, converted_player_login: false, previous_captain_user_id: null, previous_captain_player_id: null });
   }
   const plan = await captainPlan(db, player, team, { now });
   try {
@@ -459,66 +384,81 @@ export async function makeCaptain(c: Ctx, p: Record<string, string>): Promise<Re
     team_id: team.id,
     team_name: team.name,
     created_account: plan.createdAccount,
-    converted_player_login: plan.convertedLogin,
-    previous_captain_user_id: plan.previousCaptainId,
+    // Kept for the API shape: a player's login is their only account, so nothing is ever converted.
+    converted_player_login: false,
+    previous_captain_user_id: plan.previousCaptainUserId,
+    previous_captain_player_id: plan.previousCaptainPlayerId,
   });
 }
 
 /**
- * A captain of a tournament the caller manages (owner / co-admin). 401 when signed out;
- * 404 when the captain does not exist or belongs to another tournament. Captains created
- * before profiles.tournament_id fall back to their team's tournament.
+ * A captain of a tournament the caller manages (owner / co-admin), by account id or player id.
+ * 401 when signed out; 404 when there is no such captain or it belongs to another tournament.
  */
-async function managedCaptain(c: Ctx, userId: string): Promise<CaptainRow> {
+async function managedCaptain(c: Ctx, key: string): Promise<CaptainRow & { tournament_id: string }> {
   requireUser(c);
   const row = await c.env.DB.prepare(
-    `SELECT p.id, ${captainNameSql('p')} AS display_name, p.email, ${captainPhoneSql('p')} AS phone, lp.id AS player_id,
-            t.id AS team_id, t.name AS team_name, t.slug AS team_slug, COALESCE(p.tournament_id, t.tournament_id) AS tournament_id
-       FROM profiles p LEFT JOIN teams t ON t.captain_user_id = p.id ${CAPTAIN_PLAYER_JOIN('p')}
-      WHERE p.id = ? AND p.role = 'captain'`,
+    `SELECT COALESCE(pl.user_id, pl.id) AS id, pl.user_id, pl.full_name AS display_name, NULL AS email, pl.phone,
+            pl.id AS player_id, t.id AS team_id, t.name AS team_name, t.slug AS team_slug, pl.tournament_id
+       FROM players pl JOIN team_members m ON m.player_id = pl.id JOIN teams t ON t.id = m.team_id
+      WHERE (pl.user_id = ?1 OR pl.id = ?1) AND pl.is_captain = 1
+      LIMIT 1`,
   )
-    .bind(userId)
-    .first<CaptainRow & { tournament_id: string | null }>();
-  if (!row || !row.tournament_id || !roleAtLeast(tournamentRole(c, row.tournament_id), 'admin')) throw notFound('Captain not found');
-  const { tournament_id: _, ...captain } = row;
-  return captain;
+    .bind(key)
+    .first<CaptainRow & { tournament_id: string }>();
+  if (!row || !roleAtLeast(tournamentRole(c, row.tournament_id), 'admin')) throw notFound('Captain not found');
+  requireTournamentRole(c, row.tournament_id, 'admin'); // 403 tournament_disabled
+  return row;
 }
+
+/** The captain's account, made now if their player has none yet (the account was deleted, or a copied tournament). */
+async function captainAccount(c: Ctx, captain: CaptainRow): Promise<string> {
+  if (captain.user_id) return captain.user_id;
+  const db = c.env.DB;
+  const userId = crypto.randomUUID();
+  const now = nowIso();
+  try {
+    await db.batch(newAccountStatements(db, userId, { id: captain.player_id, full_name: captain.display_name }, now));
+  } catch (e) {
+    if (isGuardAbort(e)) throw new HttpError(409, 'The captain changed while making the link. Try again.', 'conflict');
+    throw e;
+  }
+  return userId;
+}
+
+const linkOf = (c: Ctx, captain: CaptainRow, userId: string, invite: NewInvite & { token: string }): InviteLink => ({
+  captain_user_id: userId,
+  player_id: captain.player_id,
+  display_name: captain.display_name,
+  email: null,
+  team_id: captain.team_id,
+  team_name: captain.team_name,
+  url: inviteUrl(c.url.origin, invite.token),
+  expires_at: invite.expiresAt,
+});
 
 /**
  * PATCH /api/admin/captains/:id {phone}: the captain's WhatsApp number, normalised; null or ''
- * clears it. One number: a captain linked to a player (0020) has it on the player row (the same
- * number the Players page shows); an account with no player keeps it on the profile. Answers the
- * captain as GET /api/admin/captains lists them (without the link status).
+ * clears it. One number: the player's (the same column the Players page edits). Answers the captain
+ * as GET /api/admin/captains lists them (without the link status).
  */
 export async function update(c: Ctx, p: Record<string, string>): Promise<Response> {
-  const captain = await managedCaptain(c, p.id);
+  const { tournament_id: _, user_id: __, ...captain } = await managedCaptain(c, p.id);
   const body = await readJson(c.request, 1024);
   const phone = bodyPhone(body);
   if (phone === undefined) throw badRequest('Nothing to update: send phone.');
-  const db = c.env.DB;
-  const now = nowIso();
-  if (captain.player_id) await db.prepare('UPDATE players SET phone = ?, updated_at = ? WHERE id = ?').bind(phone, now, captain.player_id).run();
-  else await db.prepare('UPDATE profiles SET phone = ?, updated_at = ? WHERE id = ?').bind(phone, now, captain.id).run();
-  return json({ ...captain, email: isPlaceholderEmail(captain.email) ? null : captain.email, phone });
+  await c.env.DB.prepare('UPDATE players SET phone = ?, updated_at = ? WHERE id = ?').bind(phone, nowIso(), captain.player_id).run();
+  return json({ ...captain, phone });
 }
 
 /** POST /api/admin/captains/:id/invite: new link; the previous one stops working. */
 export async function regenerate(c: Ctx, p: Record<string, string>): Promise<Response> {
   const captain = await managedCaptain(c, p.id);
+  const userId = await captainAccount(c, captain);
   const db = c.env.DB;
-  const invite = await makeInvite(captain.id);
-  await db.batch([...revokeStatements(db, [captain.id], invite.createdAt), insertInvites(db, [invite])]);
-  const link: InviteLink = {
-    captain_user_id: captain.id,
-    player_id: captain.player_id,
-    display_name: captain.display_name,
-    email: isPlaceholderEmail(captain.email) ? null : captain.email,
-    team_id: captain.team_id,
-    team_name: captain.team_name,
-    url: inviteUrl(c.url.origin, invite.token),
-    expires_at: invite.expiresAt,
-  };
-  return json(link, 201);
+  const invite = await makeInvite(userId);
+  await db.batch([...revokeStatements(db, [userId], invite.createdAt), insertInvites(db, [invite])]);
+  return json(linkOf(c, captain, userId, invite), 201);
 }
 
 /** Active links a captain may hold at once; sharing past this retires the oldest (sessions stay). */
@@ -531,8 +471,9 @@ export const MAX_SHARED_LINKS = 5;
  */
 export async function share(c: Ctx, p: Record<string, string>): Promise<Response> {
   const captain = await managedCaptain(c, p.id);
+  const userId = await captainAccount(c, captain);
   const db = c.env.DB;
-  const invite = await makeInvite(captain.id);
+  const invite = await makeInvite(userId);
   await db.batch([
     insertInvites(db, [invite]),
     db
@@ -542,32 +483,24 @@ export async function share(c: Ctx, p: Record<string, string>): Promise<Response
             AND id NOT IN (SELECT id FROM invites WHERE user_id = ?2 AND revoked_at IS NULL AND expires_at > ?1
                             ORDER BY created_at DESC, id DESC LIMIT ?3)`,
       )
-      .bind(invite.createdAt, captain.id, MAX_SHARED_LINKS),
+      .bind(invite.createdAt, userId, MAX_SHARED_LINKS),
   ]);
-  const link: InviteLink = {
-    captain_user_id: captain.id,
-    player_id: captain.player_id,
-    display_name: captain.display_name,
-    email: isPlaceholderEmail(captain.email) ? null : captain.email,
-    team_id: captain.team_id,
-    team_name: captain.team_name,
-    url: inviteUrl(c.url.origin, invite.token),
-    expires_at: invite.expiresAt,
-  };
-  return json(link, 201);
+  return json(linkOf(c, captain, userId, invite), 201);
 }
 
 /** DELETE /api/admin/captains/:id/invite: the link stops working and its sessions end. */
 export async function revoke(c: Ctx, p: Record<string, string>): Promise<Response> {
   const captain = await managedCaptain(c, p.id);
+  if (!captain.user_id) return json({ success: true, revoked: 0, sessions_ended: 0 });
   const db = c.env.DB;
-  const [revoked, ended] = await db.batch(revokeStatements(db, [captain.id], nowIso()));
+  const [revoked, ended] = await db.batch(revokeStatements(db, [captain.user_id], nowIso()));
   return json({ success: true, revoked: revoked.meta.changes, sessions_ended: ended.meta.changes });
 }
 
 /**
  * POST /api/admin/invites/regenerate {tournament_id}: a new link for every captain of the
- * tournament's teams (old links stop working), for the "Export invite links CSV" button.
+ * tournament's teams (old links stop working), for the "Export invite links CSV" button. Captains
+ * whose player has no account yet get one.
  */
 export async function regenerateAll(c: Ctx): Promise<Response> {
   requireUser(c);
@@ -575,29 +508,23 @@ export async function regenerateAll(c: Ctx): Promise<Response> {
   const tournamentId = id(body, 'tournament_id')!;
   requireTournamentRole(c, tournamentId, 'admin');
   const db = c.env.DB;
-  const { results } = await db
-    .prepare(
-      `SELECT p.id, ${captainNameSql('p')} AS display_name, p.email, ${captainPhoneSql('p')} AS phone, lp.id AS player_id,
-              t.id AS team_id, t.name AS team_name, t.slug AS team_slug
-         FROM teams t JOIN profiles p ON p.id = t.captain_user_id AND p.role = 'captain' ${CAPTAIN_PLAYER_JOIN('p')}
-        WHERE t.tournament_id = ? ORDER BY t.name`,
-    )
-    .bind(tournamentId)
-    .all<CaptainRow>();
+  const { results } = await db.prepare(captainsSql()).bind(tournamentId).all<CaptainRow>();
   if (!results.length) return json([]);
   const now = new Date();
-  const invites = await Promise.all(results.map(r => makeInvite(r.id, now)));
-  await db.batch([...revokeStatements(db, results.map(r => r.id), now.toISOString()), insertInvites(db, invites)]);
-  return json(
-    results.map((r, i): InviteLink => ({
-      captain_user_id: r.id,
-      player_id: r.player_id,
-      display_name: r.display_name,
-      email: isPlaceholderEmail(r.email) ? null : r.email,
-      team_id: r.team_id,
-      team_name: r.team_name,
-      url: inviteUrl(c.url.origin, invites[i].token),
-      expires_at: invites[i].expiresAt,
-    })),
-  );
+  const at = now.toISOString();
+  const accounts: D1PreparedStatement[] = [];
+  const userIds = results.map(r => {
+    if (r.user_id) return r.user_id;
+    const userId = crypto.randomUUID();
+    accounts.push(...newAccountStatements(db, userId, { id: r.player_id, full_name: r.display_name }, at));
+    return userId;
+  });
+  const invites = await Promise.all(userIds.map(u => makeInvite(u, now)));
+  try {
+    await db.batch([...accounts, ...revokeStatements(db, userIds, at), insertInvites(db, invites)]);
+  } catch (e) {
+    if (isGuardAbort(e)) throw new HttpError(409, 'A captain changed while making the links. Try again.', 'conflict');
+    throw e;
+  }
+  return json(results.map((r, i): InviteLink => linkOf(c, r, userIds[i], invites[i])));
 }

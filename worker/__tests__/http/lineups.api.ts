@@ -124,7 +124,8 @@ describe('lineups: read and lock', () => {
     const empty = await anon().get<MatchLineups>(`/api/matches/${w.match.id}/lineups`);
     expect(empty.status).toBe(200);
     expect(empty.body).toMatchObject({ match_id: w.match.id, home: null, away: null, locked: false, players_on_field: 5, home_team_id: w.home.team.id, away_team_id: w.away.team.id });
-    expect(Object.keys(empty.body.players)).toHaveLength(9);
+    // 7 + 2 squad players, and each team's captain (a captain is a player on their squad).
+    expect(Object.keys(empty.body.players)).toHaveLength(11);
     expect(JSON.stringify(empty.body)).not.toMatch(/phone|9876500000/);
 
     await w.home.captain.request('PUT', `/api/matches/${w.match.id}/lineups/${w.home.team.id}`, {

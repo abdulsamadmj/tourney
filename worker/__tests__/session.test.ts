@@ -330,9 +330,13 @@ describe('loadSession with a cookie the engine issued (contract, unit level)', (
     expect(info?.actor).toMatchObject({ role: 'admin', displayName: 'New Organiser' });
     expect(db.raw.prepare(`SELECT role FROM profiles WHERE id = 'u-new'`).get()).toEqual({ role: 'admin' });
 
-    // A captain row can never hold an organiser session; an existing one is dropped.
-    db.raw.prepare(`UPDATE profiles SET role = 'captain' WHERE id = 'u-new'`).run();
+    // A player's (captain's) sign-in account can never hold an organiser session (0021: it has no
+    // profile, the player is the person); an existing one is dropped.
+    const tid = (db.raw.prepare('SELECT id FROM tournaments LIMIT 1').get() as { id: string }).id;
+    db.raw.prepare(`DELETE FROM profiles WHERE id = 'u-new'`).run();
+    db.raw.prepare(`INSERT INTO players (id, tournament_id, full_name, position, user_id) VALUES ('p-new', ?, 'New Captain', 'MID', 'u-new')`).run(tid);
     expect(await loadSession(env, req(`${BA_COOKIE_SECURE}=${value}`))).toBeNull();
+    expect((db.raw.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get() as { n: number }).n).toBe(0);
   });
 });
 

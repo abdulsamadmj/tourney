@@ -182,11 +182,14 @@ export function createEngine(config: EngineConfig): AuthEngine {
     return c.session;
   };
 
-  type UserRow = { id: string; email: string; email_verified: number; disabled: number; disabled_until: string | null; platform_role: string; role: string | null };
+  /** `person`: a player's (captain or not) or a referee's sign-in account (0021): never an organiser, never Google. */
+  type UserRow = { id: string; email: string; email_verified: number; disabled: number; disabled_until: string | null; platform_role: string; role: string | null; person: number };
   const userBy = (where: 'u.id = ?' | 'u.email = ?', v: string) =>
     db
       .prepare(
-        `SELECT u.id, u.email, u.email_verified, u.disabled, u.disabled_until, u.platform_role, p.role
+        `SELECT u.id, u.email, u.email_verified, u.disabled, u.disabled_until, u.platform_role, p.role,
+                (p.role IS NULL AND (EXISTS (SELECT 1 FROM players pl WHERE pl.user_id = u.id)
+                  OR EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = u.id))) AS person
            FROM auth_users u LEFT JOIN profiles p ON p.id = u.id WHERE ${where}`,
       )
       .bind(v)
@@ -366,7 +369,7 @@ export function createEngine(config: EngineConfig): AuthEngine {
         const byEmail = await userBy('u.email = ?', g.email);
         if (byEmail) {
           // Implicit linking only into a verified local address, with a verified Google address.
-          if (!(byEmail.email_verified === 1 && g.emailVerified) || byEmail.role === 'captain') return fail('/login', 'account_not_linked', [clearState]);
+          if (!(byEmail.email_verified === 1 && g.emailVerified) || byEmail.person === 1) return fail('/login', 'account_not_linked', [clearState]);
           await db.batch([accountInsert(byEmail.id), linkedAudit(byEmail.id, byEmail.email)]);
           user = byEmail;
         } else {
@@ -396,11 +399,11 @@ export function createEngine(config: EngineConfig): AuthEngine {
             if (/UNIQUE constraint failed/i.test(String(e))) return fail('/login', 'account_not_linked', [clearState]);
             throw e;
           }
-          user = { id: userId, email: g.email, email_verified: g.emailVerified ? 1 : 0, disabled: 0, disabled_until: null, platform_role: 'user', role: 'admin' };
+          user = { id: userId, email: g.email, email_verified: g.emailVerified ? 1 : 0, disabled: 0, disabled_until: null, platform_role: 'user', role: 'admin', person: 0 };
           isNew = true;
         }
       }
-      if (user.role === 'captain') return fail('/login', 'google_failed', [clearState]);
+      if (user.person === 1) return fail('/login', 'google_failed', [clearState]);
       if (isDisabled(user.disabled, user.disabled_until)) return fail('/login', 'banned', [clearState]);
       await liftExpiredDisable(user);
       const s = await openSession(c, user.id, { extra: isNew ? [] : refreshProfile(user.id) });

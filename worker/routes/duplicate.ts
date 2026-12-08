@@ -13,11 +13,10 @@
  *   and (exact copy only) match events; the auction's clock and automation settings.
  *   Co-admins: every other member of the original (its owner too, when a platform admin duplicates)
  *   becomes a co-admin of the copy, within the co-admin and per-account membership caps.
- *   Captains: captain accounts belong to one tournament (profiles.tournament_id), so each captain
- *   gets a new captain account in the copy (same name, email and phone) linked to the copied team,
- *   with no invite link yet: the organiser shares fresh links from the copy's Captains page. The
- *   original captains' links keep opening the original only. A captain's player (0020) points at
- *   the copy's account (players.user_id remapped) and keeps is_captain.
+ *   Captains (0021: a player with players.is_captain): a copied player who stays on their copied
+ *   squad stays its captain, with a NEW sign-in account (no link yet: the organiser shares fresh
+ *   links from the copy's Captains page). Sign-in accounts are never copied: the original's links
+ *   keep opening the original only, and other copied players get an account when a link is made.
  *   Media: photo / logo / banner URLs are reused (no bytes copied); deleting the original keeps
  *   the objects the copy still shows (tenants.ts deleteTournament).
  *   Soundboard: the pads' sounds (per-tournament R2 keys) are copied with get + put, at most
@@ -142,12 +141,6 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
       db.prepare('SELECT gt.* FROM group_teams gt JOIN tournament_groups g ON g.id = gt.group_id WHERE g.tournament_id = ?').bind(from),
       db.prepare('SELECT * FROM matches WHERE tournament_id = ? ORDER BY match_number').bind(from),
       db.prepare('SELECT e.* FROM match_events e JOIN matches m ON m.id = e.match_id WHERE m.tournament_id = ?').bind(from),
-      db
-        .prepare(
-          `SELECT * FROM profiles WHERE role = 'captain'
-              AND (tournament_id = ?1 OR id IN (SELECT captain_user_id FROM teams WHERE tournament_id = ?1))`,
-        )
-        .bind(from),
       db.prepare(`SELECT COUNT(*) AS n FROM tournament_members WHERE user_id = ? AND role = 'owner'`).bind(actor.userId),
       db.prepare('SELECT 1 AS hit FROM tournaments WHERE slug = ?').bind(input.slug ?? ''),
     ]),
@@ -157,13 +150,13 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
   const settings = rows(1)[0];
   if (!tournament || !settings) throw notFound('Tournament not found');
 
-  const owned = (rows(13)[0] as { n?: number } | undefined)?.n ?? 0;
+  const owned = (rows(12)[0] as { n?: number } | undefined)?.n ?? 0;
   const maxOwned = limits.tournaments_per_account;
   if (owned >= maxOwned) {
     throw new HttpError(403, `An account can own at most ${maxOwned} tournaments. Delete one to duplicate this one.`, 'quota_tournaments', { limit: maxOwned });
   }
   let slug = input.slug;
-  if (slug && rows(14).length) throw slugTaken(suggestSlug(slug, await takenSlugs(db, slug)));
+  if (slug && rows(13).length) throw slugTaken(suggestSlug(slug, await takenSlugs(db, slug)));
   if (!slug) {
     const base = slugFromName(input.name) || 'tournament';
     slug = suggestSlug(base, await takenSlugs(db, base));
@@ -173,17 +166,6 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
   const now = new Date().toISOString();
   const to = crypto.randomUUID();
   const newId = () => crypto.randomUUID();
-
-  // Captains: a new captain account per captain of the original, in the copy.
-  const captainIds = new Map<string, string>();
-  const users: Row[] = [];
-  const profiles: Row[] = [];
-  for (const prof of rows(12)) {
-    const userId = newId();
-    captainIds.set(String(prof.id), userId);
-    users.push({ id: userId, email: placeholderEmail(userId), password_hash: NO_PASSWORD, created_at: now, updated_at: now });
-    profiles.push({ ...prof, id: userId, role: 'captain', tournament_id: to, created_at: now, updated_at: now });
-  }
 
   const data = duplicateData(
     {
@@ -204,9 +186,20 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
       minStartingBid: Number(settings.min_starting_bid) || 50,
       now,
       newId,
-      captainIds,
     },
   );
+  // Captains of the copy: a new sign-in account each (a credential only), then the flag once the
+  // squads are in (the 0021 trigger refuses a captain on no squad).
+  const names = new Map(data.players.map(pl => [String(pl.id), String(pl.full_name ?? '')]));
+  const accounts = data.captains.map(playerId => ({ id: playerId, user_id: newId() }));
+  const users: Row[] = accounts.map(a => ({
+    id: a.user_id,
+    email: placeholderEmail(a.user_id),
+    password_hash: NO_PASSWORD,
+    name: names.get(a.id)!.trim().slice(0, 120),
+    created_at: now,
+    updated_at: now,
+  }));
 
   // Settings: extra_settings as is, the soundboard with its sounds copied.
   const extra = parseJson(settings.extra_settings);
@@ -260,12 +253,20 @@ export async function duplicate(c: Ctx, p: Record<string, string>): Promise<Resp
       )
       .bind(to, from, actor.userId, now, MAX_MEMBERSHIPS_PER_ACCOUNT, MAX_CO_ADMINS_PER_TOURNAMENT),
     bulkInsert(db, 'auth_users', users),
-    bulkInsert(db, 'profiles', profiles),
     bulkInsert(db, 'teams', data.teams),
     bulkInsert(db, 'team_wallets', data.wallets),
     bulkInsert(db, 'token_transactions', data.ledger),
     bulkInsert(db, 'players', data.players),
     bulkInsert(db, 'team_members', data.members),
+    accounts.length
+      ? db
+          .prepare(
+            `UPDATE players SET is_captain = 1,
+                    user_id = (SELECT json_extract(value, '$.user_id') FROM json_each(?1) WHERE json_extract(value, '$.id') = players.id)
+              WHERE id IN (SELECT json_extract(value, '$.id') FROM json_each(?1))`,
+          )
+          .bind(JSON.stringify(accounts))
+      : null,
     bulkInsert(db, 'auction_players', data.catalogue),
     bulkInsert(db, 'tournament_groups', data.groups),
     bulkInsert(db, 'group_teams', data.groupTeams),

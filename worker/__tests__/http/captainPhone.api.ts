@@ -1,6 +1,6 @@
 /**
  * Captain phone numbers for sending captain links on WhatsApp from the Teams page, and where a
- * captain link lands. A captain is a player (migration 0020): their number is their player's phone,
+ * captain link lands. A captain is a player (0021: only a player): their number is their player's phone,
  * one number, edited from the Captains page (PATCH /api/admin/captains) or the Players page alike.
  * The tournament's admins set and read it (POST / PATCH /api/admin/captains, GET
  * /api/admin/captains, GET /api/captains); the captain sees their own (session, own squad); nobody
@@ -95,29 +95,14 @@ describe("captain phone is the captain's player's phone", () => {
     // Saved on the Captains page: the player's number changes (no second number on the account).
     expect((await w.owner.patch<CaptainItem>(`/api/admin/captains/${w.b.captainUserId}`, { phone: '98765 22222' })).body.phone).toBe('+919876522222');
     expect(await playerPhone(capB.player_id!)).toBe('+919876522222');
-    expect(sql<{ phone: string | null }>(`SELECT phone FROM profiles WHERE id = ${lit(w.b.captainUserId)}`)[0].phone).toBeNull();
+    // There is no second number anywhere: a captain has no profile.
+    expect(sql(`SELECT id FROM profiles WHERE id = ${lit(w.b.captainUserId)}`)).toEqual([]);
     // Cleared on the players list: the captain has no number (nothing stale comes back).
     expect((await w.owner.patch(`/api/players/${capB.player_id}`, { phone: null })).status).toBe(200);
     expect((await listed()).find(c => c.id === w.b.captainUserId)?.phone).toBeNull();
     // Captains and the public still never see the admin lists.
     expect([401, 403, 404]).toContain((await w.capA.get(`/api/captains?tournament_id=${w.T}`)).status);
     expect([401, 403, 404]).toContain((await anon().get(`/api/admin/captains?tournament_id=${w.T}`)).status);
-  });
-
-  it('an account not linked to a player (from before 0020) still gets the same-name player\'s number, its own number first', async () => {
-    const w = await world('legacy');
-    // A captain account with no team and no player, as an orphan from before 0020.
-    const orphan = crypto.randomUUID();
-    const at = new Date().toISOString();
-    sql(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (${lit(orphan)}, ${lit(`${orphan}@captain.invalid`)}, '!no-password', ${lit(at)}, ${lit(at)});
-         INSERT INTO profiles (id, display_name, role, tournament_id, created_at, updated_at) VALUES (${lit(orphan)}, 'Legacy Keeper', 'captain', ${lit(w.T)}, ${lit(at)}, ${lit(at)});`);
-    const made = await w.owner.post('/api/players', { tournament_id: w.T, full_name: ' legacy keeper ', position: 'GK', registration_status: 'auction_pool', phone: '+44 7700 900456' });
-    expect(made.status, JSON.stringify(made.body)).toBe(201);
-    const listed = async () => (await w.owner.get<CaptainItem[]>(`/api/admin/captains?tournament_id=${w.T}`)).body.find(c => c.id === orphan)!;
-    // Not linked (it captains no team), but the number is found by name, as before 0020.
-    expect(await listed()).toMatchObject({ player_id: null, phone: B_PHONE, display_name: 'Legacy Keeper' });
-    expect((await w.owner.patch<CaptainItem>(`/api/admin/captains/${orphan}`, { phone: '98765 33333' })).body.phone).toBe('+919876533333');
-    expect((await listed()).phone).toBe('+919876533333');
   });
 });
 

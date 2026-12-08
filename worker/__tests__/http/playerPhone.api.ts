@@ -23,7 +23,8 @@ const hasPhoneKey = (body: unknown) => /"phone"/.test(JSON.stringify(body));
 
 const playersOf = (c: Client, T: string) => c.get<Player[]>(`/api/tournaments/${T}/players`);
 const teamsOf = (c: Client, T: string) => c.get<TeamFull[]>(`/api/tournaments/${T}/teams`);
-const phoneMap = (players: Player[]) => Object.fromEntries(players.filter(p => 'phone' in p).map(p => [p.full_name, p.phone ?? null]));
+/** Name -> phone of the players whose answer carries the key, the team captains left out (they have no number here). */
+const phoneMap = (players: Player[]) => Object.fromEntries(players.filter(p => 'phone' in p && !p.is_captain).map(p => [p.full_name, p.phone ?? null]));
 
 /** Owner, two captained teams, a pre-registered player with a phone on each, a pool player with a phone, one without. */
 async function world(tag: string) {
@@ -166,7 +167,8 @@ describe('player phone: who sees it', () => {
     const r = await owner.post<Player>('/api/players', { tournament_id: T, full_name: 'Priv', position: 'DEF', registration_status: 'pre_registered', team_id: a.team.id, phone: '9876500077' });
     expect(r.body.phone).toBe('+919876500077');
     expect(phonesIn((await playersOf(a.captain, T)).body)).toEqual(['+919876500077']);
-    expect(hasPhoneKey((await playersOf(b.captain, T)).body)).toBe(false);
+    // Captain B sees their own squad (themselves, no number), never A's numbers.
+    expect(phonesIn((await playersOf(b.captain, T)).body)).toEqual([]);
     expect((await playersOf(anon(), T)).status).toBe(404);
   });
 
@@ -214,7 +216,8 @@ describe('player phone: CSV import and duplicate', () => {
     });
     expect([bad.status, bad.body.code]).toEqual([422, 'invalid_import']);
     expect(bad.body.details.errors).toEqual([expect.objectContaining({ line: 3, field: 'phone' })]);
-    expect((await playersOf(owner, T)).body).toEqual([]);
+    // Nothing imported: the captain of Import A is the only player.
+    expect((await playersOf(owner, T)).body.map(p => p.id)).toEqual([a.playerId]);
 
     const ok = await owner.post('/api/admin/import/players', {
       tournament_id: T,

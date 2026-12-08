@@ -33,13 +33,13 @@ describe('nominate keeps the per-tournament bid timer', () => {
   });
 });
 
-describe('captain emails are scoped to one tournament', () => {
+describe('captain emails are not stored (a captain has no profile, 0021)', () => {
   const headers = ['name', 'short_code', 'primary_color', 'secondary_color', 'captain_name', 'captain_email'];
   const rows = (email: string) => [
     { line: 2, values: { name: 'Red Lions', short_code: 'RL', primary_color: '#dc2626', secondary_color: '#fef2f2', captain_name: 'Asha Kumar', captain_email: email } },
   ];
 
-  it('two organisers can import the same captain email; a duplicate inside one tournament is still caught', async () => {
+  it('two organisers can import the same captain email; the address is never kept, so it blocks nobody', async () => {
     const email = `asha-${crypto.randomUUID().slice(0, 8)}@example.com`;
     const a = await signUp('email-a');
     const b = await signUp('email-b');
@@ -53,7 +53,7 @@ describe('captain emails are scoped to one tournament', () => {
     expect(rb.status).toBe(201);
     expect(rb.body.captains).toBe(1);
 
-    // Same tournament: the email is already a captain there.
+    // Same tournament, same captain name: refused, because Asha Kumar (a player) captains Red Lions.
     const again = await a.post<{ code: string }>('/api/admin/import/teams', {
       tournament_id: ta,
       headers,
@@ -61,13 +61,12 @@ describe('captain emails are scoped to one tournament', () => {
     });
     expect(again.status).toBe(422);
 
-    // The single-captain route follows the same rule.
+    // The single-captain route takes the email but keeps it nowhere.
     const team = await a.post<{ id: string }>('/api/teams', { tournament_id: ta, name: 'Blue Sharks' });
-    expect((await a.post('/api/admin/captains', { team_id: team.body.id, display_name: 'Dup', email })).status).toBe(409);
-    const teamB = await b.post<{ id: string }>('/api/teams', { tournament_id: tb, name: 'Blue Sharks' });
-    const created = await b.post<{ email: string | null }>('/api/admin/captains', { team_id: teamB.body.id, display_name: 'Ok', email: `x-${email}` });
+    const created = await a.post<{ email: string | null }>('/api/admin/captains', { team_id: team.body.id, display_name: 'Dup', email });
     expect(created.status).toBe(201);
-    expect(created.body.email).toBe(`x-${email}`);
+    expect(created.body.email).toBeNull();
+    expect((await a.post('/api/admin/captains', { team_id: team.body.id, display_name: 'Ok', email: 'not an email' })).status).toBe(400);
   });
 
   it("a captain's email does not block that person from signing up as an organiser", async () => {

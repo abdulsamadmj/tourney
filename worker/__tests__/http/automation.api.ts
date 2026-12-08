@@ -150,11 +150,12 @@ describe('unsold players', () => {
     const allocated = r.body.allocated as { player_id: string; team_id: string }[];
     expect(allocated).toHaveLength(4);
     expect(r.body.left_unsold).toBe(0);
-    // A had 1 (the sale), B had 0: 4 more makes 2 + 3 or 3 + 2... evenly: B gets one first, then they alternate.
+    // A had 2 (its captain and the sale), B had 1 (its captain): 4 more makes 3 + 4 or 4 + 3...
+    // evenly: B gets one first, then they alternate.
     const teams = await teamsOf(owner, T);
     const sizes = teams.map(t => t.members?.length ?? 0).sort();
-    expect(sizes).toEqual([2, 3].sort());
-    expect(teams.find(t => t.id === b.team.id)?.members?.length).toBeGreaterThanOrEqual(2);
+    expect(sizes).toEqual([3, 4].sort());
+    expect(teams.find(t => t.id === b.team.id)?.members?.length).toBeGreaterThanOrEqual(3);
     // Free: wallets unchanged; rows marked random, price 0, in reveal order.
     for (const t of teams) expect(t.wallet?.spent_tokens ?? 0).toBe(walletsBefore[t.id]);
     const pool = await poolOf(owner, T);

@@ -164,14 +164,14 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     created_at: ts(),
     updated_at: ts(),
   },
+  // 0021_players_only_captains.sql: organisers only (role 'admin'). Captains, players and referees
+  // have no profile (docs/design/CAPTAIN_AS_PLAYER.md).
   profiles: {
     id: ref('auth_users'),
     display_name: text(),
     email: ntext(),
     avatar_url: ntext(),
-    role: text({ enum: ROLES }),
-    phone: ntext(),
-    tournament_id: ref('tournaments', true),
+    role: text({ enum: ['admin'] }),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -183,7 +183,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     logo_url: ntext(),
     primary_color: text(),
     secondary_color: text(),
-    captain_user_id: ref('profiles', true),
+    // No captain column (0021): a team's captain is its squad player with players.is_captain. API
+    // answers add the derived captain_player_id / captain_user_id (worker/db/captains.ts).
     status: text({ enum: ['active', 'inactive', 'disqualified'] }),
     created_at: ts(),
     updated_at: ts(),
@@ -220,11 +221,12 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     registration_status: text({ enum: REGISTRATION_STATUS }),
     // 0011_player_phone.sql: normalised by src/lib/phone.ts; private (PRIVATE_COLUMNS)
     phone: ntext(),
-    // 0020_captain_is_player.sql: the player's captain sign-in account, and whether that account
-    // captains a team now (re-derived from teams.captain_user_id by worker/db/captainLink.ts).
-    // Never written through encodeWrite (not in PLAYER_FIELDS): only the captain routes set them.
+    // 0020 + 0021 (docs/design/CAPTAIN_AS_PLAYER.md): whether the player captains their squad's
+    // team (the only record of captaincy), and their sign-in account (auth_users, a credential
+    // only; captain or not). Never written through encodeWrite (not in PLAYER_FIELDS): only the
+    // captain and link routes set them (worker/routes/captains.ts, players.ts).
     is_captain: bool(),
-    user_id: ref('profiles', true),
+    user_id: ref('auth_users', true),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -276,7 +278,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     auction_id: ref('auctions'),
     player_id: ref('players'),
     team_id: ref('teams'),
-    captain_user_id: ref('profiles', true),
+    // The sign-in account that placed the bid (0021: auth_users; its player is the bidder).
+    captain_user_id: ref('auth_users', true),
     amount: int({ min: 1 }),
     created_at: ts(),
   },
@@ -418,8 +421,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
 };
 
 /**
- * Insert order that satisfies every foreign key (parents first). `tournaments` precedes
- * `profiles` because profiles.tournament_id (0005) references it.
+ * Insert order that satisfies every foreign key (parents first). (`tournaments` preceded `profiles`
+ * for profiles.tournament_id, 0005-0020; 0021 dropped that column, the order is kept.)
  */
 export const TABLE_ORDER: readonly TableName[] = [
   'auth_users',
@@ -459,13 +462,11 @@ export function toIsoTimestamp(value: unknown): string | null {
  * Columns that decodeRow leaves out unless asked (`keepPrivate`), so a `SELECT *` that reaches a
  * response never carries them by accident. players.phone (0011): only the tournament's owner,
  * co-admins and platform admins, and the captain of the player's team may see it
- * (worker/context.ts phoneScope, worker/db/queries.ts listPlayers / listTeams). profiles.phone
- * (a captain's number, for sending them their link on WhatsApp): the tournament's admins
- * (GET /api/captains, GET /api/admin/captains) and the account itself (its session payload).
+ * (worker/context.ts phoneScope, worker/db/queries.ts listPlayers / listTeams). A captain's number
+ * is their player's (0021: captains have no profile).
  */
 export const PRIVATE_COLUMNS: Partial<Record<TableName, readonly string[]>> = {
   players: ['phone'],
-  profiles: ['phone'],
 };
 
 export interface DecodeOptions {

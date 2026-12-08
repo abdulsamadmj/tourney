@@ -3,13 +3,15 @@
  *
  * Authorisation is per tournament (docs/design/MULTI_TENANT.md section 2.3):
  *   owner / admin  rows in tournament_members (loaded with the session, no extra query);
- *   captain        a captain account whose profiles.tournament_id is the tournament;
+ *   captain        a sign-in account whose player (players.user_id) is flagged is_captain on a squad of
+ *                  the tournament (0021: a captain is only a player with the flag);
  *   platform admin auth_users.platform_role = 'admin' (0006), acts as owner everywhere and opens /api/platform.
  * A tournament disabled by the platform (tournaments.disabled_at) is invisible (404) to everyone but a
  * platform admin, and its members get 403 `tournament_disabled` (AUTH_PLATFORM_PLAN.md 3.4).
- * profiles.role is only the account kind ('admin' = organiser account, 'captain' = invite-link
- * account); it grants nothing by itself. A player account (0019, Actor role 'player') has no
- * profile and no tournament role: it can read its tournament (isPlayerOf) and change its own photo.
+ * Actor.role is only the account kind (worker/auth/session.ts ActorRole); it grants nothing by
+ * itself. A player who captains nothing (Actor role 'player') has no tournament role: it can read
+ * its tournament (isPlayerOf) and change its own photo. A referee ('referee') only runs matches
+ * (worker/matchday/access.ts).
  */
 import type { SessionInfo, Actor, TournamentRole } from './auth/session';
 import { HttpError, forbidden, notFound, unauthorized } from './http';
@@ -124,7 +126,7 @@ export function canView(c: Ctx, t: Pick<Tournament, 'id' | 'is_public'> & { disa
 }
 
 /**
- * A player account of this tournament (0019 player_accounts). Read access only: a player sees their
+ * A player of this tournament who captains nothing (Actor role 'player'). Read access only: a player sees their
  * private tournament like the public sees a public one, and has no EffectiveRole (tournamentRole is
  * null), so no write route, phone scope or AuctionRoom actor ever accepts them.
  */
@@ -162,10 +164,9 @@ export async function phoneScope(c: Ctx, tournamentId: string): Promise<PhoneSco
   const role = tournamentRole(c, tournamentId);
   if (roleAtLeast(role, 'admin')) return 'all';
   if (role !== 'captain') return null;
-  const { results } = await c.env.DB.prepare('SELECT id FROM teams WHERE captain_user_id = ? AND tournament_id = ?')
-    .bind(c.session!.actor.userId, tournamentId)
-    .all<{ id: string }>();
-  return results.length ? { teamIds: results.map(r => r.id) } : null;
+  // The captain's team: their player's squad (players.is_captain), read with this request's session.
+  const teamId = c.session!.actor.captainTeamId;
+  return teamId ? { teamIds: [teamId] } : null;
 }
 
 /**

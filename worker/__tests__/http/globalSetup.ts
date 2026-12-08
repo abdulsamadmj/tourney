@@ -1,6 +1,10 @@
 /**
  * Global setup for `npm run test:api` (vitest.api.config.ts):
- *   1. applies migrations/ to a fresh local D1 in a temp persist dir;
+ *   1. builds a fresh local D1 in a temp persist dir the way production got there: 0001-0020 by
+ *      hand (recorded in d1_migrations), production-shaped captain rows in the 0020 shape
+ *      (fixtures.ts buildProductionFixtures, the 0020 backfill included), the 0021 preflight, then
+ *      `wrangler d1 migrations apply` (0021 and anything after), then the 0021 checks: the API
+ *      tests run on a database that went through 0021 (playersOnlyCaptains.api.ts asserts both);
  *   2. writes the fixture rows (fixtures.ts) with `wrangler d1 execute --file`;
  *   3. starts the fake Google (fakeGoogle.ts), the fake myinstants (fakeMyinstants.ts, MYINSTANTS_BASE),
  *      the fake Browser Run (fakeRenderer.ts, OG_RENDER_MOCK) and `wrangler dev --local` on a free port with
@@ -21,7 +25,8 @@ import type { TestProject } from 'vitest/node';
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, startFakeGoogle } from './fakeGoogle';
 import { startFakeMyinstants } from './fakeMyinstants';
 import { startFakeRenderer } from './fakeRenderer';
-import { buildFixtures, type Fixtures } from './fixtures';
+import { buildFixtures, buildProductionFixtures, type Fixtures, type ProductionFixtures } from './fixtures';
+import { readdirSync } from 'node:fs';
 
 declare module 'vitest' {
   export interface ProvidedContext {
@@ -35,6 +40,9 @@ declare module 'vitest' {
     myinstantsBase: string;
     /** Base URL of the fake Browser Run (OG_RENDER_MOCK of the Worker), with its /__mode and /__calls controls. */
     renderBase: string;
+    /** The production-shaped rows 0021 migrated, and what its preflight and checks printed (results per statement). */
+    apiProduction: ProductionFixtures;
+    apiMigration0021: { preflight: Record<string, unknown>[][]; checks: Record<string, unknown>[][]; applied: string };
   }
 }
 
@@ -56,8 +64,19 @@ function freePort(): Promise<number> {
   });
 }
 
-function wrangler(args: string[]): void {
-  execFileSync(WRANGLER, args, { cwd: ROOT, env: ENV, stdio: ['ignore', 'pipe', 'pipe'] });
+function wrangler(args: string[]): string {
+  try {
+    return execFileSync(WRANGLER, args, { cwd: ROOT, env: ENV, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString();
+  } catch (e) {
+    const err = e as { stdout?: Buffer; stderr?: Buffer; message: string };
+    throw new Error(`wrangler ${args.slice(0, 3).join(' ')} failed: ${err.stderr?.toString() || err.stdout?.toString() || err.message}`);
+  }
+}
+
+/** Rows of every statement of a read-only SQL file. */
+function queryFile(persist: string, file: string): Record<string, unknown>[][] {
+  const out = wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--json', '--file', file]);
+  return (JSON.parse(out.slice(out.indexOf('['))) as { results: Record<string, unknown>[] }[]).map(r => r.results);
 }
 
 async function waitForApi(base: string, child: ChildProcess, log: () => string, timeoutMs = 120_000): Promise<void> {
@@ -87,7 +106,27 @@ export default async function setup(project: TestProject): Promise<() => Promise
   const placedShell = !existsSync(shell);
   if (placedShell) writeFileSync(shell, shellSource);
 
-  wrangler(['d1', 'migrations', 'apply', 'tourney', '--local', '--persist-to', persist]);
+  // Production's path: 0001-0020 applied (by hand here, recorded), its data, then 0021 by wrangler.
+  const numbered = readdirSync(join(ROOT, 'migrations')).filter(f => /^\d{4}_.*\.sql$/.test(f)).sort();
+  const before0021 = numbered.filter(f => f < '0021');
+  const byHand = join(dir, 'migrations-0001-0020.sql');
+  writeFileSync(
+    byHand,
+    [
+      ...before0021.map(f => readFileSync(join(ROOT, 'migrations', f), 'utf8')),
+      'CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE, applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);',
+      ...before0021.map(f => `INSERT INTO d1_migrations (name) VALUES ('${f}');`),
+    ].join('\n'),
+  );
+  wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--file', byHand]);
+  const production = await buildProductionFixtures(readFileSync(join(ROOT, 'migrations/backfill/0020_captain_is_player_backfill.sql'), 'utf8'));
+  const prodFile = join(dir, 'production-0020.sql');
+  writeFileSync(prodFile, production.sql);
+  wrangler(['d1', 'execute', 'tourney', '--local', '--persist-to', persist, '--yes', '--file', prodFile]);
+  const preflight = queryFile(persist, join(ROOT, 'migrations/backfill/0021_players_only_captains_preflight.sql'));
+  const applied = wrangler(['d1', 'migrations', 'apply', 'tourney', '--local', '--persist-to', persist]);
+  const checks = queryFile(persist, join(ROOT, 'migrations/backfill/0021_players_only_captains_checks.sql'));
+
   const { fixtures, sql } = await buildFixtures();
   const file = join(dir, 'fixtures.sql');
   writeFileSync(file, sql);
@@ -156,5 +195,7 @@ export default async function setup(project: TestProject): Promise<() => Promise
   project.provide('apiPersist', persist);
   project.provide('myinstantsBase', myinstants.base);
   project.provide('renderBase', renderer.base);
+  project.provide('apiProduction', production.prod);
+  project.provide('apiMigration0021', { preflight, checks, applied });
   return stop;
 }

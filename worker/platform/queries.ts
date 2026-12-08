@@ -288,20 +288,30 @@ export interface UserSqlRow {
   providers: string | null;
   owned_count: number;
   co_admin_count: number;
-  /** 0019 player link account / 0017 referee account (USER_SELECT). */
+  /** A player's sign-in account (players.user_id), and that player's captain flag (USER_SELECT). */
   is_player?: number | null;
+  player_is_captain?: number | null;
+  /** A referee account (0017 tournament_referees). */
   is_referee?: number | null;
 }
 
-/** A link account's purpose: player (no profile), referee (captain profile with no team), else captain. */
-export function linkRole(row: Pick<UserSqlRow, 'is_player' | 'is_referee'>): 'captain' | 'player' | 'referee' {
-  if (Number(row.is_player) === 1) return 'player';
+/**
+ * A link account's purpose (0021): the person behind it. Captain while their player is flagged
+ * is_captain, else player; referee for a tournament_referees account.
+ */
+export function linkRole(row: Pick<UserSqlRow, 'is_player' | 'player_is_captain' | 'is_referee'>): 'captain' | 'player' | 'referee' {
+  if (Number(row.is_player) === 1) return Number(row.player_is_captain) === 1 ? 'captain' : 'player';
   if (Number(row.is_referee) === 1) return 'referee';
   return 'captain';
 }
 
-export function userKind(row: Pick<UserSqlRow, 'profile_role' | 'email'>): UserKind {
-  return row.profile_role === 'captain' || (row.profile_role === null && isPlaceholderEmail(row.email)) ? 'captain' : 'organiser';
+/**
+ * 'captain': a link account (signs in with an invite link: a player, captain or not, or a referee;
+ * no profile). 'organiser': an organiser account (a profile; Google).
+ */
+export function userKind(row: Pick<UserSqlRow, 'profile_role' | 'email' | 'is_player' | 'is_referee'>): UserKind {
+  if (row.profile_role === 'admin') return 'organiser';
+  return Number(row.is_player) === 1 || Number(row.is_referee) === 1 || isPlaceholderEmail(row.email) ? 'captain' : 'organiser';
 }
 
 export function guardUser(row: UserSqlRow, now = Date.now()): GuardUser {
@@ -381,13 +391,18 @@ export const USER_SELECT = `SELECT u.id, u.email, u.name, u.platform_role, u.dis
        u.created_at, u.last_sign_in_at, u.image,
        p.role AS profile_role, p.display_name,
        (SELECT group_concat(a.provider_id) FROM auth_accounts a WHERE a.user_id = u.id) AS providers,
-       EXISTS (SELECT 1 FROM player_accounts pa WHERE pa.user_id = u.id) AS is_player,
+       EXISTS (SELECT 1 FROM players pl WHERE pl.user_id = u.id) AS is_player,
+       (SELECT pl.is_captain FROM players pl WHERE pl.user_id = u.id) AS player_is_captain,
        EXISTS (SELECT 1 FROM tournament_referees r WHERE r.user_id = u.id) AS is_referee,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'owner') AS owned_count,
        (SELECT COUNT(*) FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'admin') AS co_admin_count
   FROM auth_users u LEFT JOIN profiles p ON p.id = u.id`;
 
 const DISABLED_SQL = `(u.disabled = 1 AND (u.disabled_until IS NULL OR u.disabled_until > ?))`;
+
+/** `u` (auth_users, profile `p`) is a link account (userKind 'captain'): no organiser profile, and a player's, a referee's or a placeholder address. */
+export const LINK_ACCOUNT_SQL = `(p.role IS NULL AND (u.email LIKE '%@invite.invalid' OR EXISTS (SELECT 1 FROM players lpl WHERE lpl.user_id = u.id)
+   OR EXISTS (SELECT 1 FROM tournament_referees lr WHERE lr.user_id = u.id)))`;
 
 /** WHERE + ORDER + LIMIT of the users list (one page plus one row to detect the next page). */
 export function usersPageSql(q: ReturnType<typeof parseUserQuery>, now: string): { sql: string; args: (string | number)[] } {
@@ -398,9 +413,9 @@ export function usersPageSql(q: ReturnType<typeof parseUserQuery>, now: string):
     const like = likePattern(q.q);
     args.push(like, like, like);
   }
-  // Link accounts: captains and referees (captain profile), players (no profile, placeholder email).
-  if (q.kind === 'captain') where.push(`(p.role = 'captain' OR (p.role IS NULL AND u.email LIKE '%@invite.invalid'))`);
-  if (q.kind === 'organiser') where.push(`(p.role IS NULL OR p.role = 'admin') AND u.email NOT LIKE '%@invite.invalid'`);
+  // Link accounts (no profile): players, captain or not, and referees (userKind).
+  if (q.kind === 'captain') where.push(LINK_ACCOUNT_SQL);
+  if (q.kind === 'organiser') where.push(`NOT ${LINK_ACCOUNT_SQL}`);
   if (q.status) {
     where.push(q.status === 'disabled' ? DISABLED_SQL : `NOT ${DISABLED_SQL}`);
     args.push(now);

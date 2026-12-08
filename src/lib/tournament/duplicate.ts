@@ -45,17 +45,18 @@ export interface DuplicateOptions {
   /** ISO time stamped on new rows. */
   now: string;
   newId: () => string;
-  /**
-   * Old captain account id -> the copy's captain account. When given, a captain missing from the
-   * map is dropped (teams.captain_user_id / players.user_id null, players.is_captain off); when
-   * absent, captain ids are kept as they are.
-   */
-  captainIds?: ReadonlyMap<string, string>;
 }
 
-/** The copy's rows, plus the opening token ledger of each team. */
+/**
+ * The copy's rows, plus the opening token ledger of each team, and its captains (migration 0021:
+ * a captain is a player with players.is_captain on a squad): the copied players who captain their
+ * copied squad. Every copied player has `is_captain` off and no sign-in account (`user_id` null:
+ * accounts are credentials of the original's people and are never copied); the caller flags
+ * `captains` after the squads are in (the database refuses a captain who is on no squad).
+ */
 export interface DuplicateResult extends DuplicateSource {
   ledger: Row[];
+  captains: string[];
 }
 
 /** Statuses after which a reset copy goes back to `registration` (it is before the auction again). */
@@ -72,8 +73,11 @@ export function copyName(name: string, max = 120): string {
   return `${name.trim().slice(0, max - suffix.length).trimEnd()}${suffix}`;
 }
 
-/** Joined relations the typed (demo) rows may carry: never copied (they hold the old ids). */
-const RELATIONS = ['captain', 'wallet', 'members', 'player', 'team', 'winning_team', 'home_team', 'away_team', 'winner_team', 'events', 'assist_player'];
+/**
+ * Joined relations the typed (demo) rows may carry, and a Team's derived captain fields (0021):
+ * never copied (they hold the old ids).
+ */
+const RELATIONS = ['captain', 'wallet', 'members', 'player', 'team', 'winning_team', 'home_team', 'away_team', 'winner_team', 'events', 'assist_player', 'captain_user_id', 'captain_player_id'];
 
 function strip(row: Row): Row {
   const out: Row = { ...row };
@@ -96,16 +100,7 @@ export function duplicateData(src: DuplicateSource, o: DuplicateOptions): Duplic
   };
   const T = o.tournamentId;
 
-  const teams = src.teams.map(t => {
-    const captain = str(t.captain_user_id);
-    return {
-      ...strip(t),
-      id: teamIds.get(String(t.id))!,
-      tournament_id: T,
-      captain_user_id: captain && o.captainIds ? o.captainIds.get(captain) ?? null : captain,
-      updated_at: o.now,
-    };
-  });
+  const teams = src.teams.map(t => ({ ...strip(t), id: teamIds.get(String(t.id))!, tournament_id: T, updated_at: o.now }));
 
   // ---- squads
   const bought = (m: Row) => m.assignment_type === 'auction_acquired';
@@ -122,21 +117,19 @@ export function duplicateData(src: DuplicateSource, o: DuplicateOptions): Duplic
     player_id: playerIds.get(String(m.player_id))!,
   }));
 
-  // A captain's player (migration 0020: players.user_id / is_captain) follows its account like
-  // teams.captain_user_id does: remapped to the copy's account, or dropped with the flag off.
-  const players = src.players.map(p => {
-    const account = str(p.user_id);
-    const userId = account && o.captainIds ? o.captainIds.get(account) ?? null : account;
-    return {
-      ...strip(p),
-      id: playerIds.get(String(p.id))!,
-      tournament_id: T,
-      ...(released.has(String(p.id)) ? { registration_status: 'auction_pool' } : {}),
-      ...('user_id' in p ? { user_id: userId } : {}),
-      ...('is_captain' in p ? { is_captain: userId ? p.is_captain : typeof p.is_captain === 'boolean' ? false : 0 } : {}),
-      updated_at: o.now,
-    };
-  });
+  // Captains (players.is_captain, 0021): a copied player who stays on their copied squad keeps the
+  // captaincy (returned in `captains`); the rows themselves start unflagged and without an account.
+  const flagged = (p: Row) => p.is_captain === true || p.is_captain === 1;
+  const captains = src.players.filter(p => flagged(p) && onTeam.has(String(p.id))).map(p => playerIds.get(String(p.id))!);
+  const players = src.players.map(p => ({
+    ...strip(p),
+    id: playerIds.get(String(p.id))!,
+    tournament_id: T,
+    ...(released.has(String(p.id)) ? { registration_status: 'auction_pool' } : {}),
+    ...('user_id' in p ? { user_id: null } : {}),
+    ...('is_captain' in p ? { is_captain: typeof p.is_captain === 'boolean' ? false : 0 } : {}),
+    updated_at: o.now,
+  }));
 
   // ---- auction catalogue
   const catalogueSrc = src.catalogue.filter(a => playerIds.has(String(a.player_id)) && !(o.resetPool && onTeam.has(String(a.player_id))));
@@ -237,5 +230,5 @@ export function duplicateData(src: DuplicateSource, o: DuplicateOptions): Duplic
           assist_player_id: ref(playerIds, e.assist_player_id),
         }));
 
-  return { teams, wallets, players, members, catalogue, groups, groupTeams, matches, events, ledger };
+  return { teams, wallets, players, members, catalogue, groups, groupTeams, matches, events, ledger, captains };
 }

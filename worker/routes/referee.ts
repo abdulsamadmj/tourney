@@ -538,11 +538,11 @@ export async function createReferee(c: Ctx, p: Record<string, string>): Promise<
   const now = nowIso();
   const invite = await makeInvite(userId);
   await db.batch([
-    db.prepare('INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').bind(userId, placeholderEmail(userId), NO_PASSWORD, now, now),
-    // Account kind 'captain' with no tournament: no captain or organiser rights anywhere (see access.ts).
+    // A credential only (no profile, no player): the tournament_referees row below is what makes
+    // it a referee (Actor role 'referee', see access.ts); it has no other rights anywhere.
     db
-      .prepare(`INSERT INTO profiles (id, display_name, email, role, tournament_id, created_at, updated_at) VALUES (?, ?, NULL, 'captain', NULL, ?, ?)`)
-      .bind(userId, label, now, now),
+      .prepare('INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(userId, placeholderEmail(userId), NO_PASSWORD, label, now, now),
     db.prepare('INSERT INTO tournament_referees (tournament_id, user_id, label, created_by, created_at) VALUES (?, ?, ?, ?, ?)').bind(p.id, userId, label, actor.userId, now),
     db.prepare(INSERT_INVITES_SQL).bind(JSON.stringify([inviteJson(invite)])),
   ]);

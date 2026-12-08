@@ -1,8 +1,6 @@
 /**
- * "A captain is a player" (migration 0020, docs/design/CAPTAIN_AS_PLAYER.md) through the Worker:
- *   - the backfill on a production-shaped fixture (worker/__tests__/captainFixture.ts), run on this
- *     local D1 for two fresh tournaments only (the same SQL as the backfill file, scoped), with the
- *     captain sessions and invite links opened before it still working after it;
+ * A captain is a player, and only a player (0021, docs/design/CAPTAIN_AS_PLAYER.md) through the
+ * Worker (the migration itself: playersOnlyCaptains.api.ts):
  *   - make captain / change captain (POST /api/players/:id/captain) and the Teams page's PATCH;
  *   - create captain by name (POST /api/admin/captains) linking or adding the player;
  *   - one captain per team, one number per captain, privacy, duplicate, CSV import.
@@ -10,16 +8,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Player, Profile, Team } from '../../../src/types/database.types';
 import type { TournamentBundle } from '../../../src/types/tenancy';
-import { inviteJson, makeInvite } from '../../auth/invite';
-import { captainBackfillSql } from '../../db/captainLink';
-import { CUP_CAPTAINS, PHONES, captainFixtureSql } from '../captainFixture';
+import type { PlayerSession } from '../../../src/types/tenancy';
 import { Client, addPlayer, anon, captain, createTournament, signUp, type ApiResult } from './harness';
 import { lit, sql } from './localD1';
 
 type CaptainItem = { id: string; display_name: string; phone: string | null; player_id: string | null; team_id: string | null; invite: { state: string } | null };
 type Made = { captain_user_id: string; player_id: string; team_id: string; team_name: string; created_account: boolean; previous_captain_user_id: string | null };
 type Link = { captain_user_id: string; player_id?: string | null; display_name: string; url: string };
-type Me = { profile: (Profile & { player_id?: string | null }) | null; captainTeam: Team | null };
+type Me = { profile: (Profile & { player_id?: string | null }) | null; captainTeam: Team | null; player?: PlayerSession | null };
 type ErrorBody = { error: string; code: string };
 
 const tokenOf = (url: string) => url.split('#')[1] ?? '';
@@ -49,78 +45,6 @@ async function teamWithSquad(owner: Client, T: string, name: string, squad: stri
   return { team, ids };
 }
 
-describe('backfill on a production-shaped fixture (local D1)', () => {
-  it('links the 8 team captains, creates the missing one, leaves the orphans; sessions and links opened before keep working', async () => {
-    const cup = await owned();
-    const edge = await createTournament(cup.owner);
-    const E = edge.tournament.id;
-    const auctionId = sql<{ id: string }>(`SELECT id FROM auctions WHERE tournament_id = ${lit(cup.T)}`)[0].id;
-    const fx = captainFixtureSql({ cupId: cup.T, cupAuctionId: auctionId, edgeId: E, at: new Date(Date.now() - 3_600_000).toISOString() });
-    // Invite links for two cup captains and the edge captain who has no player yet.
-    const now = new Date();
-    const invites = await Promise.all(['Kiran', 'Arun Baby', 'Nobody Player'].map(n => makeInvite(fx.captains[n], now)));
-    const inviteRows = invites.map(inviteJson).map(
-      i => `INSERT INTO invites (id, user_id, token_hash, created_at, expires_at) VALUES (${lit(i.id)}, ${lit(i.user_id)}, ${lit(i.token_hash)}, ${lit(i.created_at)}, ${lit(i.expires_at)});`,
-    );
-    sql(`${fx.sql}\n${inviteRows.join('\n')}`);
-
-    // Signed in before the backfill.
-    const kiran = await captain(invites[0].token);
-    const nobody = await captain(invites[2].token);
-    const before = {
-      kiran: ok(await kiran.get<Me>('/api/auth/me')),
-      teams: ok(await cup.owner.get<Team[]>(`/api/tournaments/${cup.T}/teams`)),
-      sales: ok(await cup.owner.get<unknown[]>(`/api/tournaments/${cup.T}/auction-players`)),
-      bids: ok(await cup.owner.get<unknown[]>(`/api/auctions/${auctionId}/bids?limit=100`)),
-    };
-    expect(before.kiran.captainTeam?.id).toBe(fx.teams['Fc Kaattaadi']);
-    expect(before.kiran.profile?.player_id).toBeNull();
-
-    // The backfill, scoped to these two tournaments (the shared test database holds other suites' rows).
-    // Full-line comments dropped, as DEPLOY.md's d1file does (wrangler reads a leading "--" as a flag).
-    const noComments = (q: string) => q.split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
-    sql(noComments(captainBackfillSql({ tournamentId: cup.T })));
-    sql(noComments(captainBackfillSql({ tournamentId: E })));
-
-    // Cup: 8 linked and flagged, by the account; the orphans are left alone.
-    const cupPlayers = await players(cup.owner, cup.T);
-    const flagged = cupPlayers.filter(p => p.is_captain);
-    expect(flagged.map(p => p.full_name.trim().toLowerCase()).sort()).toEqual(CUP_CAPTAINS.map(c => c.captain.toLowerCase()).sort());
-    for (const p of flagged) expect(p.user_id).toBe(fx.captains[CUP_CAPTAINS.find(c => c.player === p.full_name)!.captain]);
-    expect(cupPlayers.find(p => p.full_name === 'Rahul Raj K')).toMatchObject({ is_captain: false, user_id: null });
-    const list = await captainsOf(cup.owner, cup.T);
-    expect(list.filter(c => c.player_id).length).toBe(8);
-    expect(list.filter(c => !c.player_id).map(c => c.display_name).sort()).toEqual(['Aiwin Manuel Benny', 'Rahul Raj K']);
-    // Name and number now come from the player: Arun's player had his own number; Shan's got the account's.
-    expect(list.find(c => c.id === fx.captains['Arun Baby'])).toMatchObject({ display_name: 'arun baby', phone: PHONES.arunPlayer });
-    expect(list.find(c => c.id === fx.captains['Mohammed Shan'])?.phone).toBe(PHONES.shanAccount);
-
-    // Squads, sales, purses and bids did not move.
-    const after = ok(await cup.owner.get<Team[]>(`/api/tournaments/${cup.T}/teams`));
-    const shape = (ts: Team[]) => ts.map(t => ({ id: t.id, captain: t.captain_user_id, wallet: t.wallet?.spent_tokens, members: (t.members ?? []).map(m => [m.player_id, m.assignment_type, m.acquisition_price]) }));
-    expect(shape(after)).toEqual(shape(before.teams));
-    expect(ok(await cup.owner.get<unknown[]>(`/api/tournaments/${cup.T}/auction-players`))).toEqual(before.sales);
-    expect(ok(await cup.owner.get<unknown[]>(`/api/auctions/${auctionId}/bids?limit=100`))).toEqual(before.bids);
-
-    // Edge: the captain with no player got one, on the team's squad as 'captain'.
-    const nobodyId = fx.captains['Nobody Player'];
-    const edgeTeam = await teamOf(cup.owner, fx.teams['Edge One']);
-    expect(edgeTeam.members?.find(m => m.player_id === nobodyId)).toMatchObject({ assignment_type: 'captain', acquisition_price: 0 });
-    expect(edgeTeam.members?.find(m => m.player_id === nobodyId)?.player).toMatchObject({ full_name: 'Nobody Player', is_captain: true, user_id: nobodyId, phone: PHONES.nobodyAccount });
-
-    // Sessions opened before the backfill are still valid, now with the player's name and number.
-    const meKiran = ok(await kiran.get<Me>('/api/auth/me'));
-    expect(meKiran.captainTeam?.id).toBe(fx.teams['Fc Kaattaadi']);
-    expect(meKiran.profile).toMatchObject({ id: fx.captains['Kiran'], role: 'captain', player_id: fx.players['Kiran'] });
-    const meNobody = ok(await nobody.get<Me>('/api/auth/me'));
-    expect(meNobody.profile).toMatchObject({ player_id: nobodyId, phone: PHONES.nobodyAccount });
-    expect(ok(await kiran.get<TournamentBundle>(`/api/tournament?slug=${cup.slug}`)).viewer).toEqual({ role: 'captain', team_id: fx.teams['Fc Kaattaadi'] });
-    // ...and so is a link handed out before it.
-    const arun = await captain(invites[1].token);
-    expect(ok(await arun.get<Me>('/api/auth/me')).captainTeam?.id).toBe(fx.teams['FC Barca']);
-  });
-});
-
 describe('make captain / change captain', () => {
   it('a squad player becomes captain; changing captain keeps the old account, its link and session, and re-uses it later', async () => {
     const { owner, T, slug } = await owned();
@@ -141,18 +65,22 @@ describe('make captain / change captain', () => {
     const jasimClient = await captain(tokenOf(link.url));
     expect(ok(await jasimClient.get<Me>('/api/auth/me')).captainTeam?.id).toBe(team.id);
 
-    // Kiran takes over: Jasim keeps his account (and user_id) but captains nothing.
+    // Kiran takes over: Jasim keeps his account (and user_id) and is a player again.
     const second = ok(await owner.post<Made>(`/api/players/${kiran}/captain`, {}));
     expect(second).toMatchObject({ player_id: kiran, created_account: true, previous_captain_user_id: first.captain_user_id });
     ps = await players(owner, T);
     expect(ps.filter(p => p.is_captain).map(p => p.id)).toEqual([kiran]);
     expect(ps.find(p => p.id === jasim)).toMatchObject({ is_captain: false, user_id: first.captain_user_id });
-    // Jasim's session is still a session (nothing revoked), but no longer the team's captain.
+    // Jasim's session is still a session (nothing revoked), now a player's: no captain team.
     const meJasim = ok(await jasimClient.get<Me>('/api/auth/me'));
-    expect(meJasim.profile?.id).toBe(first.captain_user_id);
+    expect(meJasim.profile).toBeNull();
     expect(meJasim.captainTeam).toBeNull();
+    expect(meJasim.player).toMatchObject({ player_id: jasim, team_id: team.id });
     expect(ok(await jasimClient.get<TournamentBundle>(`/api/tournament?slug=${slug}`)).viewer.team_id).toBeNull();
-    expect((await captainsOf(owner, T)).find(c => c.id === first.captain_user_id)).toMatchObject({ team_id: null, invite: { state: 'active' } });
+    // The Captains page lists Kiran only; Jasim's link shows on the Players page, still active.
+    expect((await captainsOf(owner, T)).map(c => c.player_id)).toEqual([kiran]);
+    const links = ok(await owner.get<{ player_id: string; kind: string; invite: { state: string } | null }[]>(`/api/admin/player-links?tournament_id=${T}`));
+    expect(links.find(l => l.player_id === jasim)).toMatchObject({ kind: 'player', invite: { state: 'active' } });
 
     // Jasim again: his account and link are re-used.
     const third = ok(await owner.post<Made>(`/api/players/${jasim}/captain`, {}));
@@ -199,9 +127,9 @@ describe('make captain / change captain', () => {
     // A captain stays on their team: moving them off, or back to the pool, is refused.
     expect((await owner.patch<ErrorBody>(`/api/players/${pool.id}`, { team_id: other.team.id })).status).toBe(409);
     expect((await owner.patch<ErrorBody>(`/api/players/${pool.id}`, { registration_status: 'auction_pool' })).status).toBe(409);
-    // Editing other fields is fine, and the account's name follows the player's.
+    // Editing other fields is fine; the captain's name is the player's (no profile to keep in step).
     ok(await owner.patch(`/api/players/${pool.id}`, { full_name: 'Pool Captain Renamed', team_id: team.id }));
-    expect(sql<{ display_name: string }>(`SELECT display_name FROM profiles WHERE id = ${lit(made.captain_user_id)}`)[0].display_name).toBe('Pool Captain Renamed');
+    expect(sql(`SELECT id FROM profiles WHERE id = ${lit(made.captain_user_id)}`)).toEqual([]);
     expect((await captainsOf(owner, T)).find(c => c.id === made.captain_user_id)?.display_name).toBe('Pool Captain Renamed');
 
     // A withdrawn player on no team cannot captain; neither can someone who captains another team.
@@ -214,17 +142,21 @@ describe('make captain / change captain', () => {
     expect((await anon().post(`/api/players/${pool.id}/captain`, {})).status).toBe(401);
   });
 
-  it("the Teams page's PATCH keeps the flags in step (an account with no player, then no captain)", async () => {
+  it("the Teams page's PATCH sets and clears the flag (captain_player_id; captain_user_id from older clients)", async () => {
     const { owner, T } = await owned();
-    const { team, ids } = await teamWithSquad(owner, T, 'Patchers', ['Patch Captain']);
+    const { team, ids } = await teamWithSquad(owner, T, 'Patchers', ['Patch Captain', 'Patch Two']);
     const made = ok(await owner.post<Made>(`/api/players/${ids[0]}/captain`, {}));
-    ok(await owner.patch(`/api/teams/${team.id}`, { captain_user_id: null }));
+    const cleared = ok(await owner.patch<Team>(`/api/teams/${team.id}`, { captain_player_id: null }));
+    expect(cleared).toMatchObject({ captain_player_id: null, captain_user_id: null });
     expect((await players(owner, T)).find(p => p.id === ids[0])).toMatchObject({ is_captain: false, user_id: made.captain_user_id });
+    const set = ok(await owner.patch<Team>(`/api/teams/${team.id}`, { captain_player_id: ids[1] }));
+    expect(set.captain_player_id).toBe(ids[1]);
     ok(await owner.patch(`/api/teams/${team.id}`, { captain_user_id: made.captain_user_id }));
-    expect((await players(owner, T)).find(p => p.id === ids[0])?.is_captain).toBe(true);
-    // One team per captain.
+    expect((await players(owner, T)).filter(p => p.is_captain).map(p => p.id)).toEqual([ids[0]]);
+    // One team per captain: a squad player of another team is refused (409); an account of no player 422.
     const other = ok(await owner.post<Team>('/api/teams', { tournament_id: T, name: 'Second Team' }), 201);
-    expect((await owner.patch<ErrorBody>(`/api/teams/${other.id}`, { captain_user_id: made.captain_user_id })).status).toBe(409);
+    expect((await owner.patch<ErrorBody>(`/api/teams/${other.id}`, { captain_player_id: ids[0] })).status).toBe(409);
+    expect((await owner.patch<ErrorBody>(`/api/teams/${other.id}`, { captain_user_id: crypto.randomUUID() })).status).toBe(422);
     // Deleting the team: the player stays, not captain any more; the account stays.
     ok(await owner.del(`/api/teams/${team.id}`));
     expect((await players(owner, T)).find(p => p.id === ids[0])).toMatchObject({ is_captain: false, user_id: made.captain_user_id });
@@ -256,7 +188,7 @@ describe('create captain by name', () => {
     expect((await teamOf(owner, third.id)).captain_user_id).toBeNull();
   });
 
-  it('CSV: teams with captain_name, then players with those names: linked, not duplicated', async () => {
+  it('CSV: teams with captain_name make the captain players; the players CSV merges into them, no duplicate', async () => {
     const { owner, T } = await owned();
     const teams = ok(
       await owner.post<{ invites: { captain_user_id: string; team_id: string }[] }>('/api/admin/import/teams', {
@@ -267,18 +199,29 @@ describe('create captain by name', () => {
       201,
     );
     const capId = teams.invites[0].captain_user_id;
-    expect((await captainsOf(owner, T)).find(c => c.id === capId)?.player_id).toBeNull();
-    ok(
-      await owner.post('/api/admin/import/players', {
+    const capPlayer = (await captainsOf(owner, T)).find(c => c.id === capId)?.player_id;
+    expect(capPlayer).toBeTruthy();
+    expect((await players(owner, T)).find(p => p.id === capPlayer)).toMatchObject({ full_name: 'Csv Captain', is_captain: true, user_id: capId, position: 'ALL_ROUNDER' });
+    const imported = ok(
+      await owner.post<{ created: number; merged: number }>('/api/admin/import/players', {
         tournament_id: T,
-        headers: ['full_name', 'position', 'registration_status', 'team'],
-        records: [{ line: 2, values: { full_name: 'Csv Captain', position: 'MID', registration_status: 'pre_registered', team: 'CSV FC' } }],
+        headers: ['full_name', 'position', 'registration_status', 'team', 'phone'],
+        records: [
+          { line: 2, values: { full_name: ' csv captain ', position: 'GK', registration_status: 'pre_registered', team: 'CSV FC', phone: '+44 7700 900333' } },
+          { line: 3, values: { full_name: 'Csv Squad', position: 'MID', registration_status: 'pre_registered', team: 'CSV FC', phone: '' } },
+        ],
       }),
       201,
     );
+    expect(imported).toMatchObject({ created: 1, merged: 1 });
     const ps = await players(owner, T);
-    expect(ps.filter(p => p.full_name === 'Csv Captain')).toEqual([expect.objectContaining({ is_captain: true, user_id: capId })]);
-    expect((await captainsOf(owner, T)).find(c => c.id === capId)?.player_id).toBe(ps.find(p => p.full_name === 'Csv Captain')!.id);
+    expect(ps.filter(p => p.full_name.toLowerCase().trim() === 'csv captain')).toEqual([
+      expect.objectContaining({ id: capPlayer, is_captain: true, user_id: capId, position: 'GK', phone: '+447700900333' }),
+    ]);
+    // The captain player is the one on the squad; the other row joined it.
+    const csvTeam = ok(await owner.get<Team>(`/api/teams/${teams.invites[0].team_id}`));
+    expect(csvTeam.members?.map(m => m.player?.full_name).sort()).toEqual(['Csv Captain', 'Csv Squad']);
+    expect(csvTeam.captain_player_id).toBe(capPlayer);
   });
 });
 

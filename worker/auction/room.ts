@@ -25,6 +25,7 @@
  *    (worker/format/flow.ts). Match writes from the Worker routes (notify 'matches') also push a
  *    fresh snapshot, so standings and brackets update live.
  */
+import { teamCaptainUserSql } from '../db/captains';
 import { DurableObject } from 'cloudflare:workers';
 import { buildLiveSnapshot, type LiveSnapshot } from './snapshot';
 import type { TournamentLiveData } from '../../src/lib/tournament/format/live';
@@ -386,7 +387,8 @@ export class AuctionRoom extends DurableObject<Env> {
     const db = this.env.DB;
     const [auctionRes, teamRes, settingsRes, walletRes, squadRes, apRes] = await db.batch([
       db.prepare(`SELECT ${AUCTION_COLS} FROM auctions WHERE tournament_id = ?`).bind(tournamentId),
-      db.prepare('SELECT id, tournament_id, captain_user_id FROM teams WHERE id = ?').bind(cmd.teamId),
+      // The team's captain account: its flagged player's (players.is_captain, 0021).
+      db.prepare(`SELECT id, tournament_id, ${teamCaptainUserSql('teams')} AS captain_user_id FROM teams WHERE id = ?`).bind(cmd.teamId),
       db.prepare('SELECT min_starting_bid, bid_increment, max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
       db.prepare('SELECT allocated_tokens, spent_tokens FROM team_wallets WHERE team_id = ? AND tournament_id = ?').bind(cmd.teamId, tournamentId),
       db.prepare('SELECT COUNT(*) AS n FROM team_members WHERE team_id = ? AND tournament_id = ?').bind(cmd.teamId, tournamentId),
@@ -724,7 +726,7 @@ export class AuctionRoom extends DurableObject<Env> {
         )
         .bind(tournamentId),
       db.prepare('SELECT max_squad_size FROM tournament_settings WHERE tournament_id = ?').bind(tournamentId),
-      db.prepare('SELECT id, captain_user_id FROM teams WHERE id = ? AND tournament_id = ?').bind(teamId, tournamentId),
+      db.prepare(`SELECT id, ${teamCaptainUserSql('teams')} AS captain_user_id FROM teams WHERE id = ? AND tournament_id = ?`).bind(teamId, tournamentId),
     ]);
     const row = first<{ id: string; phase: AuctionPhase | null; phase_state: string | null; current_player_id: string | null }>(auctionRes);
     const teams = (teamsRes.results ?? []) as { id: string; members: number }[];

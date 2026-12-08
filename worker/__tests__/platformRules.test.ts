@@ -427,7 +427,8 @@ function seed() {
     d1.raw
       .prepare(`INSERT INTO auth_users (id, email, password_hash, name, platform_role, disabled, disabled_until, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?, ?, ?, ?)`)
       .run(id, email, id.toUpperCase(), opts.platform ? 'admin' : 'user', opts.disabled ?? 0, opts.until ?? null, opts.at, opts.at);
-    d1.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES (?, ?, ?, ?)`).run(id, id, email, opts.role ?? 'admin');
+    // Only organisers have a profile (0021); a captain is a player with the account (below).
+    if ((opts.role ?? 'admin') === 'admin') d1.raw.prepare(`INSERT INTO profiles (id, display_name, email, role) VALUES (?, ?, ?, 'admin')`).run(id, id, email);
   };
   user('p', 'p@x.io', { at: '2026-11-01T00:00:00.000Z', platform: true });
   user('a', 'ann@x.io', { at: '2026-11-02T00:00:00.000Z' });
@@ -436,7 +437,11 @@ function seed() {
   user('k', 'k@invite.invalid', { at: '2026-11-05T00:00:00.000Z', role: 'captain' });
   d1.raw.exec(`INSERT INTO tournaments (id, name, slug, created_at, updated_at) VALUES ('t1', '100% Cup', 'cup-one', '2026-11-10T00:00:00.000Z', 'x'),
                                                                                       ('t2', 'Other', 'cup-two', '2026-11-11T00:00:00.000Z', 'x');
-               INSERT INTO tournament_members (tournament_id, user_id, role) VALUES ('t1', 'a', 'owner'), ('t2', 'b', 'owner');`);
+               INSERT INTO tournament_members (tournament_id, user_id, role) VALUES ('t1', 'a', 'owner'), ('t2', 'b', 'owner');
+               INSERT INTO teams (id, tournament_id, name, slug) VALUES ('tm1', 't1', 'Team K', 'team-k');
+               INSERT INTO players (id, tournament_id, full_name, position, user_id) VALUES ('pk', 't1', 'Captain K', 'MID', 'k');
+               INSERT INTO team_members (tournament_id, team_id, player_id, assignment_type) VALUES ('t1', 'tm1', 'pk', 'captain');
+               UPDATE players SET is_captain = 1 WHERE id = 'pk';`);
   return d1;
 }
 
@@ -460,11 +465,10 @@ describe('list queries (SQLite)', () => {
 
   it('link accounts: players (no profile) and referees are listed with captains and labelled', async () => {
     const d1 = seed();
+    // A player's account (players.user_id) and a referee's (tournament_referees); neither has a profile.
     d1.raw.exec(`INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('pl', 'pl@invite.invalid', 'x', 'PL', '2026-11-06T00:00:00.000Z', 'x');
-                 INSERT INTO players (id, tournament_id, full_name, position) VALUES ('p1', 't1', 'Player One', 'MID');
-                 INSERT INTO player_accounts (player_id, user_id, tournament_id) VALUES ('p1', 'pl', 't1');
+                 INSERT INTO players (id, tournament_id, full_name, position, user_id) VALUES ('p1', 't1', 'Player One', 'MID', 'pl');
                  INSERT INTO auth_users (id, email, password_hash, name, created_at, updated_at) VALUES ('rf', 'rf@invite.invalid', 'x', 'RF', '2026-11-07T00:00:00.000Z', 'x');
-                 INSERT INTO profiles (id, display_name, email, role) VALUES ('rf', 'Ref', 'rf@invite.invalid', 'captain');
                  INSERT INTO tournament_referees (tournament_id, user_id, label) VALUES ('t1', 'rf', 'Pitch 1');`);
     expect(await ids(d1, 'kind=captain')).toEqual(['rf', 'pl', 'k']);
     expect(await ids(d1, 'kind=organiser')).toEqual(['c', 'b', 'a', 'p']);

@@ -399,7 +399,12 @@ describe('Google sign-in routes and the recovery link (handlers on the real sche
     const at = new Date().toISOString();
     const tid = (db.raw.prepare(`SELECT id FROM tournaments LIMIT 1`).get() as { id: string }).id;
     db.raw.prepare(`INSERT INTO auth_users (id, email, password_hash, created_at, updated_at) VALUES (?, ?, '!no-password', ?, ?)`).run(id, `${id}@invite.invalid`, at, at);
-    db.raw.prepare(`INSERT INTO profiles (id, display_name, role, tournament_id) VALUES (?, 'Cap', 'captain', ?)`).run(id, tid);
+    // A captain (0021): a player with the account, on a squad, flagged.
+    const team = crypto.randomUUID();
+    db.raw.prepare(`INSERT INTO teams (id, tournament_id, name, slug) VALUES (?, ?, ?, ?)`).run(team, tid, `Cap ${id.slice(0, 8)}`, `cap-${id.slice(0, 8)}`);
+    db.raw.prepare(`INSERT INTO players (id, tournament_id, full_name, position, user_id) VALUES (?, ?, 'Cap', 'MID', ?)`).run(id, tid, id);
+    db.raw.prepare(`INSERT INTO team_members (tournament_id, team_id, player_id, assignment_type) VALUES (?, ?, ?, 'captain')`).run(tid, team, id);
+    db.raw.prepare(`UPDATE players SET is_captain = 1 WHERE id = ?`).run(id);
     return id;
   };
 

@@ -34,7 +34,6 @@ import type { TournamentRole } from '../../src/types/tenancy';
 import { getEngine, googleConfigured, withCookies } from '../auth/engine';
 import { isPlaceholderEmail } from '../auth/invite';
 import { notify, requirePlatformAdmin, requireUser, type Ctx } from '../context';
-import { STALE_FLAGS_SQL } from '../db/captainLink';
 import { HttpError, badRequest, id, json, notFound, readJson } from '../http';
 import { GLOBAL_MEDIA_CAP_BYTES, LIVE_AUCTION_WINDOW_HOURS, effectiveLimits } from '../limits';
 import { auditStatement, decodeAudit, type AuditInput } from '../platform/audit';
@@ -63,6 +62,7 @@ import {
   decodeUserRow,
   encodeCursor,
   guardUser,
+  LINK_ACCOUNT_SQL,
   pageOf,
   parseAuditQuery,
   parseBool,
@@ -152,7 +152,7 @@ export async function overview(c: Ctx, _p: Params): Promise<Response> {
       db
         .prepare(
           `SELECT (SELECT COUNT(*) FROM auth_users) AS users,
-                  (SELECT COUNT(*) FROM auth_users u JOIN profiles p ON p.id = u.id WHERE p.role = 'captain') AS captains,
+                  (SELECT COUNT(*) FROM auth_users u LEFT JOIN profiles p ON p.id = u.id WHERE ${LINK_ACCOUNT_SQL}) AS captains,
                   (SELECT COUNT(*) FROM tournaments) AS tournaments,
                   (SELECT COUNT(*) FROM auctions WHERE status = 'active' AND updated_at > ?1) AS live_auctions,
                   (SELECT COALESCE(SUM(media_bytes), 0) FROM tournaments) AS media_bytes,
@@ -217,10 +217,11 @@ export async function user(c: Ctx, p: Params): Promise<Response> {
       .bind(p.id),
     db
       .prepare(
-        `SELECT p.tournament_id, t.slug, t.name, tm.id AS team_id, tm.name AS team_name
-           FROM profiles p JOIN tournaments t ON t.id = p.tournament_id
-           LEFT JOIN teams tm ON tm.captain_user_id = p.id
-          WHERE p.id = ? AND p.role = 'captain' LIMIT 1`,
+        `SELECT pl.tournament_id, t.slug, t.name, tm.id AS team_id, tm.name AS team_name
+           FROM players pl JOIN tournaments t ON t.id = pl.tournament_id
+           LEFT JOIN team_members m ON m.player_id = pl.id AND pl.is_captain = 1
+           LEFT JOIN teams tm ON tm.id = m.team_id
+          WHERE pl.user_id = ? LIMIT 1`,
       )
       .bind(p.id),
     db
@@ -368,9 +369,10 @@ export async function deleteUser(c: Ctx, p: Params): Promise<Response> {
       field: 'confirm_email',
     });
   }
-  // Cascades: profile, both session tables, sign-in accounts, memberships, captain invites. A
-  // captain's player stays (players.user_id set to NULL); its is_captain flag is cleared (0020).
-  await write(c, [c.env.DB.prepare(`DELETE FROM auth_users WHERE id = ? AND platform_role <> 'admin'`).bind(target.id), c.env.DB.prepare(STALE_FLAGS_SQL)], {
+  // Cascades: profile, both session tables, sign-in accounts, memberships, invite links. A
+  // player's account: the player stays (players.user_id set to NULL; a captain stays captain and
+  // can be given a new link from the Captains or Players page).
+  await write(c, [c.env.DB.prepare(`DELETE FROM auth_users WHERE id = ? AND platform_role <> 'admin'`).bind(target.id)], {
     action: 'user.delete',
     ...userTarget(target),
     detail: { kind: row.kind, co_admin_of: row.co_admin_count },
@@ -571,14 +573,14 @@ export async function abuse(c: Ctx, _p: Params): Promise<Response> {
     db
       .prepare(
         `SELECT substr(u.created_at, 1, 10) AS day, COUNT(*) AS count FROM auth_users u LEFT JOIN profiles p ON p.id = u.id
-          WHERE u.created_at > ? AND (p.role IS NULL OR p.role = 'admin') GROUP BY day ORDER BY day DESC`,
+          WHERE u.created_at > ? AND NOT ${LINK_ACCOUNT_SQL} GROUP BY day ORDER BY day DESC`,
       )
       .bind(since),
     db
       .prepare(
         `SELECT u.id, COALESCE(NULLIF(u.name, ''), p.display_name, '') AS name, u.email, u.created_at
            FROM auth_users u LEFT JOIN profiles p ON p.id = u.id
-          WHERE (p.role IS NULL OR p.role = 'admin') AND u.platform_role <> 'admin' AND u.created_at < ?
+          WHERE NOT ${LINK_ACCOUNT_SQL} AND u.platform_role <> 'admin' AND u.created_at < ?
             AND NOT EXISTS (SELECT 1 FROM tournament_members m WHERE m.user_id = u.id AND m.role = 'owner')
           ORDER BY u.created_at LIMIT ${ABUSE_LIST_MAX}`,
       )

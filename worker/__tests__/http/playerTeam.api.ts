@@ -8,10 +8,13 @@ import { addPlayer, addTeamWithCaptain, createTournament, signUp, type Client } 
 
 type TeamWithMembers = Team & { members?: TeamMember[] };
 
+/** Each team's squad as `player:assignment:jersey`, its captain left out (a captain is a player on the squad). */
 async function squads(c: Client, T: string): Promise<Record<string, string[]>> {
   const r = await c.get<TeamWithMembers[] | { teams: TeamWithMembers[] }>(`/api/tournaments/${T}/teams`);
   const teams = Array.isArray(r.body) ? r.body : r.body.teams;
-  return Object.fromEntries(teams.map(t => [t.id, (t.members ?? []).map(m => `${m.player_id}:${m.assignment_type}:${m.jersey_number ?? '-'}`)]));
+  return Object.fromEntries(
+    teams.map(t => [t.id, (t.members ?? []).filter(m => m.assignment_type !== 'captain').map(m => `${m.player_id}:${m.assignment_type}:${m.jersey_number ?? '-'}`)]),
+  );
 }
 const pool = async (c: Client, T: string) =>
   (await c.get<{ player_id: string; status: string }[]>(`/api/tournaments/${T}/auction-players`)).body.map(a => a.player_id);
@@ -83,12 +86,13 @@ describe('player team assignment', () => {
     expect(cap.status, JSON.stringify(cap.body)).toBe(200);
     const { team } = await addTeamWithCaptain(owner, T, 'Tiny FC');
     const body = (name: string) => ({ tournament_id: T, full_name: name, position: 'DEF', registration_status: 'pre_registered', team_id: team.id });
-    for (let i = 1; i <= 5; i++) expect((await owner.post('/api/players', body(`P${i}`))).status).toBe(201);
-    const sixth = await owner.post('/api/players', body('P6'));
+    // The captain is the first of the 5.
+    for (let i = 1; i <= 4; i++) expect((await owner.post('/api/players', body(`P${i}`))).status).toBe(201);
+    const sixth = await owner.post('/api/players', body('P5'));
     expect(sixth.status, JSON.stringify(sixth.body)).toBe(409);
     // Nothing half-made: the refused player was not created.
     const players = (await owner.get<Player[]>(`/api/tournaments/${T}/players`)).body;
-    expect(players.map(p => p.full_name).sort()).toEqual(['P1', 'P2', 'P3', 'P4', 'P5']);
+    expect(players.map(p => p.full_name).sort()).toEqual(['Captain of Tiny FC', 'P1', 'P2', 'P3', 'P4']);
   });
 
   it('a player bought at auction keeps the team the sale gave them', async () => {

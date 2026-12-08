@@ -19,6 +19,7 @@ import type {
   TournamentSettings,
 } from '../../src/types/database.types';
 import { decodeRow, stripPrivate, type TableName } from '../schema';
+import { TEAMS_SELECT } from './captains';
 
 type Row = Record<string, unknown>;
 
@@ -70,7 +71,7 @@ export async function listTeams(db: D1Database, filter: { tournamentId?: string;
   const [col, val] = filter.teamId ? ['id', filter.teamId] : ['tournament_id', filter.tournamentId!];
   const teamWhere = `team_id IN (SELECT id FROM teams WHERE ${col} = ?1)`;
   const [teamsRes, walletsRes, membersRes, playersRes] = await db.batch([
-    db.prepare(`SELECT * FROM teams WHERE ${col} = ?1 ORDER BY name`).bind(val),
+    db.prepare(`${TEAMS_SELECT} WHERE ${col} = ?1 ORDER BY name`).bind(val),
     db.prepare(`SELECT * FROM team_wallets WHERE ${teamWhere}`).bind(val),
     db.prepare(`SELECT * FROM team_members WHERE ${teamWhere} ORDER BY assigned_at, rowid`).bind(val),
     db.prepare(`SELECT * FROM players WHERE id IN (SELECT player_id FROM team_members WHERE ${teamWhere})`).bind(val),
@@ -111,7 +112,7 @@ export async function getAuction(db: D1Database, tournamentId: string): Promise<
   const auction = decodeRow<Auction>('auctions', row);
   const [player, team] = await db.batch([
     db.prepare('SELECT * FROM players WHERE id = ?').bind(auction.current_player_id),
-    db.prepare('SELECT * FROM teams WHERE id = ?').bind(auction.current_bidder_team_id),
+    db.prepare(`${TEAMS_SELECT} WHERE id = ?`).bind(auction.current_bidder_team_id),
   ]);
   const p = (player.results as Row[])[0];
   const t = (team.results as Row[])[0];
@@ -126,7 +127,7 @@ export async function listAuctionPlayers(db: D1Database, tournamentId: string): 
   const [apRes, playersRes, teamsRes] = await db.batch([
     db.prepare('SELECT * FROM auction_players WHERE tournament_id = ?1 ORDER BY order_index, rowid').bind(tournamentId),
     db.prepare('SELECT * FROM players WHERE id IN (SELECT player_id FROM auction_players WHERE tournament_id = ?1)').bind(tournamentId),
-    db.prepare('SELECT * FROM teams WHERE tournament_id = ?1').bind(tournamentId),
+    db.prepare(`${TEAMS_SELECT} WHERE tournament_id = ?1`).bind(tournamentId),
   ]);
   const players = byId(decodeAll<Player>('players', playersRes.results as Row[]));
   const teams = byId(decodeAll<Team>('teams', teamsRes.results as Row[]));
@@ -137,12 +138,15 @@ export async function listAuctionPlayers(db: D1Database, tournamentId: string): 
   }));
 }
 
-/** Newest first, with `team` and a public slice of the bidder's profile as `captain`. */
+/**
+ * Newest first, with `team` and a public slice of the bidder as `captain`: the player behind the
+ * account that bid (bids.captain_user_id = players.user_id, 0021): their name and photo.
+ */
 export async function listBids(db: D1Database, auctionId: string, limit: number): Promise<Bid[]> {
   const { results } = await db
     .prepare(
-      `SELECT b.*, p.display_name AS c__display_name, p.avatar_url AS c__avatar_url
-         FROM bids b LEFT JOIN profiles p ON p.id = b.captain_user_id
+      `SELECT b.*, bp.full_name AS c__display_name, bp.photo_url AS c__avatar_url
+         FROM bids b LEFT JOIN players bp ON bp.user_id = b.captain_user_id
         WHERE b.auction_id = ?1
         ORDER BY b.created_at DESC, b.rowid DESC
         LIMIT ?2`,
@@ -154,7 +158,7 @@ export async function listBids(db: D1Database, auctionId: string, limit: number)
     ? byId(
         decodeAll<Team>(
           'teams',
-          (await db.prepare(`SELECT * FROM teams WHERE id IN (${teamIds.map(() => '?').join(',')})`).bind(...teamIds).all<Row>())
+          (await db.prepare(`${TEAMS_SELECT} WHERE id IN (${teamIds.map(() => '?').join(',')})`).bind(...teamIds).all<Row>())
             .results,
         ),
       )
@@ -183,7 +187,7 @@ export async function listMatches(db: D1Database, filter: { tournamentId?: strin
   const [matchesRes, eventsRes, teamsRes, playersRes, membersRes] = await db.batch([
     db.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY match_number, rowid`).bind(val),
     db.prepare(`SELECT * FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE ${where}) ORDER BY minute, created_at, rowid`).bind(val),
-    db.prepare(`SELECT * FROM teams WHERE tournament_id IN (${tournamentOf})`).bind(val),
+    db.prepare(`${TEAMS_SELECT} WHERE tournament_id IN (${tournamentOf})`).bind(val),
     db
       .prepare(
         `SELECT * FROM players WHERE id IN (
@@ -229,65 +233,38 @@ export async function getStandings(db: D1Database, tournamentId: string): Promis
 }
 
 /**
- * Captain accounts bound to one tournament (profiles.tournament_id), phone included: for the
- * tournament's admins only (GET /api/captains checks the role). Name and phone are the linked
- * player's (players.user_id, 0020) when there is one; `player_id` says which.
+ * A tournament's captains, phone included: for the tournament's admins only (GET /api/captains
+ * checks the role). Each is a captain player (players.is_captain, 0021) in the shape the SPA reads
+ * (Profile): `id` is the player's sign-in account (the player id while they have none yet),
+ * `player_id` the player, `team_id` their team.
  */
 export async function listCaptains(db: D1Database, tournamentId: string): Promise<Profile[]> {
   const { results } = await db
     .prepare(
-      `SELECT p.id, ${captainNameSql('p')} AS display_name, p.email, p.avatar_url, p.role, p.created_at, p.updated_at, p.tournament_id,
-              ${captainPhoneSql('p')} AS phone, lp.id AS player_id
-         FROM profiles p ${CAPTAIN_PLAYER_JOIN('p')}
-        WHERE p.role = 'captain' AND p.tournament_id = ? ORDER BY display_name`,
+      `SELECT COALESCE(pl.user_id, pl.id) AS id, pl.full_name AS display_name, NULL AS email, pl.photo_url AS avatar_url,
+              'captain' AS role, pl.created_at, pl.updated_at, pl.tournament_id, pl.phone, pl.id AS player_id, m.team_id
+         FROM players pl JOIN team_members m ON m.player_id = pl.id
+        WHERE pl.tournament_id = ? AND pl.is_captain = 1 ORDER BY pl.full_name`,
     )
     .bind(tournamentId)
     .all<Row>();
-  return results.map(r => decodeRow<Profile>('profiles', r, { keepPrivate: true }));
+  return results as unknown as Profile[];
 }
 
-/**
- * The player behind captain account `alias` (0020: players.user_id), joined as `lp`. One at most
- * (unique index). Pair with captainNameSql / captainPhoneSql.
- */
-export const CAPTAIN_PLAYER_JOIN = (alias: string) => `LEFT JOIN players lp ON lp.user_id = ${alias}.id`;
-
-/** A captain's name: the linked player's (CAPTAIN_PLAYER_JOIN), else the account's. */
-export const captainNameSql = (alias: string) => `COALESCE(lp.full_name, ${alias}.display_name)`;
-
-/**
- * A captain's WhatsApp number (needs CAPTAIN_PLAYER_JOIN). Linked to a player: the player's number,
- * the only one (null when the player has none). Not linked (an account from before 0020, or one
- * that captains no team): the account's own number (profiles.phone), else the number on the
- * unlinked player of the same tournament with the same name, as before 0020. Admin-only queries
- * use this (players' numbers are already visible to admins).
- */
-export function captainPhoneSql(alias: string): string {
-  return `CASE WHEN lp.id IS NOT NULL THEN lp.phone ELSE COALESCE(NULLIF(${alias}.phone, ''), (SELECT pl.phone FROM players pl
-            WHERE pl.tournament_id = ${alias}.tournament_id AND pl.user_id IS NULL AND pl.phone IS NOT NULL AND pl.phone <> ''
-              AND lower(trim(pl.full_name)) = lower(trim(${alias}.display_name))
-            ORDER BY pl.created_at LIMIT 1)) END`;
-}
-
-/**
- * A profile with its phone: only for the account itself (the session payload). A captain linked to
- * a player gets the player's name and number (the captain sees their own squad's numbers anyway).
- */
+/** An organiser's profile (only organisers have one since 0021), for their session payload. */
 export async function getProfile(db: D1Database, userId: string): Promise<Profile | null> {
+  const row = await db.prepare(`SELECT * FROM profiles WHERE id = ?`).bind(userId).first<Row>();
+  return row ? decodeRow<Profile>('profiles', row, { keepPrivate: true }) : null;
+}
+
+/** The team account `userId` captains: its player's squad team when the player is flagged (0021), or null. */
+export async function findCaptainTeam(db: D1Database, userId: string): Promise<Team | null> {
   const row = await db
-    .prepare(`SELECT p.*, lp.id AS lp__id, lp.full_name AS lp__name, lp.phone AS lp__phone FROM profiles p ${CAPTAIN_PLAYER_JOIN('p')} WHERE p.id = ?`)
+    .prepare(
+      `${TEAMS_SELECT} WHERE id = (SELECT m.team_id FROM players pl JOIN team_members m ON m.player_id = pl.id
+                                    WHERE pl.user_id = ? AND pl.is_captain = 1)`,
+    )
     .bind(userId)
     .first<Row>();
-  if (!row) return null;
-  const { lp__id, lp__name, lp__phone, ...profileRow } = row;
-  const profile = decodeRow<Profile>('profiles', profileRow, { keepPrivate: true });
-  if (profile.role !== 'captain') return profile;
-  return lp__id
-    ? { ...profile, display_name: String(lp__name), phone: (lp__phone as string | null) ?? null, player_id: String(lp__id) }
-    : { ...profile, player_id: null };
-}
-
-export async function findCaptainTeam(db: D1Database, userId: string): Promise<Team | null> {
-  const row = await db.prepare('SELECT * FROM teams WHERE captain_user_id = ? ORDER BY created_at LIMIT 1').bind(userId).first<Row>();
   return row ? decodeRow<Team>('teams', row) : null;
 }

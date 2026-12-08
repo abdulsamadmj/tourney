@@ -142,7 +142,8 @@ describe('randomiser round', () => {
     }
     const teams = await teamsOf(owner, T);
     const size = (id: string) => teams.find(t => t.id === id)?.members?.length;
-    expect([size(a.team.id), size(b.team.id), size(c.team.id)]).toEqual([2, 2, 3]);
+    // Each squad also holds its captain (a captain is a player).
+    expect([size(a.team.id), size(b.team.id), size(c.team.id)]).toEqual([3, 3, 4]);
     for (const t of teams) expect(t.wallet?.spent_tokens ?? 0).toBe(walletsBefore[t.id]);
     const state = (await auctionOf(owner, T)).phase_state as RandomiserRoundState;
     expect(state.picks.map(p => p.seq)).toEqual([1, 2, 3, 4]);
@@ -163,8 +164,9 @@ describe('randomiser round', () => {
     const { owner, T } = await tournament('rounds-full', { min_squad_size: 5, max_squad_size: 5 });
     const a = await addTeamWithCaptain(owner, T, 'Full A');
     const b = await addTeamWithCaptain(owner, T, 'Full B');
-    await preRegister(owner, T, a.team.id, 5);
-    await preRegister(owner, T, b.team.id, 4);
+    // With their captains: A full (5), B one short (4).
+    await preRegister(owner, T, a.team.id, 4);
+    await preRegister(owner, T, b.team.id, 3);
     await unsoldPlayers(owner, T, 3);
 
     const start = await cmd(owner, T, 'round_start');
