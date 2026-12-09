@@ -17,6 +17,7 @@ import { captainWhatsAppShareUrl, captainWhatsAppUrl } from '@/lib/captainLinkMe
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
 import { captainLinkKey } from '@/lib/teamCaptain';
+import { INVITE_DESTINATIONS, withDestination, type InviteDestination } from '@/lib/inviteDestination';
 
 const fmtDate = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
@@ -227,10 +228,12 @@ export const CaptainWhatsAppButton: React.FC<{
   teamName?: string | null;
   /** 'icon' for a table row, 'button' (labelled) for the dialog. */
   variant?: 'icon' | 'button';
-}> = ({ captain, getLink, peek, tournamentName, teamName, variant = 'icon' }) => {
+  /** Where the link opens (the dialog's "Opens on"). */
+  to?: InviteDestination;
+}> = ({ captain, getLink, peek, tournamentName, teamName, variant = 'icon', to = 'auto' }) => {
   const { error } = useToast();
   const [busy, setBusy] = useState(false);
-  const message = (url: string) => ({ captainName: captain.display_name, tournamentName, teamName, url });
+  const message = (url: string) => ({ captainName: captain.display_name, tournamentName, teamName, url: withDestination(url, to), to });
   // With a saved number: straight to the captain's chat. Without: WhatsApp's share sheet, where
   // the organiser picks the captain (the button never sits disabled looking broken).
   const hasPhone = captainWhatsAppUrl(captain.phone, message('x')) !== null;
@@ -278,7 +281,9 @@ export const CaptainWhatsAppButton: React.FC<{
 };
 
 /**
- * Per-team captain link dialog: a sign-in link for the team's captain with copy / share / QR.
+ * Per-team captain link dialog: a sign-in link for the team's captain with copy / share / QR, and
+ * "Opens on": the captain screen the link opens (src/lib/inviteDestination.ts), so a captain sent
+ * to set a lineup lands on it.
  * `getLink` decides which link: the console makes a fresh shared link each time; the Teams page
  * passes its remembered one (useCaptainLinks). With `whatsapp`, a WhatsApp button sends the
  * link, or an inline field adds the missing phone.
@@ -296,6 +301,7 @@ export const CaptainLinkDialog: React.FC<{
 }> = ({ team, onClose, getLink = captainsApi.share, footnote, whatsapp }) => {
   const [link, setLink] = useState<InviteLink | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [to, setTo] = useState<InviteDestination>('auto');
   useEffect(() => {
     setLink(null);
     setFailure(null);
@@ -320,13 +326,25 @@ export const CaptainLinkDialog: React.FC<{
         </p>
       ) : link ? (
         <div className="space-y-4">
+          <label className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="font-display font-bold text-ink">Opens on</span>
+            <select value={to} onChange={e => setTo(e.target.value as InviteDestination)} className="tf-input !py-1 text-sm" data-testid="captain-link-to">
+              {(Object.keys(INVITE_DESTINATIONS) as InviteDestination[]).map(k => (
+                <option key={k} value={k}>
+                  {INVITE_DESTINATIONS[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
           <InviteLinkCard
-            link={link}
+            link={{ ...link, url: withDestination(link.url, to) }}
             footnote={
               footnote ?? (
                 <>
-                  Opening it signs the captain in to their squad (to the bidding screen while the auction is live). Earlier links keep
-                  working and nobody is signed out.
+                  {to === 'auto'
+                    ? 'Opening it signs the captain in to their squad (to the bidding screen while the auction is live).'
+                    : `Opening it signs the captain in and opens: ${INVITE_DESTINATIONS[to].label}.`}{' '}
+                  Earlier links keep working and nobody is signed out.
                 </>
               )
             }
@@ -339,6 +357,7 @@ export const CaptainLinkDialog: React.FC<{
                   peek={() => link}
                   tournamentName={whatsapp.tournamentName}
                   teamName={team?.name}
+                  to={to}
                 />
               ) : null
             }

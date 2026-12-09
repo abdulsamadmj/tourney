@@ -5,6 +5,7 @@ import { BACKEND } from '@/lib/backend';
 import { workerAuth } from '@/lib/cloudflare/auth';
 import { buttonClass } from '@/components/ui/Button';
 import { tPath } from '@/lib/tournament/paths';
+import { inviteRedirect, parseInviteFragment, type InviteDestination } from '@/lib/inviteDestination';
 
 /**
  * /invite#<token>: captain sign-in with a private invite link. The token lives in the URL
@@ -13,18 +14,17 @@ import { tPath } from '@/lib/tournament/paths';
  * once, POSTs it to /api/auth/invite (which sets the session cookie), then replaces itself
  * with the page the server names in `redirect` (the captain's squad in their tournament, or the
  * bidding console while its auction is live), else their squad, else `/` (full load, so the app
- * boots with the new session).
+ * boots with the new session). A link the organiser pointed at a captain screen
+ * (`#<token>&to=lineup`, src/lib/inviteDestination.ts) opens that screen instead.
  */
 export const InvitePage: React.FC = () => {
   // Read the fragment once (StrictMode runs effects twice; the first run clears it).
   const token = useRef<string | null>(null);
+  const to = useRef<InviteDestination>('auto');
   if (token.current === null) {
-    const raw = window.location.hash.replace(/^#/, '').trim();
-    try {
-      token.current = decodeURIComponent(raw);
-    } catch {
-      token.current = raw;
-    }
+    const parsed = parseInviteFragment(window.location.hash);
+    token.current = parsed.token;
+    to.current = parsed.to;
   }
   const started = useRef(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export const InvitePage: React.FC = () => {
       .invite(t)
       .then(res => {
         const slug = res.captainTournament?.slug;
-        window.location.replace(res.redirect || (slug ? tPath(slug, '/captain/squad') : '/'));
+        window.location.replace(inviteRedirect(res.redirect || (slug ? tPath(slug, '/captain/squad') : '/'), to.current));
       })
       .catch((e: Error) => setError(e.message));
   }, []);

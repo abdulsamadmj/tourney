@@ -90,6 +90,7 @@ import { CaptainSquadPage } from '@/features/captain/CaptainSquadPage';
 import { CaptainAuctionBiddingPage } from '@/features/auction/CaptainAuctionBiddingPage';
 import { CaptainWalletPage } from '@/features/captain/CaptainWalletPage';
 import { CaptainFixturesPage } from '@/features/captain/CaptainFixturesPage';
+import { CaptainNextLineup } from '@/features/captain/CaptainNextLineup';
 // Match-day lineups (captain: own team; admin: either team)
 import { CaptainLineupAlias, LineupEditorPage } from '@/features/matchday/lineup/LineupEditorPage';
 
@@ -296,6 +297,7 @@ export const App: React.FC = () => {
                   <Route path="fixtures" element={<CaptainFixturesPage />} />
                   <Route path="fixtures/:matchId/lineup" element={<LineupEditorPage mode="captain" />} />
                   <Route path="matches/:matchId/lineup" element={<CaptainLineupAlias />} />
+                  <Route path="lineup/next" element={<CaptainNextLineup />} />
                 </Route>
 
                 <Route element={<PublicLayout />}>
