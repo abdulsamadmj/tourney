@@ -20,6 +20,10 @@
  * group and no byes are needed, else the standard seeding pairs (1 v P, 2 v P-1, ...). It is
  * revealed pick by pick with the same records (every pick forced). A straight knockout has no
  * ranking, so it is always drawn.
+ *
+ * Preset mode (presetKnockoutDraw): no draw at all. The admin's pairs make the ties; before the
+ * group stage ends the sides are placeholders (team_id '', slot "1A"), used to plan the knockout
+ * fixtures with the group fixtures; once the standings are final the qualifiers fill them in.
  */
 import type { BracketMode, FormatConfig, KnockoutDrawPick, KnockoutDrawState, KnockoutTie, SlotLabel } from './contract';
 import type { Rng } from './rng';
@@ -146,6 +150,28 @@ export function startKnockoutDraw(
   };
   if (state.avoidSameGroup && !feasible(state)) state = { ...state, avoidSameGroup: false };
   return { ...state, done: nextSide(state) === null };
+}
+
+/**
+ * The finished "draw" of a preset bracket: tie i = pairs[i] (codes by bracket size). Without
+ * `qualifiers` (slot -> team id) the sides are placeholders (team_id '').
+ */
+export function presetKnockoutDraw(pairs: readonly (readonly [SlotLabel, SlotLabel])[], qualifiers: Record<SlotLabel, string> | null, opts: { now?: string } = {}): KnockoutDrawState {
+  const p = pairs.length * 2;
+  const side = (slot: SlotLabel) => ({ team_id: qualifiers?.[slot] ?? '', slot });
+  return {
+    kind: 'knockout_draw',
+    mode: 'preset',
+    qualifiers: qualifiers ? { ...qualifiers } : {},
+    winnersPot: [],
+    runnersPot: [],
+    ties: pairs.map(([h, a], i) => ({ code: tieCode(p, i), home: side(h), away: side(a) })),
+    picks: [],
+    done: true,
+    started_at: opts.now ?? new Date().toISOString(),
+    avoidSameGroup: false,
+    byes: [],
+  };
 }
 
 /** Fixed pairs per first-round tie: [home slot, away slot | null (bye)]. */

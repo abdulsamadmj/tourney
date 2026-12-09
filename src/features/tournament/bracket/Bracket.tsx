@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import type { Team } from '@/types/database.types';
 import type { FormatConfig, KnockoutTie } from '@/lib/tournament/format/contract';
+import { defaultPresetPairs, presetPairs } from '@/lib/tournament/format/resolve';
 import { Crest } from '@/components/ui/Crest';
 import { Tag, MatchStatusBadge } from '@/components/ui/Badge';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -95,7 +96,9 @@ export const Bracket: React.FC<{
       <p className="px-4 py-10 text-center text-sm text-muted" data-testid="bracket-empty">
         {format.type === 'groups_knockout'
           ? `The top ${format.advancePerGroup} of each group go to ${firstRoundName(q)}${
-              format.bracket === 'drawn' ? ', paired by a live draw after the group stage' : ' (A1 v B2, B1 v A2)'
+              format.bracket === 'drawn'
+                ? ', paired by a live draw after the group stage'
+                : ` (${(format.bracket === 'preset' ? presetPairs(format) : defaultPresetPairs(format)).map(([h, a]) => `${h} v ${a}`).join(', ')})`
             }.`
           : 'The bracket appears after the knockout draw.'}
       </p>

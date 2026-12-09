@@ -4,7 +4,8 @@ import { DEFAULT_KNOCKOUT_GAP_MINUTES, type FormatConfig, type MatchDay, type Ti
 export interface FormatLocks {
   /** Type, groups, advance, legs, seeding, pots: fixed once the group draw started. */
   structure: boolean;
-  /** Bracket mode, avoid same group, losers' final: fixed once the knockout draw started. */
+  /** Bracket mode, avoid same group, losers' final: fixed once the knockout draw started (a preset
+   *  bracket: once the knockout rounds have their teams). */
   knockout: boolean;
   /** Schedule changes only reach fixtures generated afterwards (or re-timed: fixtures_retime). */
   scheduleWarn: boolean;

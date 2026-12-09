@@ -40,7 +40,11 @@ export type KnockoutDecider = 'penalties' | 'extra_time_then_penalties';
 /** How group qualifiers are paired in the first knockout round. */
 export type BracketMode =
   | 'drawn' // a live knockout draw: group winners drawn, each against a drawn runner-up (rules below)
-  | 'fixed'; // standard crossover: A1 v B2, B1 v A2 (generally: W(g) v RU(g+1))
+  | 'fixed' // standard crossover: A1 v B2, B1 v A2 (generally: W(g) v RU(g+1))
+  /** The admin's pairs (presetPairs; default the crossover). No knockout draw: the knockout
+   *  fixtures are made with the group fixtures (placeholders "1A" v "2B") and their teams fill in
+   *  from the final standings when the last group match is finalised (stage -> knockout). */
+  | 'preset';
 
 /** How teams are seeded into pots for the group draw. */
 export type PotSeeding = 'random' | 'auction_spend' | 'manual';
@@ -56,6 +60,9 @@ export interface FormatConfig {
   /** knockout rounds: play a third-place match ("losers final") between the semi-final losers. */
   thirdPlace: boolean;
   bracket: BracketMode;
+  /** Additive (preset bracket): the first-round ties in order (SF1, SF2... / QF1...), each
+   *  [home, away] standings slots, e.g. [["1A", "2B"], ["1B", "2A"]]. Absent = the crossover. */
+  presetPairs?: [SlotLabel, SlotLabel][];
   /** Group draw rule (drawn bracket only): a group winner never meets a team from its own group. */
   avoidSameGroup: boolean;
   seeding: PotSeeding;
@@ -178,6 +185,8 @@ export interface GroupDrawState {
   /** Additive (fixtures reveal): when the admin last asked every screen to replay the fixtures
    *  reveal (op fixtures_replay, ISO). Kept on the finished draw's state, no migration. */
   fixtures_replay_at?: string;
+  /** Additive (op draw_replay): see KnockoutDrawState.group_replay. */
+  group_replay?: GroupDrawState;
 }
 
 export interface KnockoutTie {
@@ -221,6 +230,10 @@ export interface KnockoutDrawState {
   byes?: string[];
   /** Additive (fixtures reveal): see GroupDrawState.fixtures_replay_at. */
   fixtures_replay_at?: string;
+  /** Additive (op draw_replay): the group draw played again on every screen, a copy of it with a
+   *  new started_at and its picks re-timed from the replay (AUTO_PICK_STEP_MS apart), so screens see
+   *  them as new picks and reveal them one by one over the draw board. Kept in no-schema JSON. */
+  group_replay?: GroupDrawState;
 }
 
 export type DrawState = GroupDrawState | KnockoutDrawState;
@@ -247,7 +260,8 @@ export type CelebrateAction = 'play' | 'skip';
 /* ------------------------------------------------------------------ server commands
  * POST /api/tournaments/:id/auction/:op (same AuctionRoom queue as the auction; admin only):
  *   draw_start   { kind: 'group' | 'knockout' }   group: needs teams, stage setup (auction done or
- *                not used), groups created from the format; knockout: needs every group match completed.
+ *                not used), groups created from the format; knockout: needs every group match completed
+ *                (refused with a preset bracket: 409 preset_bracket).
  *   draw_next    {}                              draw one team (fairPick); writes group_teams /
  *                                                tie slot in the same batch as draw_state.
  *   draw_auto    {}                              draw everything left (still one pick per server
@@ -260,6 +274,10 @@ export type CelebrateAction = 'play' | 'skip';
  *                                                knockout. Refused until every pick is made. With
  *                                                match days both use the one plan of schedule.ts;
  *                                                `warning` in the result when it does not fit.
+ *                                                Preset bracket: the group draw_end also makes the
+ *                                                knockout matches (placeholder sources "1A" v "2B");
+ *                                                finalising the last group match fills their teams
+ *                                                and moves the stage to knockout.
  *   draw_reset   {}                              group draw only, before any group match is played:
  *                                                clears groups, fixtures and the draw.
  *   fixtures_retime {}                           group_stage / league / knockout_draw / knockout: the
@@ -270,6 +288,9 @@ export type CelebrateAction = 'play' | 'skip';
  *   fixtures_replay {}                           group_stage / league / knockout: every screen plays the
  *                                                fixtures reveal again from now (stores
  *                                                draw_state.fixtures_replay_at; docs/design/MATCHDAY.md).
+ *   draw_replay  {}                              group_stage / league / knockout_draw / knockout /
+ *                                                completed: every screen plays the group draw again,
+ *                                                pick by pick (draw_state.group_replay).
  *   celebrate    { action: 'play' | 'skip' }     stage completed only: play = celebrate_at now (every
  *                                                screen restarts the Road to the Final), skip =
  *                                                celebrate_at null (the champions board at rest).
@@ -441,4 +462,4 @@ export interface TournamentLive {
   groupStageComplete: boolean;
 }
 
-export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay' | 'fixtures_retime';
+export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay' | 'fixtures_retime' | 'draw_replay';

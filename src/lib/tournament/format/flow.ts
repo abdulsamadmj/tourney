@@ -1,16 +1,16 @@
 /**
  * The tournament flow commands (draw_start / draw_next / draw_auto / draw_undo / draw_end /
- * draw_reset / fixtures_replay / fixtures_retime) and match finalisation as pure functions over a snapshot of the tournament's data.
+ * draw_reset / draw_replay / fixtures_replay / fixtures_retime) and match finalisation as pure functions over a snapshot of the tournament's data.
  * They return the list of changes to write; the AuctionRoom turns them into one D1 batch
  * (worker/format/flow.ts) and the offline demo store applies them to its slice, so both backends
  * follow exactly the same rules.
  */
-import type { CelebrateAction, DrawOp, DrawState, FormatConfig, GroupDrawPick, KnockoutDrawPick, KnockoutDrawState, TournamentFlow, TournamentStage } from './contract';
+import type { CelebrateAction, DrawOp, DrawState, FormatConfig, GroupDrawPick, GroupDrawState, KnockoutDrawPick, KnockoutDrawState, TournamentFlow, TournamentStage } from './contract';
 import type { FixtureGroup, PlannedMatch } from './fixtures';
 import { generateGroupFixtures, generateKnockoutMatches } from './fixtures';
 import { autoGroupPicks, groupsFromDraw, nextGroupPick, previewGroupPick, startGroupDraw, undoGroupPick } from './groupDraw';
-import { autoKnockoutPicks, nextKnockoutPick, previewKnockoutPick, startKnockoutDraw, undoKnockoutPick, type Qualifier } from './knockoutDraw';
-import { formatProblems, groupLetter, scheduleStart } from './resolve';
+import { autoKnockoutPicks, nextKnockoutPick, presetKnockoutDraw, previewKnockoutPick, slotGroup, startKnockoutDraw, undoKnockoutPick, type Qualifier } from './knockoutDraw';
+import { formatProblems, groupLetter, isPresetBracket, presetPairs, scheduleStart } from './resolve';
 import { hasMatchDays, planTournament } from './schedule';
 import { shuffle, type Rng } from './rng';
 import { computeStandings, qualifiersFromStandings } from './standings';
@@ -33,6 +33,9 @@ export interface FlowMatch {
   match_number: number;
   /** Pitch (fixtures_retime compares it). */
   venue?: string | null;
+  /** Placeholder labels ("1A", "W:SF1"): a preset bracket's first round is filled by them. */
+  home_source?: string | null;
+  away_source?: string | null;
 }
 
 export interface FlowData {
@@ -64,6 +67,8 @@ export type FlowChange =
   | { type: 'insert_matches'; matches: NewMatch[] }
   /** The Road to the Final celebration: (re)started at `at`, or skipped (null). */
   | { type: 'celebrate'; at: string | null }
+  /** Teams of matches not live or completed (a preset bracket filled from the final standings). */
+  | { type: 'set_match_teams'; matches: { id: string; home_team_id: string | null; away_team_id: string | null }[] }
   /** New kick-off times (and pitches) for matches not live or completed (fixtures_retime). */
   | { type: 'retime_matches'; matches: { id: string; scheduled_at: string; venue: string }[] };
 
@@ -170,6 +175,7 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
       }
       // Knockout draw.
       if (f.type === 'league') return fail(409, 'wrong_format', 'A league has no knockout rounds.');
+      if (isPresetBracket(f)) return fail(409, 'preset_bracket', 'The knockout pairs are preset: the knockout fixtures fill in when the last group match is finalised.');
       if (knockoutPlayed) return fail(409, 'matches_played', 'Knockout matches have already been played.');
       let lots = d.flow?.lots ?? null;
       if (f.type === 'knockout') {
@@ -244,13 +250,17 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
       if (!state.done) return fail(409, 'draw_incomplete', 'Draw every team before finishing the draw.');
       if (state.kind === 'group_draw') {
         const league = f.type === 'league';
-        const { planned, warning } = plannedGroupFixtures(d, groupsFromDraw(state));
-        const matches = withIds(planned, ctx.newId);
+        const groups = groupsFromDraw(state);
+        const { planned, warning } = plannedGroupFixtures(d, groups);
+        // Preset bracket: the knockout fixtures too, with placeholders until the standings are final.
+        const ko = isPresetBracket(f) ? plannedKnockoutFixtures(d, presetKnockoutDraw(presetPairs(f), null), planned.length + 1, groups, planned) : null;
+        const matches = withIds([...planned, ...(ko?.planned ?? [])], ctx.newId);
         const nextStage: TournamentStage = league ? 'league' : 'group_stage';
+        const problem = warning ?? ko?.warning ?? null;
         return {
           ok: true,
           changes: [{ type: 'delete_unplayed_matches', scope: 'all' }, { type: 'insert_matches', matches }, { type: 'flow', stage: nextStage, draw_state: state }],
-          data: { success: true, stage: nextStage, matches: matches.length, ...(warning ? { warning } : {}) },
+          data: { success: true, stage: nextStage, matches: matches.length, ...(problem ? { warning: problem } : {}) },
         };
       }
       const keep = d.matches.filter(m => !isKnockoutMatch(m) || PLAYED.has(m.status));
@@ -277,7 +287,16 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
         g.planned.forEach(m => want.set(m.code, m));
         warning = g.warning;
       }
-      const ko = state?.kind === 'knockout_draw' && state.done && d.matches.some(isKnockoutMatch) ? state : null;
+      // Group stage: a preset bracket's placeholder fixtures follow the saved pairs (made, rebuilt,
+      // or removed when the bracket is no longer preset).
+      const sync = stage === 'group_stage' ? presetKnockoutSync(d, ctx.newId) : null;
+      const ko = sync || !d.matches.some(isKnockoutMatch)
+        ? null
+        : isPresetBracket(f)
+          ? presetKnockoutDraw(presetPairs(f), null)
+          : state?.kind === 'knockout_draw' && state.done
+            ? state
+            : null;
       if (ko) {
         const k = plannedKnockoutFixtures(d, ko, 1);
         k.planned.forEach(m => want.set(m.code, m));
@@ -288,12 +307,25 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
         .map(m => ({ m, p: want.get(m.code!)! }))
         .filter(({ m, p }) => m.scheduled_at === null || Date.parse(m.scheduled_at) !== Date.parse(p.scheduled_at) || (m as { venue?: string | null }).venue !== p.venue)
         .map(({ m, p }) => ({ id: m.id, scheduled_at: p.scheduled_at, venue: p.venue }));
-      if (!want.size) return fail(409, 'no_fixtures', 'There are no fixtures to re-time.');
+      if (!want.size && !sync) return fail(409, 'no_fixtures', 'There are no fixtures to re-time.');
+      const kept = sync ? retimed.filter(r => !isKnockoutMatch(d.matches.find(m => m.id === r.id)!)) : retimed;
       return {
         ok: true,
-        changes: retimed.length ? [{ type: 'retime_matches', matches: retimed }] : [],
-        data: { success: true, stage, retimed: retimed.length, ...(warning ? { warning } : {}) },
+        changes: [...(kept.length ? [{ type: 'retime_matches' as const, matches: kept }] : []), ...(sync?.changes ?? [])],
+        data: { success: true, stage, retimed: kept.length, ...(sync ? { knockout: sync.made } : {}), ...(warning ?? sync?.warning ? { warning: warning ?? sync?.warning } : {}) },
       };
+    }
+
+    case 'draw_replay': {
+      // Every screen plays the group draw again, pick by pick (draw_state.group_replay).
+      if (stage !== 'group_stage' && stage !== 'league' && stage !== 'knockout_draw' && stage !== 'knockout' && stage !== 'completed') {
+        return fail(409, 'wrong_stage', 'The group draw replays once it is finished.');
+      }
+      const source = state?.kind === 'group_draw' ? state : groupDrawFromBoard(d);
+      if (!source?.picks.length) return fail(409, 'no_draw', 'There is no group draw to replay.');
+      const replay = replayOf(source, ctx.now);
+      const next = state ? ({ ...state, group_replay: replay } as DrawState) : replay;
+      return { ok: true, changes: [{ type: 'flow', stage, draw_state: next }], data: { success: true, stage, replay_at: ctx.now, picks: replay.picks.length } };
     }
 
     case 'fixtures_replay': {
@@ -352,23 +384,105 @@ function plannedGroupFixtures(d: FlowData, groups: readonly FixtureGroup[]): { p
  * fixtures (the board's groups), else classic: after the last group kick-off (rest slots), or from
  * the first kick-off in a straight knockout.
  */
-function plannedKnockoutFixtures(d: FlowData, draw: KnockoutDrawState, firstNumber: number): { planned: PlannedMatch[]; warning: string | null } {
+function plannedKnockoutFixtures(
+  d: FlowData,
+  draw: KnockoutDrawState,
+  firstNumber: number,
+  groups: readonly FixtureGroup[] = boardGroups(d),
+  groupRows: readonly { scheduled_at: string | null }[] = groupMatches(d),
+): { planned: PlannedMatch[]; warning: string | null } {
   const f = d.format;
   if (hasMatchDays(f)) {
-    const plan = planTournament({ format: f, groups: f.type === 'knockout' ? [] : boardGroups(d), teamCount: d.teams.length, knockout: draw });
+    const plan = planTournament({ format: f, groups: f.type === 'knockout' ? [] : groups, teamCount: d.teams.length, knockout: draw });
     if (plan.knockout.length || plan.problem) {
       const planned = plan.knockout.map((m, i) => ({ ...m, match_number: firstNumber + i }));
       return { planned, warning: plan.problem };
     }
   }
-  const groupRows = groupMatches(d).filter(m => m.scheduled_at);
-  const lastGroup = groupRows.length ? Math.max(...groupRows.map(m => Date.parse(m.scheduled_at!))) : null;
+  const timed = groupRows.filter(m => m.scheduled_at);
+  const lastGroup = timed.length ? Math.max(...timed.map(m => Date.parse(m.scheduled_at!))) : null;
   const base = f.type === 'knockout' || lastGroup === null ? scheduleStart(f, d.tournament) : new Date(lastGroup);
   const firstSlot = f.type === 'knockout' || lastGroup === null ? 0 : 1 + f.schedule.minRestSlots;
   return { planned: generateKnockoutMatches(draw, f, base, { firstSlot, firstNumber }), warning: null };
 }
 
 const groupTeamInsert = (p: GroupDrawPick): FlowChange => ({ type: 'insert_group_team', group_id: p.group_id, team_id: p.team_id, position: p.position, pot: p.pot });
+
+/** A finished group draw rebuilt from the groups (its state was replaced by the knockout draw): position by position, the groups taking turns. */
+function groupDrawFromBoard(d: FlowData): GroupDrawState | null {
+  const groups = boardGroups(d);
+  if (!groups.length) return null;
+  const size = Math.max(0, ...groups.map(g => g.teams.length));
+  const picks: GroupDrawPick[] = [];
+  for (let pos = 0; pos < size; pos++) {
+    for (const g of groups) {
+      const t = g.teams[pos];
+      if (t) picks.push({ seq: picks.length + 1, team_id: t.team_id, group_id: g.id, group_name: g.name, position: t.position, pot: 1, at: '', by: null });
+    }
+  }
+  return { kind: 'group_draw', pots: [[]], groups: groups.map(g => ({ id: g.id, name: g.name })), picks, next_group_index: 0, done: true, started_at: '' };
+}
+
+/** The group draw as a replay from `now`: a new start and its picks AUTO_PICK_STEP_MS apart. */
+function replayOf(s: GroupDrawState, now: string): GroupDrawState {
+  const t0 = Date.parse(now);
+  const picks = [...s.picks].sort((a, b) => a.seq - b.seq).map((p, i) => ({ ...p, at: new Date(t0 + i * AUTO_PICK_STEP_MS).toISOString() }));
+  const { fixtures_replay_at: _fx, group_replay: _gr, ...rest } = s;
+  return { ...rest, picks, done: true, started_at: now };
+}
+
+/**
+ * Group stage: the knockout placeholder fixtures to match the format (fixtures_retime). Preset
+ * bracket: made when missing, rebuilt when their first-round sources or codes differ from the saved
+ * pairs; any other bracket: unplayed knockout fixtures removed (the knockout draw makes them). Null
+ * when already in line.
+ */
+function presetKnockoutSync(d: FlowData, newId: () => string): { changes: FlowChange[]; made: number; warning: string | null } | null {
+  const existing = d.matches.filter(isKnockoutMatch);
+  if (existing.some(m => PLAYED.has(m.status))) return null;
+  if (!isPresetBracket(d.format)) {
+    return existing.length ? { changes: [{ type: 'delete_unplayed_matches', scope: 'knockout' }], made: 0, warning: null } : null;
+  }
+  const firstNumber = Math.max(0, ...groupMatches(d).map(m => m.match_number)) + 1;
+  const { planned, warning } = plannedKnockoutFixtures(d, presetKnockoutDraw(presetPairs(d.format), null), firstNumber);
+  const key = (m: { code?: string | null; home_source?: string | null; away_source?: string | null }) => `${m.code}|${m.home_source ?? ''}|${m.away_source ?? ''}`;
+  const same = existing.length === planned.length && planned.every(p => existing.some(m => key(m) === key(p)));
+  if (same) return null;
+  const changes: FlowChange[] = [];
+  if (existing.length) changes.push({ type: 'delete_unplayed_matches', scope: 'knockout' });
+  changes.push({ type: 'insert_matches', matches: withIds(planned, newId) });
+  return { changes, made: planned.length, warning };
+}
+
+/**
+ * Preset bracket (format.bracket 'preset'): the first-round teams once the group stage is over.
+ * `d` has the just-finalised match completed. When every group match is completed and no knockout
+ * match has started, the knockout matches whose sources are standings slots ("1A") get the
+ * qualifiers and the stage moves on to knockout (every screen plays the knockout fixtures reveal).
+ * A group result corrected afterwards refills them. No changes otherwise.
+ */
+export function presetKnockoutFill(d: FlowData, newId: () => string): FlowChange[] {
+  const f = d.format;
+  const stage = d.flow?.stage;
+  if (!isPresetBracket(f) || (stage !== 'group_stage' && stage !== 'knockout')) return [];
+  if (!groupStageComplete(d.matches) || d.matches.some(m => isKnockoutMatch(m) && PLAYED.has(m.status))) return [];
+  const bySlot = new Map(knockoutQualifiers(d).map(q => [q.slot, q.team_id]));
+  if (!d.matches.some(isKnockoutMatch)) {
+    // No placeholder fixtures (the bracket was switched to preset without re-timing): make them now, filled.
+    const draw = presetKnockoutDraw(presetPairs(f), Object.fromEntries(bySlot));
+    const { planned } = plannedKnockoutFixtures(d, draw, Math.max(0, ...d.matches.map(m => m.match_number)) + 1);
+    return [{ type: 'insert_matches', matches: withIds(planned, newId) }, { type: 'flow', stage: 'knockout', draw_state: d.flow?.draw_state ?? null }];
+  }
+  const fill = (source: string | null | undefined, current: string | null) => (source && slotGroup(source) ? bySlot.get(source) ?? null : current);
+  const set = d.matches
+    .filter(isKnockoutMatch)
+    .map(m => ({ id: m.id, home_team_id: fill(m.home_source, m.home_team_id), away_team_id: fill(m.away_source, m.away_team_id), was: m }))
+    .filter(x => x.home_team_id !== x.was.home_team_id || x.away_team_id !== x.was.away_team_id)
+    .map(x => ({ id: x.id, home_team_id: x.home_team_id, away_team_id: x.away_team_id }));
+  const changes: FlowChange[] = set.length ? [{ type: 'set_match_teams', matches: set }] : [];
+  if (stage !== 'knockout') changes.push({ type: 'flow', stage: 'knockout', draw_state: d.flow?.draw_state ?? null });
+  return changes;
+}
 
 function auctionBusy(d: FlowData): FlowResult | null {
   const a = d.auction;
@@ -454,8 +568,17 @@ export function generateInstantly(d: FlowData, format: FormatConfig, start: Date
   const count = league ? 1 : format.groups;
   const groups = Array.from({ length: count }, (_, i) => ({ id: ctx.newId(), name: league ? 'League' : `Group ${groupLetter(i)}`, order_index: i + 1 }));
   const { state } = autoGroupPicks(startGroupDraw(d.teams, format, ctx.rng, { groups, now: ctx.now }), ctx.rng, { startAt: Date.parse(ctx.now), stepMs: 0 });
-  const days = hasMatchDays(format) ? planTournament({ format, groups: groupsFromDraw(state), teamCount: d.teams.length }) : null;
-  const matches = withIds(days?.group.length ? days.group : generateGroupFixtures(groupsFromDraw(state), format, start, { league }), ctx.newId);
+  const preset = isPresetBracket(format) ? presetKnockoutDraw(presetPairs(format), null) : null;
+  const days = hasMatchDays(format) ? planTournament({ format, groups: groupsFromDraw(state), teamCount: d.teams.length, knockout: preset }) : null;
+  const group = days?.group.length ? days.group : generateGroupFixtures(groupsFromDraw(state), format, start, { league });
+  // Preset bracket: the knockout fixtures too (placeholders until the standings are final).
+  const last = group.length ? Math.max(...group.map(m => Date.parse(m.scheduled_at))) : start.getTime();
+  const knockout = !preset
+    ? []
+    : days?.knockout.length
+      ? days.knockout
+      : generateKnockoutMatches(preset, format, new Date(last), { firstSlot: 1 + format.schedule.minRestSlots, firstNumber: group.length + 1 });
+  const matches = withIds([...group, ...knockout], ctx.newId);
   const stage: TournamentStage = league ? 'league' : 'group_stage';
   changes.push(
     { type: 'insert_groups', groups },

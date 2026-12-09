@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Clapperboard, Dices, FastForward, Flag, Play, RotateCcw, SkipForward, Trophy, Undo2 } from 'lucide-react';
+import { Check, Clapperboard, Dices, FastForward, Flag, Play, RotateCcw, Shuffle, SkipForward, Trophy, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import type { DrawOp, FormatConfig, GroupDrawState, KnockoutDrawState, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
 import { ConsoleButton } from '@/features/auction/console/HoldButton';
 import { TeamCrest } from '@/features/auction/console/TeamCrest';
 import { celebrateCommand, drawCommand, saveFormat } from '../live/commands';
+import { isPresetBracket, presetPairs } from '@/lib/tournament/format/resolve';
 import { beatAt, roadPlan, roadStoryOf, MAX_PARADE, ROAD_MAX_MS, type Beat, type RoadStory } from '../live/visuals/road';
 import { currentStepIndex, errorText, formatSummary, groupSizes, sourceLabel, stageSteps } from '../bracket/labels';
 import { drawProgress, groupBoard, lastPickText, playedOf } from './drawProgress';
@@ -41,8 +42,9 @@ const Label: React.FC<{ children: React.ReactNode; className?: string }> = ({ ch
 
 /** Auction → Group draw → Group stage → Knockout draw → Knockout → Champions. */
 export const StageStepper: React.FC<{ format: FormatConfig; stage: TournamentStage }> = ({ format, stage }) => {
-  const steps = stageSteps(format.type);
-  const now = currentStepIndex(format.type, stage);
+  const preset = isPresetBracket(format);
+  const steps = stageSteps(format.type, { preset });
+  const now = currentStepIndex(format.type, stage, { preset });
   return (
     <ol className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[11.5px]" aria-label="Tournament stages" data-testid="stage-stepper">
       {steps.map((s, i) => (
@@ -130,7 +132,9 @@ export const TournamentPanel: React.FC<{
   const last = lastPickText(state, nameOf);
   const finalFinal = live.matches.find(m => m.code === 'F' || m.stage === 'final');
   const champion = stage === 'completed' && finalFinal?.winner_team_id ? teamsById[finalFinal.winner_team_id] : undefined;
-  const modeText = format.bracket === 'drawn' ? 'Drawn live' : 'Fixed crossover · A1 v B2';
+  const preset = isPresetBracket(format);
+  const modeText =
+    format.bracket === 'drawn' ? 'Drawn live' : preset ? `Preset · ${presetPairs(format).map(([h, a]) => `${h} v ${a}`).join(', ')}` : 'Fixed crossover · A1 v B2';
   // Every screen plays the fixtures reveal again from now (FixturesReveal; op fixtures_replay).
   const replay = (
     <ConsoleButton
@@ -146,6 +150,23 @@ export const TournamentPanel: React.FC<{
       className="!h-14 shrink-0"
       labelClass={btnLabel}
       data-testid="fixtures-replay"
+    />
+  );
+  // Every screen plays the group draw again, pick by pick (op draw_replay).
+  const replayDraw = live.groups.some(g => g.teams.length > 0) && (
+    <ConsoleButton
+      label={
+        <span className="inline-flex items-center gap-2">
+          <Shuffle className="h-4 w-4 shrink-0" />
+          Replay group draw
+        </span>
+      }
+      sub="pick by pick, on every screen"
+      disabled={busy}
+      onClick={() => void run('draw_replay')}
+      className="!h-14 shrink-0"
+      labelClass={btnLabel}
+      data-testid="draw-replay"
     />
   );
 
@@ -315,7 +336,12 @@ export const TournamentPanel: React.FC<{
               : 'Results come in from the match scorer.'}
           </p>
         </div>
-        {stage === 'group_stage' && (
+        {stage === 'group_stage' && preset && (
+          <p className="text-sm" data-testid="knockout-preset">
+            Knockout fixtures are set ({modeText.replace(/^Preset · /, '')}): the teams fill in when the last group match is finalised.
+          </p>
+        )}
+        {stage === 'group_stage' && !preset && (
           <ConsoleButton
             tone={live.groupStageComplete ? 'accent' : 'quiet'}
             label={
@@ -333,6 +359,7 @@ export const TournamentPanel: React.FC<{
           />
         )}
         {group.total > 0 && replay}
+        {replayDraw}
         {stage === 'group_stage' && group.played === 0 && (
           <button type="button" className="self-start text-xs text-bad underline underline-offset-4" disabled={busy} onClick={() => setConfirm('reset')} data-testid="draw-reset">
             Reset the group draw (no match played yet)
@@ -351,6 +378,7 @@ export const TournamentPanel: React.FC<{
           <p className="mt-1 text-sm text-muted">Winners move on as each result is finalised{format.thirdPlace ? '; semi-final losers meet in the losers’ final' : ''}.</p>
         </div>
         {ko.total > 0 && replay}
+        {format.type !== 'knockout' && replayDraw}
       </>
     );
   } else {

@@ -11,15 +11,17 @@ import {
   type KnockoutDecider,
   type MatchDay,
   type PotSeeding,
+  type SlotLabel,
   type StoredFormat,
   type Tiebreaker,
 } from './contract';
+import { nextPow2, seedOrder, tieCode } from './knockoutDraw';
 
 /** Key of the format in tournament_settings.extra_settings. */
 export const FORMAT_SETTINGS_KEY = 'format';
 
 export const FORMAT_TYPES: readonly FormatType[] = ['groups_knockout', 'knockout', 'league'];
-export const BRACKET_MODES: readonly BracketMode[] = ['drawn', 'fixed'];
+export const BRACKET_MODES: readonly BracketMode[] = ['drawn', 'fixed', 'preset'];
 export const POT_SEEDINGS: readonly PotSeeding[] = ['random', 'auction_spend', 'manual'];
 export const KNOCKOUT_DECIDERS: readonly KnockoutDecider[] = ['penalties', 'extra_time_then_penalties'];
 export const TIEBREAKERS: readonly Tiebreaker[] = [
@@ -109,6 +111,17 @@ export function parseStoredFormat(raw: unknown, opts: { lenient?: boolean } = {}
       case 'bracket':
         if ((BRACKET_MODES as readonly unknown[]).includes(v)) out.bracket = v as BracketMode;
         else bad(`format.bracket must be one of ${BRACKET_MODES.join(', ')}`);
+        break;
+      case 'presetPairs':
+        if (v === null) break;
+        if (
+          Array.isArray(v) &&
+          v.length >= 1 &&
+          v.length <= 32 &&
+          v.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(x => typeof x === 'string' && STANDINGS_SLOT.test(x)))
+        ) {
+          out.presetPairs = (v as [string, string][]).map(([h, a]) => [h, a]);
+        } else bad('format.presetPairs must be a list of [home, away] standings slots, e.g. [["1A", "2B"], ["1B", "2A"]]');
         break;
       case 'seeding':
         if ((POT_SEEDINGS as readonly unknown[]).includes(v)) out.seeding = v as PotSeeding;
@@ -236,6 +249,8 @@ export function formatProblems(f: FormatConfig, teamCount?: number): string[] {
   if (!parsed.ok) p.push(parsed.error);
   if (f.type === 'groups_knockout' && f.groups * f.advancePerGroup < 2) p.push('At least 2 teams must qualify for the knockout rounds (groups x advancePerGroup >= 2).');
   if (f.seeding === 'manual' && f.type !== 'knockout' && !(f.manualPots && f.manualPots.length)) p.push('Manual seeding needs the pots (manualPots).');
+  const preset = presetPairsProblem(f);
+  if (preset) p.push(preset);
   if (teamCount !== undefined) {
     if (teamCount < 2) p.push('At least 2 teams are needed.');
     if (f.type === 'groups_knockout') {
@@ -245,6 +260,67 @@ export function formatProblems(f: FormatConfig, teamCount?: number): string[] {
     }
   }
   return p;
+}
+
+/* ------------------------------------------------------------------ preset bracket */
+
+/** A standings slot: place then group letter ("1A", "2B", "3AA"). */
+const STANDINGS_SLOT = /^[1-9]\d?[A-Z]{1,2}$/;
+
+/** The format plays a preset bracket: knockout fixtures made up front, no knockout draw. */
+export const isPresetBracket = (f: Pick<FormatConfig, 'type' | 'bracket'>): boolean => f.type === 'groups_knockout' && f.bracket === 'preset';
+
+/** The standings slots that qualify, best place first then by group: 1A, 1B, 2A, 2B. */
+export function qualifierSlots(f: Pick<FormatConfig, 'groups' | 'advancePerGroup'>): SlotLabel[] {
+  const letters = Array.from({ length: Math.max(1, f.groups) }, (_, i) => groupLetter(i));
+  return Array.from({ length: Math.max(1, f.advancePerGroup) }, (_, t) => letters.map(g => `${t + 1}${g}`)).flat();
+}
+
+/**
+ * The default preset pairs: the crossover W(g) v RU(g+1) (1A v 2B, 1B v 2A) when 2 advance from each
+ * group, else the standard seeding pairs over 1A, 1B, ..., 2A, 2B, ... (1 v Q, 2 v Q-1, ...).
+ * Assumes a power-of-two number of qualifiers (presetPairsProblem).
+ */
+export function defaultPresetPairs(f: Pick<FormatConfig, 'groups' | 'advancePerGroup'>): [SlotLabel, SlotLabel][] {
+  const slots = qualifierSlots(f);
+  if (f.advancePerGroup === 2 && f.groups >= 2) {
+    const letters = Array.from({ length: f.groups }, (_, i) => groupLetter(i));
+    return letters.map((g, i) => [`1${g}`, `2${letters[(i + 1) % letters.length]}`]);
+  }
+  const p = nextPow2(slots.length);
+  const order = seedOrder(p);
+  return Array.from({ length: p / 2 }, (_, i) => {
+    const [a, b] = [order[2 * i], order[2 * i + 1]];
+    return [slots[Math.min(a, b) - 1], slots[Math.max(a, b) - 1]];
+  });
+}
+
+/** The pairs a preset bracket plays: the stored ones, else the default. */
+export function presetPairs(f: Pick<FormatConfig, 'groups' | 'advancePerGroup' | 'presetPairs'>): [SlotLabel, SlotLabel][] {
+  return f.presetPairs?.length ? f.presetPairs.map(([h, a]) => [h, a]) : defaultPresetPairs(f);
+}
+
+/** First-round tie codes of a preset bracket, in order (SF1, SF2 / QF1..QF4 / F). */
+export function presetTieCodes(f: Pick<FormatConfig, 'groups' | 'advancePerGroup'>): string[] {
+  const q = Math.max(2, f.groups * f.advancePerGroup);
+  return Array.from({ length: q / 2 }, (_, i) => tieCode(q, i));
+}
+
+/** Why the format's preset bracket cannot be played (null = fine, or not a preset bracket). */
+export function presetPairsProblem(f: Pick<FormatConfig, 'type' | 'bracket' | 'groups' | 'advancePerGroup' | 'presetPairs'>): string | null {
+  if (!isPresetBracket(f)) return null;
+  const q = f.groups * f.advancePerGroup;
+  if (q < 2 || nextPow2(q) !== q) return `Preset pairs need 2, 4, 8, 16 or 32 qualifiers (groups × top N); this format has ${q}. Use a drawn bracket for byes.`;
+  if (!f.presetPairs?.length) return null;
+  if (f.presetPairs.length !== q / 2) return `Preset pairs: ${q / 2} tie${q === 2 ? '' : 's'} needed, ${f.presetPairs.length} given.`;
+  const slots = new Set(qualifierSlots(f));
+  const seen = new Set<string>();
+  for (const s of f.presetPairs.flat()) {
+    if (!slots.has(s)) return `Preset pairs: ${s} does not qualify in this format.`;
+    if (seen.has(s)) return `Preset pairs: ${s} is in two ties.`;
+    seen.add(s);
+  }
+  return null;
 }
 
 /** Group sizes for `teams` teams in `groups` groups: the first (teams % groups) groups get one more. */
@@ -345,6 +421,10 @@ export function legacyFormatColumns(f: FormatConfig): LegacyFormatColumns {
 /** Format fields that cannot change once the group draw has started. */
 export const FORMAT_STRUCTURE = ['type', 'groups', 'legs', 'seeding', 'manualPots'] as const;
 
+/** Preset bracket: knockout fields locked once the knockout rounds have their teams. */
+export const PRESET_KNOCKOUT_FIELDS = ['bracket', 'presetPairs', 'thirdPlace', 'advancePerGroup'] as const;
+const KNOCKOUT_STAGES: readonly string[] = ['knockout_draw', 'knockout', 'completed'];
+
 export type FormatSavePlan =
   | { ok: true; stored: StoredFormat | null; columns: Partial<Omit<LegacyFormatColumns, 'tie_breaker_rules'>> & { tie_breaker_rules?: string[] } }
   | { ok: false; status: number; code: string; message: string };
@@ -388,6 +468,12 @@ export function planFormatSave(input: {
     const after = resolveFormat(stored, columns);
     const changed = FORMAT_STRUCTURE.filter(k => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
     if (changed.length) return { ok: false, status: 409, code: 'format_locked', message: `The draw has started: ${changed.join(', ')} can no longer change (reset the draw first).` };
+    // A preset bracket's knockout teams are filled once the group stage is over. Until then a change
+    // rebuilds its placeholder fixtures (fixtures_retime).
+    if (KNOCKOUT_STAGES.includes(input.stage ?? '') && (isPresetBracket(before) || isPresetBracket(after))) {
+      const ko = PRESET_KNOCKOUT_FIELDS.filter(k => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+      if (ko.length) return { ok: false, status: 409, code: 'format_locked', message: `The knockout rounds have started: ${ko.join(', ')} can no longer change.` };
+    }
   }
   const resolved = resolveFormat(stored, columns);
   if (patch === undefined) return { ok: true, stored, columns: { points_win: resolved.points.win, points_draw: resolved.points.draw, points_loss: resolved.points.loss } };

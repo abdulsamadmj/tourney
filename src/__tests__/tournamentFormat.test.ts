@@ -17,6 +17,9 @@ import {
   nextGroupPick,
   nextKnockoutPick,
   parseStoredFormat,
+  planFormatSave,
+  presetKnockoutFill,
+  presetPairsProblem,
   previewGroupPick,
   previewKnockoutPick,
   qualifiersFromStandings,
@@ -584,6 +587,8 @@ class Mem {
         this.matches.push(...c.matches.map(m => ({ ...m, status: 'scheduled', home_score: 0, away_score: 0, winner_team_id: null, home_pens: null, away_pens: null })));
       else if (c.type === 'retime_matches')
         for (const r of c.matches) Object.assign(this.matches.find(m => m.id === r.id)!, { scheduled_at: r.scheduled_at, venue: r.venue });
+      else if (c.type === 'set_match_teams')
+        for (const r of c.matches) Object.assign(this.matches.find(m => m.id === r.id)!, { home_team_id: r.home_team_id, away_team_id: r.away_team_id });
     }
   }
   op(op: Parameters<typeof drawOp>[1], body: { kind?: 'group' | 'knockout' } = {}, seed = 1) {
@@ -600,6 +605,7 @@ class Mem {
     if (m.next_match_id && out.winner) Object.assign(this.matches.find(x => x.id === m.next_match_id)!, { [`${m.next_slot}_team_id`]: out.winner });
     if (m.loser_next_match_id && out.loser) Object.assign(this.matches.find(x => x.id === m.loser_next_match_id)!, { [`${m.loser_next_slot}_team_id`]: out.loser });
     if (next && this.flow) this.flow = { ...this.flow, stage: next };
+    if (!m.is_knockout) this.apply(presetKnockoutFill(this.data(), () => `id${this.n++}`));
     return out;
   }
 }
@@ -729,6 +735,146 @@ describe('fixtures_replay (the fixtures reveal, docs/design/MATCHDAY.md)', () =>
     expect(t.matches).toHaveLength(before);
     // The draw ops still refuse what they refused before.
     expect(t.op('draw_next')).toMatchObject({ ok: false });
+  });
+});
+
+describe('preset bracket (format.bracket preset): the whole fixture list up front, no knockout draw', () => {
+  const preset = (over: Partial<FormatConfig> = {}) => fmt({ bracket: 'preset', ...over });
+
+  it('validates the pairs: a power-of-two bracket, every qualifier once', () => {
+    expect(presetPairsProblem(preset())).toBeNull();
+    expect(presetPairsProblem(preset({ presetPairs: [['1A', '2B'], ['1B', '2A']] }))).toBeNull();
+    expect(presetPairsProblem(preset({ presetPairs: [['1A', '2B']] }))).toMatch(/2 ties needed/);
+    expect(presetPairsProblem(preset({ presetPairs: [['1A', '2B'], ['1A', '2A']] }))).toMatch(/1A is in two ties/);
+    expect(presetPairsProblem(preset({ presetPairs: [['1A', '3B'], ['1B', '2A']] }))).toMatch(/3B does not qualify/);
+    expect(presetPairsProblem(preset({ groups: 3 }))).toMatch(/need 2, 4, 8/);
+    expect(formatProblems(preset({ groups: 3 }), 12).join(' ')).toMatch(/Preset pairs/);
+    expect(parseStoredFormat({ presetPairs: [['1A', 'x']] }).ok).toBe(false);
+    expect(parseStoredFormat({ bracket: 'preset', presetPairs: [['1A', '1B'], ['2A', '2B']] })).toEqual({ ok: true, value: { bracket: 'preset', presetPairs: [['1A', '1B'], ['2A', '2B']] } });
+  });
+
+  it('group draw_end makes all 16 fixtures; the last group result fills the semis and moves to knockout', () => {
+    const t = new Mem(preset({ presetPairs: [['1A', '1B'], ['2A', '2B']] }));
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    expect(t.op('draw_end')).toMatchObject({ ok: true, data: { stage: 'group_stage', matches: 16 } });
+    const by = (code: string) => t.matches.find(m => m.code === code)!;
+    expect([by('SF1').home_source, by('SF1').away_source, by('SF2').home_source, by('SF2').away_source]).toEqual(['1A', '1B', '2A', '2B']);
+    expect([by('SF1').home_team_id, by('SF1').away_team_id]).toEqual([null, null]);
+    expect([by('3P').home_source, by('F').home_source]).toEqual(['L:SF1', 'W:SF1']);
+    expect(by('SF1').match_number).toBe(13);
+    expect(Date.parse(by('SF1').scheduled_at!)).toBeGreaterThan(Date.parse(t.matches.find(m => m.code === 'G-B-6')!.scheduled_at!));
+    expect(t.op('draw_start', { kind: 'knockout' })).toMatchObject({ ok: false, error: { code: 'preset_bracket' } });
+
+    const group = t.matches.filter(m => !m.is_knockout);
+    group.slice(0, -1).forEach(m => t.finalize(m.id, 2, 0));
+    expect(t.flow!.stage).toBe('group_stage');
+    expect(by('SF1').home_team_id).toBeNull();
+    t.finalize(group[group.length - 1].id, 1, 0);
+    expect(t.flow!.stage).toBe('knockout');
+    const groups = boardGroups(t);
+    const lots = { lots: t.flow!.lots };
+    const standings = computeStandings(groups, t.matches.filter(m => !m.is_knockout), t.format, lots);
+    const q = Object.fromEntries(qualifiersFromStandings(groups, standings, t.format, lots).map(x => [x.slot, x.team_id]));
+    expect([by('SF1').home_team_id, by('SF1').away_team_id, by('SF2').home_team_id, by('SF2').away_team_id]).toEqual([q['1A'], q['1B'], q['2A'], q['2B']]);
+    // The knockout then runs as usual.
+    t.finalize(by('SF1').id, 1, 0);
+    t.finalize(by('SF2').id, 0, 1);
+    expect([by('F').home_team_id, by('3P').away_team_id]).toEqual([q['1A'], q['2A']]);
+    t.finalize(by('3P').id, 1, 0);
+    t.finalize(by('F').id, 1, 0);
+    expect(t.flow!.stage).toBe('completed');
+  });
+
+  it('default pairs are the crossover; fixtures_retime keeps the knockout on the plan', () => {
+    const t = new Mem(preset());
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    const by = (code: string) => t.matches.find(m => m.code === code)!;
+    expect([by('SF1').home_source, by('SF1').away_source, by('SF2').home_source, by('SF2').away_source]).toEqual(['1A', '2B', '1B', '2A']);
+    const at = by('F').scheduled_at;
+    by('F').scheduled_at = '2030-01-01T00:00:00.000Z';
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: true, data: { retimed: 1 } });
+    expect(by('F').scheduled_at).toBe(at);
+  });
+
+  it('format saves: preset knockout fields change until the knockout rounds', () => {
+    const columns = { points_win: 3, points_draw: 1, points_loss: 0 };
+    const current = { bracket: 'preset' as const };
+    const pairs = { presetPairs: [['1A', '1B'], ['2A', '2B']] };
+    expect(planFormatSave({ current, patch: pairs, columns, pointsTouched: false, stage: 'group_stage' })).toMatchObject({ ok: true });
+    expect(planFormatSave({ current: null, patch: { bracket: 'preset' }, columns, pointsTouched: false, stage: 'group_stage' })).toMatchObject({ ok: true });
+    expect(planFormatSave({ current, patch: pairs, columns, pointsTouched: false, stage: 'knockout' })).toMatchObject({ ok: false, code: 'format_locked' });
+    expect(planFormatSave({ current, patch: { bracket: 'drawn' }, columns, pointsTouched: false, stage: 'completed' })).toMatchObject({ ok: false, code: 'format_locked' });
+  });
+
+  it('switched to preset during the group stage: fixtures_retime makes, rebuilds and removes the knockout fixtures', () => {
+    const t = new Mem(OWNER_FORMAT);
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    t.matches.slice(0, 3).forEach(m => t.finalize(m.id, 1, 0));
+    expect(t.matches).toHaveLength(12);
+    t.format = preset();
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: true, data: { knockout: 4 } });
+    const by = (code: string) => t.matches.find(m => m.code === code)!;
+    expect(t.matches).toHaveLength(16);
+    expect([by('SF1').home_source, by('SF1').away_source, by('SF1').match_number]).toEqual(['1A', '2B', 13]);
+    expect(t.op('fixtures_retime')).toMatchObject({ ok: true, data: { retimed: 0 } });
+    t.format = preset({ presetPairs: [['1A', '1B'], ['2A', '2B']] });
+    t.op('fixtures_retime');
+    expect([t.matches.length, by('SF1').away_source, by('F').home_source]).toEqual([16, '1B', 'W:SF1']);
+    t.format = OWNER_FORMAT;
+    t.op('fixtures_retime');
+    expect(t.matches).toHaveLength(12);
+  });
+
+  it('no placeholder fixtures when the group stage ends: they are made, filled', () => {
+    const t = new Mem(OWNER_FORMAT);
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    t.format = preset();
+    t.matches.forEach(m => t.finalize(m.id, 2, 1));
+    expect(t.flow!.stage).toBe('knockout');
+    const sf1 = t.matches.find(m => m.code === 'SF1')!;
+    expect(t.matches).toHaveLength(16);
+    expect([sf1.home_source, typeof sf1.home_team_id, typeof sf1.away_team_id]).toEqual(['1A', 'string', 'string']);
+    expect(t.matches.find(m => m.code === 'F')!.home_team_id).toBeNull();
+  });
+});
+
+describe('draw_replay (every screen plays the group draw again)', () => {
+  it('re-times a copy of the group draw from now; refused before the draw is finished', () => {
+    const t = new Mem(OWNER_FORMAT);
+    expect(t.op('draw_replay')).toMatchObject({ ok: false, error: { code: 'wrong_stage' } });
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    expect(t.op('draw_replay')).toMatchObject({ ok: false, error: { code: 'wrong_stage' } });
+    t.op('draw_end');
+    const draw = t.flow!.draw_state as GroupDrawState;
+    const r = t.op('draw_replay');
+    expect(r).toMatchObject({ ok: true, data: { stage: 'group_stage', picks: 8 } });
+    const replay = (t.flow!.draw_state as GroupDrawState).group_replay!;
+    expect(replay.started_at).toBe(r.ok ? r.data.replay_at : 'x');
+    expect(replay.started_at).not.toBe(draw.started_at);
+    expect(replay.picks.map(p => [p.team_id, p.group_id, p.position])).toEqual(draw.picks.map(p => [p.team_id, p.group_id, p.position]));
+    expect(Date.parse(replay.picks[1].at) - Date.parse(replay.picks[0].at)).toBe(4000);
+    expect(t.flow!.stage).toBe('group_stage');
+  });
+
+  it('after a knockout draw: rebuilt from the groups (positions in turn)', () => {
+    const t = new Mem(OWNER_FORMAT);
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    t.matches.forEach(m => t.finalize(m.id, 1, 0));
+    t.op('draw_start', { kind: 'knockout' });
+    expect(t.op('draw_replay')).toMatchObject({ ok: true, data: { stage: 'knockout_draw', picks: 8 } });
+    const replay = (t.flow!.draw_state as KnockoutDrawState).group_replay!;
+    expect(replay.kind).toBe('group_draw');
+    expect(replay.picks.slice(0, 2).map(p => [p.group_name, p.position])).toEqual([['A', 1], ['B', 1]]);
   });
 });
 

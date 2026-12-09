@@ -137,6 +137,9 @@ describe('labels', () => {
     expect(stageSteps('league').map(s => s.label)).toEqual(['Auction', 'League', 'Champions']);
     expect(currentStepIndex('groups_knockout', 'group_stage')).toBe(2);
     expect(currentStepIndex('knockout', 'knockout')).toBe(2);
+    // A preset bracket goes straight from the group stage to the knockout.
+    expect(stageSteps('groups_knockout', { preset: true }).map(s => s.label)).toEqual(['Auction', 'Group draw', 'Group stage', 'Knockout', 'Champions']);
+    expect(currentStepIndex('groups_knockout', 'knockout', { preset: true })).toBe(3);
   });
 
   it('maps server codes to sentences', () => {
@@ -447,5 +450,22 @@ describe('panels', () => {
     expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('group_stage') })} teams={[A, B]} path={s => s} />)).not.toContain('fixtures-replay');
     const ko = [{ stage: 'semi_final', status: 'scheduled' }] as never;
     expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('knockout'), matches: ko })} teams={[A, B]} path={s => s} />)).toContain('Replay fixtures reveal');
+  });
+
+  it('offers to replay the group draw once the groups are drawn', () => {
+    const flow = (stage: 'group_stage' | 'knockout') => ({ tournament_id: 't', stage, draw_state: null, updated_at: '' });
+    const groups = [{ id: 'gA', name: 'A', teams: [{ team_id: 'a', position: 1 }] }];
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('group_stage'), groups })} teams={[A, B]} path={s => s} />)).toContain('data-testid="draw-replay"');
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('knockout'), groups })} teams={[A, B]} path={s => s} />)).toContain('Replay group draw');
+    expect(html(<TournamentPanel tournamentId="t" live={live({ flow: flow('group_stage') })} teams={[A, B]} path={s => s} />)).not.toContain('draw-replay');
+  });
+
+  it('preset bracket: no knockout draw step or button, the pairs shown instead', () => {
+    const format = { ...OWNER_FORMAT, bracket: 'preset' as const, presetPairs: [['1A', '1B'], ['2A', '2B']] as [string, string][] };
+    const flow = { tournament_id: 't', stage: 'group_stage' as const, draw_state: null, updated_at: '' };
+    const out = html(<TournamentPanel tournamentId="t" live={live({ flow, format, groupStageComplete: true })} teams={[A, B]} path={s => s} />);
+    expect(out).not.toContain('knockout-start');
+    expect(out).not.toContain('Knockout draw');
+    expect(out).toContain('1A v 1B, 2A v 2B');
   });
 });

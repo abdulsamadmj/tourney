@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence } from 'motion/react';
-import type { DrawState, RoadSquadPlayer, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
+import type { DrawState, GroupDrawState, RoadSquadPlayer, StageBoardProps, TournamentLive } from '@/lib/tournament/format/contract';
 import { stageNow } from '@/features/auction/live/stageClock';
 import { ROAD_MAX_MS } from './road';
 import './tournament.css';
@@ -28,13 +28,16 @@ interface QueuedPick {
 /**
  * Watches the live draw for NEW picks (by seq, like the randomiser's packs). The first loaded
  * snapshot only marks what is there as seen, so a reload never replays a pick; afterwards each new
- * pick is queued and revealed in seq order. An undone pick still waiting is dropped.
+ * pick is queued and revealed in seq order. An undone pick still waiting is dropped. `pending`: the
+ * state has not been diffed yet (its picks may be about to queue).
  */
 export function useDrawQueue(loading: boolean, state: DrawState | null) {
   const seen = useRef<Set<string> | null>(null);
   const [queue, setQueue] = useState<QueuedPick[]>([]);
+  const [diffed, setDiffed] = useState<string | null>(null);
   useEffect(() => {
     if (loading) return;
+    setDiffed(drawIdentity(state));
     const { seen: next, fresh } = detectNewDrawPicks(seen.current, state);
     seen.current = next;
     setQueue(q => {
@@ -53,8 +56,10 @@ export function useDrawQueue(loading: boolean, state: DrawState | null) {
     });
   }, [loading, state]);
   const shift = (key: string) => setQueue(q => q.filter(x => x.key !== key));
-  return { queue, shift };
+  return { queue, shift, pending: !loading && state !== null && diffed !== drawIdentity(state) };
 }
+
+const drawIdentity = (s: DrawState | null) => (s ? `${s.kind}@${s.started_at}#${s.picks.length}` : null);
 
 export interface TournamentStageProps {
   variant: 'stage' | 'phone';
@@ -103,10 +108,14 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   const stage = live.flow?.stage ?? 'setup';
   const drawState = live.flow?.draw_state ?? null;
   const inDraw = (stage === 'group_draw' || stage === 'knockout_draw') && drawState !== null;
+  // The admin's group draw replay (op draw_replay): its picks are new to every screen watching, so
+  // they play like a live draw over the draw board; a screen loading later shows its usual board.
+  const replay = inDraw ? null : ((drawState as { group_replay?: GroupDrawState } | null)?.group_replay ?? null);
+  const watched = inDraw ? drawState : replay;
   // The last draw stays on screen until its queued reveals have played (a draw finished in a hurry).
   const lastDraw = useRef<DrawState | null>(null);
-  if (inDraw) lastDraw.current = drawState;
-  const { queue, shift } = useDrawQueue(live.loading, inDraw ? drawState : null);
+  if (watched) lastDraw.current = watched;
+  const { queue, shift, pending } = useDrawQueue(live.loading, watched);
   const showDraw = inDraw || (queue.length > 0 && lastDraw.current !== null);
   const state = inDraw ? drawState : showDraw ? lastDraw.current : drawState;
 
@@ -127,7 +136,7 @@ export const TournamentStage: React.FC<TournamentStageProps> = ({ variant, live,
   }, [headKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = useMemo(() => (state && showDraw ? rewindDraw(state, hiddenKeys) : state), [state, showDraw, hiddenKeys]);
   // Once a draw is finished: the fixtures reveal over the groups board / bracket (FixturesReveal).
-  const fixtures = useFixturesRevealCue(live, showDraw);
+  const fixtures = useFixturesRevealCue(live, showDraw || (replay !== null && pending));
   // The fixtures reveal is narrated as it starts (after the draw's last pick reveals; replays too);
   // a screen joining a reveal mid-way says nothing.
   const fxCue = fixtures.cue;
