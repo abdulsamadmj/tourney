@@ -12,6 +12,7 @@ import { FixtureList } from '@/features/tournament/bracket/FixtureList';
 import { codeTitle, formatSummary, resolveFormat, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 import { fromLocalInput, toLocalInput, updateMatchSchedule } from '@/features/tournament/admin/matchSchedule';
 import { LineupLink } from '@/features/matchday/lineup/LineupLink';
+import { FixturesExport } from './FixturesExport';
 
 /** Pitch names of the format (default "Turf n"). */
 function pitchNames(pitches: number, names?: string[]): string[] {
@@ -213,6 +214,13 @@ export const AdminFixturesPage: React.FC = () => {
               Generate league fixtures
             </Button>
           )}
+          <FixturesExport
+            matches={matches}
+            teams={teams}
+            league={format.type === 'league'}
+            tournament={ctxTournament}
+            offset={format.schedule.utcOffsetMinutes ?? -new Date().getTimezoneOffset()}
+          />
           <Button variant="quiet" onClick={() => setIsAddModalOpen(true)} className="text-xs font-display">
             <Plus className="w-4 h-4" />
             Add match
