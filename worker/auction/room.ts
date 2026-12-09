@@ -340,6 +340,7 @@ export class AuctionRoom extends DurableObject<Env> {
         case 'draw_reset':
         case 'fixtures_replay':
         case 'draw_replay':
+        case 'knockout_sync':
         case 'fixtures_retime':
           result = await this.draw(tournamentId, actor, cmd.op, cmd.kind);
           break;

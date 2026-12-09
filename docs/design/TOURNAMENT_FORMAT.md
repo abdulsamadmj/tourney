@@ -122,9 +122,10 @@ Needs a power-of-two number of qualifiers (no byes). Rules (`src/lib/tournament/
 - Finalising the last group match (`presetKnockoutFill`, same batch as the result) puts the
   qualifiers into the first-round ties and moves the stage to `knockout`, so every screen plays the
   knockout fixtures reveal. A group result corrected before any knockout match starts refills them.
-- Switched to (or edited) during the group stage: the settings save runs `fixtures_retime`, which
+- Switched to (or edited) during the group stage: the settings save runs `knockout_sync`, which
   makes the placeholder knockout fixtures, rebuilds them when the pairs change, or removes them when
-  the bracket is no longer preset. If none exist when the group stage ends, they are made filled.
+  the bracket is no longer preset; no other fixture is re-timed (`fixtures_retime` does the same
+  sync as part of a full re-time). If none exist when the group stage ends, they are made filled.
 - From the knockout stage on, bracket, presetPairs, thirdPlace and advancePerGroup are locked
   (409 `format_locked`).
 

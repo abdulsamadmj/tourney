@@ -182,10 +182,10 @@ export const FormatSection: React.FC<{
       const clean = cleanFormat(draft, teamCount);
       await saveFormat(tournamentId, clean);
       // Group stage: a preset bracket's knockout fixtures follow the saved pairs (made, rebuilt or
-      // removed, op fixtures_retime), so the fixture list is whole straight away.
+      // removed, op knockout_sync), so the fixture list is whole straight away; other kick-offs stay.
       const ko = (f: FormatConfig) => JSON.stringify([isPresetBracket(f), isPresetBracket(f) ? presetPairs(f) : null, f.thirdPlace]);
       if (stage === 'group_stage' && ko(clean) !== ko(initial)) {
-        const r = await drawCommand(tournamentId, 'fixtures_retime');
+        const r = await drawCommand(tournamentId, 'knockout_sync');
         if (typeof r.warning === 'string' && r.warning) setProblem(`Saved, but the fixtures do not fit: ${r.warning}`);
       }
       setDraft(clean);
