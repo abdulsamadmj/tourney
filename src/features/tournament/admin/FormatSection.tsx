@@ -5,8 +5,9 @@ import type { Team, TournamentSettings } from '@/types/database.types';
 import type { BracketMode, BreakMode, FormatConfig, FormatType, KnockoutDecider, MatchDay, PotSeeding, TournamentStage } from '@/lib/tournament/format/contract';
 import { DEFAULT_KNOCKOUT_GAP_MINUTES } from '@/lib/tournament/format/contract';
 import { planSummary, planTournament } from '@/lib/tournament/format/schedule';
+import { defaultPresetPairs, isPresetBracket, presetPairs, presetPairsProblem, presetTieCodes, qualifierSlots } from '@/lib/tournament/format/resolve';
 import { drawCommand, saveFormat } from '../live/commands';
-import { ALL_TIEBREAKERS, FORMAT_TYPE_LABEL, TIEBREAKER_LABEL, errorText, formatSummary } from '../bracket/labels';
+import { ALL_TIEBREAKERS, FORMAT_TYPE_LABEL, TIEBREAKER_LABEL, codeTitle, errorText, formatSummary, sourceLabel } from '../bracket/labels';
 import {
   cleanFormat,
   firstMatchDay,
@@ -130,7 +131,8 @@ const Group: React.FC<{ title: string; note?: string | null; children: React.Rea
  * Settings: the tournament format (docs/design/TOURNAMENT_FORMAT.md section 1). Type, groups,
  * qualifiers, legs, losers' final, bracket, seeding (manual pots), tiebreakers, level knockout
  * match, points and the schedule; a one-line live summary. Saved with `saveFormat`. Structure is
- * locked once the group draw started; the knockout fields once the knockout draw started.
+ * locked once the group draw started; the knockout fields once the knockout draw started (a preset
+ * bracket's once the knockout has its teams; a change in the group stage rebuilds its fixtures).
  *
  * Schedule: the match days (windows the whole tournament is planned into,
  * src/lib/tournament/format/schedule.ts) with a live preview of the plan ("16 matches · 10 min ·
@@ -179,6 +181,13 @@ export const FormatSection: React.FC<{
       setProblem(null);
       const clean = cleanFormat(draft, teamCount);
       await saveFormat(tournamentId, clean);
+      // Group stage: a preset bracket's knockout fixtures follow the saved pairs (made, rebuilt or
+      // removed, op fixtures_retime), so the fixture list is whole straight away.
+      const ko = (f: FormatConfig) => JSON.stringify([isPresetBracket(f), isPresetBracket(f) ? presetPairs(f) : null, f.thirdPlace]);
+      if (stage === 'group_stage' && ko(clean) !== ko(initial)) {
+        const r = await drawCommand(tournamentId, 'fixtures_retime');
+        if (typeof r.warning === 'string' && r.warning) setProblem(`Saved, but the fixtures do not fit: ${r.warning}`);
+      }
       setDraft(clean);
       setSaved(true);
       await onSaved();
@@ -188,6 +197,15 @@ export const FormatSection: React.FC<{
       setSaving(false);
     }
   };
+
+  // Preset bracket: the first-round pairs (default the crossover), one row per tie.
+  const preset = gk && draft.bracket === 'preset';
+  const pairs = preset ? presetPairs(draft) : [];
+  const tieCodes = preset ? presetTieCodes(draft) : [];
+  const slotOptions = preset ? qualifierSlots(draft) : [];
+  const pairsIssue = preset ? presetPairsProblem(draft) : null;
+  const setPairSide = (tie: number, side: 0 | 1, slot: string) =>
+    set({ presetPairs: pairs.map((p, i) => (i === tie ? ((side === 0 ? [slot, p[1]] : [p[0], slot]) as [string, string]) : p)) });
 
   const excluded = ALL_TIEBREAKERS.filter(t => !draft.tiebreakers.includes(t));
 
@@ -323,11 +341,54 @@ export const FormatSection: React.FC<{
                     options={[
                       ['drawn', 'Drawn live'],
                       ['fixed', 'Fixed crossover · A1 v B2'],
+                      ['preset', 'Preset pairs · no knockout draw'],
                     ]}
                     onChange={bracket => set({ bracket })}
                     disabled={locks.knockout}
                     testId="format-bracket"
                   />
+                )}
+                {preset && (
+                  <div className="space-y-2" data-testid="preset-pairs">
+                    <p className="text-xs text-muted">
+                      The whole fixture list is made when the group draw finishes; these ties fill in from the final tables when the last group match is
+                      finalised.
+                    </p>
+                    {!pairsIssue?.startsWith('Preset pairs need') && (
+                      <ul className="rounded-card-sm border border-line">
+                        {tieCodes.map((code, i) => (
+                          <li key={code} className="flex flex-wrap items-center gap-2 border-b border-line px-2.5 py-1.5 text-[13px] last:border-b-0" data-testid="preset-pair">
+                            <span className="w-24 shrink-0 font-semibold">{codeTitle(code)}</span>
+                            {([0, 1] as const).map(side => (
+                              <React.Fragment key={side}>
+                                {side === 1 && <span className="text-muted">v</span>}
+                                <select
+                                  value={pairs[i]?.[side] ?? ''}
+                                  disabled={locks.knockout}
+                                  onChange={e => setPairSide(i, side, e.target.value)}
+                                  className="tf-input min-w-0 flex-1 !py-1 text-xs"
+                                  aria-label={`${codeTitle(code)} ${side === 0 ? 'home' : 'away'}`}
+                                  data-testid={`preset-${code}-${side === 0 ? 'home' : 'away'}`}
+                                >
+                                  {slotOptions.map(slot => (
+                                    <option key={slot} value={slot}>
+                                      {sourceLabel(slot)}
+                                    </option>
+                                  ))}
+                                </select>
+                              </React.Fragment>
+                            ))}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {pairsIssue && <p className="text-xs text-warn">{pairsIssue}</p>}
+                    {!locks.knockout && draft.presetPairs?.length ? (
+                      <button type="button" className="text-xs underline underline-offset-4" onClick={() => set({ presetPairs: defaultPresetPairs(draft) })}>
+                        Back to the crossover
+                      </button>
+                    ) : null}
+                  </div>
                 )}
                 {gk && draft.bracket === 'drawn' && (
                   <Toggle
@@ -525,7 +586,7 @@ export const FormatSection: React.FC<{
                   />
                   {gk && (
                     <Num
-                      label="Knockout draw gap"
+                      label={preset ? 'Gap before the knockouts' : 'Knockout draw gap'}
                       min={0}
                       max={240}
                       value={draft.schedule.knockoutGapMinutes ?? DEFAULT_KNOCKOUT_GAP_MINUTES}

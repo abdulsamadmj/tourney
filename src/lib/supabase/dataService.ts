@@ -25,7 +25,7 @@ import type {
 import type { CelebrateAction, DrawOp, StoredFormat, TournamentFlow, TournamentStage } from '@/lib/tournament/format/contract';
 import type { Lineup } from '@/lib/matchday/contract';
 import { addDefaultLineups } from '@/lib/matchday/demoLineups';
-import { celebrateOp, drawOp, finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
+import { celebrateOp, drawOp, finalizeOutcome, generateInstantly, presetKnockoutFill, stageAfterFinalize, typeOfLegacyFormat, type FlowChange, type FlowData, type FlowMatch } from '@/lib/tournament/format/flow';
 import { buildLiveData, type TournamentLiveData } from '@/lib/tournament/format/live';
 import { FORMAT_SETTINGS_KEY, planFormatSave, resolveFormat } from '@/lib/tournament/format/resolve';
 import { cardPoints } from '@/lib/tournament/format/standings';
@@ -1321,6 +1321,16 @@ function applyDemoFlowChanges(s: LocalSlice, changes: readonly FlowChange[], now
         s.matchEvents = s.matchEvents.filter(e => !gone.has(e.match_id));
         break;
       }
+      case 'set_match_teams': {
+        const by = new Map(c.matches.map(m => [m.id, m]));
+        s.matches = s.matches.map(m => {
+          const r = by.get(m.id);
+          if (!r || m.status === 'live' || m.status === 'completed') return m;
+          const team = (id: string | null) => (id ? s.teams.find(t => t.id === id) : undefined);
+          return { ...m, home_team_id: r.home_team_id, away_team_id: r.away_team_id, home_team: team(r.home_team_id), away_team: team(r.away_team_id), updated_at: now };
+        });
+        break;
+      }
       case 'retime_matches': {
         const by = new Map(c.matches.map(m => [m.id, m]));
         s.matches = s.matches.map(m => {
@@ -1409,6 +1419,8 @@ function demoFinalize(
   }
   // The final whistle starts the Road to the Final on every screen (celebrate_at), like the Worker.
   if (nextStage && s.flow) s.flow = { ...s.flow, stage: nextStage, updated_at: now, ...(nextStage === 'completed' ? { celebrate_at: now } : {}) };
+  // Preset bracket: the last group result fills the knockout teams (stage knockout).
+  if (!knockout) applyDemoFlowChanges(s, presetKnockoutFill(demoFlowData(s), newLocalId), now);
   // Seeded demo: the teams of a knockout match just filled get a default lineup.
   if (knockout && s.tournament.id === DEFAULT_TOURNAMENT_ID) addDefaultLineups(s, now);
 }

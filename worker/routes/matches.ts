@@ -5,7 +5,7 @@
  */
 import type { Match, MatchEvent } from '../../src/types/database.types';
 import type { FormatConfig } from '../../src/lib/tournament/format/contract';
-import { finalizeOutcome, generateInstantly, stageAfterFinalize, typeOfLegacyFormat } from '../../src/lib/tournament/format/flow';
+import { finalizeOutcome, generateInstantly, presetKnockoutFill, stageAfterFinalize, typeOfLegacyFormat } from '../../src/lib/tournament/format/flow';
 import { cryptoRng } from '../../src/lib/tournament/format/rng';
 import { notify, requireTournamentRole, requireUser, visibleTournament, type Ctx } from '../context';
 import { findSettings, listMatches } from '../db/queries';
@@ -303,6 +303,9 @@ export async function finalizeMatch(c: Ctx, m: Match, body: Record<string, unkno
         .bind(nextStage, now, m.tournament_id),
     );
   }
+  // Preset bracket: the last group result fills the knockout teams (stage knockout), same batch.
+  const fill = knockout ? [] : presetKnockoutFill({ ...data, matches: data.matches.map(x => (x.id === m.id ? { ...x, status: 'completed', home_score: home, away_score: away } : x)) }, () => crypto.randomUUID());
+  stmts.push(...changesToStatements(db, m.tournament_id, fill, now));
   await db.batch(stmts);
   notify(c, m.tournament_id, 'matches', 'finalized');
   return json({

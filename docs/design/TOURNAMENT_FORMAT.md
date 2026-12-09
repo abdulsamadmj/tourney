@@ -23,7 +23,8 @@ edited on the admin Settings page. `OWNER_FORMAT` is the default for new and exi
 | groups / advancePerGroup | 2 / 2 | top N of each group go to the knockout rounds |
 | legs | 1 | each pair meets once (2 = home and away) |
 | thirdPlace | true | the semi-final losers play the losers' final |
-| bracket | `drawn` | live knockout draw; `fixed` = crossover A1 v B2, B1 v A2 |
+| bracket | `drawn` | live knockout draw; `fixed` = crossover A1 v B2, B1 v A2 (revealed by a knockout draw); `preset` = the admin's pairs, no knockout draw (section 4.1) |
+| presetPairs | crossover | preset bracket: first-round ties in order, `[home, away]` standings slots, e.g. `[["1A","2B"],["1B","2A"]]` |
 | avoidSameGroup | true | a group winner never meets a team from its own group in the first knockout round |
 | seeding | `random` | `auction_spend` (pots by squad spend, World Cup style) or `manual` pots |
 | tiebreakers | points, GD, GF, h2h points, h2h GD, h2h GF, fair play, lots | ordered list, editable (FIFA order: overall first, then head-to-head among the tied teams) |
@@ -106,6 +107,35 @@ group fixtures and kick-off times and moves to `group_stage`.
 (never the same group when avoidSameGroup), then SF2. Forced picks are shown as "automatically".
 `draw_end` creates SF1, SF2, 3P and F linked (winner → F, loser → 3P) with kick-off times, stage
 `knockout`. Fixed mode reveals A1 v B2 and B1 v A2 with the same beats.
+
+### 4.1 Preset bracket (no knockout draw)
+
+Owner (2026-12-10): "preset table position vs preset position, like Table A 1st vs Table B 2nd,
+so that the whole fixture will be generated, and I can opt out of the knockout draw". Format
+`bracket: 'preset'` with `presetPairs` (Settings > Knockout > Pairings "Preset pairs": a row per
+tie, home and away picked from the qualifying places; default the crossover 1A v 2B, 1B v 2A).
+Needs a power-of-two number of qualifiers (no byes). Rules (`src/lib/tournament/format/flow.ts`):
+
+- The group `draw_end` makes the whole fixture list: group matches, then SF1/SF2/3P/F with
+  placeholder sources (`1A`, `2B`, `W:SF1`, `L:SF2`) and kick-off times on the same plan.
+- `draw_start {kind:'knockout'}` is refused (409 `preset_bracket`); the stepper has no knockout draw.
+- Finalising the last group match (`presetKnockoutFill`, same batch as the result) puts the
+  qualifiers into the first-round ties and moves the stage to `knockout`, so every screen plays the
+  knockout fixtures reveal. A group result corrected before any knockout match starts refills them.
+- Switched to (or edited) during the group stage: the settings save runs `fixtures_retime`, which
+  makes the placeholder knockout fixtures, rebuilds them when the pairs change, or removes them when
+  the bracket is no longer preset. If none exist when the group stage ends, they are made filled.
+- From the knockout stage on, bracket, presetPairs, thirdPlace and advancePerGroup are locked
+  (409 `format_locked`).
+
+### 4.2 Replaying the group draw
+
+`draw_replay` (Tournament panel: **Replay group draw**, from the group stage on): every screen
+plays the group draw again pick by pick over the draw board, then the groups board (and the
+fixtures reveal when no match has started). It stores a copy of the draw in
+`draw_state.group_replay` with a new `started_at` and picks re-timed 4 s apart, so screens that are
+open see new picks; a screen opened later shows its usual board. After a knockout draw replaced the
+group draw's state, the copy is rebuilt from the groups (positions in turn).
 
 ## 5. Screens
 

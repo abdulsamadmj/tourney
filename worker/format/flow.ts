@@ -186,6 +186,15 @@ export function changesToStatements(db: D1Database, tournamentId: string, change
         out.push(db.prepare(`DELETE FROM matches WHERE tournament_id = ?1 AND status NOT IN ('live', 'completed') ${scope}`).bind(tournamentId));
         break;
       }
+      case 'set_match_teams':
+        for (const m of c.matches) {
+          out.push(
+            db
+              .prepare(`UPDATE matches SET home_team_id = ?1, away_team_id = ?2, updated_at = ?3 WHERE id = ?4 AND tournament_id = ?5 AND status NOT IN ('live', 'completed')`)
+              .bind(m.home_team_id, m.away_team_id, now, m.id, tournamentId),
+          );
+        }
+        break;
       case 'retime_matches':
         for (const m of c.matches) {
           out.push(

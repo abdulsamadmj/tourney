@@ -245,7 +245,7 @@ export function generateKnockoutMatches(
   let round = 1;
   for (const t of draw.ties) {
     if (byes.has(t.code)) {
-      feeds.push({ team_id: t.home?.team_id ?? null, source: t.home?.slot ?? null, from: null });
+      feeds.push({ team_id: t.home?.team_id || null, source: t.home?.slot ?? null, from: null });
       continue;
     }
     plans.push({
@@ -253,8 +253,9 @@ export function generateKnockoutMatches(
       stage: stageOf(p),
       round,
       group_id: null,
-      home_team_id: t.home?.team_id ?? null,
-      away_team_id: t.away?.team_id ?? null,
+      // Preset bracket before the standings: placeholder sides (team_id '').
+      home_team_id: t.home?.team_id || null,
+      away_team_id: t.away?.team_id || null,
       home_source: t.home?.slot ?? null,
       away_source: t.away?.slot ?? null,
       is_knockout: true,

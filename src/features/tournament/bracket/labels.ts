@@ -166,14 +166,15 @@ export interface StageStep {
 }
 
 /** The steps of the tournament for a format type (Auction first, Champions last). */
-export function stageSteps(type: FormatType): StageStep[] {
+export function stageSteps(type: FormatType, opts: { preset?: boolean } = {}): StageStep[] {
   const auction: StageStep = { id: 'auction', label: 'Auction', stages: ['setup'] };
   const champs: StageStep = { id: 'champions', label: 'Champions', stages: ['completed'] };
   if (type === 'league') return [auction, { id: 'league', label: 'League', stages: ['league'] }, champs];
-  const ko = [
-    { id: 'knockout_draw', label: 'Knockout draw', stages: ['knockout_draw'] },
+  const ko: StageStep[] = [
+    // A preset bracket has no knockout draw: the group stage leads straight to the knockout.
+    ...(opts.preset && type === 'groups_knockout' ? [] : [{ id: 'knockout_draw', label: 'Knockout draw', stages: ['knockout_draw'] } satisfies StageStep]),
     { id: 'knockout', label: 'Knockout', stages: ['knockout'] },
-  ] satisfies StageStep[];
+  ];
   if (type === 'knockout') return [auction, ...ko, champs];
   return [
     auction,
@@ -185,8 +186,8 @@ export function stageSteps(type: FormatType): StageStep[] {
 }
 
 /** Index of the current step (stage not in the list, e.g. league stage on a groups format: 0). */
-export function currentStepIndex(type: FormatType, stage: TournamentStage): number {
-  const i = stageSteps(type).findIndex(s => s.stages.includes(stage));
+export function currentStepIndex(type: FormatType, stage: TournamentStage, opts: { preset?: boolean } = {}): number {
+  const i = stageSteps(type, opts).findIndex(s => s.stages.includes(stage));
   return i < 0 ? 0 : i;
 }
 
@@ -205,6 +206,7 @@ const ERROR_TEXT: Record<string, string> = {
   wrong_stage: 'That is not possible at this stage.',
   penalties_required: 'The match is level: enter the penalty shoot-out score.',
   penalties_level: 'A shoot-out cannot end level.',
+  preset_bracket: 'The knockout pairs are preset: the knockout fixtures fill in when the last group match is finalised.',
 };
 
 /** Codes whose server message says exactly what to do (which stage, what is in the way): shown as is. */
