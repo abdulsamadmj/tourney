@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { inviteRedirect, parseInviteFragment, withDestination } from '@/lib/inviteDestination';
 import { captainLinkMessage } from '@/lib/captainLinkMessage';
 import { nextTeamMatch } from '@/features/captain/nextMatch';
+import type { Match } from '@/types/database.types';
 
 const URL_ = 'https://tourney.example/invite#tok_abc123';
 
@@ -38,7 +39,7 @@ describe('invite links that open a chosen captain screen', () => {
 });
 
 describe("the captain's next match", () => {
-  const m = (id: string, status: string, at: string | null, n: number, home = 't1', away = 't2') =>
+  const m = (id: string, status: Match['status'], at: string | null, n: number, home = 't1', away = 't2') =>
     ({ id, status, scheduled_at: at, match_number: n, home_team_id: home, away_team_id: away });
   it('a live match first, else the earliest scheduled one; none when all are played', () => {
     const list = [m('a', 'completed', '2026-12-13T12:30:00Z', 1), m('c', 'scheduled', '2026-12-13T13:30:00Z', 5), m('b', 'scheduled', '2026-12-13T13:00:00Z', 3), m('x', 'scheduled', '2026-12-13T12:00:00Z', 2, 't3', 't4')];
