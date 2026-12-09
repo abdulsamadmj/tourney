@@ -150,6 +150,7 @@ export async function command(c: Ctx, p: Record<string, string>): Promise<Respon
     case 'draw_reset':
     case 'fixtures_replay':
     case 'draw_replay':
+    case 'knockout_sync':
     case 'fixtures_retime':
       cmd = { op: p.op };
       break;

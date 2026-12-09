@@ -274,6 +274,18 @@ export function drawOp(d: FlowData, op: DrawOp, body: { kind?: 'group' | 'knocko
       };
     }
 
+    case 'knockout_sync': {
+      // Group stage: only the preset bracket's knockout fixtures follow the saved format (the
+      // settings save); every other fixture keeps its kick-off.
+      if (stage !== 'group_stage') return { ok: true, changes: [], data: { success: true, stage, knockout: 0 } };
+      const sync = presetKnockoutSync(d, ctx.newId);
+      return {
+        ok: true,
+        changes: sync?.changes ?? [],
+        data: { success: true, stage, knockout: sync?.made ?? 0, ...(sync?.warning ? { warning: sync.warning } : {}) },
+      };
+    }
+
     case 'fixtures_retime': {
       // The unplayed fixtures get the times (and pitches) of the current schedule plan.
       if (stage !== 'group_stage' && stage !== 'league' && stage !== 'knockout_draw' && stage !== 'knockout') {
