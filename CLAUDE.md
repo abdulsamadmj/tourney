@@ -25,6 +25,10 @@ Design docs live in `docs/design/` (start with `TOURNAMENT_FORMAT.md`, `MATCHDAY
     (`E2E_WORKER_PORT`, `E2E_INSPECTOR_PORT`, `E2E_DEMO_PORT`, `E2E_GOOGLE_PORT`, `E2E_S3_PORT`).
     It needs `playwright-core` installed outside the repo; point `PLAYWRIGHT_CORE` at it.
     Chrome itself comes from the machine.
+- GitHub Actions runs these on every PR and push to `main` (`.github/workflows/checks.yml`, in
+  parallel, the API and e2e suites in 2 shards); the e2e migration chain spec runs only when a
+  migration changes (`migrations.yml`). Docs-only changes skip CI. On Windows the API and e2e
+  harnesses do not run locally: use a PR and its checks.
 - Pushes are fast-forwards; no force-pushes to `main`.
 - After a deploy, check the live site (`https://tourney.samadmj4.workers.dev`): home, a public
   tournament page, `/t/<slug>/live`, and any API the change touched.

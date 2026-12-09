@@ -1,0 +1,32 @@
+# The migration chain end-to-end spec (0001 onwards on fresh and production-shaped D1s, about
+# 2 minutes): only when a migration or the database test setup changes.
+name: Migrations
+
+on:
+  pull_request:
+    paths: ['migrations/**', 'e2e/lib/db.ts', 'e2e/specs/migration.e2e.ts']
+  push:
+    branches: [main]
+    paths: ['migrations/**', 'e2e/lib/db.ts', 'e2e/specs/migration.e2e.ts']
+  workflow_dispatch:
+
+concurrency:
+  group: migrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  migrations:
+    name: Migration chain
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright-core@1.65.1
+      - run: npm run -s e2e -- migration
+        env:
+          PLAYWRIGHT_CORE: ${{ runner.temp }}/pw/node_modules/playwright-core
