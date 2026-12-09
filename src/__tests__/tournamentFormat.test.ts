@@ -830,6 +830,26 @@ describe('preset bracket (format.bracket preset): the whole fixture list up fron
     expect(t.matches).toHaveLength(12);
   });
 
+  it('knockout_sync (the settings save) builds the knockout fixtures and leaves hand-set group kick-offs alone', () => {
+    const t = new Mem(OWNER_FORMAT);
+    t.op('draw_start', { kind: 'group' });
+    t.op('draw_auto');
+    t.op('draw_end');
+    // Kick-offs set by hand on the Fixtures page (not the saved schedule).
+    t.matches.forEach((m, i) => (m.scheduled_at = new Date(Date.UTC(2026, 11, 13, 12, 30 + i * 13)).toISOString()));
+    const before = t.matches.map(m => m.scheduled_at);
+    t.format = preset();
+    expect(t.op('knockout_sync')).toMatchObject({ ok: true, data: { knockout: 4 } });
+    expect(t.matches.filter(m => !m.is_knockout).map(m => m.scheduled_at)).toEqual(before);
+    const sf1 = t.matches.find(m => m.code === 'SF1')!;
+    expect(Date.parse(sf1.scheduled_at!)).toBeGreaterThan(Date.parse(before[before.length - 1]!));
+    expect(t.op('knockout_sync')).toMatchObject({ ok: true, data: { knockout: 0 } });
+    t.format = OWNER_FORMAT;
+    t.op('knockout_sync');
+    expect(t.matches).toHaveLength(12);
+    expect(t.matches.map(m => m.scheduled_at)).toEqual(before);
+  });
+
   it('no placeholder fixtures when the group stage ends: they are made, filled', () => {
     const t = new Mem(OWNER_FORMAT);
     t.op('draw_start', { kind: 'group' });

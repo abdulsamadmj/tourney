@@ -288,6 +288,9 @@ export type CelebrateAction = 'play' | 'skip';
  *   fixtures_replay {}                           group_stage / league / knockout: every screen plays the
  *                                                fixtures reveal again from now (stores
  *                                                draw_state.fixtures_replay_at; docs/design/MATCHDAY.md).
+ *   knockout_sync {}                             group_stage: a preset bracket's knockout fixtures
+ *                                                made, rebuilt or removed to match the format (the
+ *                                                settings save); no other fixture is re-timed.
  *   draw_replay  {}                              group_stage / league / knockout_draw / knockout /
  *                                                completed: every screen plays the group draw again,
  *                                                pick by pick (draw_state.group_replay).
@@ -462,4 +465,4 @@ export interface TournamentLive {
   groupStageComplete: boolean;
 }
 
-export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay' | 'fixtures_retime' | 'draw_replay';
+export type DrawOp = 'draw_start' | 'draw_next' | 'draw_auto' | 'draw_undo' | 'draw_end' | 'draw_reset' | 'fixtures_replay' | 'fixtures_retime' | 'draw_replay' | 'knockout_sync';
