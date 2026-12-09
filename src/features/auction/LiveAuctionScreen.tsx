@@ -28,6 +28,7 @@ import { WRAPPED_LINK_H, WrappedLink, WrappedQrBadge, wrappedAsLink, wrappedQrPl
 import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
 import { isTournamentScreenStage } from '@/features/tournament/live/visuals';
 import { TournamentLiveScreen } from './TournamentLiveScreen';
+import { StageWatchingPill } from './live/WatchingCount';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -182,6 +183,7 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
           <SoundToggle size={phoneSized ? 44 : 26} />
         </div>
       )}
+      <StageWatchingPill phone={phoneSized} />
       {PUBLIC_DEMO && liveWiring && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"
