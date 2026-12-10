@@ -1,6 +1,8 @@
 import React, { useRef } from 'react';
 import type { Lineup } from '@/lib/matchday/contract';
 import type { MatchStats } from './stats';
+import { REVEAL_CREST_MS, revealPlan } from './reveal';
+import { Crest, type TeamLike } from '@/features/tournament/live/visuals/shared';
 import { PitchMarkings, PlayerFace, shortName, teamPaint, tokenSize, useBoxSize, type PitchPlayer } from './pitchParts';
 
 /**
@@ -22,6 +24,13 @@ export interface MatchPitchProps {
   /** Each team's captain: their "C" when a lineup names no captain of its own. */
   homeCaptainId?: string | null;
   awayCaptainId?: string | null;
+  /** Play the lineup reveal (reveal.ts): each team's crest big, then its players one by one. */
+  reveal?: boolean;
+  /** The reveal starts this long after the pitch appears (ms). */
+  revealLeadMs?: number;
+  /** Team crests for the reveal (bare logos, monogram fallback). */
+  homeTeam?: TeamLike | null;
+  awayTeam?: TeamLike | null;
 }
 
 /** Fraction of the full pitch box (68 x 105) for a half-pitch spot. Pure. */
@@ -34,7 +43,7 @@ export function matchView(x: number, y: number, side: 'home' | 'away'): { left: 
   return { left, top };
 }
 
-export function MatchPitch({ home, away, players, homeColor, awayColor, className = '', label, stats, homeCaptainId, awayCaptainId }: MatchPitchProps) {
+export function MatchPitch({ home, away, players, homeColor, awayColor, className = '', label, stats, homeCaptainId, awayCaptainId, reveal = false, revealLeadMs = 0, homeTeam, awayTeam }: MatchPitchProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { width } = useBoxSize(ref);
   const sides = [
@@ -43,7 +52,9 @@ export function MatchPitch({ home, away, players, homeColor, awayColor, classNam
   ];
   // Two teams share the pitch: each token about a tenth of its width (a seven fits its half).
   const n = Math.max(home?.starters.length ?? 0, away?.starters.length ?? 0);
-  const tok = Math.min(tokenSize(width, n, 'stage'), Math.round(Math.max(22, Math.min(72, width * (n > 9 ? 0.085 : 0.105)))));
+  const shown = (l: Lineup | null) => (l?.starters ?? []).filter(s => players[s.player_id]);
+  const plan = reveal ? revealPlan(shown(home).length, shown(away).length) : null;
+  const tok = Math.min(tokenSize(width, n, 'stage'), Math.round(Math.max(24, Math.min(80, width * (n > 9 ? 0.095 : 0.12)))));
   return (
     <figure className={`lu-root lu-match ${className}`} aria-label={label ?? 'Lineups'} data-testid="match-pitch">
       <div
@@ -53,14 +64,29 @@ export function MatchPitch({ home, away, players, homeColor, awayColor, classNam
         style={{ '--tok': `${tok}px`, '--lu-home': teamPaint(homeColor)['--lu-team' as never], '--lu-away': teamPaint(awayColor)['--lu-team' as never] } as React.CSSProperties}
       >
         <PitchMarkings area="full" />
+        {plan &&
+          (['home', 'away'] as const).map(side => {
+            const t = side === 'home' ? homeTeam : awayTeam;
+            return t ? (
+              <div key={`crest:${side}`} className="lu-reveal-crest" data-side={side} style={{ animationDelay: `${revealLeadMs + plan[side].crestAt}ms`, animationDuration: `${REVEAL_CREST_MS}ms` } as React.CSSProperties} aria-hidden>
+                <Crest team={t} size={Math.round(width * 0.42) || 140} />
+              </div>
+            ) : null;
+          })}
         {sides.map(({ side, lineup, color, captain }) =>
-          (lineup?.starters ?? [])
-            .filter(s => players[s.player_id])
-            .map(s => {
+          shown(lineup)
+            .map((s, i) => {
               const v = matchView(s.x, s.y, side);
               const p = players[s.player_id];
+              const delay = plan ? revealLeadMs + plan[side].players[i] : null;
               return (
-                <div key={`${side}:${s.player_id}`} className="lu-tok" data-side={side} style={{ left: `${(v.left * 100).toFixed(3)}%`, top: `${(v.top * 100).toFixed(3)}%`, ...teamPaint(color) }}>
+                <div
+                  key={`${side}:${s.player_id}`}
+                  className="lu-tok"
+                  data-side={side}
+                  data-reveal={delay != null ? '' : undefined}
+                  style={{ left: `${(v.left * 100).toFixed(3)}%`, top: `${(v.top * 100).toFixed(3)}%`, ...teamPaint(color), ...(delay != null ? { animationDelay: `${delay}ms` } : {}) }}
+                >
                   <div className="lu-tok-in">
                     <PlayerFace player={p} captain={captain === s.player_id} stats={stats?.[s.player_id]} />
                     <span className="lu-name">{shortName(p)}</span>

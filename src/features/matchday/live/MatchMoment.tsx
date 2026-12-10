@@ -16,7 +16,8 @@ import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
 import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
-import { MATCH_SAMPLES, momentCues, upNextCues } from './cues';
+import { lineupRevealCues, momentCues, upNextCues } from './cues';
+import { REVEAL_HOLD_MS, revealPlan } from '../lineup/reveal';
 import { matchStats } from '../lineup/stats';
 import { upNextLineup } from './upNext';
 import type { UpNextLineup } from './upNext';
@@ -156,6 +157,8 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
   const [second, setSecond] = useState(false);
   /** WhatsApp full-time clip: the final beat, both lineups on one pitch with goals, assists and cards. */
   const ftLineups = !!CLIP && kind === 'full_time';
+  const ftReveal = ftLineups ? revealPlan(shownCount(sideLineup(m, 'home', players), players), shownCount(sideLineup(m, 'away', players), players)) : null;
+  const ftLineupsMs = ftReveal ? REVEAL_LEAD_MS + ftReveal.end + REVEAL_HOLD_MS : 0;
   const [third, setThird] = useState(false);
   const doneRef = useRef(props.onDone);
   doneRef.current = props.onDone;
@@ -185,14 +188,14 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
         // A clip keeps its last frame on screen (the recorder stops on 'done').
         if (CLIP) clipState({ state: 'done' });
         else doneRef.current();
-      }, ftLineups ? plan.end + FT_LINEUPS_MS : plan.end),
+      }, ftLineups ? plan.end + ftLineupsMs : plan.end),
     ].filter(Boolean);
     if (CLIP) {
       // The recorder mixes these under its recording (clip.ts); nothing plays out loud here.
       const second = plan.second != null ? (plan.second - plan.impact) / 1000 : undefined;
       const cues = [
         ...momentCues(kind, { theme: themeId, second, scored: e?.data?.scored === true }),
-        ...(ftLineups ? [{ src: MATCH_SAMPLES.boom, at: (plan.end - plan.impact) / 1000, gain: 0.45, layer: 'hit' as const }] : []),
+        ...(ftReveal ? lineupRevealCues(ftReveal, (plan.end - plan.impact + REVEAL_LEAD_MS) / 1000) : []),
       ].map(c => ({ ...c, url: siteUrl(c.src) }));
       clipState({ state: 'playing', startedAt: Date.now(), kind, impactMs: plan.impact, secondMs: plan.second, endMs: plan.end, cues });
     } else playMoment(kind, item.key, {
@@ -346,11 +349,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const loser = decided ? (winner === m.home_team_id ? m.away_team_id : m.home_team_id) : null;
     const winPaint = winner === m.home_team_id ? ph : pa;
     // Full-time clip lineups: the captains' (else the squad on a 2-2-2-1), the team captains' "C".
-    const squadOf = (teamId: string | null) => (teamId ? Object.values(players).filter(p => p.team_id === teamId).map(p => p.id) : []);
-    const ftLineupOf = (which: 'home' | 'away') => {
-      const id = which === 'home' ? m.home_team_id : m.away_team_id;
-      return id ? upNextLineup(m.lineups?.[which] ?? null, squadOf(id), m.match_id, id)?.lineup ?? null : null;
-    };
+    const ftLineupOf = (which: 'home' | 'away') => sideLineup(m, which, players);
     const captainOf = (teamId: string | null) => (teamId ? Object.values(players).find(p => p.team_id === teamId && p.is_captain)?.id ?? null : null);
     const ftTag = (which: 'home' | 'away') => {
       const t = which === 'home' ? h : a;
@@ -464,7 +463,11 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
             </div>
             <div className="lm-upnext-court">
               {ftTag('away')}
-              <MatchPitch
+              {third && <MatchPitch
+                reveal
+                revealLeadMs={REVEAL_LEAD_MS}
+                homeTeam={h}
+                awayTeam={a}
                 home={ftLineupOf('home')}
                 away={ftLineupOf('away')}
                 players={players}
@@ -474,7 +477,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
                 homeCaptainId={captainOf(m.home_team_id)}
                 awayCaptainId={captainOf(m.away_team_id)}
                 label="Lineups and who did what"
-              />
+              />}
               {ftTag('home')}
             </div>
           </div>
@@ -674,10 +677,21 @@ export interface UpNextMatch {
   venue: string | null;
 }
 
-/** The WhatsApp full-time clip's lineups beat (ms). */
-const FT_LINEUPS_MS = 5200;
+/** The lineup beats: the court comes up, then the reveal starts (ms). */
+const REVEAL_LEAD_MS = 700;
 
-const UP_NEXT_PLAN = { impact: 650, second: 1500, lineups: 3000, end: 10500 };
+/** A match side's lineup for the clips: the captain's, else the squad (list order) on a 2-2-2-1. */
+function sideLineup(m: LiveMatch, which: 'home' | 'away', players: PlayersById) {
+  const id = which === 'home' ? m.home_team_id : m.away_team_id;
+  if (!id) return null;
+  const squad = Object.values(players).filter(p => p.team_id === id).map(p => p.id);
+  return upNextLineup(m.lineups?.[which] ?? null, squad, m.match_id, id)?.lineup ?? null;
+}
+
+/** Players the pitch will show for a lineup. */
+const shownCount = (l: { starters: { player_id: string }[] } | null | undefined, players: PlayersById) => (l?.starters ?? []).filter(s => players[s.player_id]).length;
+
+const UP_NEXT_PLAN = { impact: 650, second: 1500, lineups: 3000 };
 
 /**
  * "Up next" (the WhatsApp updates' post for the next match, clip mode: `?clip=next:<matchId>`): the
@@ -696,6 +710,7 @@ export const UpNextMoment: React.FC<{
   const [phase, setPhase] = useState<Phase>(reduced ? 'hit' : 'in');
   const [second, setSecond] = useState(reduced);
   const hasLineups = !!(lineups?.home || lineups?.away);
+  const upReveal = hasLineups ? revealPlan(shownCount(lineups?.home?.lineup, players), shownCount(lineups?.away?.lineup, players)) : null;
   const [third, setThird] = useState(false);
   const { dark, light } = useShowInk();
   const themeId = useTheme().themeId;
@@ -705,10 +720,13 @@ export const UpNextMoment: React.FC<{
       stageTimeout(() => setPhase('hit'), reduced ? 0 : p.impact),
       stageTimeout(() => setSecond(true), reduced ? 0 : p.second),
       hasLineups ? stageTimeout(() => setThird(true), p.lineups) : null,
-      stageTimeout(() => clipState({ state: 'done' }), hasLineups ? p.end : p.lineups + 1800),
+      stageTimeout(() => clipState({ state: 'done' }), upReveal ? p.lineups + REVEAL_LEAD_MS + upReveal.end + REVEAL_HOLD_MS : p.lineups + 1800),
     ].filter(Boolean) as ReturnType<typeof stageTimeout>[];
-    const cues = upNextCues(themeId, (p.second - p.impact) / 1000, hasLineups ? (p.lineups - p.impact) / 1000 : null).map(c => ({ ...c, url: siteUrl(c.src) }));
-    clipState({ state: 'playing', startedAt: Date.now(), kind: 'up_next', impactMs: p.impact, secondMs: p.second, endMs: p.end, cues });
+    const cues = [
+      ...upNextCues(themeId, (p.second - p.impact) / 1000, null),
+      ...(upReveal ? lineupRevealCues(upReveal, (p.lineups - p.impact + REVEAL_LEAD_MS) / 1000) : []),
+    ].map(c => ({ ...c, url: siteUrl(c.src) }));
+    clipState({ state: 'playing', startedAt: Date.now(), kind: 'up_next', impactMs: p.impact, secondMs: p.second, cues });
     return () => timers.forEach(x => stageClearTimeout(x));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const h = teamOf(teams, m.home_team_id);
@@ -797,7 +815,22 @@ export const UpNextMoment: React.FC<{
               return (
                 <div className="lm-upnext-court">
                   {tag('away')}
-                  <MatchPitch home={lineups?.home?.lineup ?? null} away={lineups?.away?.lineup ?? null} players={players} homeColor={ph.fill} awayColor={pa.fill} label={`${h?.name ?? ''} v ${a?.name ?? ''} lineups`} />
+                  {third && (
+                    <MatchPitch
+                      reveal
+                      revealLeadMs={REVEAL_LEAD_MS}
+                      homeTeam={h}
+                      awayTeam={a}
+                      home={lineups?.home?.lineup ?? null}
+                      away={lineups?.away?.lineup ?? null}
+                      players={players}
+                      homeColor={ph.fill}
+                      awayColor={pa.fill}
+                      homeCaptainId={Object.values(players).find(x => x.team_id === m.home_team_id && x.is_captain)?.id ?? null}
+                      awayCaptainId={Object.values(players).find(x => x.team_id === m.away_team_id && x.is_captain)?.id ?? null}
+                      label={`${h?.name ?? ''} v ${a?.name ?? ''} lineups`}
+                    />
+                  )}
                   {tag('home')}
                 </div>
               );

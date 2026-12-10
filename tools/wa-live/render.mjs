@@ -1,8 +1,8 @@
 /**
  * One announcement -> a portrait video (1080 x 1920 MP4) that IS the big screen's moment:
  *   1. picture: the live dashboard in clip mode (`/t/<slug>/live?clip=…`, src/features/matchday/live/clip.ts)
- *      opened in the machine's Chrome (playwright-core, headless, a 405 x 720 portrait viewport at
- *      2.67x), so the tournament's own theme, fonts, crests and animations; the page plays the moment
+ *      opened in the machine's Chrome (playwright-core, headless, a 360 x 640 portrait viewport at
+ *      6x: 4K, 2160 x 3840), so the tournament's own theme, fonts, crests and animations; the page plays the moment
  *      once on a virtual clock (vclock.mjs) and is captured frame by frame, a steady 30 fps;
  *   2. sound: the moment's cue sheet from the page (the same recordings the big screen plays: the
  *      referee's whistle, the net, the theme's goal accent, and the stadium crowd unless
@@ -22,8 +22,10 @@ import { speak } from './tts.mjs';
 import { VCLOCK_SCRIPT } from './vclock.mjs';
 
 const run = promisify(execFile);
-export const W = 1080;
-export const H = 1920;
+/** 4K portrait. The page is laid out at 360 x 640 (so text is larger in the frame) and drawn at 6x. */
+export const W = 2160;
+export const H = 3840;
+const VIEW = { width: 360, height: 640 };
 const FPS = 30;
 /** Recorded before the moment starts (the board settles) and after it ends. */
 const LEAD_S = 0.35;
@@ -65,7 +67,7 @@ const MAX_FRAMES = FPS * 40;
  */
 async function record(url, config, framesDir) {
   const b = await browser(config);
-  const ctx = await b.newContext({ viewport: { width: 405, height: 720 }, deviceScaleFactor: W / 405, reducedMotion: 'no-preference' });
+  const ctx = await b.newContext({ viewport: VIEW, deviceScaleFactor: W / VIEW.width, reducedMotion: 'no-preference' });
   try {
     await ctx.addInitScript(VCLOCK_SCRIPT);
     const page = await ctx.newPage();
@@ -80,9 +82,9 @@ async function record(url, config, framesDir) {
     const date0 = await page.evaluate(() => window.__vt.start());
     const shoot = async () => {
       await page.evaluate(ms => window.__vt.step(ms), FRAME_MS);
-      // Lossless frames: text, crests and photos stay crisp into the encoder.
-      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
-      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.png`);
+      // Near-lossless 4K frames (PNG at this size is several times slower to grab and write).
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 95, optimizeForSpeed: true });
+      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.jpg`);
       writeFileSync(file, Buffer.from(data, 'base64'));
       frames.push({ file, ts: (date0 + (frames.length + 1) * FRAME_MS) / 1000 });
     };
@@ -198,7 +200,7 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
         '-map', '[vout]', '-map', '[aout]',
         // High quality for graphics and text: low CRF with a quantiser cap (no soft frames on the
         // quiet parts), the animation tune, High profile; ~6-12 Mbps, well inside WhatsApp's limits.
-        '-c:v', 'libx264', '-preset', 'slow', '-tune', 'animation', '-crf', '12', '-x264-params', 'qpmax=18:aq-mode=3', '-profile:v', 'high', '-level', '4.2', '-r', String(FPS),
+        '-c:v', 'libx264', '-preset', 'medium', '-tune', 'animation', '-crf', '14', '-x264-params', 'qpmax=20:aq-mode=3', '-profile:v', 'high', '-level', '5.2', '-r', String(FPS),
         '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
         '-c:a', 'aac', '-b:a', '192k',
         '-t', duration.toFixed(3),

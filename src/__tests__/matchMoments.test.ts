@@ -126,3 +126,19 @@ describe('captain, stats and the 12-hour clock', () => {
     expect(hhmm12('21:45')).toBe('9:45 PM');
   });
 });
+
+describe('lineup reveal', () => {
+  it('home first: crest, then one player per step; then away; cues for every landing', async () => {
+    const { revealPlan, REVEAL_CREST_MS, REVEAL_STEP_MS } = await import('@/features/matchday/lineup/reveal');
+    const { lineupRevealCues, MATCH_SAMPLES } = await import('@/features/matchday/live/cues');
+    const p = revealPlan(7, 7);
+    expect(p.home.crestAt).toBe(0);
+    expect(p.home.players[0]).toBe(REVEAL_CREST_MS);
+    expect(p.home.players[6] - p.home.players[5]).toBe(REVEAL_STEP_MS);
+    expect(p.away.crestAt).toBeGreaterThan(p.home.players[6]);
+    expect(p.end).toBeGreaterThan(p.away.players[6]);
+    const cues = lineupRevealCues(p, 2);
+    expect(cues.filter(c => c.src === MATCH_SAMPLES.slam)).toHaveLength(14);
+    expect(cues.filter(c => c.src === MATCH_SAMPLES.crest)).toHaveLength(2);
+  });
+});
