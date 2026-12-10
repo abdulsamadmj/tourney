@@ -9,7 +9,7 @@ import { captainsApi, type CaptainListItem, type InviteLink } from '@/lib/cloudf
 import { downloadInviteLinks } from '@/lib/import/download';
 import { formatPhone, normalizePhone } from '@/lib/phone';
 import type { Team } from '@/types/database.types';
-import { CaptainPhoneField, InviteLinkCard } from './CaptainLink';
+import { CaptainPhoneField, DirectedInviteLinkCard } from './CaptainLink';
 import { teamHasCaptain } from '@/lib/teamCaptain';
 
 const Field: React.FC<{ label: React.ReactNode; children: React.ReactNode }> = ({ label, children }) => (
@@ -280,7 +280,7 @@ export const CaptainsInvitePage: React.FC = () => {
       </div>
 
       <Modal isOpen={!!shown} onClose={() => setShown(null)} title="Invite link" description="Copy it, share it, or let the captain scan the code." maxWidth="lg">
-        {shown && <InviteLinkCard link={shown} />}
+        {shown && <DirectedInviteLinkCard link={shown} />}
       </Modal>
 
       <Modal

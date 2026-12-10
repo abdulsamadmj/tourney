@@ -75,6 +75,53 @@ export const InviteLinkCard: React.FC<{ link: InviteLink; footnote?: React.React
   );
 };
 
+/** What opening a link with this destination does, for the card's footnote. */
+const destinationNote = (to: InviteDestination) =>
+  to === 'auto'
+    ? 'Opening it signs the captain in to their squad (to the bidding screen while the auction is live).'
+    : `Opening it signs the captain in and opens: ${INVITE_DESTINATIONS[to].label}.`;
+
+/**
+ * A link card with "Opens on": the captain screen the link opens (src/lib/inviteDestination.ts),
+ * so a captain sent to set a lineup lands on it. Used by the Captains page and CaptainLinkDialog.
+ */
+export const DirectedInviteLinkCard: React.FC<{
+  link: InviteLink;
+  /** Follows the destination note; defaults to the "shown only now" warning. */
+  footnote?: React.ReactNode;
+  actions?: (to: InviteDestination) => React.ReactNode;
+}> = ({ link, footnote, actions }) => {
+  const [to, setTo] = useState<InviteDestination>('auto');
+  return (
+    <div className="space-y-4">
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="font-display font-bold text-ink">Opens on</span>
+        <select value={to} onChange={e => setTo(e.target.value as InviteDestination)} className="tf-input !py-1 text-sm" data-testid="captain-link-to">
+          {(Object.keys(INVITE_DESTINATIONS) as InviteDestination[]).map(k => (
+            <option key={k} value={k}>
+              {INVITE_DESTINATIONS[k].label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <InviteLinkCard
+        link={{ ...link, url: withDestination(link.url, to) }}
+        footnote={
+          <>
+            {destinationNote(to)}{' '}
+            {footnote ?? (
+              <>
+                <strong className="text-warn">It is shown only now</strong>; if it gets lost, regenerate it.
+              </>
+            )}
+          </>
+        }
+        actions={actions?.(to)}
+      />
+    </div>
+  );
+};
+
 export type GetCaptainLink = (captainId: string) => Promise<InviteLink>;
 
 /**
@@ -301,7 +348,6 @@ export const CaptainLinkDialog: React.FC<{
 }> = ({ team, onClose, getLink = captainsApi.share, footnote, whatsapp }) => {
   const [link, setLink] = useState<InviteLink | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [to, setTo] = useState<InviteDestination>('auto');
   useEffect(() => {
     setLink(null);
     setFailure(null);
@@ -326,29 +372,10 @@ export const CaptainLinkDialog: React.FC<{
         </p>
       ) : link ? (
         <div className="space-y-4">
-          <label className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-display font-bold text-ink">Opens on</span>
-            <select value={to} onChange={e => setTo(e.target.value as InviteDestination)} className="tf-input !py-1 text-sm" data-testid="captain-link-to">
-              {(Object.keys(INVITE_DESTINATIONS) as InviteDestination[]).map(k => (
-                <option key={k} value={k}>
-                  {INVITE_DESTINATIONS[k].label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <InviteLinkCard
-            link={{ ...link, url: withDestination(link.url, to) }}
-            footnote={
-              footnote ?? (
-                <>
-                  {to === 'auto'
-                    ? 'Opening it signs the captain in to their squad (to the bidding screen while the auction is live).'
-                    : `Opening it signs the captain in and opens: ${INVITE_DESTINATIONS[to].label}.`}{' '}
-                  Earlier links keep working and nobody is signed out.
-                </>
-              )
-            }
-            actions={
+          <DirectedInviteLinkCard
+            link={link}
+            footnote={footnote ?? 'Earlier links keep working and nobody is signed out.'}
+            actions={to =>
               whatsapp && captain ? (
                 <CaptainWhatsAppButton
                   variant="button"
