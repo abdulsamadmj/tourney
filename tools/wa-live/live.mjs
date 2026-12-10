@@ -39,6 +39,7 @@ import { exec } from 'node:child_process';
 import { announcements, bmChampionAnnouncement, bmCompletedAnnouncement, bmRoundAnnouncement, bmUpNextAnnouncement, upNextAnnouncement } from './events.mjs';
 import { clipParam, closeRenderer, renderVideo } from './render.mjs';
 import { warmUp } from './tts.mjs';
+import { DEFAULT_STORY_KINDS, instagramReady, postStory, refreshIfDue } from './instagram.mjs';
 
 const HOME = process.env.WA_LIVE_HOME || join(homedir(), '.spacebar-wa-live');
 const AUTH_DIR = join(HOME, 'auth');
@@ -353,6 +354,25 @@ async function send(jid, file, caption) {
 
 // ------------------------------------------------------------------ the queue (one for every tournament)
 
+/**
+ * Instagram Stories (instagram.mjs): the key moments' clips, after their WhatsApp post, one at a
+ * time on their own chain (a story takes a minute to process; WhatsApp never waits for it). On when
+ * the account is set up (`node instagram.mjs --token`), per watch `instagram: false` turns it off,
+ * `instagram: {kinds: [...]}` picks the moments.
+ */
+let storyChain = Promise.resolve();
+const SITE_FOR_STORIES = process.env.WA_LIVE_STORY_SITE || 'https://tourney.samadmj4.workers.dev';
+function storyWanted(w, a) {
+  const ig = w.cfg.instagram ?? config.instagram;
+  if (ig === false || TO || !instagramReady()) return false;
+  const kinds = (ig && typeof ig === 'object' && Array.isArray(ig.kinds) && ig.kinds) || DEFAULT_STORY_KINDS;
+  return kinds.includes(a.kind);
+}
+if (!DRY) {
+  refreshIfDue(log);
+  setInterval(() => refreshIfDue(log), 6 * 3600_000).unref?.();
+}
+
 const queue = [];
 let working = false;
 /** The announcement being rendered or sent (`<slug>|<key>`: off the queue, not yet posted). */
@@ -378,6 +398,7 @@ async function work() {
         } else {
           await send(w.jid, file, a.caption);
           log('posted', { slug: w.slug, key: a.key, kind: a.kind });
+          if (file && storyWanted(w, a)) storyChain = storyChain.then(() => postStory(file, { site: SITE_FOR_STORIES, log: (e, d) => log(e, { slug: w.slug, key: a.key, ...d }) }));
           // Spacing between posts (a goal and the full time whistle can land together).
           await new Promise(r => setTimeout(r, (config.gapSeconds ?? 4) * 1000));
         }

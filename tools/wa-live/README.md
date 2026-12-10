@@ -71,6 +71,27 @@ on the command line sends every tournament to that chat instead (testing); `--sl
 only that tournament. The older single-tournament config (`slug`, `tournamentId`, `groupName` at
 the top) still works, and its posted keys carry over.
 
+## Instagram Stories (once)
+
+The key moments' clips also go to Instagram Stories (`instagram.mjs`): football results, the
+knockouts set and the champions; badminton's next rounds and each event's champion. Instagram has
+no web upload for Stories, so this uses Meta's official API (Instagram API with Instagram Login,
+`media_type=STORIES`; `reports/` has the research). Meta downloads each clip from the site's media
+store (`<site>/media/stories/...`, deleted after posting). At most 22 stories a day (Meta's cap is 25).
+
+1. In the Instagram app: Settings → Account type and tools → Switch to professional account →
+   **Business**.
+2. On https://developers.facebook.com → My Apps → Create app → use case "Manage messaging & content
+   on Instagram" → create (no business portfolio needed).
+3. In the app: Instagram → "API setup with Instagram login" → **Generate access tokens** → Add
+   account → log in to the Instagram account (the only login) → copy the token.
+4. `node instagram.mjs --token <token>` (checks it, saves it in `%USERPROFILE%\.spacebar-wa-live\instagram.json`),
+   then `node instagram.mjs --status`. Restart the scheduled task.
+
+The token lasts 60 days and the tool refreshes it every few days while it runs. A watch can set
+`"instagram": false` or `"instagram": {"kinds": ["full_time", "bm_result", ...]}`.
+`node instagram.mjs --post <file.mp4>` posts one clip as a test.
+
 ## Without WhatsApp
 
 - `node live.mjs --clip ev:<matchId>:<eventId>` (or `next:<matchId>`, `stage:knockout`, `stage:completed`, `round:<categoryId>:<round>`, `champion:<categoryId>`) renders one moment of the first (or `--slug`) tournament into `out\`.
