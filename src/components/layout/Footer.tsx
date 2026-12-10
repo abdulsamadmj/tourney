@@ -2,18 +2,25 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { dataService } from '@/lib/supabase/dataService';
-import type { Tournament } from '@/types/database.types';
+import type { Tournament, TournamentSettings } from '@/types/database.types';
+import { featuresOf } from '@/lib/sport/sport';
+import { badmintonSettings } from '@/lib/sport/badminton';
 
 /** Public footer: wordmark, tournament, venue, date, and the legal links. */
 export const Footer: React.FC = () => {
   const path = useTournamentPath();
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [settings, setSettings] = useState<TournamentSettings | null>(null);
 
   useEffect(() => {
     let alive = true;
     dataService
       .getTournament()
-      .then(({ tournament: t }) => alive && setTournament(t))
+      .then(({ tournament: t, settings: s }) => {
+        if (!alive) return;
+        setTournament(t);
+        setSettings(s);
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -38,7 +45,13 @@ export const Footer: React.FC = () => {
               })}
             </span>
           )}
-          <span>Sevens · single turf</span>
+          {tournament && featuresOf(tournament).categories ? (
+            <span>
+              Badminton · {badmintonSettings(settings?.extra_settings).courts.length} courts
+            </span>
+          ) : (
+            <span>Sevens · single turf</span>
+          )}
           <nav aria-label="Legal" className="flex items-center gap-x-5">
             <Link to="/privacy" className="transition-colors hover:text-ink focus-visible:text-ink" data-testid="footer-privacy">
               Privacy

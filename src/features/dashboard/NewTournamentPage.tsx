@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, Check, Globe, Lock } from 'lucide-react';
+import type { Sport } from '@/lib/sport/sport';
+import type { CategoryKind } from '@/lib/sport/badminton';
+import { CATEGORY_PRESETS, newCategory } from '@/lib/sport/badmintonApi';
 import { useAuth } from '@/features/authentication/AuthContext';
 import {
   Field,
@@ -81,9 +84,64 @@ function validateRules(r: Rules, maxTeams: number): Partial<Record<RuleKey, stri
 }
 
 const STEPS = ['Basics', 'Auction rules', 'Teams and captains'] as const;
+const BADMINTON_STEPS = ['Basics', 'Courts and events', 'Entries and draw'] as const;
+
+/** Football or badminton: the first choice, never changed later (docs/design/BADMINTON.md). */
+const SPORT_CHOICES: { id: Sport; title: string; text: string }[] = [
+  { id: 'football', title: 'Football', text: 'Player auction, squads, groups and knockouts, live matches.' },
+  { id: 'badminton', title: 'Badminton', text: 'Singles and doubles events, knockout draws, rally-by-rally scoring.' },
+];
+
+/** Line marks for the sport cards (currentColor). */
+const SportMark: React.FC<{ sport: Sport }> = ({ sport }) =>
+  sport === 'badminton' ? (
+    <svg viewBox="0 0 32 32" className="w-8 h-8 sm:w-9 sm:h-9" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <circle cx="23" cy="23" r="5" />
+      <path d="M19.5 19.5 6 6M21 18 10 4M18 21 4 10M10 4l-4 2-2 4" />
+    </svg>
+  ) : (
+    <svg viewBox="0 0 32 32" className="w-8 h-8 sm:w-9 sm:h-9" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round" aria-hidden>
+      <circle cx="16" cy="16" r="12" />
+      <path d="m16 10 5 3.6-1.9 5.9h-6.2L11 13.6zM16 4v6M21 13.6l5.6-2M19.1 19.5l3.4 5M12.9 19.5l-3.4 5M11 13.6l-5.6-2" />
+    </svg>
+  );
+
+const SportPicker: React.FC<{ value: Sport; onChange: (s: Sport) => void }> = ({ value, onChange }) => (
+  <div className="flex flex-col gap-2" role="radiogroup" aria-labelledby="wizard-sport">
+    <span id="wizard-sport" className="tf-label">
+      Sport
+    </span>
+    <div className="grid grid-cols-2 gap-3">
+      {SPORT_CHOICES.map(c => {
+        const on = value === c.id;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            onClick={() => onChange(c.id)}
+            data-testid={`wizard-sport-${c.id}`}
+            className={`tf-panel text-left flex flex-col gap-2 p-4 sm:p-5 transition-colors ${on ? '!border-accent' : 'hover:border-muted'}`}
+            style={on ? ({ '--tf-slab': 'var(--accent)', '--tf-panel-slab': '4px' } as React.CSSProperties) : undefined}
+          >
+            <span className="flex items-center justify-between gap-2">
+              <span className={on ? 'text-accent' : 'text-muted'}>
+                <SportMark sport={c.id} />
+              </span>
+              {on && <Check className="w-5 h-5 text-accent" aria-hidden />}
+            </span>
+            <span className="tf-display text-[24px] sm:text-[30px] leading-none">{c.title}</span>
+            <span className="text-xs text-muted leading-snug">{c.text}</span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
 
 /** Three segments: the wizard's two steps, then the setup checklist it hands over to. */
-const Stepper: React.FC<{ step: 1 | 2 }> = ({ step }) => (
+const Stepper: React.FC<{ step: 1 | 2; steps?: readonly string[] }> = ({ step, steps = STEPS }) => (
   <div className="flex flex-col gap-3">
     <div className="flex items-center justify-between gap-3">
       <span className="tf-label">New tournament</span>
@@ -92,7 +150,7 @@ const Stepper: React.FC<{ step: 1 | 2 }> = ({ step }) => (
       </span>
     </div>
     <ol className="grid grid-cols-3 gap-1.5" aria-label="Steps">
-      {STEPS.map((label, i) => {
+      {steps.map((label, i) => {
         const n = i + 1;
         const state = n < step ? 'done' : n === step ? 'current' : 'todo';
         return (
@@ -120,6 +178,12 @@ export const NewTournamentPage: React.FC = () => {
   const toast = useToast();
 
   const [step, setStep] = useState<1 | 2>(1);
+  const [sport, setSport] = useState<Sport>('football');
+  // Badminton step 2: courts and the events to start with (more on the Categories page).
+  const [courts, setCourts] = useState('2');
+  const [kinds, setKinds] = useState<CategoryKind[]>(['MS', 'WS', 'XD']);
+  const [points, setPoints] = useState(21);
+  const [bestOf, setBestOf] = useState(3);
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
@@ -237,6 +301,29 @@ export const NewTournamentPage: React.FC = () => {
     setStep(2);
   };
 
+  const createBadminton = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    const n = int(courts);
+    if (!(n >= 1 && n <= 12)) {
+      setFormError('Courts: 1 to 12.');
+      return;
+    }
+    const categories = kinds.reduce<ReturnType<typeof newCategory>[]>(
+      (list, k) => [...list, newCategory(k, list.map(c => c.id), { best_of: bestOf, points_to_win: points })],
+      [],
+    );
+    await submit({
+      name: name.trim(),
+      slug,
+      tournament_date: date || null,
+      venue_name: venue.trim() || null,
+      is_public: isPublic,
+      sport: 'badminton',
+      badminton: { categories, courts: Array.from({ length: n }, (_, i) => `Court ${i + 1}`) },
+    });
+  };
+
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -263,10 +350,19 @@ export const NewTournamentPage: React.FC = () => {
         bid_increment: int(rules.increment),
       },
     };
+    await submit(input);
+  };
+
+  const submit = async (input: CreateTournamentInput) => {
     setBusy(true);
     try {
       const bundle = await dataService.createTournament(input);
       await refresh();
+      if (input.sport === 'badminton') {
+        toast.success(`${bundle.tournament.name} is ready`, 'Next: add the entries of each event, then draw round 1.');
+        navigate(tPath(bundle.tournament.slug, '/admin/categories'), { replace: true });
+        return;
+      }
       toast.success(`${bundle.tournament.name} is ready`, 'Next: add teams and players, then invite your captains.');
       navigate(tPath(bundle.tournament.slug, '/admin/setup'), { replace: true });
     } catch (err) {
@@ -344,7 +440,7 @@ export const NewTournamentPage: React.FC = () => {
 
   return (
     <NarrowPage testId="new-tournament-page" className="flex flex-col gap-5 sm:gap-7 sm:pt-4 lg:pt-8">
-      <Stepper step={step} />
+      <Stepper step={step} steps={sport === 'badminton' ? BADMINTON_STEPS : STEPS} />
 
       {atCap && (
         <div className="tf-panel p-4 text-sm leading-relaxed" style={{ '--tf-slab': 'var(--warn)', '--tf-panel-slab': '4px' } as React.CSSProperties} role="status">
@@ -362,6 +458,8 @@ export const NewTournamentPage: React.FC = () => {
           </h1>
 
           <div className="flex flex-col gap-4 sm:gap-5">
+            <SportPicker value={sport} onChange={setSport} />
+
             <Field label="Tournament name" error={nameError}>
               {a11y => (
                 <input
@@ -373,7 +471,7 @@ export const NewTournamentPage: React.FC = () => {
                   required
                   value={name}
                   onChange={e => onName(e.target.value)}
-                  placeholder="Sunday Sevens Cup 2027"
+                  placeholder={sport === 'badminton' ? 'Sunday Smash Open 2027' : 'Sunday Sevens Cup 2027'}
                   className="tf-input"
                   data-testid="wizard-name"
                 />
@@ -429,7 +527,7 @@ export const NewTournamentPage: React.FC = () => {
                     maxLength={120}
                     value={venue}
                     onChange={e => setVenue(e.target.value)}
-                    placeholder="City Turf"
+                    placeholder={sport === 'badminton' ? 'City Sports Centre' : 'City Turf'}
                     className="tf-input"
                     data-testid="wizard-venue"
                   />
@@ -463,7 +561,9 @@ export const NewTournamentPage: React.FC = () => {
               </div>
               <p className="text-xs text-muted leading-snug">
                 {isPublic
-                  ? 'Anyone with the link can follow the auction, fixtures and standings.'
+                  ? sport === 'badminton'
+                    ? 'Anyone with the link can follow the draws, fixtures and live scores.'
+                    : 'Anyone with the link can follow the auction, fixtures and standings.'
                   : 'Only you, your co-admins and your captains can open it.'}
               </p>
             </div>
@@ -475,6 +575,100 @@ export const NewTournamentPage: React.FC = () => {
             </Link>
             <button type="submit" className="tf-btn tf-btn-primary tf-btn-lg" data-testid="wizard-next">
               Next <ArrowRight />
+            </button>
+          </div>
+        </form>
+      ) : sport === 'badminton' ? (
+        <form onSubmit={createBadminton} noValidate className="flex flex-col gap-5 sm:gap-7" data-testid="wizard-step-2">
+          <div>
+            <h1 ref={heading} tabIndex={-1} className="tf-display text-[40px] sm:text-[56px] outline-none">
+              Courts and events
+            </h1>
+            <p className="mt-2 text-sm text-muted truncate">
+              {name.trim()} · <span className="font-mono text-xs">/t/{slug}</span>
+            </p>
+          </div>
+
+          {formError && <FormError testId="wizard-error">{formError}</FormError>}
+
+          <div className="grid grid-cols-3 gap-3 sm:gap-4">
+            <Field label="Courts" hint="1 to 12">
+              {a11y => (
+                <input
+                  {...a11y}
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={12}
+                  value={courts}
+                  onChange={e => setCourts(e.target.value)}
+                  className="tf-input font-mono tabular-nums"
+                  data-testid="wizard-courts"
+                />
+              )}
+            </Field>
+            <Field label="Points" hint="A game">
+              {a11y => (
+                <select {...a11y} value={points} onChange={e => setPoints(Number(e.target.value))} className="tf-input font-mono" data-testid="wizard-points">
+                  {[11, 15, 21].map(p => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+            <Field label="Games" hint="A match">
+              {a11y => (
+                <select {...a11y} value={bestOf} onChange={e => setBestOf(Number(e.target.value))} className="tf-input font-mono" data-testid="wizard-best-of">
+                  {[1, 3, 5].map(b => (
+                    <option key={b} value={b}>
+                      {b === 1 ? 'One game' : `Best of ${b}`}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Field>
+          </div>
+
+          <fieldset className="flex flex-col gap-3">
+            <legend className="tf-label text-ink mb-2 sm:mb-3">Events</legend>
+            <div className="flex flex-wrap gap-2">
+              {CATEGORY_PRESETS.filter(p => p.kind !== 'OPEN').map(p => {
+                const on = kinds.includes(p.kind);
+                return (
+                  <button
+                    key={p.kind}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setKinds(k => (on ? k.filter(x => x !== p.kind) : [...k, p.kind]))}
+                    className={`tf-btn tf-btn-sm ${on ? 'tf-btn-primary' : 'tf-btn-quiet border border-line'}`}
+                    data-testid={`wizard-event-${p.kind}`}
+                  >
+                    {on && <Check aria-hidden />}
+                    {p.name}
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+
+          <p className="text-sm text-muted leading-relaxed border-l-2 border-line pl-3">
+            Next: add each event’s entries, then draw round 1. Events, scoring and courts can all change later on the Categories page.
+          </p>
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <button type="button" className={buttonClass('quiet', 'md')} onClick={() => setStep(1)} disabled={busy}>
+              <ArrowLeft /> Back
+            </button>
+            <button
+              type="submit"
+              disabled={busy || atCap}
+              aria-busy={busy || undefined}
+              className="tf-btn tf-btn-primary tf-btn-lg"
+              data-testid="wizard-create"
+            >
+              {busy ? <Spinner /> : 'Create tournament'}
             </button>
           </div>
         </form>

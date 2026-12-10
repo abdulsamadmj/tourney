@@ -21,6 +21,8 @@ import {
   tournamentCreateRateRule,
 } from '../limits';
 import { FORMATS, MEDIA_BUCKETS, TABLES, decodeRow, encodeValue } from '../schema';
+import { isSport, type Sport } from '../../src/lib/sport/sport';
+import { badmintonSettings, type BadmintonSettings } from '../../src/lib/sport/badminton';
 
 type Params = Record<string, string>;
 
@@ -47,6 +49,10 @@ export interface ParsedCreateInput {
   is_public: boolean;
   timer_seconds: number;
   settings: Partial<Record<CreateSettingsKey, string | number>>;
+  /** tournaments.sport (0022): chosen here, never changed. */
+  sport: Sport;
+  /** Badminton: extra_settings.badminton to seed (categories, courts); null for football. */
+  badminton: BadmintonSettings | null;
 }
 
 const NAME_MAX = 120;
@@ -58,7 +64,7 @@ const VENUE_MAX = 200;
  */
 export function parseCreateInput(raw: Record<string, unknown>): ParsedCreateInput {
   const fail = (field: string, message: string, reason?: string) => badRequest(message, reason ? { field, reason } : { field });
-  const allowed = new Set<keyof CreateTournamentInput>(['name', 'slug', 'tournament_date', 'venue_name', 'is_public', 'timer_seconds', 'settings']);
+  const allowed = new Set<keyof CreateTournamentInput>(['name', 'slug', 'tournament_date', 'venue_name', 'is_public', 'timer_seconds', 'settings', 'sport', 'badminton']);
   for (const key of Object.keys(raw)) if (!allowed.has(key as keyof CreateTournamentInput)) throw fail(key, `${key} is not a known field`);
 
   const name = typeof raw.name === 'string' ? raw.name.trim() : '';
@@ -118,7 +124,29 @@ export function parseCreateInput(raw: Record<string, unknown>): ParsedCreateInpu
     if (max < min) throw fail('settings.max_squad_size', 'The largest squad must be at least the smallest squad.');
   }
 
-  return { name, slug: slug as string, tournament_date, venue_name, is_public, timer_seconds, settings };
+  let sport: Sport = 'football';
+  if (raw.sport !== undefined && raw.sport !== null) {
+    if (!isSport(raw.sport)) throw fail('sport', 'sport must be football or badminton');
+    sport = raw.sport;
+  }
+
+  // Badminton: categories and courts to start with (repaired by the shared parser); default two courts.
+  let badminton: BadmintonSettings | null = null;
+  if (raw.badminton !== undefined && raw.badminton !== null) {
+    if (sport !== 'badminton') throw fail('badminton', 'badminton settings need sport badminton');
+    if (typeof raw.badminton !== 'object' || Array.isArray(raw.badminton)) throw fail('badminton', 'badminton must be an object');
+  }
+  if (sport === 'badminton') {
+    const b = badmintonSettings({ badminton: raw.badminton ?? {} });
+    const ids = new Set<string>();
+    for (const c of b.categories) {
+      if (!/^[A-Z0-9]{1,6}$/.test(c.id) || ids.has(c.id)) throw fail('badminton', 'Category ids are 1-6 capital letters or digits, each used once.');
+      ids.add(c.id);
+    }
+    badminton = { categories: b.categories.slice(0, 12), courts: b.courts.slice(0, 12).map(c => c.slice(0, 40)) };
+  }
+
+  return { name, slug: slug as string, tournament_date, venue_name, is_public, timer_seconds, settings, sport, badminton };
 }
 
 /** Existing slugs that a suggestion for `slug` could collide with (same 36-char root). */
@@ -142,7 +170,7 @@ export async function list(c: Ctx, _p: Params): Promise<Response> {
   if (actor.role !== 'admin') return json([]);
   const { results } = await c.env.DB
     .prepare(
-      `SELECT m.tournament_id, t.slug, t.name, m.role, t.status, t.tournament_date, t.logo_url, t.is_public, t.created_at,
+      `SELECT m.tournament_id, t.slug, t.name, m.role, t.status, t.tournament_date, t.logo_url, t.is_public, t.sport, t.created_at,
               (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
               (SELECT COUNT(*) FROM players WHERE tournament_id = t.id) AS player_count,
               (SELECT status FROM auctions WHERE tournament_id = t.id) AS auction_status,
@@ -195,22 +223,25 @@ export async function create(c: Ctx, _p: Params): Promise<Response> {
 
   const now = new Date().toISOString();
   const tournamentId = crypto.randomUUID();
-  const settingsCols = Object.keys(input.settings);
+  // Badminton: the categories and courts live in extra_settings.badminton (src/lib/sport/badminton.ts).
+  const settingsValues: Record<string, string | number> = { ...input.settings };
+  if (input.badminton) settingsValues.extra_settings = JSON.stringify({ badminton: input.badminton });
+  const settingsCols = Object.keys(settingsValues);
   let results: D1Result[];
   try {
     results = await db.batch([
       db
         .prepare(
-          `INSERT INTO tournaments (id, name, slug, venue_name, venue_address, tournament_date, status, is_public, created_at, updated_at)
-           VALUES (?, ?, ?, ?, NULL, ?, 'registration', ?, ?, ?)`,
+          `INSERT INTO tournaments (id, name, slug, venue_name, venue_address, tournament_date, status, is_public, sport, created_at, updated_at)
+           VALUES (?, ?, ?, ?, NULL, ?, 'registration', ?, ?, ?, ?)`,
         )
-        .bind(tournamentId, input.name, input.slug, input.venue_name, input.tournament_date, input.is_public ? 1 : 0, now, now),
+        .bind(tournamentId, input.name, input.slug, input.venue_name, input.tournament_date, input.is_public ? 1 : 0, input.sport, now, now),
       db
         .prepare(
           `INSERT INTO tournament_settings (id, tournament_id, ${settingsCols.map(k => `${k}, `).join('')}created_at, updated_at)
            VALUES (?, ?, ${settingsCols.map(() => '?, ').join('')}?, ?)`,
         )
-        .bind(crypto.randomUUID(), tournamentId, ...Object.values(input.settings), now, now),
+        .bind(crypto.randomUUID(), tournamentId, ...Object.values(settingsValues), now, now),
       db
         .prepare(`INSERT INTO auctions (id, tournament_id, status, timer_seconds, updated_at) VALUES (?, ?, 'pending', ?, ?)`)
         .bind(crypto.randomUUID(), tournamentId, input.timer_seconds, now),

@@ -68,6 +68,7 @@ import { StandingsPage } from '@/features/standings/StandingsPage';
 import { PublicTeamsPage } from '@/features/public/PublicTeamsPage';
 import { PublicTeamDetailsPage } from '@/features/public/PublicTeamDetailsPage';
 import { FundPage } from '@/features/funding/FundPage';
+import { BadmintonDrawsPage } from '@/features/badminton/BadmintonDraws';
 
 // Admin Pages
 import { AdminOverview } from '@/features/admin/AdminOverview';
@@ -83,6 +84,7 @@ import { AdminMatchScorerPage } from '@/features/matches/AdminMatchScorerPage';
 import { CaptainProvisioningPage } from '@/features/admin/CaptainProvisioningPage';
 import { SoundboardConsole } from '@/features/soundboard/SoundboardConsole';
 import { AdminFundingPage } from '@/features/funding/AdminFundingPage';
+import { AdminCategoriesPage } from '@/features/badminton/AdminCategoriesPage';
 
 // Captain Pages
 import { CaptainOverview } from '@/features/captain/CaptainOverview';
@@ -224,6 +226,8 @@ export const App: React.FC = () => {
                   <Route path="fixtures" element={<PublicFixturesPage />} />
                   <Route path="matches/:matchId" element={<MatchDetailsPage />} />
                   <Route path="standings" element={<StandingsPage />} />
+                  {/* Badminton: the draw of each category (docs/design/BADMINTON.md) */}
+                  <Route path="draws" element={<BadmintonDrawsPage />} />
                   <Route path="teams" element={<PublicTeamsPage />} />
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
                   <Route path="fund" element={<FundPage />} />
@@ -269,6 +273,8 @@ export const App: React.FC = () => {
                   <Route path="setup" element={<SetupPage />} />
                   <Route path="settings" element={<TournamentSettingsPage />} />
                   <Route path="teams" element={<TeamsManagementPage />} />
+                  {/* Badminton: categories, courts, entries and draws */}
+                  <Route path="categories" element={<AdminCategoriesPage />} />
                   <Route path="players" element={<PlayersManagementPage />} />
                   <Route path="auction" element={<AdminAuctionController />} />
                   <Route path="fixtures" element={<AdminFixturesPage />} />

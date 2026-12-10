@@ -1,3 +1,5 @@
+import { BadmintonSetupPage } from '@/features/badminton/BadmintonAdmin';
+import { featuresOf } from '@/lib/sport/sport';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Check, FileUp } from 'lucide-react';
@@ -71,7 +73,8 @@ const Row: React.FC<RowProps> = ({ id, index, title, state, done, skipped, onSki
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Admin -> Setup: what a new tournament still needs before the auction, one row per step. */
-export const SetupPage: React.FC = () => {
+/** SetupPage of a football tournament (badminton: BadmintonSetupPage). */
+const FootballSetupPage: React.FC = () => {
   const { error } = useToast();
   const { tournament, settings, path } = useTournament();
   const [counts, setCounts] = useState<Counts | null>(null);
@@ -243,6 +246,13 @@ export const SetupPage: React.FC = () => {
       />
     </div>
   );
+};
+
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const SetupPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonSetupPage /> : <FootballSetupPage />;
 };
 
 export default SetupPage;
