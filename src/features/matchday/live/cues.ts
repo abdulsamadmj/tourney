@@ -149,6 +149,18 @@ export function championsCues(theme?: string | null): MomentCue[] {
   ];
 }
 
+/** "Up next": a hit and the theme's accent as the teams clash, a whistle and a hit as the time lands. */
+export function upNextCues(theme: string | null | undefined, second: number): MomentCue[] {
+  const t = themeSounds(theme);
+  return [
+    { src: MATCH_SAMPLES.boom, at: 0, gain: 0.75, layer: 'hit' },
+    ...(t.accent ? [{ src: t.accent, at: 0.05, gain: t.accentGain * 0.85, layer: 'accent' as const }] : []),
+    { src: MATCH_SAMPLES.whistleShort, at: second - 0.05, gain: 0.55, layer: 'whistle' },
+    { src: MATCH_SAMPLES.boom, at: second, gain: 0.5, layer: 'hit' },
+    { src: MATCH_SAMPLES.crowd, at: -0.4, gain: 0.3, offset: 6, duration: 5, layer: 'crowd' },
+  ];
+}
+
 /** Confetti cannon (Tinker's pack, CC0). */
 const CONFETTI = 'assets/sfx/tinker/popper.mp3';
 

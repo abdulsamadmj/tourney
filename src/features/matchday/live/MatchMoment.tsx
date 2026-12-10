@@ -16,7 +16,7 @@ import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
 import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
-import { momentCues } from './cues';
+import { momentCues, upNextCues } from './cues';
 import { CLIP, clipState, siteUrl } from './clip';
 
 /** One moment waiting to play (an event, or a status change that came without its event). */
@@ -601,6 +601,97 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
           {multi ? ` · ${matchName(m, teams)}` : ''}
         </span>
       </motion.div>
+    </motion.div>
+  );
+};
+
+/** A match on the dashboard's compact list (useTournamentLive().matches). */
+export interface UpNextMatch {
+  id: string;
+  code: string | null;
+  home_team_id: string | null;
+  away_team_id: string | null;
+  scheduled_at: string | null;
+  venue: string | null;
+}
+
+const UP_NEXT_PLAN = { impact: 650, second: 1500, end: 6200 };
+
+/**
+ * "Up next" (the WhatsApp updates' post for the next match, clip mode: `?clip=next:<matchId>`): the
+ * two teams' colours clash on the pitch like a kick-off, UP NEXT lands, then the kick-off time and
+ * the turf. Same family and theme as the other moments.
+ */
+export const UpNextMoment: React.FC<{ variant: 'stage' | 'phone'; match: UpNextMatch; teamsById: TeamsById; reducedMotion: boolean }> = ({ variant, match: m, teamsById: teams, reducedMotion: reduced }) => {
+  const [phase, setPhase] = useState<Phase>(reduced ? 'hit' : 'in');
+  const [second, setSecond] = useState(reduced);
+  const { dark, light } = useShowInk();
+  const themeId = useTheme().themeId;
+  useEffect(() => {
+    const p = UP_NEXT_PLAN;
+    const timers = [stageTimeout(() => setPhase('hit'), reduced ? 0 : p.impact), stageTimeout(() => setSecond(true), reduced ? 0 : p.second), stageTimeout(() => clipState({ state: 'done' }), p.end)];
+    const cues = upNextCues(themeId, (p.second - p.impact) / 1000).map(c => ({ ...c, url: siteUrl(c.src) }));
+    clipState({ state: 'playing', startedAt: Date.now(), kind: 'up_next', impactMs: p.impact, secondMs: p.second, endMs: p.end, cues });
+    return () => timers.forEach(x => stageClearTimeout(x));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const h = teamOf(teams, m.home_team_id);
+  const a = teamOf(teams, m.away_team_id);
+  const ph = matchPaint(h ? asTeam(h) : null, dark);
+  const pa = matchPaint(a ? asTeam(a) : null, dark);
+  const at = m.scheduled_at ? new Date(m.scheduled_at) : null;
+  const time = at ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+  const day = at ? at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : null;
+  const stage = [stageLabel(m.code), m.venue].filter(Boolean).join(' · ');
+  const fx = !reduced && phase !== 'in';
+  const style = { '--rd-dark': dark, '--rd-light': light, '--rd-team': ph.fill, '--rd-team-2': ph.second, '--lm-home': ph.fill, '--lm-away': pa.fill, '--lm-home-2': ph.second, '--lm-away-2': pa.second } as React.CSSProperties;
+  const side = (t: TeamLike | null, p: TeamPaint, which: 'home' | 'away') => (
+    <motion.div className="lm-fo-team" initial={reduced ? false : { x: which === 'home' ? '-45vw' : '45vw', opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 210, damping: 19, delay: 0.18 }}>
+      {t && <ShowCrest team={asTeam(t)} paint={p} monogram={monogram(t.name)} className="lm-crest-l" />}
+      <b className="rd-display">{t?.name ?? (which === 'home' ? 'Home' : 'Away')}</b>
+    </motion.div>
+  );
+  return (
+    <motion.div
+      className="rd-show lm-show lm-whistle lm-upnext"
+      style={style}
+      data-variant={variant}
+      data-phase={phase}
+      data-reduced={reduced ? '' : undefined}
+      role="status"
+      aria-label={`Up next: ${h?.name ?? 'Home'} v ${a?.name ?? 'Away'}${time ? ` at ${time}` : ''}`}
+    >
+      <div className="rd-layer rd-vignette" />
+      <div className="lm-split-bg" aria-hidden>
+        <i data-side="home" />
+        <i data-side="away" />
+      </div>
+      {!reduced && <PitchLines />}
+      {fx && <Shockwave />}
+      {fx && <div className="rd-flash" key="flash" />}
+      <div className="lm-show-in lm-hitbox">
+        {stage && <div className="lm-kicker rd-label">{stage}</div>}
+        <Big text="Up next" phase={phase} reduced={reduced} className="lm-whistle-word">
+          {fx && <Echoes text="Up next" delay={0.25} count={2} />}
+        </Big>
+        <div className="lm-face-off">
+          {side(h, ph, 'home')}
+          <div className="lm-fo-mid rd-display">
+            <span className="lm-fo-v">v</span>
+          </div>
+          {side(a, pa, 'away')}
+        </div>
+        {time && (
+          <motion.div
+            className="lm-upnext-when"
+            initial={reduced ? false : { opacity: 0, y: 24, scale: 0.9 }}
+            animate={second ? { opacity: 1, y: 0, scale: 1 } : { opacity: 0, y: 24, scale: 0.9 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 18 }}
+          >
+            <b className="rd-display">{time}</b>
+            {day && <span className="rd-label">{day}</span>}
+          </motion.div>
+        )}
+      </div>
     </motion.div>
   );
 };

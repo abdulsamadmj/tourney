@@ -17,7 +17,7 @@
  *   node live.mjs --dry-run    no WhatsApp: render the live posts into out/ only
  *   node live.mjs --groups     list the groups this account is in, exit
  *   node live.mjs --to <phone> post to one person's chat instead of the group (testing)
- *   node live.mjs --clip ev:<matchId>:<eventId> | stage:knockout | stage:completed
+ *   node live.mjs --clip ev:<matchId>:<eventId> | stage:knockout | stage:completed | next:<matchId>
  *                              render that one moment into out/, exit (--send posts it too)
  *
  * Env: WA_LIVE_SITE overrides config.workerUrl (a local copy of the site); WA_LIVE_STATE another
@@ -30,7 +30,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSyn
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { exec } from 'node:child_process';
-import { announcements } from './events.mjs';
+import { announcements, upNextAnnouncement } from './events.mjs';
 import { closeRenderer, renderVideo } from './render.mjs';
 import { warmUp } from './tts.mjs';
 
@@ -292,7 +292,15 @@ async function clipAnnouncement(param) {
     return found ?? { key: `ev:${m[2]}`, matchId: m[1], kind: 'event', caption: '' };
   }
   if (param === 'stage:knockout' || param === 'stage:completed') return { key: param, kind: param.slice(6), caption: '' };
-  throw new Error(`--clip: expected ev:<matchId>:<eventId>, stage:knockout or stage:completed, got ${param}`);
+  const nx = /^next:([^:]+)$/.exec(param);
+  if (nx) {
+    await loadTeams(true);
+    const { matches } = await poll();
+    const m = matches.find(x => x.id === nx[1]);
+    if (!m) throw new Error(`--clip: no match ${nx[1]} in the tournament`);
+    return upNextAnnouncement(m, teams);
+  }
+  throw new Error(`--clip: expected ev:<matchId>:<eventId>, stage:knockout, stage:completed or next:<matchId>, got ${param}`);
 }
 
 async function renderOne() {

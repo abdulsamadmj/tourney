@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { announcements, eventAnnouncement, scoreAfter } from './events.mjs';
+import { announcements, eventAnnouncement, nextScheduled, scoreAfter } from './events.mjs';
 import { clipParam } from './render.mjs';
 
 const teams = [
@@ -65,4 +65,33 @@ test('a yellow card is posted, with the player and the team', () => {
   const a = eventAnnouncement(m, m.events[0], teams);
   assert.equal(a.kind, 'yellow');
   assert.match(a.caption, /Yellow card: Rahu \(Switch FC\) 9'/);
+});
+
+test('up next: after a full time, and ahead of the first kick-off when nothing is on', () => {
+  const now = Date.parse('2026-12-13T12:20:00Z');
+  const sched = [
+    { id: 'n2', code: 'G-A-2', stage: 'group', status: 'scheduled', home_team_id: 'A', away_team_id: 'H', scheduled_at: '2026-12-13T12:45:00Z', venue: 'Turf 1' },
+    { id: 'n1', code: 'G-A-1', stage: 'group', status: 'scheduled', home_team_id: 'H', away_team_id: 'A', scheduled_at: '2026-12-13T12:30:00Z', venue: 'Turf 1' },
+    { id: 'sf', code: 'SF1', stage: 'semi_final', status: 'scheduled', home_team_id: null, away_team_id: null, scheduled_at: '2026-12-13T12:00:00Z', venue: 'Turf 1' },
+  ];
+  assert.equal(nextScheduled(sched).id, 'n1');
+  // 10 minutes before the first kick-off, nothing live: posted
+  const early = announcements({ stage: 'group_stage' }, { stage: 'group_stage', liveMatches: [], matches: sched }, teams, now);
+  const up = early.find(a => a.kind === 'up_next');
+  assert.equal(up.key, 'next:n1');
+  assert.match(up.caption, /Up next: Mavericks FC v Switch FC · \d\d:\d\d \(.+\) · Turf 1 \(Group A\)/);
+  // an hour before: not yet
+  assert.equal(announcements(null, { liveMatches: [], matches: sched }, teams, now - 3600_000).some(a => a.kind === 'up_next'), false);
+  // right after a full time: the next match, whatever the time
+  const ft = match([ev('k', 'kickoff', null, 1), ev('f', 'full_time', null, 20)]);
+  const after = announcements(null, { liveMatches: [ft], matches: sched.slice(0, 1) }, teams, now - 3600_000);
+  assert.deepEqual(after.map(a => a.kind).slice(-2), ['full_time', 'up_next']);
+});
+
+test('up next waits while a match is in play (a finished one stays on the feed for minutes)', () => {
+  const sched = [{ id: 'n3', code: 'G-B-2', stage: 'group', status: 'scheduled', home_team_id: 'H', away_team_id: 'A', scheduled_at: '2026-12-13T13:00:00Z', venue: 'Turf 1' }];
+  const ended = { ...match([ev('f', 'full_time', null, 20)]), status: 'completed' };
+  const playing = { ...match([ev('k2', 'kickoff', null, 1)]), match_id: 'm2', status: 'live' };
+  const a = announcements(null, { liveMatches: [ended, playing], matches: sched }, teams, Date.parse('2026-12-13T12:50:00Z'));
+  assert.equal(a.some(x => x.kind === 'up_next'), false);
 });
