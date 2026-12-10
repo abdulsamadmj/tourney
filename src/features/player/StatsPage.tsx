@@ -2,6 +2,8 @@
  * /t/:slug/stats: the tournament's player stats. Top scorers, assists and discipline (cards), each a
  * table with shared ranks; rows open the player's public page. Match stats only (no ratings).
  */
+import { BadmintonStatsPage } from '@/features/badminton/BadmintonPlayer';
+import { featuresOf } from '@/lib/sport/sport';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { useTournament } from '@/features/tournament/TournamentContext';
@@ -123,7 +125,8 @@ const BoardTable: React.FC<{
   );
 };
 
-export const StatsPage: React.FC = () => {
+/** StatsPage of a football tournament (badminton: BadmintonStatsPage). */
+const FootballStatsPage: React.FC = () => {
   const { tournament } = useTournament();
   const { player: me } = useAuth();
   const data = usePlayerModule(tournament.id);
@@ -204,6 +207,13 @@ export const StatsPage: React.FC = () => {
     </Stagger>
     </div>
   );
+};
+
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const StatsPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonStatsPage /> : <FootballStatsPage />;
 };
 
 export default StatsPage;

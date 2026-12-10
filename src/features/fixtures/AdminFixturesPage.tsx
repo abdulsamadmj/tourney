@@ -1,3 +1,5 @@
+import { BadmintonAdminFixturesPage } from '@/features/badminton/BadmintonAdminFixtures';
+import { featuresOf } from '@/lib/sport/sport';
 import React, { useEffect, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
@@ -19,8 +21,14 @@ function pitchNames(pitches: number, names?: string[]): string[] {
   return Array.from({ length: Math.max(1, pitches) }, (_, i) => names?.[i]?.trim() || `Turf ${i + 1}`);
 }
 
-/** Edit one match's kick-off time and pitch. */
-const EditKickoffDialog: React.FC<{ match: FormatMatch | null; pitches: string[]; onClose: () => void; onSaved: () => void }> = ({ match, pitches, onClose, onSaved }) => {
+/** Edit one match's kick-off time and pitch (badminton: start time and court). */
+export const EditKickoffDialog: React.FC<{
+  match: FormatMatch | null;
+  pitches: string[];
+  onClose: () => void;
+  onSaved: () => void;
+  words?: { time: string; venue: string };
+}> = ({ match, pitches, onClose, onSaved, words = { time: 'Kick-off', venue: 'Pitch' } }) => {
   const [when, setWhen] = useState('');
   const [venue, setVenue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -49,7 +57,7 @@ const EditKickoffDialog: React.FC<{ match: FormatMatch | null; pitches: string[]
   };
   const title = match ? codeTitle(match.code) ?? `Match ${match.match_number}` : 'Match';
   return (
-    <Modal isOpen={!!match} onClose={onClose} title={`Kick-off · ${title}`} maxWidth="sm">
+    <Modal isOpen={!!match} onClose={onClose} title={`${words.time} · ${match?.code && !codeTitle(match.code) ? match.code : title}`} maxWidth="sm">
       <div className="space-y-3 text-sm">
         {match && (
           <p className="text-muted">
@@ -57,11 +65,11 @@ const EditKickoffDialog: React.FC<{ match: FormatMatch | null; pitches: string[]
           </p>
         )}
         <label className="block">
-          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Kick-off</span>
+          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">{words.time}</span>
           <input type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} className="tf-input w-full font-mono" data-testid="kickoff-input" />
         </label>
         <label className="block">
-          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">Pitch</span>
+          <span className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1">{words.venue}</span>
           <input list="pitch-names" value={venue} onChange={e => setVenue(e.target.value)} className="tf-input w-full" data-testid="venue-input" />
           <datalist id="pitch-names">
             {pitches.map(p => (
@@ -87,7 +95,8 @@ const EditKickoffDialog: React.FC<{ match: FormatMatch | null; pitches: string[]
   );
 };
 
-export const AdminFixturesPage: React.FC = () => {
+/** AdminFixturesPage of a football tournament (badminton: BadmintonAdminFixturesPage). */
+const FootballAdminFixturesPage: React.FC = () => {
   const { tournament: ctxTournament, settings: ctxSettings, path } = useTournament();
   const live = useTournamentLive(ctxTournament.id);
   const format = resolveFormat(live, ctxSettings);
@@ -390,4 +399,10 @@ export const AdminFixturesPage: React.FC = () => {
       </Modal>
     </div>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const AdminFixturesPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonAdminFixturesPage /> : <FootballAdminFixturesPage />;
 };

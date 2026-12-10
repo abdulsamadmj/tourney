@@ -243,7 +243,31 @@ describe('parseCreateInput', () => {
       is_public: true,
       timer_seconds: 20,
       settings: {},
+      sport: 'football',
+      badminton: null,
     });
+  });
+
+  it('takes the sport; badminton gets its categories and courts (two courts by default)', () => {
+    const p = parseCreateInput({ name: 'Smash', slug: 'smash-2026', sport: 'badminton' });
+    expect(p.sport).toBe('badminton');
+    expect(p.badminton).toEqual({ categories: [], courts: ['Court 1', 'Court 2'] });
+    const q = parseCreateInput({
+      name: 'Smash',
+      slug: 'smash-2026',
+      sport: 'badminton',
+      badminton: { courts: ['A', 'B', 'C'], categories: [{ id: 'MS', name: "Men's Singles", kind: 'MS', doubles: false, rules: { best_of: 1, points_to_win: 11 } }] },
+    });
+    expect(q.badminton?.courts).toEqual(['A', 'B', 'C']);
+    expect(q.badminton?.categories[0]).toMatchObject({ id: 'MS', rules: { best_of: 1, points_to_win: 11, cap: 15 }, format: 'lucky_loser' });
+  });
+
+  it('rejects an unknown sport, badminton settings on football and bad category ids', () => {
+    const ok = { name: 'Cup', slug: 'cup-2027' };
+    expect(reason({ ...ok, sport: 'cricket' })).toBe('sport');
+    expect(reason({ ...ok, badminton: { courts: ['A'] } })).toBe('badminton');
+    expect(reason({ ...ok, sport: 'badminton', badminton: { categories: [{ id: 'ms', name: 'x' }] } })).toBe('badminton');
+    expect(reason({ ...ok, sport: 'badminton', badminton: { categories: [{ id: 'MS', name: 'x' }, { id: 'MS', name: 'y' }] } })).toBe('badminton');
   });
 
   it('accepts every wizard field', () => {

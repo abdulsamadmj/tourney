@@ -15,6 +15,7 @@ const OG_CRON = '*/30 * * * *';
 import { AUDIT_RETENTION_DAYS } from './platform/audit';
 import * as auction from './routes/auction';
 import * as auth from './routes/auth';
+import * as badminton from './routes/badminton';
 import * as captains from './routes/captains';
 import * as duplicate from './routes/duplicate';
 import * as funding from './routes/funding';
@@ -238,6 +239,10 @@ route('GET', '/api/tournaments/:id/referees', referee.listReferees);
 route('POST', '/api/tournaments/:id/referees', referee.createReferee);
 route('POST', '/api/tournaments/:id/referees/:userId/link', referee.refereeLink);
 route('DELETE', '/api/tournaments/:id/referees/:userId', referee.revokeReferee);
+// Badminton: rally scoring, draw, rounds (docs/design/BADMINTON.md, worker/routes/badminton.ts)
+route('POST', '/api/matches/:id/badminton', badminton.action);
+route('POST', '/api/tournaments/:id/badminton/draw', badminton.draw);
+route('POST', '/api/tournaments/:id/badminton/advance', badminton.advance);
 
 /**
  * Cookie auth + same-origin app: refuse state-changing requests from other sites.

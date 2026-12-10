@@ -1,3 +1,5 @@
+import { BadmintonDrawsPage } from '@/features/badminton/BadmintonDraws';
+import { featuresOf } from '@/lib/sport/sport';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useTournament } from '@/features/tournament/TournamentContext';
@@ -24,7 +26,8 @@ function byGroupName(rows: StandingsRow[]): { name: string | null; rows: Standin
  * Standings: one table per group (qualifying places marked) and the knockout bracket from the match
  * graph; a league is one table. Before the group draw it says the groups are drawn live.
  */
-export const StandingsPage: React.FC = () => {
+/** StandingsPage of a football tournament (badminton: BadmintonDrawsPage). */
+const FootballStandingsPage: React.FC = () => {
   const location = useLocation();
   const { tournament, settings, path } = useTournament();
   const inAdmin = location.pathname.startsWith(path('/admin'));
@@ -145,4 +148,10 @@ export const StandingsPage: React.FC = () => {
       </Stagger>
     </div>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const StandingsPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonDrawsPage /> : <FootballStandingsPage />;
 };

@@ -6,6 +6,7 @@ import { useAuth } from '@/features/authentication/AuthContext';
 import { ThemeSwitcher, useCanPickTheme } from '@/theme/ThemeSwitcher';
 import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useTournamentState } from './useTournamentState';
+import { featuresOf, wordsOf } from '@/lib/sport/sport';
 
 export const PUBLIC_LINKS = [
   { label: 'Overview', path: '/' },
@@ -15,6 +16,22 @@ export const PUBLIC_LINKS = [
   { label: 'Teams', path: '/teams' },
   { label: 'Stats', path: '/stats' },
 ] as const;
+
+/**
+ * The public links of a tournament: badminton (knockout only, categories) has its draws instead of
+ * the standings, and entries instead of teams.
+ */
+export function publicLinks(t: { sport?: string | null } | null | undefined): readonly { label: string; path: string }[] {
+  if (!featuresOf(t).categories) return PUBLIC_LINKS;
+  return [
+    { label: 'Overview', path: '/' },
+    { label: 'Live', path: '/live' },
+    { label: 'Fixtures', path: '/fixtures' },
+    { label: 'Draws', path: '/draws' },
+    { label: wordsOf(t).teams, path: '/teams' },
+    { label: 'Stats', path: '/stats' },
+  ];
+}
 
 /** Links to the current tournament's home inside /t/:slug, else to the platform landing page. */
 export const Wordmark: React.FC<{ className?: string }> = ({ className = '' }) => {
@@ -46,7 +63,7 @@ export const Navbar: React.FC = () => {
   };
 
   // Outside /t/:slug (landing, dashboard, login) the navbar has no tournament links.
-  const links = tournament ? PUBLIC_LINKS : [];
+  const links = tournament ? publicLinks(tournament.tournament) : [];
   const role = tournament?.viewer.role ?? null;
   const portal = tournament
     ? tournament.isManager

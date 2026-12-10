@@ -40,6 +40,8 @@ export interface Tournament {
   /** Set when the platform admin disabled the tournament (D1 only, migration 0006). */
   disabled_at?: string | null;
   disabled_reason?: string | null;
+  /** Migration 0022 (src/lib/sport/sport.ts): 'football' (default) or 'badminton'. Absent = football. */
+  sport?: 'football' | 'badminton';
   created_at: string;
   updated_at: string;
 }
@@ -119,6 +121,8 @@ export interface Team {
   /** Derived, never stored: the squad player with `is_captain`, or null. Older backends omit it. */
   captain_player_id?: string | null;
   status: 'active' | 'inactive' | 'disqualified';
+  /** Migration 0022: badminton, the entry's category id (src/lib/sport/badminton.ts). */
+  category?: string | null;
   created_at: string;
   updated_at: string;
   captain?: Profile;
@@ -357,6 +361,9 @@ export interface Match {
   clock_period_minutes?: number | null;
   live_phase?: 'playing' | 'break' | null;
   live_at?: string | null;
+  /** Migration 0022 (src/lib/sport/badminton.ts): badminton category and rally score (BadmintonScore). */
+  category?: string | null;
+  score_detail?: unknown;
   created_at: string;
   updated_at: string;
   home_team?: Team;

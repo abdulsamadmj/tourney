@@ -5,6 +5,7 @@
 import type { Lineup, LiveMatch, LiveStatus, MatchPeriod } from './contract';
 import { baseMinute, periodMinutes, type ClockConfig, type LiveState } from './clock';
 import { sortEvents, toRecord, type StoredEvent } from './events';
+import { parseScore } from '../sport/badminton';
 
 /** Matches finished less than this long ago stay in the live list (the full-time card). */
 export const RECENT_END_MS = 10 * 60_000;
@@ -35,6 +36,9 @@ export interface LiveMatchSource {
   clock_period_minutes?: number | null;
   live_phase?: string | null;
   live_at?: string | null;
+  /** Badminton (0022): category, and the rally score (JSON or decoded). */
+  category?: string | null;
+  score_detail?: unknown;
 }
 
 export const isKnockout = (m: Pick<LiveMatchSource, 'is_knockout' | 'stage'>) => !!m.is_knockout || (!!m.stage && m.stage !== 'group');
@@ -119,6 +123,7 @@ export function buildLiveMatch(
     live_at: m.live_at ?? null,
     ended_at: m.status === 'completed' ? m.completed_at ?? null : null,
     winner_team_id: m.winner_team_id ?? null,
+    ...(m.score_detail != null ? { category: m.category ?? null, badminton: parseScore(m.score_detail) } : m.category ? { category: m.category } : {}),
   };
 }
 

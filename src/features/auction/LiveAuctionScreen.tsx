@@ -29,6 +29,8 @@ import { useTournamentLive } from '@/features/tournament/live/useTournamentLive'
 import { isTournamentScreenStage } from '@/features/tournament/live/visuals';
 import { TournamentLiveScreen } from './TournamentLiveScreen';
 import { StageWatchingPill } from './live/WatchingCount';
+import { featuresOf } from '@/lib/sport/sport';
+import { BadmintonLiveScreen } from '@/features/matchday/live/badminton/BadmintonLiveScreen';
 
 /** Touch devices only (canVibrate checks `(pointer: coarse)`): light pulses on bids and sales. */
 function usePublicHaptics(events: AuctionEvent[]) {
@@ -209,13 +211,17 @@ export const LiveAuctionStage: React.FC<LiveAuctionStageProps> = ({ live, narrat
  */
 export const LiveAuctionScreen: React.FC = () => {
   const live = useLiveAuction();
-  const tournamentId = useOptionalTournament()?.tournament.id;
+  const current = useOptionalTournament()?.tournament;
+  const tournamentId = current?.id;
   const tournament = useTournamentLive(tournamentId);
   const stage = tournament.flow?.stage ?? 'setup';
   // Until the tournament's stage is known the auction stage shows its loader (never a flash of the
   // auction floor before the draw).
   const waiting = !live.loading && tournament.loading;
   const auctionLive = useMemo(() => (waiting ? { ...live, loading: true } : live), [live, waiting]);
+  // A sport without an auction (badminton: src/lib/sport/sport.ts) has its own big screen, whatever
+  // the flow's stage: courts, rally scores and category draws.
+  if (current && featuresOf(current).categories && !live.loading && !tournament.loading) return <BadmintonLiveScreen live={live} tournament={tournament} />;
   if (!live.loading && !tournament.loading && isTournamentScreenStage(stage)) return <TournamentLiveScreen live={live} tournament={tournament} />;
   return <LiveAuctionStage live={auctionLive} />;
 };

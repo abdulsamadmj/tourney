@@ -10,7 +10,9 @@ import { ArrowRight, Camera, CalendarClock, MapPin, Trophy } from 'lucide-react'
 import { POSITION_LABELS, LiveIndicator } from '@/components/ui/Badge';
 import { Crest, inkOn } from '@/components/ui/Crest';
 import { Reveal, Stagger } from '@/components/ui/Reveal';
-import { useTournamentPath } from '@/features/tournament/TournamentContext';
+import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
+import { featuresOf } from '@/lib/sport/sport';
+import { BadmintonProfileView } from '@/features/badminton/BadmintonPlayer';
 import type { PlayerStats } from '@/lib/matchday/contract';
 import { describeLine, leaderboard, nextMatchFor, playerMatchLines, rankOf, recentResultsFor, resultFor, type StatsEvent } from '@/lib/matchday/stats';
 import type { Match, Player, Team, TeamMember } from '@/types/database.types';
@@ -41,7 +43,9 @@ export const PlayerHeroCard: React.FC<{
   /** Shown above the name, e.g. "Your player card". */
   eyebrow?: string;
   onChangePhoto?: () => void;
-}> = ({ player, team, member, eyebrow, onChangePhoto }) => {
+  /** Replaces the shirt number and position (badminton: the player's categories). */
+  meta?: React.ReactNode;
+}> = ({ player, team, member, eyebrow, onChangePhoto, meta }) => {
   const number = member?.jersey_number ?? player.player_number ?? null;
   const band = team?.primary_color ?? 'var(--accent)';
   const ink = team?.primary_color ? inkOn(team.primary_color) : 'var(--accent-ink)';
@@ -94,6 +98,9 @@ export const PlayerHeroCard: React.FC<{
         ) : (
           <span className="text-sm text-muted">Not in a squad yet</span>
         )}
+        {meta !== undefined ? (
+          <span className="flex items-center gap-4 ml-auto">{meta}</span>
+        ) : (
         <span className="flex items-center gap-4 ml-auto">
           {number != null && (
             <span className="flex items-baseline gap-1.5" data-testid="player-number">
@@ -106,6 +113,7 @@ export const PlayerHeroCard: React.FC<{
             <span className="font-semibold text-sm text-ink">{POSITION_LABELS[player.position] ?? player.position}</span>
           </span>
         </span>
+        )}
       </div>
     </section>
   );
@@ -393,6 +401,14 @@ export const PlayerProfileView: React.FC<{
   onChangePhoto?: () => void;
   eyebrow?: string;
 }> = ({ player, team, member, stats, matches, playerById, teamById, isMe, onChangePhoto, eyebrow }) => {
+  const t = useOptionalTournament();
+  if (featuresOf(t?.tournament).categories) {
+    return <BadmintonProfileView player={player} team={team} member={member} matches={matches} teams={[...teamById.values()]} teamById={teamById} onChangePhoto={onChangePhoto} eyebrow={eyebrow} />;
+  }
+  return <FootballProfileView player={player} team={team} member={member} stats={stats} matches={matches} playerById={playerById} teamById={teamById} isMe={isMe} onChangePhoto={onChangePhoto} eyebrow={eyebrow} />;
+};
+
+const FootballProfileView: React.FC<React.ComponentProps<typeof PlayerProfileView>> = ({ player, team, member, stats, matches, playerById, teamById, isMe, onChangePhoto, eyebrow }) => {
   const mine = stats.find(s => s.player_id === player.id) ?? null;
   const showStarts = (mine?.starts ?? 0) > 0;
   return (

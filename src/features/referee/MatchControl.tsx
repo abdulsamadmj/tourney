@@ -10,6 +10,8 @@ import { shootoutTally } from '@/lib/matchday/events';
 import { liveApi } from '@/lib/matchday/liveApi';
 import type { BoardTeam, EventBody } from '@/lib/matchday/refereeTypes';
 import { useMatchClock } from '@/lib/matchday/useLiveMatches';
+import type { BadmintonSettings } from '@/lib/sport/badminton';
+import { BadmintonControl } from './BadmintonControl';
 import { PlayerPicker, pickerGroups } from './PlayerPicker';
 import { MinuteStepper, Sheet } from './Sheet';
 import { ASKS_PLAYER, QUICK_KINDS, actionLabel, kindLabel, periodLabel, stageName } from './labels';
@@ -43,13 +45,22 @@ const KIND_TONE: Partial<Record<MatchEventKind, string>> = {
   red_card: 'bg-bad text-bg',
 };
 
-export const MatchControl: React.FC<{
+type MatchControlProps = {
   match: LiveMatch;
   teams: Map<string, BoardTeam>;
   backTo: string;
   onLive: (live: LiveMatch | null) => void;
   onReload: () => void;
-}> = ({ match, teams, backTo, onLive, onReload }) => {
+};
+
+/**
+ * One match in the referee console: the football clock and events, or (a sport scored rally by
+ * rally, featuresOf(...).clock false) the badminton scorer.
+ */
+export const MatchControl: React.FC<MatchControlProps & { badminton?: BadmintonSettings | null; allMatches?: LiveMatch[] }> = ({ badminton, allMatches, ...props }) =>
+  badminton ? <BadmintonControl {...props} settings={badminton} allMatches={allMatches ?? [props.match]} /> : <FootballControl {...props} />;
+
+const FootballControl: React.FC<MatchControlProps> = ({ match, teams, backTo, onLive, onReload }) => {
   const toast = useToast();
   const reading = useMatchClock(match.clock, true);
   const [busy, setBusy] = useState<string | null>(null);

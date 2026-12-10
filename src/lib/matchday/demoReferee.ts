@@ -9,11 +9,42 @@ import type { Lineup, LiveMatch } from './contract';
 import { lineupForSquad } from './lineup';
 import { SCORE_KINDS, inputOf, parseEventInput, scoreDelta, storedTeam, toRecord, type EventInput, type Sides } from './events';
 import { buildLiveMatch, isKnockout, isListedLive, liveColumns, liveStateOf, sortLiveMatches } from './live';
-import type { EventBody, EventResult, LiveActionResult, MatchControlRole, RefereeBoard, RefereeLink, RefereeSummary } from './refereeTypes';
+import type {
+  BadmintonActionBody,
+  BadmintonActionResult,
+  BadmintonDrawResult,
+  EventBody,
+  EventResult,
+  LiveActionResult,
+  MatchControlRole,
+  RefereeBoard,
+  RefereeLink,
+  RefereeSummary,
+} from './refereeTypes';
+import type { TournamentFlow } from '../tournament/format/contract';
+import { cryptoRng } from '../tournament/format/rng';
+import { badmintonSettings, categoryOf } from '../sport/badminton';
+import { isBadmintonAction, planBadmintonAction, type PlannedEvent } from '../sport/badmintonMatch';
+import {
+  championsOf,
+  laterRoundExists,
+  planDraw,
+  planProgress,
+  roundOf,
+  shuffled,
+  withChampion,
+  type BadmintonProgressResult,
+  type PlannedMatch,
+} from '../sport/badmintonProgress';
+import { sportOf } from '../sport/sport';
 
 /** The parts of a demo store slice this module reads and writes. */
 export interface DemoMatchSlice {
-  tournament: { id: string; slug: string };
+  tournament: { id: string; slug: string; sport?: string | null };
+  /** Badminton: extra_settings.badminton (categories, courts, champions). */
+  settings?: { extra_settings?: unknown };
+  /** Tournament flow (badminton: knockout, then completed when every category has a champion). */
+  flow?: TournamentFlow | null;
   teams: Team[];
   players: Player[];
   teamMembers: TeamMember[];
@@ -144,6 +175,99 @@ export function createDemoMatchday<S extends DemoMatchSlice>(deps: DemoMatchdayD
 
   const scoreLocked = (m: Match) => {
     if (m.status === 'completed') throw deps.error(409, 'match_completed', 'This match is over. Reopen it to change the score.');
+  };
+
+  // ---- badminton helpers
+
+  const badmintonCategoryOf = (s: S, category: string) => {
+    if (sportOf(s.tournament) !== 'badminton') throw deps.error(400, 'not_badminton', 'This tournament is not a badminton tournament.');
+    const cat = categoryOf(badmintonSettings(s.settings?.extra_settings), category);
+    if (!cat) throw deps.error(400, 'unknown_category', `Unknown category ${category}.`);
+    return cat;
+  };
+
+  const badmintonEvent = (s: S, m: Match, e: PlannedEvent, now: string): MatchEvent => ({
+    id: deps.newId('me'),
+    match_id: m.id,
+    team_id: e.team_id,
+    player_id: null,
+    assist_player_id: null,
+    player_in_id: null,
+    event_type: e.event_type,
+    period: e.period,
+    minute: e.minute,
+    description: e.note,
+    note: e.note,
+    data: e.data,
+    created_by: null,
+    created_at: now,
+    team: s.teams.find(t => t.id === e.team_id),
+  });
+
+  const plannedMatch = (s: S, pm: PlannedMatch, now: string): Match => ({
+    id: deps.newId('m'),
+    tournament_id: s.tournament.id,
+    group_id: null,
+    home_team_id: pm.home_team_id,
+    away_team_id: pm.away_team_id,
+    stage: pm.stage,
+    match_number: pm.match_number,
+    scheduled_at: pm.scheduled_at,
+    status: pm.status,
+    venue: pm.venue ?? '',
+    home_score: 0,
+    away_score: 0,
+    winner_team_id: pm.winner_team_id,
+    is_knockout: true,
+    next_match_id: null,
+    next_match_slot: null,
+    code: pm.code,
+    round: pm.round,
+    current_minute: 0,
+    started_at: null,
+    completed_at: pm.status === 'completed' ? now : null,
+    category: pm.category,
+    score_detail: null,
+    created_at: now,
+    updated_at: now,
+    home_team: s.teams.find(t => t.id === pm.home_team_id),
+    away_team: pm.away_team_id ? s.teams.find(t => t.id === pm.away_team_id) : undefined,
+    winner_team: pm.winner_team_id ? s.teams.find(t => t.id === pm.winner_team_id) : undefined,
+  });
+
+  const newFlow = (s: S, stage: TournamentFlow['stage'], now: string, celebrate: string | null): TournamentFlow => ({
+    ...(s.flow ?? { tournament_id: s.tournament.id, draw_state: null }),
+    stage,
+    updated_at: now,
+    celebrate_at: celebrate,
+  });
+
+  const flowKnockout = (s: S, now: string) => {
+    if (s.flow?.stage !== 'knockout') s.flow = newFlow(s, 'knockout', now, null);
+  };
+
+  const setChampion = (s: S, category: string, teamId: string | null) => {
+    if (s.settings) s.settings.extra_settings = withChampion(s.settings.extra_settings, category, teamId);
+  };
+
+  /** The demo's progressCategory (worker/sport/badmintonFlow.ts). */
+  const progressDemo = (s: S, category: string, now: string): BadmintonProgressResult => {
+    const settings = badmintonSettings(s.settings?.extra_settings);
+    const plan = planProgress(s.matches, settings, category);
+    const out: BadmintonProgressResult = { category };
+    if (plan.kind === 'next') {
+      for (const pm of plan.matches) if (!s.matches.some(x => x.code === pm.code)) s.matches.push(plannedMatch(s, pm, now));
+      flowKnockout(s, now);
+      out.next_round = { round: plan.round, codes: plan.matches.map(x => x.code), lucky: plan.lucky };
+    } else if (plan.kind === 'champion') {
+      setChampion(s, category, plan.team_id);
+      out.champion = plan.team_id;
+      if (championsOf(s.matches, settings).complete) {
+        if (s.flow?.stage !== 'completed') s.flow = newFlow(s, 'completed', now, now);
+        out.completed = true;
+      }
+    }
+    return out;
   };
 
   return {
@@ -353,6 +477,73 @@ export function createDemoMatchday<S extends DemoMatchSlice>(deps: DemoMatchdayD
       m.updated_at = new Date().toISOString();
       deps.save(s);
       return { success: true, live: live(s, m) };
+    },
+
+    // ---- badminton (worker/routes/badminton.ts: the same planners, src/lib/sport)
+
+    /** POST /api/matches/:id/badminton */
+    badminton(matchId: string, body: BadmintonActionBody): BadmintonActionResult {
+      const s = deps.sliceWithMatch(matchId);
+      const m = findMatch(s, matchId);
+      control(s);
+      if (sportOf(s.tournament) !== 'badminton') throw deps.error(400, 'not_badminton', 'This tournament is not a badminton tournament.');
+      if (!isBadmintonAction(body?.action)) throw deps.error(400, 'bad_request', 'action must be one of start, rally, undo, retire, reopen');
+      const settings = badmintonSettings(s.settings?.extra_settings);
+      const reopening = m.status === 'completed' && (body.action === 'undo' || body.action === 'reopen');
+      const now = new Date().toISOString();
+      const r = planBadmintonAction(
+        m,
+        { action: body.action, side: body.side ?? null, first_server: body.first_server ?? null, seq: body.seq ?? null },
+        { rules: categoryOf(settings, m.category)?.rules ?? null, now, nextRoundDrawn: reopening && laterRoundExists(s.matches, m.category, roundOf(m)) },
+      );
+      if (!r.ok) throw deps.error(r.error.status, r.error.code, r.error.message);
+      const { score_detail, ...cols } = r.plan.set;
+      Object.assign(m, cols, score_detail !== undefined ? { score_detail: score_detail === null ? null : JSON.parse(score_detail) } : {});
+      m.winner_team = m.winner_team_id ? s.teams.find(t => t.id === m.winner_team_id) : undefined;
+      const games = new Set(r.plan.deleteGames);
+      s.matchEvents = s.matchEvents.filter(
+        e =>
+          e.match_id !== m.id ||
+          !((r.plan.deleteFullTime && e.event_type === 'full_time') || (e.event_type === 'custom' && e.data?.badminton === 'game' && games.has(Number(e.data?.game)))),
+      );
+      for (const e of r.plan.add) s.matchEvents.push(badmintonEvent(s, m, e, now));
+      m.updated_at = now;
+      let progress: BadmintonProgressResult | undefined;
+      if (m.category && r.plan.finished) progress = progressDemo(s, m.category, now);
+      if (m.category && r.plan.reopened) {
+        setChampion(s, m.category, null);
+        if (s.flow?.stage === 'completed') s.flow = { ...s.flow, stage: 'knockout', updated_at: now };
+      }
+      deps.save(s);
+      return { success: true, action: body.action, live: live(s, m), ...(progress ? { progress } : {}) };
+    },
+
+    /** POST /api/tournaments/:id/badminton/draw */
+    badmintonDraw(tournamentId: string, category: string, order: 'as_entered' | 'shuffle' = 'as_entered'): BadmintonDrawResult {
+      const s = deps.slice(tournamentId);
+      if (deps.role(s.tournament.id) !== 'admin') throw deps.error(403, 'forbidden', 'You do not manage this tournament.');
+      const cat = badmintonCategoryOf(s, category);
+      const entries = s.teams
+        .filter(t => t.category === cat.id && t.status === 'active')
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(t => t.id);
+      const plan = planDraw(order === 'shuffle' ? shuffled(entries, cryptoRng) : entries, cat, badmintonSettings(s.settings?.extra_settings), s.matches);
+      if (!plan.ok) throw deps.error(plan.status, plan.code, plan.message);
+      const now = new Date().toISOString();
+      for (const pm of plan.matches) s.matches.push(plannedMatch(s, pm, now));
+      flowKnockout(s, now);
+      deps.save(s);
+      return { success: true, category: cat.id, matches: s.matches.filter(m => m.category === cat.id).sort((a, b) => a.match_number - b.match_number) };
+    },
+
+    /** POST /api/tournaments/:id/badminton/advance */
+    badmintonAdvance(tournamentId: string, category: string): { success: boolean; progress: BadmintonProgressResult } {
+      const s = deps.slice(tournamentId);
+      if (deps.role(s.tournament.id) !== 'admin') throw deps.error(403, 'forbidden', 'You do not manage this tournament.');
+      const cat = badmintonCategoryOf(s, category);
+      const progress = progressDemo(s, cat.id, new Date().toISOString());
+      deps.save(s);
+      return { success: true, progress };
     },
 
     // ---- referee links (demo: a link that opens the console as the demo referee)

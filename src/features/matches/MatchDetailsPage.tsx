@@ -1,3 +1,6 @@
+import { BadmintonMatchPage } from '@/features/badminton/BadmintonMatch';
+import { featuresOf } from '@/lib/sport/sport';
+import { useTournament } from '@/features/tournament/TournamentContext';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -58,7 +61,8 @@ const Roster: React.FC<{ team?: Team; members: TeamMember[]; placeholder: string
   </Panel>
 );
 
-export const MatchDetailsPage: React.FC = () => {
+/** MatchDetailsPage of a football tournament (badminton: BadmintonMatchPage). */
+const FootballMatchDetailsPage: React.FC = () => {
   const path = useTournamentPath();
   const { matchId } = useParams<{ matchId: string }>();
   const [match, setMatch] = useState<FormatMatch | null>(null);
@@ -201,4 +205,10 @@ export const MatchDetailsPage: React.FC = () => {
       </Reveal>
     </Stagger>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const MatchDetailsPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonMatchPage /> : <FootballMatchDetailsPage />;
 };

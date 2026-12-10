@@ -1,3 +1,6 @@
+import { BadmintonHomePage } from '@/features/badminton/BadmintonHome';
+import { featuresOf } from '@/lib/sport/sport';
+import { useTournament } from '@/features/tournament/TournamentContext';
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -294,7 +297,8 @@ const FixtureGroup: React.FC<{ title: string; matches: Match[] }> = ({ title, ma
 
 /* -------------------------------------------------------------------- page */
 
-export const HomePage: React.FC = () => {
+/** HomePage of a football tournament (badminton: BadmintonHomePage). */
+const FootballHomePage: React.FC = () => {
   const path = useTournamentPath();
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
@@ -429,4 +433,10 @@ export const HomePage: React.FC = () => {
       </Reveal>
     </Stagger>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const HomePage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonHomePage /> : <FootballHomePage />;
 };

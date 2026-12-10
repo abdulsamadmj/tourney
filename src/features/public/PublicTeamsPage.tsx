@@ -1,3 +1,6 @@
+import { BadmintonEntriesPage } from '@/features/badminton/BadmintonEntries';
+import { featuresOf } from '@/lib/sport/sport';
+import { useTournament } from '@/features/tournament/TournamentContext';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
@@ -15,7 +18,8 @@ import { teamHasCaptain } from '@/lib/teamCaptain';
 import { CaptainBadge } from '@/components/ui/CaptainBadge';
 import { isTeamCaptain } from '@/lib/teamCaptain';
 
-export const PublicTeamsPage: React.FC = () => {
+/** PublicTeamsPage of a football tournament (badminton: BadmintonEntriesPage). */
+const FootballPublicTeamsPage: React.FC = () => {
   const path = useTournamentPath();
   const [teams, setTeams] = useState<Team[]>([]);
   const [settings, setSettings] = useState<TournamentSettings | null>(null);
@@ -102,4 +106,10 @@ export const PublicTeamsPage: React.FC = () => {
       </Stagger>
     </div>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const PublicTeamsPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonEntriesPage /> : <FootballPublicTeamsPage />;
 };

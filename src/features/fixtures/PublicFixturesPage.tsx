@@ -1,3 +1,5 @@
+import { BadmintonFixturesPage } from '@/features/badminton/BadmintonFixtures';
+import { featuresOf } from '@/lib/sport/sport';
 import React, { useEffect, useMemo, useState } from 'react';
 import { dataService } from '@/lib/supabase/dataService';
 import { PageHeader } from '@/components/ui/PageHeader';
@@ -17,7 +19,8 @@ const FILTERS: { id: Filter; label: string }[] = [
   { id: 'completed', label: 'Results' },
 ];
 
-export const PublicFixturesPage: React.FC = () => {
+/** PublicFixturesPage of a football tournament (badminton: BadmintonFixturesPage). */
+const FootballPublicFixturesPage: React.FC = () => {
   const { tournament, settings } = useTournament();
   const live = useTournamentLive(tournament.id);
   const format = resolveFormat(live, settings);
@@ -105,4 +108,10 @@ export const PublicFixturesPage: React.FC = () => {
       </Stagger>
     </div>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const PublicFixturesPage: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonFixturesPage /> : <FootballPublicFixturesPage />;
 };

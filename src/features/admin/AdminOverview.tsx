@@ -1,3 +1,5 @@
+import { BadmintonAdminOverview } from '@/features/badminton/BadmintonAdmin';
+import { featuresOf } from '@/lib/sport/sport';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { tPath } from '@/lib/tournament/paths';
@@ -22,7 +24,8 @@ import { MatchStatusBadge } from '@/components/ui/Badge';
 import { monogram, walletLeft, memberCount } from '@/features/auction/live/teamIdentity';
 import { inkOn } from '@/components/ui/Crest';
 
-export const AdminOverview: React.FC = () => {
+/** AdminOverview of a football tournament (badminton: BadmintonAdminOverview). */
+const FootballAdminOverview: React.FC = () => {
   const { success, error } = useToast();
   const { path, slug } = useTournament();
   const { isDemoMode, config, refresh } = useAuth();
@@ -384,4 +387,10 @@ export const AdminOverview: React.FC = () => {
       </section>
     </div>
   );
+};
+
+/** Sport switch (src/lib/sport): badminton tournaments get their own page. */
+export const AdminOverview: React.FC = () => {
+  const { tournament } = useTournament();
+  return featuresOf(tournament).categories ? <BadmintonAdminOverview /> : <FootballAdminOverview />;
 };

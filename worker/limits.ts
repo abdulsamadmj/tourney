@@ -37,6 +37,8 @@ export const MEMBER_INVITE_TTL_DAYS = 7;
 
 // ---------------------------------------------------------------- content
 export const MAX_TEAMS_PER_TOURNAMENT = APP_LIMITS.teams_per_tournament;
+/** Badminton entries (teams of one or two players): this cap instead of MAX_TEAMS_PER_TOURNAMENT. */
+export { BADMINTON_ENTRIES_MAX } from '../src/lib/tournament/limits';
 export const MAX_PLAYERS_PER_TOURNAMENT = APP_LIMITS.players_per_tournament;
 export const MAX_MEDIA_BYTES_PER_TOURNAMENT = 100 * MB;
 export const MAX_MEDIA_OBJECTS_PER_TOURNAMENT = 600;

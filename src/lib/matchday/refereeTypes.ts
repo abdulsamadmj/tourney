@@ -4,6 +4,10 @@
  */
 import type { ClockConfig, LiveAction } from './clock';
 import type { LiveMatch, MatchEventRecord } from './contract';
+import type { Match } from '../../types/database.types';
+import type { Side } from '../sport/badminton';
+import type { BadmintonAction } from '../sport/badmintonMatch';
+import type { BadmintonProgressResult } from '../sport/badmintonProgress';
 
 export type MatchControlRole = 'admin' | 'referee';
 
@@ -84,4 +88,30 @@ export interface RefereeLink {
   label: string;
   url: string;
   expires_at: string;
+}
+
+/** POST /api/matches/:id/badminton (worker/routes/badminton.ts). */
+export interface BadmintonActionBody {
+  action: BadmintonAction;
+  /** rally: who won it; retire: who retires. */
+  side?: Side;
+  /** start: who serves first (the toss). */
+  first_server?: Side;
+  /** rally / undo: the rallies the client's score had (totalRallies); a mismatch is 409 stale_score. */
+  seq?: number;
+}
+
+export interface BadmintonActionResult {
+  success: boolean;
+  action: BadmintonAction;
+  live: LiveMatch | null;
+  /** A finished match: the next round drawn, the champion, the tournament completed. */
+  progress?: BadmintonProgressResult;
+}
+
+/** POST /api/tournaments/:id/badminton/draw. */
+export interface BadmintonDrawResult {
+  success: boolean;
+  category: string;
+  matches: Match[];
 }
