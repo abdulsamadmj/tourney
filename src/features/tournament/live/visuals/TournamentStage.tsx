@@ -8,6 +8,7 @@ import { useTournamentVisuals } from './useTournamentVisuals';
 import { detectNewDrawPicks, drawPickKey, isGroupPick, rewindDraw, type AnyDrawPick } from './model';
 import { inViewport } from './DrawReveal';
 import { useFixturesRevealCue } from './FixturesRevealCue';
+import { CLIP } from '@/features/matchday/live/clip';
 import { emitNarration } from '@/lib/announcer/matchNarration';
 import { fixturesNarration } from '@/lib/announcer/useMatchNarration';
 import type { TeamsById } from './shared';
@@ -89,7 +90,8 @@ const NO_SQUADS: Record<string, RoadSquadPlayer[]> = {};
 export function useCelebration(stage: string, celebrateAt: string | null | undefined): { startedAt: number | null; done: () => void } {
   const at = stage === 'completed' && celebrateAt ? Date.parse(celebrateAt) : NaN;
   const [doneFor, setDoneFor] = useState<number | null>(null);
-  const live = Number.isFinite(at) && doneFor !== at && stageNow() - at < ROAD_MAX_MS;
+  // Clip mode (the WhatsApp recorder) shows the champions board, never the long road.
+  const live = !CLIP && Number.isFinite(at) && doneFor !== at && stageNow() - at < ROAD_MAX_MS;
   return { startedAt: live ? at : null, done: () => setDoneFor(Number.isFinite(at) ? at : null) };
 }
 

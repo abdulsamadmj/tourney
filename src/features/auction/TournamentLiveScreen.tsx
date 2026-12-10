@@ -17,6 +17,29 @@ import { useBadgePreload, useKiosk, usePrefersReducedMotion, useStageSize, type 
 import { roundsVariantOf } from './live/useStageSize';
 import { useDeployReload } from './rounds';
 import { useChromeActive } from './LiveAuctionScreen';
+import { CLIP, clipState, useClipGo } from '@/features/matchday/live/clip';
+
+/** Champions clip: how long the board is recorded (ms). */
+const CHAMPIONS_CLIP_MS = 8000;
+
+/**
+ * Clip mode, a stage clip (clip.ts): ready once the tournament has loaded; the stage mounts on the
+ * recorder's go (so its entrance plays in the recording). The knockout reveal reports its own end;
+ * the champions board is recorded for a fixed time.
+ */
+function useStageClip(loading: boolean): { show: boolean } {
+  const go = useClipGo();
+  const stageClip = CLIP?.type === 'stage' ? CLIP : null;
+  React.useEffect(() => {
+    if (!stageClip || loading) return;
+    if (go === null) return clipState({ state: 'ready' });
+    clipState({ state: 'playing', startedAt: go, kind: `stage:${stageClip.stage}`, impactMs: 0, cues: [] });
+    if (stageClip.stage !== 'completed') return;
+    const t = window.setTimeout(() => clipState({ state: 'done', endMs: CHAMPIONS_CLIP_MS }), CHAMPIONS_CLIP_MS);
+    return () => window.clearTimeout(t);
+  }, [stageClip, loading, go]);
+  return { show: !stageClip || go !== null };
+}
 
 /**
  * The tournament dashboard after the auction (big screen, `/t/:slug/live`): the live draws, the
@@ -48,6 +71,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
+  const clip = useStageClip(tournament.loading);
 
   return (
     <div
@@ -55,9 +79,9 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
       data-screen="tournament-live"
       data-stage={tournament.flow?.stage ?? 'setup'}
     >
-      <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} liveMatches={liveMatches} players={players} />
+      {clip.show && <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} liveMatches={liveMatches} players={players} />}
 
-      {!kiosk && (
+      {CLIP ? null : !kiosk && (
         <Link
           to={path()}
           className="absolute top-0 left-0 z-[70] px-2 py-1 text-[10px] font-mono text-muted opacity-0 hover:opacity-100 focus-visible:opacity-100 hover:text-ink bg-bg"
@@ -66,7 +90,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
           ← home
         </Link>
       )}
-      {kiosk ? (
+      {CLIP ? null : kiosk ? (
         <SoundUnlockHint />
       ) : (
         <div
@@ -78,7 +102,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
           <SoundToggle size={phone ? 44 : 26} />
         </div>
       )}
-      <StageWatchingPill phone={phone} />
+      {!CLIP && <StageWatchingPill phone={phone} />}
       {PUBLIC_DEMO && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"

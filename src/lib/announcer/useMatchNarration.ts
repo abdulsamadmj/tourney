@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { claimOnce } from '@/lib/sfx/once';
 import type { LiveMatch } from '@/lib/matchday/contract';
 import type { MatchAnnouncerFlavour, TournamentLive, TournamentStage } from '@/lib/tournament/format/contract';
@@ -7,7 +7,10 @@ import { firstRoundWord, podiumOf } from '@/features/tournament/live/visuals/mod
 import { announcerEngine } from './engine';
 import type { AnnouncerContext } from './prefs';
 import type { Line } from './script';
-import { RecentPicker, resolveMatchScript, scoreCtx, type MatchScript } from './matchScript';
+import { MATCH_SPEED, RecentPicker, resolveMatchScript, scoreCtx, spellDigits, type MatchScript } from './matchScript';
+import { splitParts } from './script';
+import { stageLabel } from '@/features/matchday/live/model';
+import { CLIP, clipState, useClipGo } from '@/features/matchday/live/clip';
 import { emitNarration, narrationFor, onNarration, type NarrationNames, type TournamentNarration } from './matchNarration';
 
 export interface UseMatchNarrationOptions {
@@ -49,6 +52,24 @@ export function fixturesNarration(
 /** Delays so a stage line lands with its screen (the board settles first). */
 const STAGE_DELAY_MS = 900;
 
+/**
+ * How long a match-day line may wait for its neural clip. A moment stays on screen for seconds, so
+ * a line that is still rendering (a long sentence, the first clip after the voice loads) is worth
+ * waiting for; the auction's 1.5s would drop it in silence when the browser fallback is off.
+ */
+export const MATCH_LINE_WAIT_MS = 4500;
+
+type PrefetchMatch = { code: string | null; status: string; home_team_id: string | null; away_team_id: string | null; scheduled_at: string | null; venue: string | null };
+
+/**
+ * The next match to kick off: the earliest scheduled one with both teams (null: none). Its
+ * kick-off lines are rendered ahead, so the first words of a match never wait. Pure.
+ */
+export function nextKickoff<M extends PrefetchMatch>(matches: M[]): M | null {
+  const at = (m: M) => Date.parse(m.scheduled_at ?? '') || Infinity;
+  return [...matches].filter(m => m.status === 'scheduled' && m.home_team_id && m.away_team_id).sort((a, b) => at(a) - at(b))[0] ?? null;
+}
+
 
 /**
  * The match-day narrator. Mount ONCE per page (TournamentLiveScreen, the captain phone): speaks every
@@ -68,7 +89,8 @@ export function useMatchNarration(o: UseMatchNarrationOptions): void {
   const scriptRef = useRef(script);
   scriptRef.current = script;
 
-  useEffect(() => engine.attach(ctx), [engine, ctx]);
+  // Clip mode (the WhatsApp recorder): nothing is spoken; the line goes to the recorder instead.
+  useEffect(() => (CLIP ? undefined : engine.attach(ctx)), [engine, ctx]);
   const rate = o.voice?.rate;
   const pitch = o.voice?.pitch;
   useEffect(() => {
@@ -80,8 +102,12 @@ export function useMatchNarration(o: UseMatchNarrationOptions): void {
     () =>
       onNarration(m => {
         const planned = narrationFor(m, scriptRef.current, picker, names.current);
+        if (CLIP) {
+          if (planned) clipState({ narration: { text: planned.line.text, delayMs: planned.delayMs ?? 0 } });
+          return;
+        }
         if (!planned || !claimOnce(`narr:${planned.key}`, 10 * 60_000)) return;
-        engine.say(planned.line as Line, planned.kind, planned.delayMs ? { delayMs: planned.delayMs } : undefined);
+        engine.say(planned.line as Line, planned.kind, { waitMs: MATCH_LINE_WAIT_MS, ...(planned.delayMs ? { delayMs: planned.delayMs } : {}) });
       }),
     [engine, picker],
   );
@@ -92,8 +118,19 @@ export function useMatchNarration(o: UseMatchNarrationOptions): void {
   const prevStage = useRef<TournamentStage | null>(null);
   const tRef = useRef(t);
   tRef.current = t;
+  // Clip mode, a stage clip: the knockout stage's or the champions' line, from the go.
+  const go = useClipGo();
   useEffect(() => {
-    if (!stage) return;
+    if (CLIP?.type !== 'stage' || go === null || !stage) return;
+    const matches = tRef.current?.matches ?? [];
+    const champ = podiumOf(matches).champion;
+    const moment: TournamentNarration | null = CLIP.stage === 'knockout' ? fixturesNarration('knockout', matches) : champ ? { kind: 'champions', team_id: champ } : null;
+    const planned = moment ? narrationFor(moment, scriptRef.current, picker, names.current) : null;
+    clipState({ narration: planned ? { text: planned.line.text, delayMs: STAGE_DELAY_MS } : null });
+  }, [go, stage, picker]);
+
+  useEffect(() => {
+    if (!stage || CLIP) return;
     const before = prevStage.current;
     prevStage.current = stage;
     const draw = tRef.current?.flow?.draw_state ?? null;
@@ -116,31 +153,56 @@ export function useMatchNarration(o: UseMatchNarrationOptions): void {
     return () => window.clearTimeout(timer);
   }, [stage]);
 
-  // Neural voice: render the shared exclamations and each live match's next-goal score lines ahead.
+  // Neural voice: render ahead the shared exclamations, the next match's kick-off lines and each live
+  // match's next-goal score lines (again whenever the voice becomes ready: the first clips after a
+  // load are the slowest).
   const sig = (o.liveMatches ?? []).map(m => `${m.match_id}:${m.home_score}-${m.away_score}:${m.status}`).join('|');
+  const next = nextKickoff(o.tournament?.matches ?? []);
+  const nextSig = next ? `${next.home_team_id}:${next.away_team_id}:${next.code}` : '';
   const liveRef = useRef(o.liveMatches);
   liveRef.current = o.liveMatches;
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  const [ready, setReady] = useState(0);
+  useEffect(() => engine.onNeuralReady(() => setReady(n => n + 1)), [engine]);
   useEffect(() => {
-    const list = liveRef.current ?? [];
-    if (!list.length) return;
+    if (CLIP) return;
     const t0 = window.setTimeout(() => {
-      const parts = new Set<string>(['Goal!', 'Own goal!', "It's in!"]);
-      for (const m of list) {
-        const home = (m.home_team_id && names.current.teams[m.home_team_id]?.name) || null;
-        const away = (m.away_team_id && names.current.teams[m.away_team_id]?.name) || null;
-        if (!home || !away) continue;
-        for (const [h, a, team] of [
-          [m.home_score + 1, m.away_score, home],
-          [m.home_score, m.away_score + 1, away],
+      const parts = new Set<string>(['Goal!', 'Own goal!', "It's in!", 'Kick-off!', "And we're under way!", "We're off!", 'Second half!']);
+      const lines: Line[] = [];
+      const add = (raw: string, speed: number) => {
+        const ps = splitParts(raw);
+        if (ps.length) lines.push({ text: ps.join(' '), parts: ps, moment: 'goal', speed });
+      };
+      const k = nextRef.current;
+      const home = k?.home_team_id ? names.current.teams[k.home_team_id]?.name : null;
+      const away = k?.away_team_id ? names.current.teams[k.away_team_id]?.name : null;
+      if (k && home && away) {
+        const stage = stageLabel(k.code);
+        const ctx = { home, away, stage: stage ? spellDigits(stage) : null, venue: k.venue ? spellDigits(k.venue) : null, homeCaptain: null, awayCaptain: null, lineups: false };
+        try {
+          const out = scriptRef.current.kickoff(ctx);
+          for (const v of Array.isArray(out) ? out : [out]) add(v, MATCH_SPEED.kickoff ?? 1);
+        } catch {
+          /* a theme's script failed: nothing to render ahead */
+        }
+      }
+      for (const m of liveRef.current ?? []) {
+        const h = (m.home_team_id && names.current.teams[m.home_team_id]?.name) || null;
+        const a = (m.away_team_id && names.current.teams[m.away_team_id]?.name) || null;
+        if (!h || !a) continue;
+        for (const [hs, as, team] of [
+          [m.home_score + 1, m.away_score, h],
+          [m.home_score, m.away_score + 1, a],
         ] as const) {
-          const s = scoreCtx(home, away, h, a);
+          const s = scoreCtx(h, a, hs, as);
           parts.add(s.level ? `Level at ${s.score}!` : `${team} lead ${s.score}.`);
         }
       }
-      const lines: Line[] = [...parts].map(p => ({ text: p, parts: [p], moment: 'goal', speed: 1.08 }));
+      for (const p of parts) lines.unshift({ text: p, parts: [p], moment: 'goal', speed: 1.08 });
       for (const p of ['Half time!', 'Full time!', 'Red card!']) lines.push({ text: p, parts: [p], moment: 'fullTime', speed: 1 });
       engine.prefetch(lines);
     }, 1200);
     return () => window.clearTimeout(t0);
-  }, [sig, engine]);
+  }, [sig, nextSig, ready, engine]);
 }
