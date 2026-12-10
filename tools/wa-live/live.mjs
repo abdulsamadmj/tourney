@@ -17,6 +17,7 @@
  *   node live.mjs --sample     render one video of each kind into out/samples (real teams), exit
  *   node live.mjs --sample --send   ...and post them to the group (check it end to end)
  *   node live.mjs --groups     list the groups this account is in, exit
+ *   node live.mjs --sample --send --to <phone>   post the samples to one person's chat instead
  *
  * State (WA_LIVE_HOME): config.json, auth/ (delete to unlink), state.json (posted keys, last stage),
  * qr.html, out/ (videos, kept for a day), live.log.
@@ -41,6 +42,17 @@ const DRY = args.has('--dry-run');
 const SAMPLE = args.has('--sample');
 const SEND = args.has('--send');
 const GROUPS = args.has('--groups');
+// --to <phone>: send to that person's chat instead of the group (testing the posts). Never logged.
+const TO = (() => {
+  const i = process.argv.indexOf('--to');
+  if (i < 0) return null;
+  const digits = String(process.argv[i + 1] ?? '').replace(/\D/g, '');
+  if (digits.length < 10) {
+    console.error('--to needs a phone number (10 digits are taken as Indian: 91 is added).');
+    process.exit(1);
+  }
+  return digits.length === 10 ? `91${digits}` : digits;
+})();
 
 function log(event, data = {}) {
   const line = JSON.stringify({ at: new Date().toISOString(), event, ...data });
@@ -160,6 +172,15 @@ async function connect(onOpen) {
 }
 
 async function findGroup() {
+  if (TO) {
+    const [hit] = await sock.onWhatsApp(TO);
+    if (!hit?.exists) {
+      log('chat_not_found', { to: '(the --to number)' });
+      return null;
+    }
+    log('chat', { to: 'the --to number' });
+    return hit.jid;
+  }
   const groups = Object.values(await sock.groupFetchAllParticipating());
   if (GROUPS) {
     for (const g of groups) console.log(`- ${g.subject}`);
