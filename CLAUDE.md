@@ -44,7 +44,7 @@ Design docs live in `docs/design/` (start with `TOURNAMENT_FORMAT.md`, `MATCHDAY
   1. take a D1 Time Travel bookmark (`GET .../d1/database/<id>/time_travel/bookmark`),
   2. apply each migration (comment lines stripped) and insert its name into `d1_migrations`,
   3. verify: the new tables and columns exist, `PRAGMA foreign_key_check` is empty.
-- Applied in production so far: 0001–0019 (2026-12-09).
+- Applied in production so far: 0001–0022 (0022_multi_sport on 2026-12-11).
 
 ## Owner rules for screens
 
