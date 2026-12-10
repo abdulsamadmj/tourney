@@ -4,7 +4,10 @@ import type { LiveMatch, LiveStatus } from '@/lib/matchday/contract';
 import type { TournamentVisuals } from '@/lib/tournament/format/contract';
 import { emitNarration } from '@/lib/announcer/matchNarration';
 import type { TeamsById } from '@/features/tournament/live/visuals/shared';
+import { useTheme } from '@/theme/ThemeProvider';
 import { MatchMoment, type MomentItem } from './MatchMoment';
+import { preloadMatchSamples } from './sfx';
+import { CLIP, clipState, useClipGo } from './clip';
 import { detectNewMatchEvents, detectStatusChanges, isMajorMoment, momentKindOf, orderLiveMatches, type FreshEvent, type MomentKind, type PlayersById } from './model';
 
 /** Waiting moments beyond this are dropped, small ones first (a burst of logging never backs up). */
@@ -92,8 +95,23 @@ export function useMatchMomentQueue(loading: boolean, matches: LiveMatch[] | nul
   const mem = useRef<MomentMemory>(newMomentMemory());
   const [queue, setQueue] = useState<MomentItem[]>([]);
 
+  // Clip mode (clip.ts): only the requested event's moment, once the recorder says go.
+  const go = useClipGo();
+  const clipDone = useRef(false);
   useEffect(() => {
-    if (loading || !matches) return;
+    if (CLIP?.type !== 'event' || loading || !matches) return;
+    const req = CLIP;
+    const m = matches.find(x => x.match_id === req.matchId);
+    const e = m?.events.find(x => x.id === req.eventId);
+    const kind = e ? momentKindOf(e.kind) : null;
+    if (!m || !e || !kind) return clipState({ state: 'missing' });
+    if (go === null || clipDone.current) return;
+    clipDone.current = true;
+    setQueue([{ key: `${m.match_id}:${e.id}`, kind, match: m, event: e, status: null }]);
+  }, [loading, matches, go]);
+
+  useEffect(() => {
+    if (CLIP || loading || !matches) return;
     const { memory, add } = planMoments(mem.current, matches);
     mem.current = memory;
     // An event undone by the referee before its moment played: dropped (cut if playing).
@@ -132,6 +150,13 @@ export function useLiveMatchLayer(o: LiveMatchLayerOptions): { board: React.Reac
   const { queue, shift } = useMatchMomentQueue(o.loading, matches);
   const head = queue[0] ?? null;
   const players = o.players ?? {};
+
+  // The moments' recordings (whistle, crowd, the theme's goal accent): fetched while a match is on.
+  const theme = useTheme().themeId;
+  const anyLive = !!matches?.length;
+  useEffect(() => {
+    if (anyLive) preloadMatchSamples(theme);
+  }, [anyLive, theme]);
 
   // Narrate each moment as it starts (once per moment; the narrator claims it).
   const headKey = head?.key ?? null;

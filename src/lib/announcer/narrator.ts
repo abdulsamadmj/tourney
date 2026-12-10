@@ -73,6 +73,12 @@ export interface SayOptions {
   delayMs?: number;
   /** Bypass the gate (the "Test voice" button). */
   force?: boolean;
+  /**
+   * Neural voice: how long a line may wait for its clip to render before it is skipped (or goes to
+   * the browser voice). Defaults per kind (700ms bids, 1.5s majors); match-day moments stay on
+   * screen for seconds, so they wait longer.
+   */
+  waitMs?: number;
   /** Color lines: clock time after which the line is stale (never spoken). */
   expiresAt?: number;
   /** Color lines: 1 highest (default 3). */

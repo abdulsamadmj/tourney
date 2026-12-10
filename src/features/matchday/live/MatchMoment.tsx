@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import type { LiveMatch, LiveStatus, MatchEventRecord } from '@/lib/matchday/contract';
 import { useSfxState } from '@/lib/sfx';
+import { useTheme } from '@/theme/ThemeProvider';
 import { monogram } from '@/features/auction/live/teamIdentity';
-import { ShowCrest, paintOf, rand, useShowInk, type TeamPaint } from '@/features/auction/rounds/shared';
+import { ShowCrest, rand, useShowInk, type TeamPaint } from '@/features/auction/rounds/shared';
 import { setRoundsBusy } from '@/features/auction/rounds/busy';
 import { stageClearTimeout, stageTimeout } from '@/features/auction/live/stageClock';
 import { asTeam, Crest, type TeamLike, type TeamsById } from '@/features/tournament/live/visuals/shared';
@@ -13,6 +14,10 @@ import { eventMinuteLabel, readClock } from './clock';
 import { kickoffTitle, momentPlan, scoreAfter, scorerTally, scorersOf, sortedEvents, stageLabel, type MomentKind, type PlayersById } from './model';
 import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
+import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
+import './moments.css';
+import { momentCues } from './cues';
+import { CLIP, clipState, siteUrl } from './clip';
 
 /** One moment waiting to play (an event, or a status change that came without its event). */
 export interface MomentItem {
@@ -67,8 +72,9 @@ const matchName = (m: LiveMatch, teams: TeamsById) => `${(m.home_team_id && team
 
 const teamOf = (teams: TeamsById, id: string | null | undefined): TeamLike | null => (id ? teams[id] ?? null : null);
 
-const Big: React.FC<{ text: string; phase: Phase; reduced: boolean; className?: string }> = ({ text, phase, reduced, className = '' }) => (
+const Big: React.FC<{ text: string; phase: Phase; reduced: boolean; className?: string; children?: React.ReactNode }> = ({ text, phase, reduced, className = '', children }) => (
   <h2 className={`lm-big rd-display ${className}`} aria-label={text}>
+    {children}
     {[...text].map((ch, i) =>
       reduced ? (
         <span key={i}>{ch === ' ' ? ' ' : ch}</span>
@@ -100,11 +106,13 @@ const ScoreLine: React.FC<{ m: LiveMatch; teams: TeamsById; home: number; away: 
 }) => {
   const h = teamOf(teams, m.home_team_id);
   const a = teamOf(teams, m.away_team_id);
+  // The scoring side's number flips over from the old score to the new one.
   const num = (side: 'home' | 'away', v: number) =>
-    slam === side && !reduced ? (
-      <motion.b key={`${side}-${phase === 'in' ? 'pre' : 'post'}`} initial={{ scale: 2.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 16, delay: 0.55 }}>
-        {phase === 'in' ? v - 1 : v}
-      </motion.b>
+    slam === side && !reduced && phase !== 'in' ? (
+      <span className="lm-flip" style={{ '--delay': '0.35s' } as React.CSSProperties}>
+        <b className="lm-flip-old">{Math.max(0, v - 1)}</b>
+        <b className="lm-flip-new">{v}</b>
+      </span>
     ) : (
       <b>{v}</b>
     );
@@ -139,13 +147,16 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
   const { variant, item, teamsById: teams, players, myTeamId, reducedMotion: reduced, multi } = props;
   const { kind, match: m, event: e } = item;
   const [phase, setPhase] = useState<Phase>(reduced ? 'hit' : 'in');
+  /** The second beat (goal: the scorer card; full time: the result) has started. */
+  const [second, setSecond] = useState(false);
   const doneRef = useRef(props.onDone);
   doneRef.current = props.onDone;
   const { on: sound } = useSfxState();
   const { dark, light } = useShowInk();
+  const themeId = useTheme().themeId;
 
   const team = teamOf(teams, e?.team_id);
-  const paint: TeamPaint = paintOf(team ? asTeam(team) : null, dark);
+  const paint: TeamPaint = matchPaint(team ? asTeam(team) : null, dark);
   const mine = !!myTeamId && (m.home_team_id === myTeamId || m.away_team_id === myTeamId);
   const ownSide = !!myTeamId && e?.team_id === myTeamId;
 
@@ -154,20 +165,32 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const busy = `lm:${item.key}`;
     setRoundsBusy(busy, true);
     setPhase(reduced ? 'hit' : 'in');
+    setSecond(plan.second === 0);
     const timers = [
       plan.impact > 0 ? stageTimeout(() => setPhase('hit'), plan.impact) : null,
-      stageTimeout(() => setPhase('out'), Math.max(plan.impact + 200, plan.end - 380)),
+      plan.second ? stageTimeout(() => setSecond(true), plan.second) : null,
+      // A clip holds the moment to its last frame (the board behind may already be further on).
+      CLIP ? null : stageTimeout(() => setPhase('out'), Math.max(plan.impact + 200, plan.end - 380)),
       stageTimeout(() => {
         setRoundsBusy(busy, false);
-        doneRef.current();
+        // A clip keeps its last frame on screen (the recorder stops on 'done').
+        if (CLIP) clipState({ state: 'done' });
+        else doneRef.current();
       }, plan.end),
     ].filter(Boolean);
-    playMoment(kind, item.key, {
+    if (CLIP) {
+      // The recorder mixes these under its recording (clip.ts); nothing plays out loud here.
+      const second = plan.second != null ? (plan.second - plan.impact) / 1000 : undefined;
+      const cues = momentCues(kind, { theme: themeId, second, scored: e?.data?.scored === true }).map(c => ({ ...c, url: siteUrl(c.src) }));
+      clipState({ state: 'playing', startedAt: Date.now(), kind, impactMs: plan.impact, secondMs: plan.second, endMs: plan.end, cues });
+    } else playMoment(kind, item.key, {
       sound,
       vibrate: variant === 'phone',
       mine: ownSide || (mine && (kind === 'full_time' || kind === 'half_time' || kind === 'kickoff')),
       impactS: plan.impact / 1000,
+      secondS: plan.second != null ? plan.second / 1000 : undefined,
       scored: e?.data?.scored === true,
+      theme: themeId,
     });
     return () => {
       timers.forEach(x => stageClearTimeout(x as ReturnType<typeof stageTimeout>));
@@ -198,6 +221,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     'data-kind': kind,
     'data-reduced': reduced ? '' : undefined,
     'data-mine': ownSide ? '' : undefined,
+    'data-beat': second ? (kind === 'full_time' ? 'result' : 'scorer') : undefined,
     'data-match-moment': kind,
     initial: { opacity: 0 },
     animate: { opacity: phase === 'out' ? 0 : 1 },
@@ -220,39 +244,59 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const word = kind === 'own_goal' ? 'Own goal' : 'Goal';
     // An own goal's scorer wears the other side's colours.
     const scorerTeam = kind === 'own_goal' ? teamOf(teams, e?.team_id === m.home_team_id ? m.away_team_id : m.home_team_id) : team;
-    const facePaint = kind === 'own_goal' ? paintOf(scorerTeam ? asTeam(scorerTeam) : null, dark) : paint;
+    const facePaint = kind === 'own_goal' ? matchPaint(scorerTeam ? asTeam(scorerTeam) : null, dark) : paint;
+    const fx = !reduced && phase !== 'in';
+    const tag = tally >= 3 ? 'Hat-trick!' : tally === 2 ? 'Second of the day' : kind === 'penalty_goal' ? 'Penalty' : kind === 'own_goal' ? 'Own goal' : null;
     return (
       <motion.div className="rd-show lm-show lm-goal" {...common} aria-label={`${word}: ${team?.name ?? ''} ${s.home}–${s.away}`}>
         <div className="rd-layer rd-vignette" />
-        <motion.div className="rd-layer lm-flood" initial={false} animate={{ opacity: phase === 'in' ? 0 : 1 }} transition={{ duration: 0.4 }} />
+        <motion.div className="rd-layer lm-flood" initial={false} animate={{ opacity: phase === 'in' ? 0 : 1 }} transition={{ duration: 0.25 }} />
         <div className="rd-layer lm-rays" />
-        {phase !== 'in' && !reduced && <div className="rd-flash" key="flash" />}
-        {phase !== 'in' && !reduced && <Sparks color="#fff" />}
-        <div className="lm-show-in">
-          {label}
-          <div className="lm-kicker rd-label">
-            {kind === 'penalty_goal' ? 'Penalty · ' : ''}
-            {minute}
-            {ownSide ? ' · Your team!' : ''}
+        {!reduced && phase === 'in' && (
+          <div className="lm-charge" aria-hidden>
+            <i />
+            <i />
           </div>
-          {team && (
-            <motion.div className="lm-goal-crest" initial={reduced ? false : { scale: 0.3, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 260, damping: 15 }}>
-              <ShowCrest team={asTeam(team)} paint={paint} monogram={monogram(team.name)} className="lm-crest-xl" />
-            </motion.div>
-          )}
-          <Big text={word} phase={phase} reduced={reduced} className="lm-goal-word" />
-          <motion.div className="lm-scorer" initial={reduced ? false : { y: 30, opacity: 0 }} animate={phase === 'in' ? { y: 30, opacity: 0 } : { y: 0, opacity: 1 }} transition={{ delay: reduced ? 0 : 0.25, duration: 0.35 }}>
-            <PlayerFace player={player} size={variant === 'phone' ? 64 : 110} fill={facePaint.second} ink={facePaint.fill} className="lm-scorer-face" />
-            <span className="lm-scorer-txt">
-              <b className="rd-display">
-                {player?.name ?? team?.name ?? 'Goal'}
-                {kind === 'own_goal' && player ? ' (og)' : ''}
-              </b>
-              {tally >= 2 && <span className="lm-tally rd-label">{tally === 3 ? 'Hat-trick!' : `Goal number ${tally} today`}</span>}
-              {assist && <span className="lm-assist rd-label">Assist · {assist}</span>}
-            </span>
-          </motion.div>
-          <ScoreLine m={m} teams={teams} home={s.home} away={s.away} slam={slam} phase={phase} reduced={reduced} crest={variant === 'phone' ? 30 : 56} />
+        )}
+        {fx && <Stinger dir={slam === 'away' ? 'rtl' : 'ltr'} key="sting" />}
+        {fx && <div className="rd-flash" key="flash" />}
+        {fx && <Shockwave delay={0.05} at={{ x: '50%', y: '42%' }} />}
+        {fx && <Confetti colors={[paint.fill, paint.second, `color-mix(in srgb, ${paint.fill} 55%, ${paint.second})`]} delay={0.15} />}
+        <div className="lm-show-in lm-hitbox">
+          {label}
+          <div className="lm-goal-a">
+            <div className="lm-kicker rd-label">
+              {minute}
+              {ownSide ? ' · Your team!' : ''}
+            </div>
+            {team && (
+              <motion.div className="lm-goal-crest" initial={reduced ? false : { scale: 0.2, rotate: -25, opacity: 0 }} animate={phase === 'in' ? { scale: 0.2, rotate: -25, opacity: 0 } : { scale: 1, rotate: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 14 }}>
+                <ShowCrest team={asTeam(team)} paint={paint} monogram={monogram(team.name)} className="lm-crest-xl" />
+              </motion.div>
+            )}
+            <Big text={word} phase={phase} reduced={reduced} className="lm-goal-word">
+              {fx && <Echoes text={word} delay={0.3} />}
+            </Big>
+          </div>
+          <div className="lm-goal-b" aria-hidden={!second}>
+            <div className="lm-hero">
+              <div className="lm-hero-face">
+                <PlayerFace player={player} size={variant === 'phone' ? 150 : 220} fill={facePaint.second} ink={facePaint.fill} className="lm-scorer-face" />
+              </div>
+              <div className="lm-hero-txt">
+                <b className="lm-hero-name rd-display">
+                  {player?.name ?? team?.name ?? word}
+                  {kind === 'own_goal' && player ? ' (og)' : ''}
+                </b>
+                <div className="lm-hero-meta rd-label">
+                  {tag && <b>{tag}</b>}
+                  <span>{minute}</span>
+                  {assist && <span>Assist · {assist}</span>}
+                </div>
+              </div>
+            </div>
+            <ScoreLine m={m} teams={teams} home={s.home} away={s.away} slam={second ? slam : null} phase={phase} reduced={reduced} crest={variant === 'phone' ? 34 : 64} />
+          </div>
         </div>
       </motion.div>
     );
@@ -280,37 +324,84 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
               : m.away_team_id
             : null;
     const winName = winner ? teams[winner]?.name : null;
-    const ph = paintOf(h ? asTeam(h) : null, dark);
-    const pa = paintOf(a ? asTeam(a) : null, dark);
+    const ph = matchPaint(h ? asTeam(h) : null, dark);
+    const pa = matchPaint(a ? asTeam(a) : null, dark);
     const stage = [stageLabel(m.code), m.venue].filter(Boolean).join(' · ');
     const caps = kind === 'kickoff' && (period ?? 1) === 1 ? [m.lineups?.home?.captain_player_id, m.lineups?.away?.captain_player_id].map(id => (id ? players[id]?.name ?? null : null)) : [null, null];
+    const fx = !reduced && phase !== 'in';
+    const decided = kind === 'full_time' && !!winner;
+    const loser = decided ? (winner === m.home_team_id ? m.away_team_id : m.home_team_id) : null;
+    const winPaint = winner === m.home_team_id ? ph : pa;
+    const side = (which: 'home' | 'away') => {
+      const t = which === 'home' ? h : a;
+      const p = which === 'home' ? ph : pa;
+      const id = which === 'home' ? m.home_team_id : m.away_team_id;
+      const list = kind !== 'kickoff' ? (which === 'home' ? scorers.home : scorers.away) : [];
+      const cap = which === 'home' ? caps[0] : caps[1];
+      return (
+        <motion.div
+          className="lm-fo-team"
+          data-win={decided && winner === id ? '' : undefined}
+          data-lose={decided && loser === id ? '' : undefined}
+          initial={reduced ? false : { x: which === 'home' ? '-45vw' : '45vw', opacity: 0 }}
+          animate={{ x: 0, opacity: 1 }}
+          transition={{ type: 'spring', stiffness: 210, damping: 19, delay: 0.18 }}
+        >
+          {t && <ShowCrest team={asTeam(t)} paint={p} monogram={monogram(t.name)} className="lm-crest-l" />}
+          <b className="rd-display">{t?.name ?? (which === 'home' ? 'Home' : 'Away')}</b>
+          {list.length > 0 && (
+            <span className="lm-fo-list">
+              {list.map((x, i) => (
+                <span key={i} style={{ '--i': i } as React.CSSProperties}>
+                  {x}
+                </span>
+              ))}
+            </span>
+          )}
+          {cap && <span className="lm-fo-scorers rd-label">Captain · {cap}</span>}
+          {decided && winner === id && (
+            <span className="lm-ribbon rd-display" style={{ background: p.second, color: p.fill }}>
+              Winners
+            </span>
+          )}
+        </motion.div>
+      );
+    };
     return (
       <motion.div
         className="rd-show lm-show lm-whistle"
         {...common}
-        style={{ ...style, '--lm-home': ph.fill, '--lm-away': pa.fill } as React.CSSProperties}
+        style={{ ...style, '--lm-home': ph.fill, '--lm-away': pa.fill, '--lm-home-2': ph.second, '--lm-away-2': pa.second } as React.CSSProperties}
         aria-label={`${word}: ${matchName(m, teams)} ${s.home}–${s.away}`}
       >
         <div className="rd-layer rd-vignette" />
-        <div className="rd-layer lm-halves" />
-        <div className="lm-show-in">
+        <div className="lm-split-bg" aria-hidden>
+          <i data-side="home" />
+          <i data-side="away" />
+        </div>
+        {!reduced && <PitchLines />}
+        {fx && <Shockwave />}
+        {fx && <div className="rd-flash" key="flash" />}
+        {!reduced && second && decided && <Confetti colors={[winPaint.fill, winPaint.second, `color-mix(in srgb, ${winPaint.fill} 55%, ${winPaint.second})`]} count={80} />}
+        <div className="lm-show-in lm-hitbox">
           {stage && <div className="lm-kicker rd-label">{stage}</div>}
-          <Big text={word} phase={phase} reduced={reduced} className="lm-whistle-word" />
+          <Big text={word} phase={phase} reduced={reduced} className="lm-whistle-word">
+            {fx && <Echoes text={word} delay={0.25} count={2} />}
+          </Big>
           <div className="lm-face-off">
-            <motion.div className="lm-fo-team" data-win={winner === m.home_team_id ? '' : undefined} initial={reduced ? false : { x: '-40vw', opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 160, damping: 18, delay: 0.1 }}>
-              {h && <ShowCrest team={asTeam(h)} paint={ph} monogram={monogram(h.name)} className="lm-crest-l" />}
-              <b className="rd-display">{h?.name ?? 'Home'}</b>
-              {kind !== 'kickoff' && scorers.home.length > 0 && <span className="lm-fo-scorers">{scorers.home.join(' · ')}</span>}
-              {caps[0] && <span className="lm-fo-scorers rd-label">Captain · {caps[0]}</span>}
-            </motion.div>
+            {side('home')}
             <div className="lm-fo-mid rd-display">
               {kind === 'kickoff' && (period ?? 1) === 1 && !(s.home || s.away) ? (
                 <span className="lm-fo-v">v</span>
               ) : (
                 <span className="lm-fo-score">
-                  {s.home}
+                  <motion.b initial={reduced ? false : { y: '-0.6em', opacity: 0 }} animate={phase === 'in' ? { y: '-0.6em', opacity: 0 } : { y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 380, damping: 16, delay: 0.1 }}>
+                    {s.home}
+                  </motion.b>
                   <i>–</i>
-                  {s.away}
+                  <motion.b initial={reduced ? false : { y: '-0.6em', opacity: 0 }} animate={phase === 'in' ? { y: '-0.6em', opacity: 0 } : { y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 380, damping: 16, delay: 0.22 }}>
+                    {s.away}
+                  </motion.b>
                 </span>
               )}
               {pens && (
@@ -319,15 +410,10 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
                 </small>
               )}
             </div>
-            <motion.div className="lm-fo-team" data-win={winner === m.away_team_id ? '' : undefined} initial={reduced ? false : { x: '40vw', opacity: 0 }} animate={{ x: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 160, damping: 18, delay: 0.1 }}>
-              {a && <ShowCrest team={asTeam(a)} paint={pa} monogram={monogram(a.name)} className="lm-crest-l" />}
-              <b className="rd-display">{a?.name ?? 'Away'}</b>
-              {kind !== 'kickoff' && scorers.away.length > 0 && <span className="lm-fo-scorers">{scorers.away.join(' · ')}</span>}
-              {caps[1] && <span className="lm-fo-scorers rd-label">Captain · {caps[1]}</span>}
-            </motion.div>
+            {side('away')}
           </div>
           {kind === 'full_time' && (
-            <motion.div className="lm-result rd-display" initial={reduced ? false : { opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: reduced ? 0 : 1.5 }}>
+            <motion.div className="lm-result rd-display" initial={reduced ? false : { opacity: 0, y: 20 }} animate={second ? { opacity: 1, y: 0 } : { opacity: 0, y: 20 }} transition={{ duration: 0.45 }}>
               {winName ? `${winName} win` : 'A draw'}
               {mine && winner ? (winner === myTeamId ? ' · Your team!' : '') : ''}
             </motion.div>
@@ -340,24 +426,29 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
 
   /* ------------------------------------------------------------ cards */
   if (kind === 'yellow' || kind === 'red') {
-    const second = e?.kind === 'second_yellow';
-    const word = second ? 'Second yellow' : kind === 'yellow' ? 'Yellow card' : 'Red card';
+    const secondYellow = e?.kind === 'second_yellow';
+    const word = secondYellow ? 'Second yellow' : kind === 'yellow' ? 'Yellow card' : 'Red card';
     return (
       <motion.div className="lm-ov lm-cardshow" {...common} aria-label={`${word}: ${player?.name ?? team?.name ?? ''}`}>
         <div className="lm-dim" />
-        <div className="lm-ov-in">
+        {!reduced && phase !== 'in' && <Stinger key="sting" />}
+        {!reduced && phase !== 'in' && <Shockwave delay={0.05} at={{ x: '50%', y: '40%' }} />}
+        <div className="lm-ov-in lm-hitbox">
           {label}
-          <div className="lm-cardstack" data-second={second ? '' : undefined}>
-            {second && (
+          <div className="lm-cardstack" data-second={secondYellow ? '' : undefined}>
+            {secondYellow && (
               <motion.i className="lm-bigcard" data-c="yellow" initial={reduced ? false : { rotateY: -110, x: '-30%', opacity: 0 }} animate={{ rotateY: -8, x: '-34%', rotate: -10, opacity: 1 }} transition={{ type: 'spring', stiffness: 200, damping: 14 }} />
             )}
+            {/* Held up by the referee: rises from below, turns to face the screen, catches the light. */}
             <motion.i
               className="lm-bigcard"
               data-c={kind === 'yellow' ? 'yellow' : 'red'}
-              initial={reduced ? false : { rotateY: -110, scale: 1.4, opacity: 0 }}
-              animate={phase === 'in' ? { rotateY: -110, scale: 1.4, opacity: 0 } : { rotateY: 0, scale: 1, opacity: 1, rotate: 6 }}
-              transition={{ type: 'spring', stiffness: 260, damping: 13, delay: second ? 0.25 : 0 }}
-            />
+              initial={reduced ? false : { y: '70vh', rotate: -28, rotateY: -60, opacity: 1 }}
+              animate={phase === 'in' ? { y: '8vh', rotate: -12, rotateY: -35, opacity: 1 } : { y: 0, rotate: 6, rotateY: 0, opacity: 1 }}
+              transition={phase === 'in' ? { duration: 0.42, ease: [0.2, 0.8, 0.3, 1] } : { type: 'spring', stiffness: 300, damping: 14, delay: secondYellow ? 0.25 : 0 }}
+            >
+              {!reduced && phase !== 'in' && <Glint delay={0.25} />}
+            </motion.i>
           </div>
           <motion.div className="lm-card-txt" initial={reduced ? false : { x: 40, opacity: 0 }} animate={phase === 'in' ? { x: 40, opacity: 0 } : { x: 0, opacity: 1 }} transition={{ delay: reduced ? 0 : 0.2 }}>
             <span className="lm-kicker rd-label">

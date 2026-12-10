@@ -1,0 +1,159 @@
+/**
+ * The recorded sounds of the live match moments, as cue sheets: which file plays when (seconds from
+ * the moment's impact), how loud and for how long. Pure data, read by the big screen (sfx.ts plays
+ * them through the shared sfx engine) and by the WhatsApp clips (tools/wa-live mixes the same cues
+ * under its recording of the moment), so both sound the same.
+ *
+ * Shared match sounds: public/assets/sfx/match (real referee whistle, a 58,000-strong stadium crowd,
+ * applause; CC0 / public domain, see CREDITS.md there). Each theme adds its own goal accent and
+ * crowd from its pack (public/assets/sfx/<theme>, CC0), so a goal in Home Colours has the arena
+ * horn and in Hammer the brass fanfare.
+ */
+import type { MomentKind } from './model';
+
+export interface MomentCue {
+  /** Path under the site root, e.g. `assets/sfx/match/whistle-long.mp3`. */
+  src: string;
+  /** Seconds from the impact (may be negative: the whistle before the card). */
+  at: number;
+  /** Peak gain 0..1. */
+  gain: number;
+  /** Start this far into the file (s). */
+  offset?: number;
+  /** Play at most this long (s), faded out at the end. */
+  duration?: number;
+  /** What it is: the WhatsApp clips can leave the crowd out (tools/wa-live config `crowd: false`). */
+  layer: 'whistle' | 'crowd' | 'accent' | 'hit';
+}
+
+const M = 'assets/sfx/match/';
+export const MATCH_SAMPLES = {
+  whistleShort: `${M}whistle-short.mp3`,
+  whistleLong: `${M}whistle-long.mp3`,
+  whistleHalfTime: `${M}whistle-half-time.mp3`,
+  whistleFullTime: `${M}whistle-full-time.mp3`,
+  crowd: `${M}crowd-bed.mp3`,
+  react: `${M}crowd-react.mp3`,
+  applause: `${M}applause.mp3`,
+  boom: `${M}boom.mp3`,
+} as const;
+
+interface ThemeSounds {
+  /** The goal roar. */
+  roar: string;
+  /** The theme's accent on a goal and the full-time result (horn, fanfare, sting…). */
+  accent: string | null;
+  accentGain: number;
+}
+
+const HOME_ROAR = 'assets/sfx/home-colours/roar.mp3';
+const THEME_SOUNDS: Record<string, ThemeSounds> = {
+  'home-colours': { roar: HOME_ROAR, accent: 'assets/sfx/home-colours/horn.mp3', accentGain: 0.7 },
+  'deadline-day': { roar: 'assets/sfx/deadline-day/roar.mp3', accent: 'assets/sfx/deadline-day/sting.mp3', accentGain: 0.6 },
+  hammer: { roar: HOME_ROAR, accent: 'assets/sfx/hammer/fanfare.mp3', accentGain: 0.55 },
+  'kit-launch': { roar: HOME_ROAR, accent: 'assets/sfx/kit-launch/bass.mp3', accentGain: 0.7 },
+  'matchday-press': { roar: HOME_ROAR, accent: 'assets/sfx/matchday-press/fanfare.mp3', accentGain: 0.6 },
+  'pit-wall': { roar: 'assets/sfx/pit-wall/crowd.mp3', accent: null, accentGain: 0 },
+  solari: { roar: HOME_ROAR, accent: 'assets/sfx/solari/chime.mp3', accentGain: 0.6 },
+  tinker: { roar: HOME_ROAR, accent: 'assets/sfx/tinker/popper.mp3', accentGain: 0.7 },
+};
+const DEFAULT_THEME = THEME_SOUNDS['home-colours'];
+
+export const themeSounds = (theme: string | null | undefined): ThemeSounds => (theme && THEME_SOUNDS[theme]) || DEFAULT_THEME;
+
+/**
+ * The cue sheet of a moment (empty: the moment keeps its synth sound). `second` is the second beat
+ * (scorer card, full-time result) in seconds from the impact; `scored` a shoot-out kick's result.
+ */
+export function momentCues(kind: MomentKind, o: { theme?: string | null; second?: number; scored?: boolean } = {}): MomentCue[] {
+  const t = themeSounds(o.theme);
+  const S = MATCH_SAMPLES;
+  const accent = (at: number, k = 1): MomentCue[] => (t.accent ? [{ src: t.accent, at, gain: t.accentGain * k, layer: 'accent' }] : []);
+  const second = o.second ?? 1.8;
+  switch (kind) {
+    case 'goal':
+    case 'penalty_goal':
+      return [
+        { src: S.crowd, at: -0.6, gain: 0.32, offset: 2, duration: 7.2, layer: 'crowd' },
+        { src: S.boom, at: 0, gain: 0.8, layer: 'hit' },
+        { src: t.roar, at: 0, gain: 0.95, layer: 'crowd' },
+        ...accent(0.05),
+        { src: S.react, at: 0.9, gain: 0.55, offset: 3, duration: 4.5, layer: 'crowd' },
+        { src: S.boom, at: second, gain: 0.5, layer: 'hit' },
+        { src: t.roar, at: second - 0.2, gain: 0.55, layer: 'crowd' },
+        { src: S.applause, at: second, gain: 0.4, duration: 4, layer: 'crowd' },
+      ];
+    case 'own_goal':
+      return [
+        { src: S.crowd, at: -0.6, gain: 0.3, offset: 2, duration: 6.6, layer: 'crowd' },
+        { src: S.boom, at: 0, gain: 0.6, layer: 'hit' },
+        { src: S.react, at: 0, gain: 0.9, duration: 5, layer: 'crowd' },
+        { src: t.roar, at: 0.3, gain: 0.45, layer: 'crowd' },
+      ];
+    case 'kickoff':
+      return [
+        { src: S.whistleLong, at: 0, gain: 0.85, layer: 'whistle' },
+        { src: S.crowd, at: -0.5, gain: 0.45, offset: 6, duration: 4.2, layer: 'crowd' },
+        { src: S.applause, at: 0.35, gain: 0.35, duration: 3, layer: 'crowd' },
+      ];
+    case 'half_time':
+      return [
+        { src: S.whistleHalfTime, at: 0, gain: 0.85, layer: 'whistle' },
+        { src: S.crowd, at: -0.5, gain: 0.35, offset: 10, duration: 5.2, layer: 'crowd' },
+        { src: S.applause, at: 1.1, gain: 0.45, duration: 4, layer: 'crowd' },
+      ];
+    case 'full_time':
+      return [
+        { src: S.whistleFullTime, at: 0, gain: 0.85, layer: 'whistle' },
+        { src: S.crowd, at: -0.5, gain: 0.35, offset: 12, duration: 3, layer: 'crowd' },
+        { src: t.roar, at: second, gain: 0.85, layer: 'crowd' },
+        ...accent(second + 0.05, 0.9),
+        { src: S.applause, at: second + 0.1, gain: 0.6, duration: 5, layer: 'crowd' },
+      ];
+    case 'red':
+      return [
+        { src: S.whistleShort, at: -0.4, gain: 0.85, layer: 'whistle' },
+        { src: S.boom, at: 0, gain: 0.7, layer: 'hit' },
+        { src: S.react, at: 0.1, gain: 0.75, offset: 2.5, duration: 3.6, layer: 'crowd' },
+      ];
+    case 'yellow':
+      return [
+        { src: S.whistleShort, at: -0.35, gain: 0.8, layer: 'whistle' },
+        { src: S.react, at: 0.1, gain: 0.35, offset: 3, duration: 2.4, layer: 'crowd' },
+      ];
+    case 'penalty_miss':
+    case 'woodwork':
+      return [{ src: S.react, at: 0, gain: 0.85, offset: 3, duration: 3.4, layer: 'crowd' }];
+    case 'save':
+    case 'chance':
+      return [{ src: S.react, at: 0, gain: 0.55, offset: 3, duration: 2.6, layer: 'crowd' }];
+    case 'shootout':
+      return o.scored == null ? [] : o.scored ? [{ src: t.roar, at: 0.15, gain: 0.7, layer: 'crowd' }] : [{ src: S.react, at: 0.15, gain: 0.7, offset: 3, duration: 2.4, layer: 'crowd' }];
+    default:
+      return [];
+  }
+}
+
+/**
+ * The champions clip (the champions board): the net-boom hit, the theme's accent and a confetti
+ * cannon as the board lands, the crowd under it. (The knockout reveal carries its own score.)
+ */
+export function championsCues(theme?: string | null): MomentCue[] {
+  const t = themeSounds(theme);
+  return [
+    { src: MATCH_SAMPLES.boom, at: 0.35, gain: 0.85, layer: 'hit' },
+    ...(t.accent ? [{ src: t.accent, at: 0.4, gain: t.accentGain, layer: 'accent' as const }] : []),
+    { src: CONFETTI, at: 0.45, gain: 0.8, layer: 'accent' },
+    { src: t.roar, at: 0.4, gain: 0.8, layer: 'crowd' },
+    { src: MATCH_SAMPLES.applause, at: 0.6, gain: 0.55, duration: 6, layer: 'crowd' },
+  ];
+}
+
+/** Confetti cannon (Tinker's pack, CC0). */
+const CONFETTI = 'assets/sfx/tinker/popper.mp3';
+
+/** Every file a theme's moments use (to fetch ahead). */
+export function momentSampleUrls(theme?: string | null): string[] {
+  const t = themeSounds(theme);
+  return [...Object.values(MATCH_SAMPLES), t.roar, ...(t.accent ? [t.accent] : [])];
+}

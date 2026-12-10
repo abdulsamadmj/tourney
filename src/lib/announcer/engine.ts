@@ -260,6 +260,10 @@ class AnnouncerEngine {
       settle?: (o: 'spoken' | 'cut' | 'dropped') => void;
       /** A Malayalam commentary line (played by the clip library only). */
       commentary?: CommentaryLine;
+      /** Neural clip wait (SayOptions.waitMs) instead of the kind's default. */
+      waitMs?: number;
+      /** This line already waited for the neural voice to finish loading. */
+      waitedLoad?: boolean;
     }
   >();
   private neuralClient: KokoroClient | null = null;
@@ -570,11 +574,12 @@ class AnnouncerEngine {
     }
     const speed = typeof line === 'string' ? 1 : line.speed;
     const parts = typeof line === 'string' ? [line] : line.parts?.length ? line.parts : [line.text];
+    const waitMs = o?.waitMs != null ? { waitMs: o.waitMs } : {};
     this.lines.set(
       text,
       typeof line === 'string'
-        ? { speed, parts }
-        : { speed, parts, alt: line.alt, plain: line.plain, callout: line.callout, ...(line.callout && o?.onSettle ? { settle: o.onSettle } : {}) }
+        ? { speed, parts, ...waitMs }
+        : { speed, parts, alt: line.alt, plain: line.plain, callout: line.callout, ...(line.callout && o?.onSettle ? { settle: o.onSettle } : {}), ...waitMs }
     );
     if (this.lines.size > 300) this.lines.delete(this.lines.keys().next().value as string);
     this.narrator.say(text, kind, o);
@@ -830,7 +835,29 @@ class AnnouncerEngine {
     const audioOk = !!ctx && ctx.state === 'running';
     const e = this.entry(text);
     const d = this.delivery;
-    const route = routeLine({ neural: this.neuralState(), audioOk, fallback: this.fallbackOn() });
+    const state = this.neuralState();
+    // A line that may wait (match day) and finds the neural voice still loading waits for it, up
+    // to its wait, rather than going straight to the browser voice: the voice is usually seconds
+    // away (cached model), and the robot voice for the first lines of a match is what people hear.
+    if (meta?.waitMs && !meta.waitedLoad && (state === 'loading' || state === 'not-loaded')) {
+      meta.waitedLoad = true;
+      let done = false;
+      const stop = () => {
+        done = true;
+        off();
+        window.clearTimeout(timer);
+      };
+      const retry = () => {
+        if (done) return;
+        stop();
+        if (token === this.speakToken) this.speakNow(text, onEnd, kind);
+      };
+      const off = this.onNeuralReady(retry);
+      const timer = window.setTimeout(retry, meta.waitMs);
+      this.pendingDrop = stop;
+      return;
+    }
+    const route = routeLine({ neural: state, audioOk, fallback: this.fallbackOn() });
     if (route.route !== 'neural' || !c) return this.fallbackSpeak(text, onEnd, speed, e, route.reason ?? 'not-loaded');
     // Color lines (gap callouts) play only from rendered clips: a miss is skipped, zero wait.
     if (kind === 'color' && !parts.every(p => c.get(p, speed))) {
@@ -876,6 +903,7 @@ class AnnouncerEngine {
     let settled = false;
     const missing = parts.filter((_, i) => !cachedParts[i]);
     const dropMissing = () => missing.forEach(p => c.drop(p, speed));
+    const wait = meta?.waitMs ?? NEURAL_WAIT_MS[kind];
     const timer = window.setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -888,15 +916,15 @@ class AnnouncerEngine {
       dropMissing();
       if (next === 'alt') {
         if (e) Object.assign(e, { partial: true });
-        play(alt as AudioBuffer[], true, NEURAL_WAIT_MS[kind]);
+        play(alt as AudioBuffer[], true, wait);
       } else if (next === 'browser') {
-        if (e) e.waitMs = NEURAL_WAIT_MS[kind];
+        if (e) e.waitMs = wait;
         this.fallbackSpeak(text, onEnd, speed, e, 'neural-slow');
       } else {
-        if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: NEURAL_WAIT_MS[kind] });
+        if (e) Object.assign(e, { provider: 'neural' as const, skipped: true, waitMs: wait });
         onEnd(true);
       }
-    }, NEURAL_WAIT_MS[kind]);
+    }, wait);
     this.pendingDrop = () => {
       if (!settled) {
         settled = true;

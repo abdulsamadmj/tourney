@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import type { TournamentLive } from '@/lib/tournament/format/contract';
 import { stageNow } from '@/features/auction/live/stageClock';
 import { FIXTURES_CUE_MAX_AGE_MS, fixturesCue, type FixturesCue } from './FixturesRevealModel';
+import { CLIP, clipState, useClipGo } from '@/features/matchday/live/clip';
 
 /**
  * The fixtures reveal TournamentStage should play now, if any (FixturesRevealModel fixturesCue):
@@ -23,7 +24,17 @@ export function useFixturesRevealCue(
     if (!blocked) drainedAt.current = stageNow();
     wasBlocked.current = blocked;
   }
-  const done = useCallback((key: string) => setDoneKeys(s => (s.has(key) ? s : new Set([...s, key]))), []);
+  const done = useCallback((key: string) => {
+    if (CLIP) clipState({ state: 'done' });
+    setDoneKeys(s => (s.has(key) ? s : new Set([...s, key])));
+  }, []);
+  // Clip mode (the WhatsApp recorder): the knockout reveal from its start, when the recorder says go;
+  // other clips play no reveal.
+  const go = useClipGo();
+  if (CLIP) {
+    if (CLIP.type !== 'stage' || CLIP.stage !== 'knockout' || go === null || !raw || doneKeys.has(raw.key)) return { cue: null, done };
+    return { cue: { ...raw, startedAt: go }, done };
+  }
   if (!raw || blocked || doneKeys.has(raw.key)) return { cue: null, done };
   const startedAt = Math.max(raw.startedAt, drainedAt.current ?? 0);
   if (stageNow() - startedAt > FIXTURES_CUE_MAX_AGE_MS) return { cue: null, done };

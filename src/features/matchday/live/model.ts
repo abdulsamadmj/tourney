@@ -168,22 +168,24 @@ export interface MomentPlan {
   impact: number;
   /** onDone fires here. */
   end: number;
+  /** A second beat (the goal's scorer card, the full-time result): ms from the start. */
+  second?: number;
 }
 
 const PLAN: Record<MomentKind, MomentPlan> = {
-  goal: { impact: 650, end: 6200 },
-  own_goal: { impact: 650, end: 5600 },
-  penalty_goal: { impact: 900, end: 5600 },
+  goal: { impact: 650, second: 2500, end: 7200 },
+  own_goal: { impact: 650, second: 2500, end: 6800 },
+  penalty_goal: { impact: 900, second: 2700, end: 7000 },
   penalty_miss: { impact: 900, end: 3600 },
   yellow: { impact: 450, end: 3000 },
-  red: { impact: 450, end: 3800 },
+  red: { impact: 450, end: 4200 },
   sub: { impact: 300, end: 3200 },
   save: { impact: 250, end: 2600 },
   woodwork: { impact: 250, end: 2600 },
   chance: { impact: 250, end: 2400 },
-  kickoff: { impact: 400, end: 3800 },
-  half_time: { impact: 400, end: 5200 },
-  full_time: { impact: 400, end: 6500 },
+  kickoff: { impact: 650, end: 4300 },
+  half_time: { impact: 650, end: 5400 },
+  full_time: { impact: 650, second: 2300, end: 7200 },
   shootout: { impact: 500, end: 2800 },
   ticker: { impact: 150, end: 3600 },
 };
@@ -191,7 +193,7 @@ const PLAN: Record<MomentKind, MomentPlan> = {
 /** Timeline of one moment (ms). Reduced motion: the result at once, held a little shorter. */
 export function momentPlan(kind: MomentKind, reduced: boolean): MomentPlan {
   const p = PLAN[kind];
-  return reduced ? { impact: 0, end: Math.max(1800, Math.round(p.end * 0.7)) } : p;
+  return reduced ? { impact: 0, end: Math.max(1800, Math.round(p.end * 0.7)), ...(p.second != null ? { second: 0 } : {}) } : p;
 }
 
 /* ------------------------------------------------------------------ new events */

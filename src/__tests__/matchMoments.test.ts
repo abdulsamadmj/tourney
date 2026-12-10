@@ -1,0 +1,58 @@
+import { describe, expect, it } from 'vitest';
+import { chroma, matchPaint } from '@/features/matchday/live/momentFx';
+import { MATCH_SAMPLES, momentCues, momentSampleUrls, themeSounds } from '@/features/matchday/live/cues';
+import { clipRequestOf } from '@/features/matchday/live/clip';
+import { nextKickoff } from '@/lib/announcer/useMatchNarration';
+
+describe('match moment colours', () => {
+  it('the most vivid team colour leads, never a near-white second', () => {
+    // FC Coma: blue with a near-white second; Switch FC: red with a pale cyan second.
+    expect(matchPaint({ primary_color: '#12508b', secondary_color: '#fef2f2' }, '#0a0a0a').fill).toBe('#12508b');
+    expect(matchPaint({ primary_color: '#0f172a', secondary_color: '#facc15' }, '#0a0a0a').fill).toBe('#facc15');
+    // A pale accent becomes a lighter shade of the lead (stays in the team's hue).
+    const p = matchPaint({ primary_color: '#c8102e', secondary_color: '#ecfeff' }, '#0a0a0a');
+    expect(p.fill).toBe('#c8102e');
+    expect(chroma(p.second)).toBeGreaterThan(0.2);
+  });
+  it('a black and white team keeps the stage paint', () => {
+    const p = matchPaint({ primary_color: '#111111', secondary_color: '#ffffff' }, '#0a0a0a');
+    expect(chroma(p.fill)).toBeLessThan(0.25);
+  });
+});
+
+describe('match moment cue sheets', () => {
+  it('a goal has the net, the roar and the theme accent at the impact; the whistles are real recordings', () => {
+    const goal = momentCues('goal', { theme: 'home-colours' });
+    expect(goal.some(c => c.src === MATCH_SAMPLES.boom && c.at === 0)).toBe(true);
+    expect(goal.some(c => c.src === themeSounds('home-colours').roar && c.at === 0)).toBe(true);
+    expect(goal.some(c => c.src === themeSounds('home-colours').accent)).toBe(true);
+    expect(momentCues('kickoff')[0].src).toBe(MATCH_SAMPLES.whistleLong);
+    expect(momentCues('full_time')[0].src).toBe(MATCH_SAMPLES.whistleFullTime);
+    expect(momentCues('red').find(c => c.src === MATCH_SAMPLES.whistleShort)!.at).toBeLessThan(0);
+  });
+  it('each theme brings its own accent; unknown themes fall back; small moments stay synth', () => {
+    expect(themeSounds('hammer').accent).toContain('hammer/fanfare');
+    expect(themeSounds('nope')).toEqual(themeSounds('home-colours'));
+    expect(momentCues('sub')).toEqual([]);
+    expect(momentCues('ticker')).toEqual([]);
+    expect(momentSampleUrls('pit-wall')).toContain(themeSounds('pit-wall').roar);
+  });
+});
+
+describe('clip mode', () => {
+  it('parses the recorder requests', () => {
+    expect(clipRequestOf('?clip=ev:m1:e2')).toEqual({ type: 'event', matchId: 'm1', eventId: 'e2' });
+    expect(clipRequestOf('?clip=stage:knockout')).toEqual({ type: 'stage', stage: 'knockout' });
+    expect(clipRequestOf('?clip=stage:completed')).toEqual({ type: 'stage', stage: 'completed' });
+    expect(clipRequestOf('?clip=nope')).toBeNull();
+    expect(clipRequestOf('')).toBeNull();
+  });
+});
+
+describe('narrator: the next kick-off is rendered ahead', () => {
+  const m = (code: string, at: string, status = 'scheduled', home: string | null = 'h', away: string | null = 'a') => ({ code, status, home_team_id: home, away_team_id: away, scheduled_at: at, venue: 'Turf 1' });
+  it('the earliest scheduled match with both teams', () => {
+    expect(nextKickoff([m('G-A-2', '2026-12-13T12:45:00Z'), m('G-A-1', '2026-12-13T12:30:00Z'), m('G-B-1', '2026-12-13T12:00:00Z', 'completed')])?.code).toBe('G-A-1');
+    expect(nextKickoff([m('SF1', '2026-12-13T15:30:00Z', 'scheduled', null, null)])).toBeNull();
+  });
+});

@@ -25,7 +25,9 @@ import {
   type FxState,
 } from './FixturesRevealModel';
 import { fixturesScore, fixturesSting } from './FixturesRevealScore';
-import { startFixturesScore, vibrateFixturesCue } from './FixturesRevealSfx';
+import { renderScoreNote, startFixturesScore, vibrateFixturesCue } from './FixturesRevealSfx';
+import { renderScoreWav } from '@/lib/sfx/offlineScore';
+import { CLIP, clipState } from '@/features/matchday/live/clip';
 
 const SPARKS = 22;
 const STEP_ORDER: FxCardStep[] = ['in', 'lock', 'stamp', 'fly'];
@@ -102,6 +104,14 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
   const score = useMemo(() => (reduced ? fixturesSting(kind) : fixturesScore(model, plan, mineIds)), [reduced, kind, model, plan, mineIds]);
   useEffect(() => {
     if (missed || !score) return;
+    if (CLIP) {
+      // The recorder (clip.ts) cannot hear the page: the same score, rendered to a WAV for it.
+      clipState({ audioPending: true });
+      void renderScoreWav(score, renderScoreNote)
+        .then(wav => clipState({ audio: wav ? { wav, at: 0 } : null, audioPending: false }))
+        .catch(() => clipState({ audio: null, audioPending: false }));
+      return;
+    }
     const release = startFixturesScore(`${key}:${reduced ? 'sting' : 'score'}`, score, elapsed, reduced ? 1200 : undefined);
     // skipped: a quick fade; at the end: the tail rings under the exit
     return () => release(elapsed() >= plan.outro ? 0.5 : 0.06);
