@@ -17,6 +17,7 @@ import { getMatchLineups, lineupsAvailable, saveMatchLineup } from '@/lib/matchd
 import { LineupEditor, type EditorPlayer } from './LineupEditor';
 import { copyCandidates } from './editorModel';
 import { useMatchLineups } from './useMatchLineups';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 /**
  * Lineup editor page for one match.
@@ -76,7 +77,8 @@ export const LineupEditorPage: React.FC<{ mode: 'captain' | 'admin' }> = ({ mode
           ...p,
           player_id: p.id,
           position: p.position ?? m?.player?.position ?? null,
-          assignment_type: m?.assignment_type ?? null,
+          // the team's true captain starts with the armband (a stale 'captain' does not)
+          assignment_type: m && isCaptainMember(m, teams.find(t => t.id === teamId)) ? 'captain' : m?.assignment_type === 'captain' ? 'pre_registered' : m?.assignment_type ?? null,
           rating: m?.player?.rating ?? null,
         };
       });

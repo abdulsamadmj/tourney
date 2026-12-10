@@ -16,10 +16,13 @@ import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
 import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
-import { momentCues, upNextCues } from './cues';
+import { MATCH_SAMPLES, momentCues, upNextCues } from './cues';
+import { matchStats } from '../lineup/stats';
+import { upNextLineup } from './upNext';
 import type { UpNextLineup } from './upNext';
 import { MatchPitch } from '../lineup/MatchPitch';
 import { CLIP, clipState, siteUrl } from './clip';
+import { time12 } from '@/lib/clock12';
 
 /** One moment waiting to play (an event, or a status change that came without its event). */
 export interface MomentItem {
@@ -151,6 +154,9 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
   const [phase, setPhase] = useState<Phase>(reduced ? 'hit' : 'in');
   /** The second beat (goal: the scorer card; full time: the result) has started. */
   const [second, setSecond] = useState(false);
+  /** WhatsApp full-time clip: the final beat, both lineups on one pitch with goals, assists and cards. */
+  const ftLineups = !!CLIP && kind === 'full_time';
+  const [third, setThird] = useState(false);
   const doneRef = useRef(props.onDone);
   doneRef.current = props.onDone;
   const { on: sound } = useSfxState();
@@ -171,6 +177,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const timers = [
       plan.impact > 0 ? stageTimeout(() => setPhase('hit'), plan.impact) : null,
       plan.second ? stageTimeout(() => setSecond(true), plan.second) : null,
+      ftLineups ? stageTimeout(() => setThird(true), plan.end) : null,
       // A clip holds the moment to its last frame (the board behind may already be further on).
       CLIP ? null : stageTimeout(() => setPhase('out'), Math.max(plan.impact + 200, plan.end - 380)),
       stageTimeout(() => {
@@ -178,12 +185,15 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
         // A clip keeps its last frame on screen (the recorder stops on 'done').
         if (CLIP) clipState({ state: 'done' });
         else doneRef.current();
-      }, plan.end),
+      }, ftLineups ? plan.end + FT_LINEUPS_MS : plan.end),
     ].filter(Boolean);
     if (CLIP) {
       // The recorder mixes these under its recording (clip.ts); nothing plays out loud here.
       const second = plan.second != null ? (plan.second - plan.impact) / 1000 : undefined;
-      const cues = momentCues(kind, { theme: themeId, second, scored: e?.data?.scored === true }).map(c => ({ ...c, url: siteUrl(c.src) }));
+      const cues = [
+        ...momentCues(kind, { theme: themeId, second, scored: e?.data?.scored === true }),
+        ...(ftLineups ? [{ src: MATCH_SAMPLES.boom, at: (plan.end - plan.impact) / 1000, gain: 0.45, layer: 'hit' as const }] : []),
+      ].map(c => ({ ...c, url: siteUrl(c.src) }));
       clipState({ state: 'playing', startedAt: Date.now(), kind, impactMs: plan.impact, secondMs: plan.second, endMs: plan.end, cues });
     } else playMoment(kind, item.key, {
       sound,
@@ -224,6 +234,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     'data-reduced': reduced ? '' : undefined,
     'data-mine': ownSide ? '' : undefined,
     'data-beat': second ? (kind === 'full_time' ? 'result' : 'scorer') : undefined,
+    'data-lineups': third ? '' : undefined,
     'data-match-moment': kind,
     initial: { opacity: 0 },
     animate: { opacity: phase === 'out' ? 0 : 1 },
@@ -334,6 +345,24 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const decided = kind === 'full_time' && !!winner;
     const loser = decided ? (winner === m.home_team_id ? m.away_team_id : m.home_team_id) : null;
     const winPaint = winner === m.home_team_id ? ph : pa;
+    // Full-time clip lineups: the captains' (else the squad on a 2-2-2-1), the team captains' "C".
+    const squadOf = (teamId: string | null) => (teamId ? Object.values(players).filter(p => p.team_id === teamId).map(p => p.id) : []);
+    const ftLineupOf = (which: 'home' | 'away') => {
+      const id = which === 'home' ? m.home_team_id : m.away_team_id;
+      return id ? upNextLineup(m.lineups?.[which] ?? null, squadOf(id), m.match_id, id)?.lineup ?? null : null;
+    };
+    const captainOf = (teamId: string | null) => (teamId ? Object.values(players).find(p => p.team_id === teamId && p.is_captain)?.id ?? null : null);
+    const ftTag = (which: 'home' | 'away') => {
+      const t = which === 'home' ? h : a;
+      const set = !!m.lineups?.[which]?.starters.length;
+      return (
+        <div className="lm-upnext-team-h" data-side={which} style={{ '--lm-side': (which === 'home' ? ph : pa).fill } as React.CSSProperties}>
+          {t && <Crest team={t} size={variant === 'phone' ? 24 : 40} />}
+          <b className="rd-display">{t?.name ?? (which === 'home' ? 'Home' : 'Away')}</b>
+          <span className="lm-upnext-team-k rd-label">{set ? 'Captain’s lineup' : 'Squad'}</span>
+        </div>
+      );
+    };
     const side = (which: 'home' | 'away') => {
       const t = which === 'home' ? h : a;
       const p = which === 'home' ? ph : pa;
@@ -422,6 +451,34 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
           )}
           {label}
         </div>
+        {ftLineups && (
+          <div className="lm-ft-lineups" aria-hidden={!third}>
+            <div className="lm-upnext-strip">
+              <span className="lm-upnext-strip-word rd-display">Full time</span>
+              <span className="lm-upnext-strip-when rd-label">
+                <b className="rd-display">
+                  {s.home}–{s.away}
+                </b>
+                {winName ? `${winName} win` : 'A draw'}
+              </span>
+            </div>
+            <div className="lm-upnext-court">
+              {ftTag('away')}
+              <MatchPitch
+                home={ftLineupOf('home')}
+                away={ftLineupOf('away')}
+                players={players}
+                homeColor={ph.fill}
+                awayColor={pa.fill}
+                stats={matchStats(m.events)}
+                homeCaptainId={captainOf(m.home_team_id)}
+                awayCaptainId={captainOf(m.away_team_id)}
+                label="Lineups and who did what"
+              />
+              {ftTag('home')}
+            </div>
+          </div>
+        )}
       </motion.div>
     );
   }
@@ -617,6 +674,9 @@ export interface UpNextMatch {
   venue: string | null;
 }
 
+/** The WhatsApp full-time clip's lineups beat (ms). */
+const FT_LINEUPS_MS = 5200;
+
 const UP_NEXT_PLAN = { impact: 650, second: 1500, lineups: 3000, end: 10500 };
 
 /**
@@ -656,7 +716,7 @@ export const UpNextMoment: React.FC<{
   const ph = matchPaint(h ? asTeam(h) : null, dark);
   const pa = matchPaint(a ? asTeam(a) : null, dark);
   const at = m.scheduled_at ? new Date(m.scheduled_at) : null;
-  const time = at ? at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }) : null;
+  const time = at ? time12(at) : null;
   const day = at ? at.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : null;
   const stage = [stageLabel(m.code), m.venue].filter(Boolean).join(' · ');
   const fx = !reduced && phase !== 'in';

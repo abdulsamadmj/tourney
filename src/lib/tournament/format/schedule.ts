@@ -25,6 +25,7 @@ import { DEFAULT_KNOCKOUT_GAP_MINUTES, type FormatConfig, type KnockoutDrawState
 import { generateGroupFixtures, generateKnockoutMatches, type FixtureGroup, type PlannedMatch } from './fixtures';
 import { nextPow2, seedOrder, tieCode } from './knockoutDraw';
 import { groupLetter, groupSizes, matchDaysProblem, withZone } from './resolve';
+import { clock12 } from '../../clock12';
 
 /** The largest break `fit` gives (minutes). */
 export const MAX_FIT_BREAK_MINUTES = 60;
@@ -246,12 +247,10 @@ export function planTournament(input: PlanInput): TournamentPlan {
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** Venue-local "Sun 13 Dec" and "18:00" of an ISO time. */
+/** Venue-local "Sun 13 Dec" and "6:00 PM" of an ISO time. */
 export function venueTime(iso: string, offset: number): { day: string; time: string } {
   const d = new Date(Date.parse(iso) + offset * MIN);
-  const hh = String(d.getUTCHours()).padStart(2, '0');
-  const mm = String(d.getUTCMinutes()).padStart(2, '0');
-  return { day: `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, time: `${hh}:${mm}` };
+  return { day: `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, time: clock12(d.getUTCHours(), d.getUTCMinutes()) };
 }
 
 /** One line for the settings: "16 matches · 10 min · 3 min breaks · Sun 13 Dec 18:00–21:50". */

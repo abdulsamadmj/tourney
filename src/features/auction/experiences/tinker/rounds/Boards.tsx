@@ -10,6 +10,7 @@ import { POS_SHORT, splitName, useViewport } from '@/features/auction/rounds/sha
 import { Crest, EASE, PhotoImg, fillOf, useFitWidth } from '../shared';
 import { boardCounts } from './layout';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 
@@ -215,7 +216,7 @@ export const TinkerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, h
                   <li key={m.id}>
                     <span className="tkr-tag">{POS_SHORT[(m.player?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
                     <span className="tkr-sb-pname">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="tkr-part-cap tkr-mono tkr-sb-cap">c</span>}
+                    {isCaptainMember(m, t) && <span className="tkr-part-cap tkr-mono tkr-sb-cap">c</span>}
                   </li>
                 ))}
               </ul>

@@ -14,6 +14,8 @@ import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import type { PlayerStats } from '@/lib/matchday/contract';
 import { describeLine, leaderboard, nextMatchFor, playerMatchLines, rankOf, recentResultsFor, resultFor, type StatsEvent } from '@/lib/matchday/stats';
 import type { Match, Player, Team, TeamMember } from '@/types/database.types';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
+import { isTeamCaptain } from '@/lib/teamCaptain';
 
 const initials = (name: string) =>
   name
@@ -77,6 +79,7 @@ export const PlayerHeroCard: React.FC<{
             {eyebrow && <p className="font-mono text-[10px] sm:text-[11px] tracking-[0.14em] uppercase opacity-80">{eyebrow}</p>}
             <h1 className="tf-display text-inherit text-[30px] leading-[0.95] sm:text-[52px] mt-1 [overflow-wrap:anywhere]" data-testid="player-name">
               {player.full_name}
+              {isTeamCaptain(team, player.id, player) && <CaptainBadge size={26} className="ml-2 -translate-y-1" />}
             </h1>
             {player.nickname && <p className="mt-1 text-sm italic opacity-80 truncate">“{player.nickname}”</p>}
           </div>
@@ -172,7 +175,7 @@ const kickoffText = (iso: string | null) => {
   if (!iso) return 'Kick-off to be confirmed';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return 'Kick-off to be confirmed';
-  return d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 };
 
 export const NextMatchCard: React.FC<{ teamId: string | null; matches: Match[]; teamById: Map<string, Team> }> = ({ teamId, matches, teamById }) => {
@@ -364,7 +367,10 @@ const ScorerRow: React.FC<{ rank: number; value: number; stats: PlayerStats; pla
           {player?.photo_url ? <img src={player.photo_url} alt="" className="w-full h-full object-cover" loading="lazy" /> : initials(player?.full_name ?? '?')}
         </span>
         <span className="min-w-0 flex-1">
-          <span className={`block text-sm truncate ${highlight ? 'font-bold text-ink' : 'font-semibold text-ink'}`}>{player?.full_name ?? 'Player'}</span>
+          <span className={`flex items-center gap-1.5 text-sm truncate ${highlight ? 'font-bold text-ink' : 'font-semibold text-ink'}`}>
+            <span className="truncate">{player?.full_name ?? 'Player'}</span>
+            {player && isTeamCaptain(team, player.id, player) && <CaptainBadge size={14} />}
+          </span>
           {team && <span className="block text-[11px] text-muted truncate">{team.name}</span>}
         </span>
         <span className="font-display font-extrabold text-lg tabular-nums text-ink">{value}</span>

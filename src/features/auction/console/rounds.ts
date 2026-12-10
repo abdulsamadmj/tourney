@@ -3,6 +3,7 @@
  * console (docs/design/ROUNDS_AND_REVEAL.md). No React, unit-tested in src/__tests__/roundsConsole.test.ts.
  */
 import type { AuctionPhase, Player, PlayerPosition, RandomiserPick, RandomiserRoundState, SquadRevealState, Team, TeamMember } from '@/types/database.types';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 /** Open squad slots of a team (members as dataService.getTeams returns them). */
 export function openSlotsOf(team: Pick<Team, 'members'> | null | undefined, maxSquad: number): number {
@@ -128,8 +129,8 @@ export function withPlayers(members: TeamMember[] | undefined, lookup: (id: stri
 /** Line-up order: captain first, then GK, DEF, MID, FWD, all-rounders; by name within a line. */
 export function sortSquad(members: SquadMember[]): SquadMember[] {
   return members.slice().sort((a, b) => {
-    const ca = a.assignment_type === 'captain' ? 0 : 1;
-    const cb = b.assignment_type === 'captain' ? 0 : 1;
+    const ca = isCaptainMember(a) ? 0 : 1;
+    const cb = isCaptainMember(b) ? 0 : 1;
     if (ca !== cb) return ca - cb;
     const pa = a.player ? POS_RANK[a.player.position] ?? 9 : 9;
     const pb = b.player ? POS_RANK[b.player.position] ?? 9 : 9;
@@ -140,7 +141,7 @@ export function sortSquad(members: SquadMember[]): SquadMember[] {
 
 /** How a member joined: captain, pre-registered, randomiser (free) or a price. */
 export function acquisitionLabel(m: SquadMember, randomIds: ReadonlySet<string>): string {
-  if (m.assignment_type === 'captain') return 'Captain';
+  if (isCaptainMember(m)) return 'Captain';
   if (m.assignment_type === 'pre_registered') return 'Pre-registered';
   if (m.assignment_type === 'replacement') return 'Replacement';
   if (randomIds.has(m.player_id)) return 'Randomiser';

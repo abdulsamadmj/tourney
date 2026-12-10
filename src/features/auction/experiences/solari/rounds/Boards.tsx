@@ -14,6 +14,7 @@ import { boardSurname, clockText, fitTiles, tilesW } from './util';
 import { wrappedAsLink, wrappedQrHeight } from '../../../wrapped/WrappedLinks';
 import './rounds.css';
 import { stageClearTimeout, stageTimeout } from '../../../live/stageClock';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 const DARK = '#0C0B09';
@@ -321,7 +322,7 @@ export const SolariSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, h
                   <div className="sfr-squad-row" key={m.id} style={{ gridTemplateColumns: `${f * 2.4}px minmax(0,1fr) auto`, height: rowH }}>
                     <span className="sf-plain" style={{ fontSize: f * 0.8, color: AMBER }}>{POS_SHORT[(m.player?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
                     <span className="sf-plain" style={{ fontSize: f, color: 'var(--ink)' }}>{m.player?.full_name ?? 'Player'}</span>
-                    <span className="sf-plain" style={{ fontSize: f * 0.8, color: AMBER }}>{m.assignment_type === 'captain' ? 'C' : ''}</span>
+                    <span className="sf-plain" style={{ fontSize: f * 0.8, color: AMBER }}>{isCaptainMember(m, t) ? 'C' : ''}</span>
                   </div>
                 ))}
               </section>

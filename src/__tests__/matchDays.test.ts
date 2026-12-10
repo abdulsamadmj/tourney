@@ -11,7 +11,14 @@ const owner = (schedule: Partial<FormatConfig['schedule']> = {}): FormatConfig =
   ...OWNER_FORMAT,
   schedule: { ...OWNER_FORMAT.schedule, matchMinutes: 10, pitches: 1, utcOffsetMinutes: IST, breakMode: 'fit', days: [{ date: '2026-12-13', start: '18:00', end: '22:00' }], ...schedule },
 });
-const local = (iso: string) => venueTime(iso, IST).time;
+// The schedule in 24-hour terms (venueTime shows the 12-hour clock: "6:00 PM").
+const to24 = (t: string) => {
+  const m = /^(\d{1,2}):(\d{2}) (AM|PM)$/.exec(t);
+  if (!m) return t;
+  const h = (Number(m[1]) % 12) + (m[3] === 'PM' ? 12 : 0);
+  return `${String(h).padStart(2, '0')}:${m[2]}`;
+};
+const local = (iso: string) => to24(venueTime(iso, IST).time);
 const min = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 60_000;
 const teamsOf = (m: PlannedMatch) => [m.home_team_id, m.away_team_id];
 
@@ -36,7 +43,7 @@ describe('match days: the owner plan', () => {
       '18:00', '18:13', '18:26', '18:39', '18:52', '19:05', '19:18', '19:31', '19:44', '19:57', '20:10', '20:23',
       '20:48', '21:01', '21:27', '21:40',
     ]);
-    expect(planSummary(plan, f)).toBe('16 matches · 10 min · 3 min breaks · Sun 13 Dec 18:00–21:50');
+    expect(planSummary(plan, f)).toBe('16 matches · 10 min · 3 min breaks · Sun 13 Dec 6:00 PM–9:50 PM');
   });
 
   it('the knockout gap is kept after the last group match', () => {
@@ -101,7 +108,7 @@ describe('match days: other plans', () => {
       expect(end).toBeLessThanOrEqual(Date.parse(`${w.date}T${w.end}:00+05:30`));
     }
     expect(plan.used).toHaveLength(2);
-    expect(planSummary(plan, owner({ days, breakMode: 'fixed', breakMinutes: 5 }))).toMatch(/^16 matches · 10 min · 5 min breaks · Sun 13 Dec 18:00–18:55 · Mon 14 Dec 18:00–/);
+    expect(planSummary(plan, owner({ days, breakMode: 'fixed', breakMinutes: 5 }))).toMatch(/^16 matches · 10 min · 5 min breaks · Sun 13 Dec 6:00 PM–6:55 PM · Mon 14 Dec 6:00 PM–/);
   });
 
   it('does not fit: a clear problem, the matches run on after the window', () => {

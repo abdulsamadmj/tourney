@@ -10,6 +10,7 @@ import { TeamCrest } from '@/features/auction/console/TeamCrest';
 import { formatPhone, whatsappUrl } from '@/lib/phone';
 import type { PlayerStats } from '@/lib/matchday/contract';
 import { useTournamentStats } from '@/features/player/usePlayerModule';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
 
 /**
  * Player details for the captain's views (My Squad, the console's final squad, the wallet ledger):
@@ -36,7 +37,7 @@ export interface SquadPlayerEntry {
   auctionedAt?: string | null;
 }
 
-export type DialogTeam = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
+export type DialogTeam = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null; captain_player_id?: string | null };
 
 /** Pairs squad members with their players, dropping members whose player is unknown. */
 export function toEntries(
@@ -215,6 +216,7 @@ export const PlayerDetailsBody: React.FC<PlayerDetailsBodyProps> = ({ entry, tea
             className="mt-2 font-display text-[26px] font-extrabold uppercase leading-[0.95] text-ink [overflow-wrap:anywhere] sm:text-[30px]"
           >
             {player.full_name}
+            {(team?.captain_player_id ? team.captain_player_id === player.id : !!player.is_captain) && <CaptainBadge size={22} className="ml-2 -translate-y-1" />}
           </h2>
           {player.nickname && <p className="mt-1 truncate text-sm italic text-muted">“{player.nickname}”</p>}
           <p className="mt-1 text-xs text-muted">{POSITION_LABELS[player.position] ?? player.position}</p>

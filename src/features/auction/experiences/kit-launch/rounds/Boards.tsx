@@ -13,6 +13,7 @@ import { boardTally } from './tally';
 import { squadsGridOf, useViewport } from '@/features/auction/rounds/shared';
 import { stageLayoutOf } from '@/features/auction/live/useStageSize';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 const POS_SHORT: Record<string, string> = { GK: 'GK', DEF: 'DEF', MID: 'MID', FWD: 'FWD', ALL_ROUNDER: 'ALL' };
@@ -216,7 +217,7 @@ export const KitSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, head
                       {nums.get(m.id)}
                     </span>
                     <span className="klr-sb-name">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="klr-sb-c">C</span>}
+                    {isCaptainMember(m, t) && <span className="klr-sb-c">C</span>}
                     <span className="klr-sb-pos">{POS_SHORT[m.player?.position ?? 'ALL_ROUNDER']}</span>
                   </li>
                 ))}

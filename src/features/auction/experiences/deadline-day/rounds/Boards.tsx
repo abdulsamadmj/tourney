@@ -13,6 +13,7 @@ import { usePrefersReducedMotion } from '../../../live/useReducedMotion';
 import { Chip, EASE_SNAP, Shield, fillOf, inkOn, nameScale, pad2, posShort, splitName } from '../shared';
 import { NewsTicker } from './parts';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 const membersOf = (team: Team | null | undefined, players: Map<string, Player>): Member[] =>
@@ -285,7 +286,7 @@ export const DeadlineSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players,
                   <li key={m.id}>
                     <span className="ddr-sb-pos dd-display">{posShort(posOf(m.player))}</span>
                     <span className="ddr-sb-player">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="ddr-sb-c dd-display">C</span>}
+                    {isCaptainMember(m, t) && <span className="ddr-sb-c dd-display">C</span>}
                   </li>
                 ))}
               </ul>

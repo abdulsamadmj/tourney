@@ -697,3 +697,44 @@ body:has(.lue[data-dragging]) {
     radial-gradient(ellipse 85% 22% at 50% -4%, color-mix(in srgb, var(--lu-away) 55%, transparent), transparent 72%);
 }
 .lu-pitch[data-area='full']::after { height: auto; top: 0; bottom: 0; background: linear-gradient(var(--lu-away) 0 4px, transparent 4px calc(100% - 4px), var(--lu-home) calc(100% - 4px)); }
+
+/* What a player did in the match, round the face: goals (a ball, the count past one), own goal,
+   assists (A), the card. Sized from the token (--tok). */
+.lu-stats {
+  position: absolute;
+  left: -14%;
+  bottom: -6%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+}
+.lu-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: max(14px, calc(var(--tok) * 0.34));
+  padding: 0 max(3px, calc(var(--tok) * 0.06));
+  border-radius: 999px;
+  background: rgb(8 12 10 / 0.82);
+  color: #fff;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: max(9px, calc(var(--tok) * 0.22));
+  line-height: 1;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.35);
+}
+.lu-stat b { font-weight: 800; }
+.lu-stat-goal { font-size: max(10px, calc(var(--tok) * 0.24)); }
+.lu-stat-og { background: #7f1d1d; }
+.lu-stat-assist { background: #0e7490; }
+.lu-stat-card {
+  display: inline-block;
+  width: max(8px, calc(var(--tok) * 0.18));
+  height: max(11px, calc(var(--tok) * 0.26));
+  border-radius: 2px;
+  background: #facc15;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.4);
+}
+.lu-stat-card[data-c='red'] { background: #dc2626; }

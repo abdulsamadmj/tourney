@@ -12,6 +12,8 @@ import { PlayerPhoto } from '@/components/ui/PlayerCard';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { walletLeft } from '@/features/auction/live/teamIdentity';
 import { teamHasCaptain } from '@/lib/teamCaptain';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
+import { isTeamCaptain } from '@/lib/teamCaptain';
 
 export const PublicTeamsPage: React.FC = () => {
   const path = useTournamentPath();
@@ -77,12 +79,14 @@ export const PublicTeamsPage: React.FC = () => {
                   <div className="flex -space-x-2 min-w-0" aria-hidden>
                     {members.slice(0, 7).map(m =>
                       m.player ? (
+                        <span key={m.id} className="relative inline-block">
                         <PlayerPhoto
-                          key={m.id}
                           player={m.player}
                           fill={team.primary_color}
                           className="w-8 h-8 ring-2 ring-surface"
                         />
+                        {isTeamCaptain(team, m.player_id, m.player) && <CaptainBadge variant="overlay" size={13} />}
+                        </span>
                       ) : null
                     )}
                     {members.length === 0 && <span className="text-xs text-muted">No players yet</span>}

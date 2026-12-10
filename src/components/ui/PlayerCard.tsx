@@ -2,9 +2,10 @@ import React from 'react';
 import type { Player, Team } from '@/types/database.types';
 import { PositionBadge, Tag } from './Badge';
 import { Crest, useCrestColors } from './Crest';
+import { CaptainBadge } from './CaptainBadge';
 import { useResolvedBadge } from '@/features/auction/live/teamBadge';
 
-type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null };
+type TeamLike = Pick<Team, 'name' | 'primary_color' | 'secondary_color'> & { logo_url?: string | null; captain_player_id?: string | null };
 
 interface PlayerCardProps {
   player: Player;
@@ -24,6 +25,8 @@ interface PlayerCardProps {
   team?: TeamLike | null;
   /** Show the photo in full colour (default: team-tinted, colour on hover). */
   fullColor?: boolean;
+  /** The team's captain: the "C" after the name (default: the player's own `is_captain`, or the card's team captain). */
+  captain?: boolean;
   className?: string;
 }
 
@@ -91,9 +94,11 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
   isCompact = false,
   team,
   fullColor,
+  captain,
   className = '',
 }) => {
   const { fill } = useCrestColors(team?.primary_color, team?.secondary_color);
+  const isCap = captain ?? (team?.captain_player_id ? team.captain_player_id === player.id : !!player.is_captain);
   const hasPrice = price !== undefined && price !== null;
   const clubName = team?.name ?? teamName;
   // A club badge goes in the card body, not on the team-tinted photo (it would vanish into its own
@@ -121,6 +126,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-semibold text-sm text-ink truncate">{player.full_name}</span>
+            {isCap && <CaptainBadge size={15} />}
             <PositionBadge position={player.position} className="shrink-0" />
           </div>
           <p className="text-xs text-muted truncate mt-0.5">
@@ -180,6 +186,7 @@ export const PlayerCard: React.FC<PlayerCardProps> = ({
         </div>
         <h4 className="font-display font-extrabold uppercase text-[21px] leading-[0.95] text-ink line-clamp-2 [overflow-wrap:anywhere]">
           {player.full_name}
+          {isCap && <CaptainBadge size={18} className="ml-1.5 -translate-y-0.5" />}
         </h4>
         {player.nickname && <p className="text-xs text-muted italic truncate -mt-0.5">{player.nickname}</p>}
         {clubName && !badgeLabel && <p className="text-xs text-muted truncate">{clubName}</p>}

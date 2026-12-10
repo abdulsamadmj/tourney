@@ -13,6 +13,7 @@ import { Crest, EASE, Fit, HalftonePhoto, fillOf, inkOn, pad2, useFitText } from
 import { splitDecks } from './clock';
 import { Print } from './parts';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 const membersOf = (team: Team | null | undefined, players: Map<string, Player>): Member[] =>
@@ -290,7 +291,7 @@ export const PressSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, he
                     <li key={m.id}>
                       <span className="mp-mono mpr-sb-pos">{POS_SHORT[posOf(m.player)]}</span>
                       <span className="mpr-sb-player">{m.player?.full_name ?? 'Player'}</span>
-                      {m.assignment_type === 'captain' && <em className="mp2-serif">(c)</em>}
+                      {isCaptainMember(m, t) && <em className="mp2-serif">(c)</em>}
                     </li>
                   ))}
                 </ol>

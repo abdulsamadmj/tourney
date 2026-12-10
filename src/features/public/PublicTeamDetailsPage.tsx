@@ -11,6 +11,7 @@ import { Stat } from '@/components/ui/Stat';
 import { PageLoader } from '@/components/ui/Loader';
 import { Stagger, Reveal } from '@/components/ui/Reveal';
 import { walletLeft } from '@/features/auction/live/teamIdentity';
+import { isTeamCaptain } from '@/lib/teamCaptain';
 
 const ASSIGNMENT_LABEL: Record<string, string> = {
   pre_registered: 'Registered',
@@ -122,7 +123,7 @@ export const PublicTeamDetailsPage: React.FC = () => {
                   <PlayerCard
                     player={member.player}
                     team={team}
-                    badgeLabel={ASSIGNMENT_LABEL[member.assignment_type] ?? member.assignment_type.replace('_', ' ')}
+                    badgeLabel={isTeamCaptain(team, member.player_id, member.player) ? 'Captain' : member.assignment_type === 'captain' ? ASSIGNMENT_LABEL.pre_registered : ASSIGNMENT_LABEL[member.assignment_type] ?? member.assignment_type.replace('_', ' ')}
                     price={member.acquisition_price > 0 ? member.acquisition_price : undefined}
                   />
                 </Link>

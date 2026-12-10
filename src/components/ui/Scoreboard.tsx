@@ -5,6 +5,7 @@ import { Crest, useCrestColors } from './Crest';
 import { Link } from 'react-router-dom';
 import { useTournamentPath } from '@/features/tournament/TournamentContext';
 import { pensLabel, sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
+import { time12 } from '@/lib/clock12';
 
 interface ScoreboardProps {
   match: Match;
@@ -30,7 +31,7 @@ export const stageLabel = (stage: MatchStage) => STAGE_LABEL[stage] ?? String(st
 
 export function kickoffLabel(match: Pick<Match, 'scheduled_at'>) {
   return match.scheduled_at
-    ? new Date(match.scheduled_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+    ? time12(new Date(match.scheduled_at))
     : 'TBD';
 }
 

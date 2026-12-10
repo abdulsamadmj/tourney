@@ -5,6 +5,7 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { readableInk } from '@/features/auction/live/teamIdentity';
 import './lineup.css';
+import type { PlayerMatchStats } from './stats';
 
 export interface PitchPlayer {
   id: string;
@@ -99,13 +100,39 @@ export const PitchMarkings: React.FC<{ area?: 'half' | 'full' }> = React.memo(({
 ));
 PitchMarkings.displayName = 'PitchMarkings';
 
+/** Goals (a ball, with the count past one), own goals, assists and cards, round a face. */
+export const StatBadges: React.FC<{ stats: PlayerMatchStats }> = ({ stats: s }) => {
+  if (!s.goals && !s.ownGoals && !s.assists && !s.yellow && !s.red) return null;
+  const label = [s.goals && `${s.goals} goal${s.goals > 1 ? 's' : ''}`, s.ownGoals && 'own goal', s.assists && `${s.assists} assist${s.assists > 1 ? 's' : ''}`, s.red ? 'sent off' : s.yellow && 'booked']
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <span className="lu-stats" aria-label={label} title={label}>
+      {s.goals > 0 && (
+        <span className="lu-stat lu-stat-goal">
+          ⚽{s.goals > 1 && <b>{s.goals}</b>}
+        </span>
+      )}
+      {s.ownGoals > 0 && <span className="lu-stat lu-stat-og">OG</span>}
+      {s.assists > 0 && (
+        <span className="lu-stat lu-stat-assist">
+          A{s.assists > 1 && <b>{s.assists}</b>}
+        </span>
+      )}
+      {s.red > 0 ? <i className="lu-stat-card" data-c="red" /> : s.yellow > 0 ? <i className="lu-stat-card" data-c="yellow" /> : null}
+    </span>
+  );
+};
+
 /** A player's face: the photo bare in a circle, else the monogram (shirt number or initials). */
-export const PlayerFace: React.FC<{ player: PitchPlayer | null | undefined; captain?: boolean; className?: string; children?: React.ReactNode }> = ({
-  player,
-  captain,
-  className = '',
-  children,
-}) => {
+export const PlayerFace: React.FC<{
+  player: PitchPlayer | null | undefined;
+  captain?: boolean;
+  /** Goals, assists and cards in this match (badges round the face). */
+  stats?: PlayerMatchStats | null;
+  className?: string;
+  children?: React.ReactNode;
+}> = ({ player, captain, stats, className = '', children }) => {
   const [broken, setBroken] = useState<string | null>(null);
   const photo = player?.photo_url && broken !== player.photo_url ? player.photo_url : null;
   return (
@@ -122,6 +149,7 @@ export const PlayerFace: React.FC<{ player: PitchPlayer | null | undefined; capt
           C
         </span>
       )}
+      {stats && <StatBadges stats={stats} />}
       {children}
     </span>
   );

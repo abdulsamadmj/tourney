@@ -18,6 +18,7 @@ import { POS_SHORT, splitName } from './shared';
 import './rounds.css';
 import { stageClearTimeout, stageTimeout } from '../live/stageClock';
 import { roundsVariantOf, useStageSize } from '../live/useStageSize';
+import { isCaptainMember, markCaptain } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 
@@ -31,7 +32,8 @@ function playersOf(live: LiveAuctionState): Map<string, Player> {
 }
 
 function membersOf(team: Team | null | undefined, players: Map<string, Player>): Member[] {
-  return (team?.members ?? []).map(m => ({ ...m, player: m.player ?? players.get(m.player_id) }));
+  // the true captain marked for display (a squad player made captain later; a replaced one)
+  return markCaptain((team?.members ?? []).map(m => ({ ...m, player: m.player ?? players.get(m.player_id) })), team);
 }
 
 /**
@@ -353,7 +355,7 @@ export const SharedSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, h
                   <li key={m.id}>
                     <span className="rs-chip rd-label">{POS_SHORT[(m.player?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
                     <span className="rs-squad-name">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="rs-c rd-display">C</span>}
+                    {isCaptainMember(m, t) && <span className="rs-c rd-display">C</span>}
                   </li>
                 ))}
               </ul>

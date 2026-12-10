@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Lineup, LiveMatch } from '@/lib/matchday/contract';
 import type { Team } from '@/types/database.types';
 import { EMPTY_FEED_MEMORY, liveMatchFromBoard, mergeFeed, withLineups, type BoardMatch, type FeedMemory, type MatchPlayer, type PlayersById } from './model';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 export interface LiveMatchFeedInput {
   /**
@@ -79,6 +80,7 @@ export function playersFromAuction(live: AuctionLike): PlayersById {
         photo_url: p?.photo_url ?? prev?.photo_url ?? null,
         jersey_number: m.jersey_number ?? p?.player_number ?? prev?.jersey_number ?? null,
         team_id: t.id,
+        is_captain: isCaptainMember(m, t),
       };
     }
   }

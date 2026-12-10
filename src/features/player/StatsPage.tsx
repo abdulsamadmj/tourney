@@ -14,6 +14,8 @@ import type { PlayerStats } from '@/lib/matchday/contract';
 import { leaderboard, type LeaderRow } from '@/lib/matchday/stats';
 import type { Player, Team } from '@/types/database.types';
 import { usePlayerLookups, usePlayerModule } from './usePlayerModule';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
+import { isTeamCaptain } from '@/lib/teamCaptain';
 
 const initials = (name: string) =>
   name
@@ -90,7 +92,10 @@ const BoardTable: React.FC<{
                           {p?.photo_url ? <img src={p.photo_url} alt="" className="w-full h-full object-cover" loading="lazy" /> : initials(p?.full_name ?? '?')}
                         </span>
                         <span className="min-w-0">
-                          <span className="block font-semibold text-ink truncate max-w-[42vw] sm:max-w-[220px]">{p?.full_name ?? 'Player'}</span>
+                          <span className="flex items-center gap-1.5 font-semibold text-ink max-w-[42vw] sm:max-w-[220px]">
+                            <span className="truncate">{p?.full_name ?? 'Player'}</span>
+                            {p && isTeamCaptain(team, p.id, p) && <CaptainBadge size={14} />}
+                          </span>
                           {team && (
                             <span className="flex items-center gap-1.5 text-[11px] text-muted truncate">
                               <Crest team={team} size={14} />

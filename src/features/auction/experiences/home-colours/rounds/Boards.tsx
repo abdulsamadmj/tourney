@@ -11,6 +11,7 @@ import { Digits, Roundel, nameK, shortName, splitName } from '../shared';
 import { chase, scarfVars } from './bits';
 import { boardCounts } from './layout';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 
@@ -225,7 +226,7 @@ export const HomeSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, hea
                   <li key={m.id}>
                     <span className="hcr-sb-pos">{POS_SHORT[(m.player?.position ?? 'ALL_ROUNDER') as PlayerPosition]}</span>
                     <span className="hcr-sb-pname">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="hcr-sb-cap">C</span>}
+                    {isCaptainMember(m, t) && <span className="hcr-sb-cap">C</span>}
                   </li>
                 ))}
               </ul>
