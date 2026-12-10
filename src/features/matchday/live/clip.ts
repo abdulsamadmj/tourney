@@ -7,6 +7,7 @@
  *   ?clip=ev:<matchId>:<eventId>   a match event's moment (goal, card, kick-off, half time, full time…)
  *   ?clip=stage:knockout           the knockout fixtures reveal, from its start
  *   ?clip=stage:completed          the champions board
+ *   ?clip=next:<matchId>           "Up next": the next match, its kick-off time and turf
  *
  * Handshake on `window.__clip`: `{ state: 'ready' }` once loaded; the recorder starts recording and
  * calls `window.__clipGo()`; the page then plays the moment and fills in `startedAt` (epoch ms),
@@ -17,7 +18,7 @@
 import { useEffect, useState } from 'react';
 import type { MomentCue } from './cues';
 
-export type ClipRequest = { type: 'event'; matchId: string; eventId: string } | { type: 'stage'; stage: 'knockout' | 'completed' };
+export type ClipRequest = { type: 'event'; matchId: string; eventId: string } | { type: 'stage'; stage: 'knockout' | 'completed' } | { type: 'next'; matchId: string };
 
 /** Parse `?clip=` (null: not clip mode). Pure. */
 export function clipRequestOf(search: string): ClipRequest | null {
@@ -30,6 +31,8 @@ export function clipRequestOf(search: string): ClipRequest | null {
   if (!raw) return null;
   const ev = /^ev:([^:]+):([^:]+)$/.exec(raw);
   if (ev) return { type: 'event', matchId: ev[1], eventId: ev[2] };
+  const nx = /^next:([^:]+)$/.exec(raw);
+  if (nx) return { type: 'next', matchId: nx[1] };
   const st = /^stage:(knockout|completed)$/.exec(raw);
   if (st) return { type: 'stage', stage: st[1] as 'knockout' | 'completed' };
   return null;

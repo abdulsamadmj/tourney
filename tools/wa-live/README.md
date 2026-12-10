@@ -13,6 +13,7 @@ the same neural voice (Kokoro `am_fenrir`, run on this laptop's CPU).
 | Goal / own goal / penalty goal | GOAL, then the scorer and the new score; the net, the roar, the theme's horn |
 | Yellow card, red card (or second yellow) | the card held up on the team's colours, the whistle, the crowd |
 | Half time, full time | the score, the scorers, the winners; two / three whistles, applause |
+| Up next (between matches: after a full time, or 20 min before the first kick-off) | the next match: both teams' colours, UP NEXT, the kick-off time and turf |
 | Knockouts set (group stage over) | the knockout fixtures reveal |
 | Champions | the champions board |
 

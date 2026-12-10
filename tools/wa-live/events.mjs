@@ -163,13 +163,49 @@ export function eventAnnouncement(match, e, teams) {
  * Poll = { stage, liveMatches, matches } (matches: the tournament's compact matches, for the
  * knockout line-up and the champions).
  */
-export function announcements(prev, next, teams) {
+/** Before its kick-off time, the first match of a run is announced this early (minutes). */
+export const UP_NEXT_LEAD_MIN = 20;
+
+/** Kick-off time as people read it (the laptop's clock, the venue's time zone): "18:15", "Sat 13 Dec". */
+function when(iso) {
+  const d = new Date(iso);
+  return {
+    time: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }),
+    day: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
+  };
+}
+
+/** The next match to kick off: the earliest scheduled one with both teams known (null: none). */
+export function nextScheduled(matches) {
+  const at = m => Date.parse(m.scheduled_at ?? '') || Infinity;
+  return [...(matches ?? [])].filter(m => m.status === 'scheduled' && m.home_team_id && m.away_team_id).sort((a, b) => at(a) - at(b))[0] ?? null;
+}
+
+/** "Up next" for one compact match. */
+export function upNextAnnouncement(m, teams) {
+  const h = teamOf(teams, m.home_team_id)?.name ?? 'TBC';
+  const a = teamOf(teams, m.away_team_id)?.name ?? 'TBC';
+  const w = m.scheduled_at ? when(m.scheduled_at) : null;
+  const where = [w ? `${w.time} (${w.day})` : null, m.venue].filter(Boolean).join(' · ');
+  return { key: `next:${m.id}`, kind: 'up_next', matchId: m.id, caption: `⏭️ Up next: ${h} v ${a}${where ? ` · ${where}` : ''} (${matchTitle(m)})` };
+}
+
+export function announcements(prev, next, teams, now = Date.now()) {
   const out = [];
   for (const m of next.liveMatches ?? []) {
     for (const e of [...(m.events ?? [])].sort(byTime)) {
       const a = eventAnnouncement(m, e, teams);
       if (a) out.push(a);
     }
+  }
+  // Up next: the next match, while nothing is in play: right after a full time (it follows the
+  // result) or ahead of its kick-off (the first match of the day). Posted once per match (its key).
+  const upcoming = nextScheduled(next.matches);
+  if (upcoming) {
+    const justEnded = out.some(x => x.kind === 'full_time');
+    const nothingOn = !(next.liveMatches ?? []).some(m => m.status === 'live' || m.status === 'half_time');
+    const soon = (Date.parse(upcoming.scheduled_at ?? '') || Infinity) - now <= UP_NEXT_LEAD_MIN * 60_000;
+    if (nothingOn && (justEnded || soon)) out.push(upNextAnnouncement(upcoming, teams));
   }
   if (prev && prev.stage !== next.stage) {
     if (next.stage === 'knockout') {

@@ -20,6 +20,7 @@ import { useDeployReload } from './rounds';
 import { useChromeActive } from './LiveAuctionScreen';
 import { CLIP, clipState, siteUrl, useClipGo } from '@/features/matchday/live/clip';
 import { championsCues } from '@/features/matchday/live/cues';
+import { UpNextMoment } from '@/features/matchday/live/MatchMoment';
 
 /**
  * Clip mode, an event clip: just the clip's match (a clip is about one match), from the feed or,
@@ -42,10 +43,11 @@ const CHAMPIONS_CLIP_MS = 8000;
  * moment and the knockout reveal report their own end; the champions board is recorded for a
  * fixed time.
  */
-function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undefined, themeId: string): { show: boolean } {
+function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undefined, themeId: string, hasNext: (id: string) => boolean): { show: boolean } {
   const go = useClipGo();
   const ev = CLIP?.type === 'event' ? CLIP : null;
-  const found = ev ? !!liveMatches?.find(m => m.match_id === ev.matchId)?.events.some(e => e.id === ev.eventId) : true;
+  const nextId = CLIP?.type === 'next' ? CLIP.matchId : null;
+  const found = ev ? !!liveMatches?.find(m => m.match_id === ev.matchId)?.events.some(e => e.id === ev.eventId) : nextId ? hasNext(nextId) : true;
   const loaded = !loading && (CLIP?.type !== 'event' || liveMatches != null);
   React.useEffect(() => {
     if (!CLIP || !loaded) return;
@@ -84,7 +86,8 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
-  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches, useTheme().themeId);
+  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches, useTheme().themeId, id => tournament.matches.some(m => m.id === id));
+  const upNext = CLIP?.type === 'next' ? tournament.matches.find(m => m.id === (CLIP as { matchId: string }).matchId) ?? null : null;
 
   return (
     <div
@@ -92,7 +95,8 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
       data-screen="tournament-live"
       data-stage={tournament.flow?.stage ?? 'setup'}
     >
-      {clip.show && <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} liveMatches={liveMatches} players={players} />}
+      {clip.show && upNext && <UpNextMoment variant={variant} match={upNext} teamsById={live.teamsById} reducedMotion={reducedMotion} />}
+      {clip.show && !upNext && <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} liveMatches={liveMatches} players={players} />}
 
       {CLIP ? null : !kiosk && (
         <Link

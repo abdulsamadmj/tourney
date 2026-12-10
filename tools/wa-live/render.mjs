@@ -48,6 +48,7 @@ export async function closeRenderer() {
 export function clipParam(a) {
   if (a.key?.startsWith('ev:') && a.matchId) return `ev:${a.matchId}:${a.key.slice(3)}`;
   if (a.key === 'stage:knockout' || a.key === 'stage:completed') return a.key;
+  if (a.key?.startsWith('next:')) return a.key;
   return null;
 }
 
