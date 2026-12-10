@@ -64,9 +64,20 @@ function d1File(sql: string): void {
   }
 }
 
-type Row = { id: string; full_name: string; phone: string | null; user_id: string | null; is_captain: number; team_name: string | null; tournament_name: string };
+type Row = { id: string; full_name: string; phone: string | null; user_id: string | null; is_captain: number; team_name: string | null; category: string | null; tournament_name: string };
+// The sport and badminton's event names (0022: tournaments.sport, teams.category; older databases have neither).
+const [tour] = d1<Record<string, unknown>>(`SELECT t.*, s.extra_settings FROM tournaments t LEFT JOIN tournament_settings s ON s.tournament_id = t.id WHERE t.slug = ${q(slug)}`);
+if (!tour) fail(`no tournament ${slug}`);
+const sport = tour.sport === 'badminton' ? 'badminton' : 'football';
+const categoryNames = new Map<string, string>();
+try {
+  const extra = JSON.parse(String(tour.extra_settings ?? '{}')) as { badminton?: { categories?: { id: string; name: string }[] } };
+  for (const c of extra.badminton?.categories ?? []) categoryNames.set(c.id, c.name);
+} catch {
+  // no categories
+}
 const players = d1<Row>(
-  `SELECT p.id, p.full_name, p.phone, p.user_id, p.is_captain, t.name AS team_name, tr.name AS tournament_name
+  `SELECT p.id, p.full_name, p.phone, p.user_id, p.is_captain, t.name AS team_name, ${sport === 'badminton' ? 't.category' : 'NULL'} AS category, tr.name AS tournament_name
      FROM players p JOIN tournaments tr ON tr.id = p.tournament_id
      LEFT JOIN team_members tm ON tm.player_id = p.id AND tm.tournament_id = p.tournament_id
      LEFT JOIN teams t ON t.id = tm.team_id
@@ -78,7 +89,17 @@ if (!players.length) fail(`no players in ${slug}`);
 const now = new Date();
 const iso = now.toISOString();
 const sql: string[] = [];
-const links: { player_id: string; name: string; team: string | null; captain: boolean; phone: string | null; url: string; expires_at: string }[] = [];
+const links: {
+  player_id: string;
+  name: string;
+  team: string | null;
+  captain: boolean;
+  phone: string | null;
+  category: string | null;
+  category_name: string | null;
+  url: string;
+  expires_at: string;
+}[] = [];
 for (const p of players) {
   let userId = p.user_id;
   if (!userId) {
@@ -93,14 +114,24 @@ for (const p of players) {
   WHERE user_id = ${q(userId)} AND revoked_at IS NULL
     AND id NOT IN (SELECT id FROM invites WHERE user_id = ${q(userId)} AND revoked_at IS NULL AND expires_at > ${q(iso)}
                     ORDER BY created_at DESC, id DESC LIMIT ${MAX_PLAYER_LINKS});`);
-  links.push({ player_id: p.id, name: p.full_name, team: p.team_name, captain: p.is_captain === 1, phone: p.phone, url: inviteUrl(origin, invite.token), expires_at: invite.expiresAt });
+  links.push({
+    player_id: p.id,
+    name: p.full_name,
+    team: p.team_name,
+    captain: p.is_captain === 1,
+    phone: p.phone,
+    category: p.category,
+    category_name: p.category ? categoryNames.get(p.category) ?? p.category : null,
+    url: inviteUrl(origin, invite.token),
+    expires_at: invite.expiresAt,
+  });
 }
 d1File(sql.join('\n'));
 // A player whose account was made by someone else meanwhile kept theirs: their new link would not
 // sign them in, so they are left out (run again for them).
 const linked = new Map(d1<{ id: string; user_id: string | null }>(`SELECT id, user_id FROM players WHERE id IN (${players.map(p => q(p.id)).join(', ')})`).map(r => [r.id, r.user_id]));
 const ok = links.filter((l, i) => linked.get(l.player_id) === (players[i].user_id ?? linked.get(l.player_id)));
-writeFileSync(out, JSON.stringify({ tournament: players[0].tournament_name, slug, created_at: iso, links: ok }, null, 1), { mode: 0o600 });
+writeFileSync(out, JSON.stringify({ tournament: players[0].tournament_name, slug, sport, created_at: iso, links: ok }, null, 1), { mode: 0o600 });
 console.log(
   `${ok.length} links (${ok.filter(l => l.captain).length} captains, ${ok.filter(l => !l.phone).length} without a phone) written to ${out}; valid until ${links[0]?.expires_at.slice(0, 10)}.`,
 );
