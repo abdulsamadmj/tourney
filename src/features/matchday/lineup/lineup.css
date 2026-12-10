@@ -20,7 +20,8 @@
 .lu-pitch {
   position: relative;
   width: 100%;
-  aspect-ratio: 68 / 105;
+  /* a team's own half (lineups are set on a half: halfway line on top, own goal below) */
+  aspect-ratio: 68 / 55;
   border-radius: calc(var(--radius-sm) + 6px);
   overflow: hidden;
   isolation: isolate;
@@ -251,11 +252,11 @@
   justify-content: center;
 }
 .lu-root[data-variant='stage'] .lu-pitch {
-  width: min(100cqw, calc((100cqh - var(--lu-bench-h)) * 68 / 105));
+  width: min(100cqw, calc((100cqh - var(--lu-bench-h)) * 68 / 55));
   flex: none;
 }
 .lu-root[data-variant='stage'][data-no-bench] .lu-pitch {
-  width: min(100cqw, calc(100cqh * 68 / 105));
+  width: min(100cqw, calc(100cqh * 68 / 55));
 }
 .lu-root[data-variant='stage'] .lu-bench {
   justify-content: center;
@@ -358,7 +359,7 @@ body:has(.lue[data-dragging]) {
   justify-content: center;
 }
 .lue-pitch {
-  width: min(100%, max(250px, calc((100dvh - 360px) * 68 / 105)));
+  width: min(100%, max(300px, calc((100dvh - 360px) * 68 / 55)));
   cursor: default;
   touch-action: manipulation;
   transition: box-shadow 140ms var(--ease-snap);
@@ -676,7 +677,7 @@ body:has(.lue[data-dragging]) {
     top: 16px;
   }
   .lue-pitch {
-    width: min(460px, max(300px, calc((100dvh - 350px) * 68 / 105)));
+    width: min(560px, max(320px, calc((100dvh - 350px) * 68 / 55)));
   }
   .lue-list {
     flex-wrap: wrap;
@@ -687,3 +688,12 @@ body:has(.lue[data-dragging]) {
     padding-inline: 0;
   }
 }
+
+/* both lineups on one full pitch (MatchPitch): home defends the bottom goal, away the top */
+.lu-pitch[data-area='full'] { aspect-ratio: 68 / 105; }
+.lu-pitch[data-area='full']::before {
+  background:
+    radial-gradient(ellipse 85% 22% at 50% 104%, color-mix(in srgb, var(--lu-home) 55%, transparent), transparent 72%),
+    radial-gradient(ellipse 85% 22% at 50% -4%, color-mix(in srgb, var(--lu-away) 55%, transparent), transparent 72%);
+}
+.lu-pitch[data-area='full']::after { height: auto; top: 0; bottom: 0; background: linear-gradient(var(--lu-away) 0 4px, transparent 4px calc(100% - 4px), var(--lu-home) calc(100% - 4px)); }
