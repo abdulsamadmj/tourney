@@ -17,6 +17,8 @@ import { playMoment } from './sfx';
 import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
 import { momentCues, upNextCues } from './cues';
+import type { UpNextLineup } from './upNext';
+import { LineupPitch } from '../lineup/LineupPitch';
 import { CLIP, clipState, siteUrl } from './clip';
 
 /** One moment waiting to play (an event, or a status change that came without its event). */
@@ -615,22 +617,37 @@ export interface UpNextMatch {
   venue: string | null;
 }
 
-const UP_NEXT_PLAN = { impact: 650, second: 1500, end: 6200 };
+const UP_NEXT_PLAN = { impact: 650, second: 1500, lineups: 3000, end: 10500 };
 
 /**
  * "Up next" (the WhatsApp updates' post for the next match, clip mode: `?clip=next:<matchId>`): the
  * two teams' colours clash on the pitch like a kick-off, UP NEXT lands, then the kick-off time and
  * the turf. Same family and theme as the other moments.
  */
-export const UpNextMoment: React.FC<{ variant: 'stage' | 'phone'; match: UpNextMatch; teamsById: TeamsById; reducedMotion: boolean }> = ({ variant, match: m, teamsById: teams, reducedMotion: reduced }) => {
+export const UpNextMoment: React.FC<{
+  variant: 'stage' | 'phone';
+  match: UpNextMatch;
+  teamsById: TeamsById;
+  reducedMotion: boolean;
+  /** Each side's lineup (upNext.ts: the captain's, else the squad on a 2-2-2-1); null: none shown. */
+  lineups?: { home: UpNextLineup | null; away: UpNextLineup | null } | null;
+  players?: PlayersById;
+}> = ({ variant, match: m, teamsById: teams, reducedMotion: reduced, lineups, players = {} }) => {
   const [phase, setPhase] = useState<Phase>(reduced ? 'hit' : 'in');
   const [second, setSecond] = useState(reduced);
+  const hasLineups = !!(lineups?.home || lineups?.away);
+  const [third, setThird] = useState(false);
   const { dark, light } = useShowInk();
   const themeId = useTheme().themeId;
   useEffect(() => {
     const p = UP_NEXT_PLAN;
-    const timers = [stageTimeout(() => setPhase('hit'), reduced ? 0 : p.impact), stageTimeout(() => setSecond(true), reduced ? 0 : p.second), stageTimeout(() => clipState({ state: 'done' }), p.end)];
-    const cues = upNextCues(themeId, (p.second - p.impact) / 1000).map(c => ({ ...c, url: siteUrl(c.src) }));
+    const timers = [
+      stageTimeout(() => setPhase('hit'), reduced ? 0 : p.impact),
+      stageTimeout(() => setSecond(true), reduced ? 0 : p.second),
+      hasLineups ? stageTimeout(() => setThird(true), p.lineups) : null,
+      stageTimeout(() => clipState({ state: 'done' }), hasLineups ? p.end : p.lineups + 1800),
+    ].filter(Boolean) as ReturnType<typeof stageTimeout>[];
+    const cues = upNextCues(themeId, (p.second - p.impact) / 1000, hasLineups ? (p.lineups - p.impact) / 1000 : null).map(c => ({ ...c, url: siteUrl(c.src) }));
     clipState({ state: 'playing', startedAt: Date.now(), kind: 'up_next', impactMs: p.impact, secondMs: p.second, endMs: p.end, cues });
     return () => timers.forEach(x => stageClearTimeout(x));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -656,6 +673,7 @@ export const UpNextMoment: React.FC<{ variant: 'stage' | 'phone'; match: UpNextM
       style={style}
       data-variant={variant}
       data-phase={phase}
+      data-beat={third ? 'lineups' : undefined}
       data-reduced={reduced ? '' : undefined}
       role="status"
       aria-label={`Up next: ${h?.name ?? 'Home'} v ${a?.name ?? 'Away'}${time ? ` at ${time}` : ''}`}
@@ -669,6 +687,7 @@ export const UpNextMoment: React.FC<{ variant: 'stage' | 'phone'; match: UpNextM
       {fx && <Shockwave />}
       {fx && <div className="rd-flash" key="flash" />}
       <div className="lm-show-in lm-hitbox">
+        <div className="lm-upnext-a">
         {stage && <div className="lm-kicker rd-label">{stage}</div>}
         <Big text="Up next" phase={phase} reduced={reduced} className="lm-whistle-word">
           {fx && <Echoes text="Up next" delay={0.25} count={2} />}
@@ -690,6 +709,35 @@ export const UpNextMoment: React.FC<{ variant: 'stage' | 'phone'; match: UpNextM
             <b className="rd-display">{time}</b>
             {day && <span className="rd-label">{day}</span>}
           </motion.div>
+        )}
+        </div>
+        {hasLineups && (
+          <div className="lm-upnext-b" aria-hidden={!third}>
+            {time && (
+              <div className="lm-upnext-strip">
+                <span className="lm-upnext-strip-word rd-display">Up next</span>
+                <span className="lm-upnext-strip-when rd-label">
+                  <b className="rd-display">{time}</b>
+                  {[day, stage].filter(Boolean).join(' · ')}
+                </span>
+              </div>
+            )}
+            {(['home', 'away'] as const).map(which => {
+              const l = lineups?.[which] ?? null;
+              const t = which === 'home' ? h : a;
+              const p = which === 'home' ? ph : pa;
+              return (
+                <div className="lm-upnext-team" key={which} style={{ '--lm-side': p.fill } as React.CSSProperties}>
+                  <div className="lm-upnext-team-h">
+                    {t && <Crest team={t} size={variant === 'phone' ? 26 : 44} />}
+                    <b className="rd-display">{t?.name ?? (which === 'home' ? 'Home' : 'Away')}</b>
+                  </div>
+                  <span className="lm-upnext-team-k rd-label">{l ? (l.set ? 'Captain’s lineup' : 'Squad · 2-2-2-1') : 'Lineup to come'}</span>
+                  {l && <LineupPitch lineup={l.lineup} players={players} teamColor={p.fill} variant="phone" showBench={false} showShape={false} label={`${t?.name ?? ''} lineup`} />}
+                </div>
+              );
+            })}
+          </div>
         )}
       </div>
     </motion.div>

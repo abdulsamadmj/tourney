@@ -21,6 +21,9 @@ import { useChromeActive } from './LiveAuctionScreen';
 import { CLIP, clipState, siteUrl, useClipGo } from '@/features/matchday/live/clip';
 import { championsCues } from '@/features/matchday/live/cues';
 import { UpNextMoment } from '@/features/matchday/live/MatchMoment';
+import { upNextLineup, type UpNextLineup } from '@/features/matchday/live/upNext';
+import { getMatchLineups } from '@/lib/matchday/lineupApi';
+import type { MatchLineups } from '@/lib/matchday/contract';
 
 /**
  * Clip mode, an event clip: just the clip's match (a clip is about one match), from the feed or,
@@ -31,6 +34,31 @@ export function withClipMatch(feed: LiveMatch[] | null, raw: LiveMatch[] | null 
   const id = CLIP.matchId;
   const m = feed.find(x => x.match_id === id) ?? raw?.find(x => x.match_id === id);
   return m ? [m] : [];
+}
+
+/**
+ * Up-next clip: each side's lineup (the captain's from the lineups API, else the squad in its listed
+ * order on a 2-2-2-1). undefined while loading; null fields when a side has neither.
+ */
+function useUpNextLineups(m: { id: string; home_team_id: string | null; away_team_id: string | null } | null, live: LiveAuctionState): { home: UpNextLineup | null; away: UpNextLineup | null } | null | undefined {
+  const [out, setOut] = React.useState<{ home: UpNextLineup | null; away: UpNextLineup | null } | null | undefined>(undefined);
+  const id = m?.id ?? null;
+  React.useEffect(() => {
+    if (!m || !id) return;
+    let off = false;
+    const squad = (teamId: string | null) => (teamId ? (live.teams.find(t => t.id === teamId)?.members ?? []).map(x => x.player_id) : []);
+    const build = (set: MatchLineups | null) => ({
+      home: m.home_team_id ? upNextLineup(set?.home, squad(m.home_team_id), id, m.home_team_id) : null,
+      away: m.away_team_id ? upNextLineup(set?.away, squad(m.away_team_id), id, m.away_team_id) : null,
+    });
+    getMatchLineups(id)
+      .then(r => !off && setOut(build(r)))
+      .catch(() => !off && setOut(build(null)));
+    return () => {
+      off = true;
+    };
+  }, [id, live.teams.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  return m ? out : null;
 }
 
 /** Champions clip: how long the board is recorded (ms). */
@@ -86,8 +114,9 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
-  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches, useTheme().themeId, id => tournament.matches.some(m => m.id === id));
   const upNext = CLIP?.type === 'next' ? tournament.matches.find(m => m.id === (CLIP as { matchId: string }).matchId) ?? null : null;
+  const upNextLineups = useUpNextLineups(upNext, live);
+  const clip = useClipScreen(tournament.loading || live$.loading || (CLIP?.type === 'next' && upNextLineups === undefined), liveMatches, useTheme().themeId, id => tournament.matches.some(m => m.id === id));
 
   return (
     <div
@@ -95,7 +124,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
       data-screen="tournament-live"
       data-stage={tournament.flow?.stage ?? 'setup'}
     >
-      {clip.show && upNext && <UpNextMoment variant={variant} match={upNext} teamsById={live.teamsById} reducedMotion={reducedMotion} />}
+      {clip.show && upNext && <UpNextMoment variant={variant} match={upNext} teamsById={live.teamsById} reducedMotion={reducedMotion} lineups={upNextLineups} players={players} />}
       {clip.show && !upNext && <TournamentStage variant={variant} live={tournament} teamsById={live.teamsById} reducedMotion={reducedMotion} squads={squads} liveMatches={liveMatches} players={players} />}
 
       {CLIP ? null : !kiosk && (

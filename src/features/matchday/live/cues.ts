@@ -150,9 +150,11 @@ export function championsCues(theme?: string | null): MomentCue[] {
 }
 
 /** "Up next": a hit and the theme's accent as the teams clash, a whistle and a hit as the time lands. */
-export function upNextCues(theme: string | null | undefined, second: number): MomentCue[] {
+export function upNextCues(theme: string | null | undefined, second: number, lineups: number | null = null): MomentCue[] {
   const t = themeSounds(theme);
   return [
+    // the lineups beat: a softer hit as the pitches come up
+    ...(lineups != null ? [{ src: MATCH_SAMPLES.boom, at: lineups, gain: 0.45, layer: 'hit' as const }] : []),
     { src: MATCH_SAMPLES.boom, at: 0, gain: 0.75, layer: 'hit' },
     ...(t.accent ? [{ src: t.accent, at: 0.05, gain: t.accentGain * 0.85, layer: 'accent' as const }] : []),
     { src: MATCH_SAMPLES.whistleShort, at: second - 0.05, gain: 0.55, layer: 'whistle' },

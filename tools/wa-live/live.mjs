@@ -209,9 +209,39 @@ async function findGroup() {
   return g.id;
 }
 
+/** How long to wait for WhatsApp to accept or reject a post (it says so after sendMessage returns). */
+const ACK_WAIT_MS = 12_000;
+
+/**
+ * Post one video and wait for WhatsApp's verdict: sendMessage returns once the message is on its
+ * way, and the server may still reject it (e.g. error 479 on a group, seen with Baileys 7.1.0). A
+ * rejection throws, so the log says post_failed instead of a false "posted".
+ */
 async function send(file, caption) {
   if (!sock || !groupJid) throw new Error('not linked to the group');
-  await sock.sendMessage(groupJid, { video: readFileSync(file), caption, mimetype: 'video/mp4' });
+  let id = null;
+  let settle = null;
+  const verdict = new Promise(ok => (settle = ok));
+  const onUpdate = ups => {
+    for (const u of ups) {
+      if (!id || u.key.id !== id || u.update.status == null) continue;
+      if (u.update.status === 0) settle({ ok: false, code: u.update.messageStubParameters?.[0] ?? 'error' });
+      else if (u.update.status >= 2) settle({ ok: true });
+    }
+  };
+  const onReceipt = rs => rs.some(r => id && r.key.id === id) && settle({ ok: true });
+  sock.ev.on('messages.update', onUpdate);
+  sock.ev.on('message-receipt.update', onReceipt);
+  try {
+    const msg = await sock.sendMessage(groupJid, { video: readFileSync(file), caption, mimetype: 'video/mp4' });
+    id = msg?.key?.id ?? null;
+    const r = await Promise.race([verdict, new Promise(ok => setTimeout(() => ok({ ok: true, unconfirmed: true }), ACK_WAIT_MS))]);
+    if (!r.ok) throw new Error(`WhatsApp rejected the post (error ${r.code})`);
+    if (r.unconfirmed) log('post_unconfirmed', { hint: 'no ack from WhatsApp yet; check the group' });
+  } finally {
+    sock.ev.off('messages.update', onUpdate);
+    sock.ev.off('message-receipt.update', onReceipt);
+  }
 }
 
 // ------------------------------------------------------------------ the queue

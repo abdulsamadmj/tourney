@@ -2,8 +2,8 @@
  * One announcement -> a portrait video (1080 x 1920 MP4) that IS the big screen's moment:
  *   1. picture: the live dashboard in clip mode (`/t/<slug>/live?clip=…`, src/features/matchday/live/clip.ts)
  *      opened in the machine's Chrome (playwright-core, headless, a 405 x 720 portrait viewport at
- *      2.67x), so the tournament's own theme, fonts, crests and animations; the screen is recorded
- *      frame by frame (DevTools screencast) while the page plays the moment once;
+ *      2.67x), so the tournament's own theme, fonts, crests and animations; the page plays the moment
+ *      once on a virtual clock (vclock.mjs) and is captured frame by frame, a steady 30 fps;
  *   2. sound: the moment's cue sheet from the page (the same recordings the big screen plays: the
  *      referee's whistle, the net, the theme's goal accent, and the stadium crowd unless
  *      config.crowd is false; cues.ts) placed on the recording's timeline, the knockout reveal's own
@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { speak } from './tts.mjs';
+import { VCLOCK_SCRIPT } from './vclock.mjs';
 
 const run = promisify(execFile);
 export const W = 1080;
@@ -52,11 +53,21 @@ export function clipParam(a) {
   return null;
 }
 
-/** Record the page playing the moment: frames (jpeg + epoch seconds) and the page's clip info. */
+/** Frames per second of the clips, and the step of the virtual clock per frame. */
+const FRAME_MS = 1000 / FPS;
+/** A moment that never reports its end stops here (frames). */
+const MAX_FRAMES = FPS * 40;
+
+/**
+ * Record the page playing the moment, frame by frame on its virtual clock (vclock.mjs): each frame
+ * is exactly 1/30 s of the animation, so the clip is smooth however long a screenshot takes.
+ * Returns the frames (jpeg, with their time in virtual epoch seconds) and the page's clip info.
+ */
 async function record(url, config, framesDir) {
   const b = await browser(config);
   const ctx = await b.newContext({ viewport: { width: 405, height: 720 }, deviceScaleFactor: W / 405, reducedMotion: 'no-preference' });
   try {
+    await ctx.addInitScript(VCLOCK_SCRIPT);
     const page = await ctx.newPage();
     await page.goto(url, { waitUntil: 'load', timeout: 45_000 });
     await page.waitForFunction(() => ['ready', 'missing'].includes(window.__clip?.state), null, { timeout: 45_000 });
@@ -66,24 +77,25 @@ async function record(url, config, framesDir) {
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
     const cdp = await ctx.newCDPSession(page);
     const frames = [];
-    let n = 0;
-    cdp.on('Page.screencastFrame', f => {
-      const file = join(framesDir, `f${String(++n).padStart(5, '0')}.jpg`);
-      writeFileSync(file, Buffer.from(f.data, 'base64'));
-      frames.push({ file, ts: f.metadata.timestamp });
-      cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
-    });
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
-    await page.waitForTimeout(LEAD_S * 1000);
+    const date0 = await page.evaluate(() => window.__vt.start());
+    const shoot = async () => {
+      await page.evaluate(ms => window.__vt.step(ms), FRAME_MS);
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 94, optimizeForSpeed: true });
+      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.jpg`);
+      writeFileSync(file, Buffer.from(data, 'base64'));
+      frames.push({ file, ts: (date0 + (frames.length + 1) * FRAME_MS) / 1000 });
+    };
+    for (let i = 0; i < Math.round(LEAD_S * FPS); i++) await shoot();
     await page.evaluate(() => window.__clipGo());
-    await page.waitForFunction(() => window.__clip?.state === 'done', null, { timeout: 90_000, polling: 100 });
+    while (frames.length < MAX_FRAMES) {
+      await shoot();
+      if ((await page.evaluate(() => window.__clip?.state)) === 'done') break;
+    }
+    for (let i = 0; i < Math.round(TAIL_S * FPS); i++) await shoot();
     await page.waitForFunction(() => !window.__clip?.audioPending, null, { timeout: 20_000 }).catch(() => {});
-    await page.waitForTimeout(TAIL_S * 1000);
-    const endTs = Date.now() / 1000;
-    await cdp.send('Page.stopScreencast');
     const info = await page.evaluate(() => window.__clip);
     if (!frames.length) throw new Error('no frames recorded');
-    return { frames, endTs, info };
+    return { frames, endTs: frames.at(-1).ts + FRAME_MS / 1000, info };
   } finally {
     await ctx.close().catch(() => {});
   }
@@ -182,7 +194,7 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
         ...inputs.flatMap(f => ['-i', f]),
         '-filter_complex', graph,
         '-map', '[vout]', '-map', '[aout]',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-r', String(FPS),
+        '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-r', String(FPS),
         '-c:a', 'aac', '-b:a', '160k',
         '-t', duration.toFixed(3),
         '-movflags', '+faststart',
