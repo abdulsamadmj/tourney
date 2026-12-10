@@ -3,6 +3,8 @@ import type { LiveAction } from '@/lib/matchday/clock';
 import type { LiveMatch, MatchEventKind } from '@/lib/matchday/contract';
 import { EVENT_LABELS } from '@/lib/matchday/events';
 import type { BoardTeam } from '@/lib/matchday/refereeTypes';
+import { roundOf } from '@/lib/sport/badmintonProgress';
+import { roundLabel } from '@/lib/sport/luckyLoser';
 
 export function periodLabel(m: Pick<LiveMatch, 'status' | 'clock'>): string {
   const p = m.clock.period;
@@ -71,3 +73,11 @@ export function kickoff(iso: string | null | undefined): string {
 
 export const stageName = (stage: string | undefined) =>
   stage === 'final' ? 'Final' : stage === 'semi_final' ? 'Semi-final' : stage === 'quarter_final' ? 'Quarter-final' : stage === 'third_place' ? 'Third place' : stage === 'group' ? 'Group' : '';
+
+/** Badminton: "Round 1", "Quarter-finals", "Semi-finals", "Final" from the match's code and its round's size. */
+export function badmintonRoundName(m: Pick<LiveMatch, 'code' | 'category'>, all: readonly Pick<LiveMatch, 'code' | 'category'>[]): string {
+  if (!m.code) return '';
+  const round = roundOf({ code: m.code });
+  const size = all.filter(x => x.category === m.category && x.code && roundOf({ code: x.code }) === round).length;
+  return roundLabel(round, size || 1);
+}

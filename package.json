@@ -26,7 +26,8 @@
     "cf:user": "node scripts/cf-create-user.ts",
     "cf:invite": "node scripts/cf-invite.ts",
     "cf:platform": "node scripts/cf-platform.ts",
-    "cf:migrate": "node scripts/migrate-supabase-to-cloudflare.ts"
+    "cf:migrate": "node scripts/migrate-supabase-to-cloudflare.ts",
+    "cf:badminton-import": "node scripts/badminton-import.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

@@ -7,6 +7,8 @@ import { useTournament } from '@/features/tournament/TournamentContext';
 import type { LiveMatch } from '@/lib/matchday/contract';
 import { liveApi, subscribeLive } from '@/lib/matchday/liveApi';
 import type { RefereeBoard } from '@/lib/matchday/refereeTypes';
+import { badmintonSettings, type BadmintonSettings } from '@/lib/sport/badminton';
+import { featuresOf } from '@/lib/sport/sport';
 import { MatchControl } from './MatchControl';
 import { MatchList } from './MatchList';
 
@@ -53,7 +55,10 @@ function useBoard(tournamentId: string) {
  * everyone else goes to the sign-in page (signed out) or the tournament home.
  */
 export const RefereeConsole: React.FC = () => {
-  const { tournament, viewer, isManager, path } = useTournament();
+  const { tournament, settings, viewer, isManager, path } = useTournament();
+  // A sport scored rally by rally (no clock): the badminton scorer, with the categories and courts.
+  const rally = !featuresOf(tournament).clock;
+  const badminton = useMemo(() => (rally ? badmintonSettings(settings?.extra_settings) : null), [rally, settings?.extra_settings]);
   const { profile, user, isLoading, isDemoMode, signOut } = useAuth();
   const location = useLocation();
   const allowed = isManager || !!viewer.referee;
@@ -62,7 +67,16 @@ export const RefereeConsole: React.FC = () => {
     const signedIn = isDemoMode ? !!profile : !!user && !!profile;
     return signedIn ? <Navigate to={path()} replace /> : <Navigate to="/login" state={{ from: location }} replace />;
   }
-  return <ConsoleBody tournamentId={tournament.id} name={tournament.name} isManager={isManager} path={path} onSignOut={viewer.referee && !isManager ? signOut : undefined} />;
+  return (
+    <ConsoleBody
+      tournamentId={tournament.id}
+      name={tournament.name}
+      isManager={isManager}
+      path={path}
+      badminton={badminton}
+      onSignOut={viewer.referee && !isManager ? signOut : undefined}
+    />
+  );
 };
 
 const FullLoader: React.FC = () => (
@@ -71,13 +85,14 @@ const FullLoader: React.FC = () => (
   </div>
 );
 
-const ConsoleBody: React.FC<{ tournamentId: string; name: string; isManager: boolean; path: (sub?: string) => string; onSignOut?: () => Promise<void> }> = ({
-  tournamentId,
-  name,
-  isManager,
-  path,
-  onSignOut,
-}) => {
+const ConsoleBody: React.FC<{
+  tournamentId: string;
+  name: string;
+  isManager: boolean;
+  path: (sub?: string) => string;
+  badminton: BadmintonSettings | null;
+  onSignOut?: () => Promise<void>;
+}> = ({ tournamentId, name, isManager, path, badminton, onSignOut }) => {
   const { matchId } = useParams<{ matchId?: string }>();
   const { board, error, load, replace } = useBoard(tournamentId);
   const teams = useMemo(() => new Map((board?.teams ?? []).map(t => [t.id, t])), [board?.teams]);
@@ -102,7 +117,15 @@ const ConsoleBody: React.FC<{ tournamentId: string; name: string; isManager: boo
       <main className="px-3 pt-2 pb-10 max-w-xl mx-auto">
         {matchId ? (
           match ? (
-            <MatchControl match={match} teams={teams} backTo={path('/referee')} onLive={replace} onReload={() => void load()} />
+            <MatchControl
+              match={match}
+              teams={teams}
+              backTo={path('/referee')}
+              onLive={replace}
+              onReload={() => void load()}
+              badminton={badminton}
+              allMatches={board.matches}
+            />
           ) : (
             <div className="py-16 text-center space-y-3">
               <p className="text-ink font-semibold">Match not found</p>
@@ -133,7 +156,7 @@ const ConsoleBody: React.FC<{ tournamentId: string; name: string; isManager: boo
                 )
               )}
             </header>
-            <MatchList matches={board.matches} teams={teams} pathTo={id => path(`/referee/${id}`)} />
+            <MatchList matches={board.matches} teams={teams} pathTo={id => path(`/referee/${id}`)} badminton={badminton} />
           </>
         )}
       </main>

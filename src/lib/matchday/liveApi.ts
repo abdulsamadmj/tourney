@@ -15,7 +15,18 @@ import { demoMatchday, subscribeLocalStore } from '@/lib/supabase/dataService';
 import { getMatchLineups, lineupsAvailable } from './lineupApi';
 import type { LiveAction } from './clock';
 import type { Lineup, LiveMatch } from './contract';
-import type { EventBody, EventResult, LiveActionResult, RefereeBoard, RefereeLink, RefereeSummary } from './refereeTypes';
+import type { BadmintonProgressResult } from '@/lib/sport/badmintonProgress';
+import type {
+  BadmintonActionBody,
+  BadmintonActionResult,
+  BadmintonDrawResult,
+  EventBody,
+  EventResult,
+  LiveActionResult,
+  RefereeBoard,
+  RefereeLink,
+  RefereeSummary,
+} from './refereeTypes';
 
 const CLOUD = BACKEND === 'cloudflare';
 const enc = encodeURIComponent;
@@ -82,6 +93,27 @@ export const liveApi = {
     return CLOUD
       ? del<{ success: boolean; live: LiveMatch | null }>(`/api/matches/${enc(matchId)}/events/${enc(eventId)}`)
       : demo(() => demoMatchday.deleteEvent(matchId, eventId));
+  },
+
+  // ---- badminton (worker/routes/badminton.ts; the demo: same rules in demoReferee.ts)
+
+  /** Scorer action: start (first_server) | rally (side, seq) | undo (seq) | retire (side) | reopen. */
+  badminton(matchId: string, body: BadmintonActionBody): Promise<BadmintonActionResult> {
+    return CLOUD ? post<BadmintonActionResult>(`/api/matches/${enc(matchId)}/badminton`, body) : demo(() => demoMatchday.badminton(matchId, body));
+  },
+
+  /** Admins: round 1 of a category from its entries (in entry order, or shuffled). */
+  badmintonDraw(tournamentId: string, category: string, order: 'as_entered' | 'shuffle' = 'as_entered'): Promise<BadmintonDrawResult> {
+    return CLOUD
+      ? post<BadmintonDrawResult>(`/api/tournaments/${enc(tournamentId)}/badminton/draw`, { category, order })
+      : demo(() => demoMatchday.badmintonDraw(tournamentId, category, order));
+  },
+
+  /** Admins: run a category's progression again (next round / champion; idempotent). */
+  badmintonAdvance(tournamentId: string, category: string): Promise<{ success: boolean; progress: BadmintonProgressResult }> {
+    return CLOUD
+      ? post<{ success: boolean; progress: BadmintonProgressResult }>(`/api/tournaments/${enc(tournamentId)}/badminton/advance`, { category })
+      : demo(() => demoMatchday.badmintonAdvance(tournamentId, category));
   },
 
   /**
