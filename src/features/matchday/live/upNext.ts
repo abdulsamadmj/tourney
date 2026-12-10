@@ -10,12 +10,15 @@ export interface UpNextLineup {
   set: boolean;
 }
 
-/** 2-2-2-1 from the front: x/y on the pitch (y 0 = attack, 1 = own goal), in list order. */
+/**
+ * 2-2-2-1 from the front (1-2-2-2 from the keeper): x/y on the team's half (y 0 = halfway line,
+ * 1 = own goal), in list order. The middle two play wide.
+ */
 export const FALLBACK_SPOTS: ReadonlyArray<Pick<LineupSpot, 'x' | 'y'>> = [
   { x: 0.26, y: 0.1 },
   { x: 0.74, y: 0.1 },
-  { x: 0.26, y: 0.37 },
-  { x: 0.74, y: 0.37 },
+  { x: 0.1, y: 0.37 },
+  { x: 0.9, y: 0.37 },
   { x: 0.26, y: 0.64 },
   { x: 0.74, y: 0.64 },
   { x: 0.5, y: 0.92 },
