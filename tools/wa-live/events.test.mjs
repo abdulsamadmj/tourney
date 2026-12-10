@@ -215,7 +215,7 @@ test('badminton category champion and tournament completed', () => {
   assert.equal(out.filter(a => a.kind === 'bm_champion').length, 1);
   const end = out.find(a => a.key === 'stage:completed');
   assert.equal(end.caption, "🏁 SpaceBar Badminton is a wrap! The champions:\nWomen's Singles: Devi S\nMixed Doubles: Cyril / Dona");
-  assert.equal(clipParam(end), 'stage:completed');
+  assert.equal(clipParam(end), null); // a text post: every champion already had its clip
   // The flow moving to completed says the same (once: the key).
   const viaStage = announcements({ stage: 'knockout' }, { ...after, stage: 'completed' }, bmTeams);
   assert.deepEqual(viaStage.filter(a => a.key === 'stage:completed').length, 1);

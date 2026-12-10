@@ -400,7 +400,8 @@ export function bmChampionAnnouncement(poll, teams, cat) {
 
 export function bmCompletedAnnouncement(poll, teams) {
   const lines = categoryIds(poll).map(c => `${categoryInfo(poll, c).name}: ${teamOf(teams, championOf(poll, c))?.name ?? 'TBC'}`);
-  return { key: 'stage:completed', kind: 'champions', lines, caption: `🏁 ${poll.name ? `${poll.name} is` : "That's"} a wrap! The champions:\n${lines.join('\n')}` };
+  // Text: the big screen's wrap-up is football's Road to the Final; each badminton champion already had its clip.
+  return { key: 'stage:completed', kind: 'bm_completed', textOnly: true, lines, caption: `🏁 ${poll.name ? `${poll.name} is` : "That's"} a wrap! The champions:\n${lines.join('\n')}` };
 }
 
 const allChampions = poll => {
