@@ -1,8 +1,8 @@
 # Sends the players their sign-in links (send-dms.mjs) on the live-updates account's session: stops
 # the live updates task (one connection per session), sends, starts the task again.
-#   powershell -ExecutionPolicy Bypass -File tools\wa-live\send-dms.ps1 -Links <file.json> [-Only <phone>]
+#   powershell -ExecutionPolicy Bypass -File tools\wa-live\send-dms.ps1 -Links <file.json> [-Announce <group>] [-Only <phone>]
 # Output goes to %USERPROFILE%\.spacebar-wa-live\dms.log (no phone numbers or links).
-param([Parameter(Mandatory = $true)][string]$Links, [string]$Only = "")
+param([Parameter(Mandatory = $true)][string]$Links, [string]$Only = "", [string]$Announce = "")
 
 $name = "Spacebar Live WhatsApp Updates"
 $node = (Get-Command node).Source
@@ -18,6 +18,7 @@ Start-Sleep -Seconds 5
 
 try {
   if ($Only) { & $node send-dms.mjs --links $Links --only $Only *>> $log }
+  elseif ($Announce) { & $node send-dms.mjs --links $Links --announce $Announce *>> $log }
   else { & $node send-dms.mjs --links $Links *>> $log }
 } finally {
   Start-ScheduledTask -TaskName $name
