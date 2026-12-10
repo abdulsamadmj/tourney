@@ -11,7 +11,11 @@
  *           (results, the champion once crowned) and the upcoming fixtures. Phone: all of them, one
  *           under the other.
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useSfxState } from '@/lib/sfx';
+import { CLIP } from '../clip';
+import { badmintonPressureCues } from '../cues';
+import { playCueSheet } from '../sfx';
 import { AnimatePresence, motion } from 'motion/react';
 import type { LiveMatch } from '@/lib/matchday/contract';
 import { boardAttrs, type TeamsById } from '@/features/tournament/live/visuals/shared';
@@ -88,6 +92,7 @@ const CourtPanel: React.FC<{ c: CourtView; variant: 'stage' | 'phone'; matches: 
   const p = s ? pressure(s) : null;
   const done = m?.status === 'completed';
   const label = m ? labelOf(m, matches, ctx) : c.next ? labelOf(c.next, matches, ctx) : null;
+  usePressureSound(m && !done ? m.match_id : null, p ? `${p.kind}:${p.side}:${currentGameNumber(s!)}:${s!.games[s!.games.length - 1].home}-${s!.games[s!.games.length - 1].away}` : null, p?.kind ?? null);
   return (
     <section className="bd-court" data-state={m ? (done ? 'done' : 'live') : c.next ? 'next' : 'free'} aria-label={c.court}>
       <header className="bd-court-h">
@@ -131,6 +136,21 @@ const CourtPanel: React.FC<{ c: CourtView; variant: 'stage' | 'phone'; matches: 
     </section>
   );
 };
+
+/**
+ * The flag's sound: a murmur and a soft hit when GAME POINT / MATCH POINT lands (not when the board
+ * first shows it: a reload is silent). Once per score.
+ */
+function usePressureSound(matchId: string | null, key: string | null, kind: 'game_point' | 'match_point' | null) {
+  const { on: sound } = useSfxState();
+  const first = useRef(true);
+  useEffect(() => {
+    const wasFirst = first.current;
+    first.current = false;
+    if (wasFirst || !matchId || !key || !kind || CLIP) return;
+    playCueSheet(`bd-press:${matchId}:${key}`, badmintonPressureCues(kind), { sound });
+  }, [matchId, key]); // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 /** The two rows of a court's scoreboard. */
 const Scorecard: React.FC<{ m: LiveMatch; s: BadmintonScore; teamsById: TeamsById; players: PlayersById; pressureSide: Side | null }> = ({ m, s, teamsById, players, pressureSide }) => {

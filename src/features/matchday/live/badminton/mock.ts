@@ -136,9 +136,10 @@ const R1: MatchDef[] = [
  *   8  XD: match point to Anu / Meera at 20-15
  *   9  XD semi 1 won 21-17, 21-16, into the Final           (match, up next on Court 2)
  *  10  MS semi 2 won; the final drawn                       (match, the round reveal)
- *  11  MS final starts, then won: the champion             (start ... champion)
+ *  11  the MS final starts on Court 1                       (start)
+ *  12  the MS final won: the champion                      (match, champion)
  */
-export const BD_LIVE_STEPS = 12;
+export const BD_LIVE_STEPS = 13;
 
 export interface BdMockFrame {
   matches: (BdBoardMatch & { score_detail?: BadmintonScore | null })[];
@@ -170,7 +171,7 @@ export function mockBdFrame(step: number, now = Date.now()): BdMockFrame {
   const xd1g1 = game('home', 21, 17);
   const xdSf1 = n < 2 ? undefined : n === 2 ? '' : n === 3 ? 'hahahahahahahahahahahahhah'.slice(0, 26) : n === 4 ? xd1g1 : n === 5 || n === 6 || n === 7 ? xd1g1 + 'hhahahaahhhah'.slice(0, 15) : n === 8 ? xd1g1 + game('home', 21, 15).slice(0, -1) : xd1g1 + game('home', 21, 16);
   const finalDrawn = n >= 10;
-  const msFinal = n < 11 ? undefined : game('home', 11, 9);
+  const msFinal = n < 11 ? undefined : n === 11 ? 'hahah' : game('home', 11, 9);
   const defs: MatchDef[] = [
     ...R1,
     { cat: 'MS', round: 2, pos: 0, home: 'ms-1', away: 'ms-4', court: 'Court 1', at: 30, rallies: msSf1 },
@@ -219,7 +220,7 @@ export function mockBdFrame(step: number, now = Date.now()): BdMockFrame {
   liveDef('bm-MS-2-0', 1, [], 6);
   liveDef('bm-XD-1-0', 2, [4], 9);
   liveDef('bm-MS-2-1', 7, [], 10);
-  if (finalDrawn) liveDef('bm-MS-3-0', 11, [], 11);
+  if (finalDrawn) liveDef('bm-MS-3-0', 11, [], 12);
   // R1 matches finished long ago: not on the live list.
   return { matches, live: live.filter(m => m.status === 'live' || (m.ended_at && now - Date.parse(m.ended_at) < 5 * 60_000)) };
 }

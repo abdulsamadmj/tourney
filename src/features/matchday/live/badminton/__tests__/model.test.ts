@@ -267,7 +267,8 @@ describe('the mock session', () => {
     const f5 = mockBdFrame(5, T0);
     expect(f5.live.map(m => m.match_id).sort()).toEqual(['bm-MS-2-0', 'bm-XD-1-0']);
     expect(idleSlides(mockBdFrame(0, T0).matches, ctx).map(s => s.kind)).toEqual(['courts', 'bracket', 'bracket', 'upcoming', 'results']);
-    const last = mockBdFrame(11, T0);
+    const last = mockBdFrame(12, T0);
+    expect(championOf(mockBdFrame(11, T0).matches, 'MS')).toBeNull();
     expect(championOf(last.matches, 'MS')?.champion).toBe('ms-1');
   });
 });

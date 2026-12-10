@@ -61,7 +61,10 @@ export function followUps(matches: readonly BdBoardMatch[], m: LiveMatch): BdMom
   return next ? [{ key: `next:${next.id}`, kind: 'next', matchId: next.id }] : [];
 }
 
-/** The live moment queue (not clip mode). */
+/**
+ * The live moment queue (not clip mode). `live`: every match the snapshot lists (on air, and
+ * finished in the last minutes), so a match started and finished between two snapshots still plays.
+ */
 function useBdQueue(live: LiveMatch[] | null, matches: BdBoardMatch[], loading: boolean) {
   const mem = useRef(newBdMemory());
   const rounds = useRef<Set<string> | null>(null);
@@ -139,7 +142,14 @@ export function clipItemOf(live: readonly LiveMatch[], matches: readonly BdBoard
 
 export const BadmintonStage: React.FC<BadmintonStageProps> = props => {
   const { variant, live, rawLive, matches, loading, teamsById, players, ctx, reducedMotion, title } = props;
-  const { queue, shift } = useBdQueue(live, matches, loading);
+  // Every match the snapshot lists (the feed's latest data over it).
+  const pool = useMemo(() => {
+    if (!live) return null;
+    const byId = new Map<string, LiveMatch>();
+    for (const m of [...(rawLive ?? []), ...live]) byId.set(m.match_id, m);
+    return [...byId.values()];
+  }, [live, rawLive]);
+  const { queue, shift } = useBdQueue(pool, matches, loading);
   const head = queue[0] ?? null;
   const theme = useTheme().themeId;
   const anyLive = !!live?.length;
@@ -149,12 +159,7 @@ export const BadmintonStage: React.FC<BadmintonStageProps> = props => {
 
   // Clip mode: ready (or missing) once loaded; the moment mounts on the recorder's go.
   const go = useClipGo();
-  const pool = useMemo(() => {
-    const byId = new Map<string, LiveMatch>();
-    for (const m of [...(rawLive ?? []), ...(live ?? [])]) byId.set(m.match_id, m);
-    return [...byId.values()];
-  }, [live, rawLive]);
-  const clipItem = useMemo(() => (CLIP && !loading && live ? clipItemOf(pool, matches) : null), [pool, matches, loading, live]);
+  const clipItem = useMemo(() => (CLIP && !loading && pool ? clipItemOf(pool, matches) : null), [pool, matches, loading]);
   const [clipShown, setClipShown] = useState<BdMomentItem | null>(null);
   useEffect(() => {
     if (!CLIP || loading || !live) return;
@@ -166,14 +171,14 @@ export const BadmintonStage: React.FC<BadmintonStageProps> = props => {
   if (CLIP) {
     return (
       <div className="tv-stage" data-tournament-stage="badminton" data-variant={variant}>
-        {clipShown && <MomentFor item={clipShown} shared={shared} live={pool} matches={matches} />}
+        {clipShown && <MomentFor item={clipShown} shared={shared} live={pool ?? []} matches={matches} />}
       </div>
     );
   }
   return (
     <div className="tv-stage" data-tournament-stage="badminton" data-variant={variant}>
       {!loading && <BadmintonBoard variant={variant} live={live ?? []} matches={matches} teamsById={teamsById} players={players} ctx={ctx} reducedMotion={reducedMotion} title={title} />}
-      <AnimatePresence>{head && <MomentFor key={head.key} item={head} shared={{ ...shared, onDone: () => shift(head) }} live={live ?? []} matches={matches} />}</AnimatePresence>
+      <AnimatePresence>{head && <MomentFor key={head.key} item={head} shared={{ ...shared, onDone: () => shift(head) }} live={pool ?? []} matches={matches} />}</AnimatePresence>
     </div>
   );
 };

@@ -378,7 +378,9 @@ export const BadmintonMatchMoment: React.FC<BdMomentShared & { kind: BdMatchMome
   }
 
   /* ------------------------------------------------------------ game and match */
-  const w = gamesWon(score);
+  // One game (best of 1): its points are the score; else the games won, every game under them.
+  const single = score.rules.best_of === 1;
+  const w = single ? { home: score.games[0]?.home ?? m.home_score, away: score.games[0]?.away ?? m.away_score } : gamesWon(score);
   const line = gamesLine(score, win === 'away');
   const decided = !!winner;
   return (
@@ -419,7 +421,7 @@ export const BadmintonMatchMoment: React.FC<BdMomentShared & { kind: BdMatchMome
                 {w.away}
               </motion.b>
             </span>
-            <small className="rd-label bd-fo-line">{gamesLine(score)}</small>
+            {!single && <small className="rd-label bd-fo-line">{gamesLine(score)}</small>}
           </div>
           <FaceOffSide entry={away} side="away" reduced={reduced} size={face} win={win === 'away'} lose={win === 'home'} />
         </div>

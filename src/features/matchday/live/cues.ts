@@ -288,6 +288,15 @@ export function badmintonRoundCues(theme: string | null | undefined, locks: numb
   return out;
 }
 
+/** The board's GAME POINT / MATCH POINT flag landing: the hall murmurs, a soft hit (match point: louder). */
+export function badmintonPressureCues(kind: 'game_point' | 'match_point'): MomentCue[] {
+  const k = kind === 'match_point' ? 1 : 0.6;
+  return [
+    { src: MATCH_SAMPLES.boom, at: 0, gain: 0.35 * k, layer: 'hit' },
+    { src: MATCH_SAMPLES.react, at: 0.05, gain: 0.4 * k, offset: 3, duration: 2.2, layer: 'crowd' },
+  ];
+}
+
 /** A category's champions: the swell before the lockup lands, the champions board's cues, a longer applause under them. */
 export function badmintonChampionCues(theme?: string | null): MomentCue[] {
   return [{ src: MATCH_SAMPLES.crest, at: -0.38, gain: 0.8, layer: 'hit' }, ...championsCues(theme).map(c => ({ ...c, at: c.at - 0.35 })), { src: MATCH_SAMPLES.applause, at: 3, gain: 0.45, duration: 5, layer: 'crowd' }];
