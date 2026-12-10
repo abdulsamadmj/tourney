@@ -68,8 +68,12 @@ export function useBoxSize<T extends HTMLElement>(ref: React.RefObject<T | null>
 }
 
 /** Pitch lines (a 68 x 105 pitch, drawn to the box; the box keeps that aspect ratio). */
-export const PitchMarkings: React.FC = React.memo(() => (
-  <svg className="lu-marks" viewBox="0 0 68 105" preserveAspectRatio="none" aria-hidden focusable="false">
+/**
+ * The pitch lines. `area` 'half' (default): a team's own half, from the halfway line (top, with the
+ * centre circle's half) to its goal; 'full': the whole pitch (both lineups, MatchPitch).
+ */
+export const PitchMarkings: React.FC<{ area?: 'half' | 'full' }> = React.memo(({ area = 'half' }) => (
+  <svg className="lu-marks" viewBox={area === 'full' ? '0 0 68 105' : '0 50 68 55'} preserveAspectRatio="none" aria-hidden focusable="false">
     <g fill="none" stroke="var(--lu-chalk)" strokeWidth="1.6">
       <rect x="2.5" y="2.5" width="63" height="100" rx="0.6" />
       <line x1="2.5" y1="52.5" x2="65.5" y2="52.5" />

@@ -13,17 +13,23 @@ export type Zone = 'pitch' | 'bench' | 'squad';
 
 export const EMPTY_LINEUP: EditorLineup = { starters: [], bench: [], captain_player_id: null, shape: null };
 
-/** Where the pitch is drawn inside its box: players at x/y 0 or 1 still sit on the grass. */
-export const PITCH_INSET = { x: 0.08, y: 0.055 } as const;
+/**
+ * A team's lineup is placed on its own HALF of the pitch (the editor and the read-only pitch show
+ * that half: the halfway line at the top, the own goal at the bottom), so both teams' lineups fit one
+ * full pitch as they were set (MatchPitch). Lineup coordinates: x 0..1 across, y 0 at the halfway
+ * line, 1 at the own goal line. Where the half is drawn inside its box: players at x/y 0 or 1 still
+ * sit on the grass, clear of the lines.
+ */
+export const PITCH_INSET = { x: 0.08, top: 0.11, bottom: 0.1 } as const;
 
-/** Lineup coordinates (0..1) -> fraction of the pitch box. */
+/** Lineup coordinates (0..1) -> fraction of the half-pitch box. */
 export function toView(x: number, y: number): { left: number; top: number } {
-  return { left: PITCH_INSET.x + x * (1 - 2 * PITCH_INSET.x), top: PITCH_INSET.y + y * (1 - 2 * PITCH_INSET.y) };
+  return { left: PITCH_INSET.x + x * (1 - 2 * PITCH_INSET.x), top: PITCH_INSET.top + y * (1 - PITCH_INSET.top - PITCH_INSET.bottom) };
 }
 
-/** Fraction of the pitch box -> lineup coordinates, clamped to 0..1. */
+/** Fraction of the half-pitch box -> lineup coordinates, clamped to 0..1. */
 export function fromView(left: number, top: number): { x: number; y: number } {
-  return { x: coord((left - PITCH_INSET.x) / (1 - 2 * PITCH_INSET.x)), y: coord((top - PITCH_INSET.y) / (1 - 2 * PITCH_INSET.y)) };
+  return { x: coord((left - PITCH_INSET.x) / (1 - 2 * PITCH_INSET.x)), y: coord((top - PITCH_INSET.top) / (1 - PITCH_INSET.top - PITCH_INSET.bottom)) };
 }
 
 export function zoneOf(l: EditorLineup, id: string): Zone {

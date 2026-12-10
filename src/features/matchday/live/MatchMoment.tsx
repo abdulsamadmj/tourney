@@ -18,7 +18,7 @@ import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } f
 import './moments.css';
 import { momentCues, upNextCues } from './cues';
 import type { UpNextLineup } from './upNext';
-import { LineupPitch } from '../lineup/LineupPitch';
+import { MatchPitch } from '../lineup/MatchPitch';
 import { CLIP, clipState, siteUrl } from './clip';
 
 /** One moment waiting to play (an event, or a status change that came without its event). */
@@ -722,21 +722,26 @@ export const UpNextMoment: React.FC<{
                 </span>
               </div>
             )}
-            {(['home', 'away'] as const).map(which => {
-              const l = lineups?.[which] ?? null;
-              const t = which === 'home' ? h : a;
-              const p = which === 'home' ? ph : pa;
-              return (
-                <div className="lm-upnext-team" key={which} style={{ '--lm-side': p.fill } as React.CSSProperties}>
-                  <div className="lm-upnext-team-h">
-                    {t && <Crest team={t} size={variant === 'phone' ? 26 : 44} />}
+            {(() => {
+              const tag = (which: 'home' | 'away') => {
+                const l = lineups?.[which] ?? null;
+                const t = which === 'home' ? h : a;
+                return (
+                  <div className="lm-upnext-team-h" data-side={which} style={{ '--lm-side': (which === 'home' ? ph : pa).fill } as React.CSSProperties}>
+                    {t && <Crest team={t} size={variant === 'phone' ? 24 : 40} />}
                     <b className="rd-display">{t?.name ?? (which === 'home' ? 'Home' : 'Away')}</b>
+                    <span className="lm-upnext-team-k rd-label">{l ? (l.set ? 'Captain’s lineup' : 'Squad · 2-2-2-1') : 'Lineup to come'}</span>
                   </div>
-                  <span className="lm-upnext-team-k rd-label">{l ? (l.set ? 'Captain’s lineup' : 'Squad · 2-2-2-1') : 'Lineup to come'}</span>
-                  {l && <LineupPitch lineup={l.lineup} players={players} teamColor={p.fill} variant="phone" showBench={false} showShape={false} label={`${t?.name ?? ''} lineup`} />}
+                );
+              };
+              return (
+                <div className="lm-upnext-court">
+                  {tag('away')}
+                  <MatchPitch home={lineups?.home?.lineup ?? null} away={lineups?.away?.lineup ?? null} players={players} homeColor={ph.fill} awayColor={pa.fill} label={`${h?.name ?? ''} v ${a?.name ?? ''} lineups`} />
+                  {tag('home')}
                 </div>
               );
-            })}
+            })()}
           </div>
         )}
       </div>

@@ -8,7 +8,10 @@ describe('match moment colours', () => {
   it('the most vivid team colour leads, never a near-white second', () => {
     // FC Coma: blue with a near-white second; Switch FC: red with a pale cyan second.
     expect(matchPaint({ primary_color: '#12508b', secondary_color: '#fef2f2' }, '#0a0a0a').fill).toBe('#12508b');
-    expect(matchPaint({ primary_color: '#0f172a', secondary_color: '#facc15' }, '#0a0a0a').fill).toBe('#facc15');
+    // FC Barca: a near-black navy main colour is lifted to a clear blue (yellow stays the accent).
+    const barca = matchPaint({ primary_color: '#0f172a', secondary_color: '#facc15' }, '#0a0a0a');
+    expect(barca.second).toBe('#facc15');
+    expect(parseInt(barca.fill.slice(5, 7), 16)).toBeGreaterThan(parseInt(barca.fill.slice(1, 3), 16)); // blue, not black or yellow
     // A pale accent becomes a lighter shade of the lead (stays in the team's hue).
     const p = matchPaint({ primary_color: '#c8102e', secondary_color: '#ecfeff' }, '#0a0a0a');
     expect(p.fill).toBe('#c8102e');
@@ -65,7 +68,9 @@ describe('knockout reveal palette', () => {
       barca: { id: 'barca', name: 'FC Barca', primary_color: '#0f172a', secondary_color: '#facc15' },
     } as never;
     const p = revealPalette([{ home: 'coma', away: 'barca' }, { home: null, away: null }], teams, '#0a0a0a');
-    expect(p).toEqual(['#12508b', '#facc15', 'var(--accent)', 'var(--accent)']);
+    expect(p[0]).toBe('#12508b');
+    expect(p[1]).not.toBe('#facc15'); // Barca's lifted navy, not its yellow
+    expect(p.slice(2)).toEqual(['var(--accent)', 'var(--accent)']);
   });
 });
 

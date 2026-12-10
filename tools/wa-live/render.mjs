@@ -80,8 +80,9 @@ async function record(url, config, framesDir) {
     const date0 = await page.evaluate(() => window.__vt.start());
     const shoot = async () => {
       await page.evaluate(ms => window.__vt.step(ms), FRAME_MS);
-      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 94, optimizeForSpeed: true });
-      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.jpg`);
+      // Lossless frames: text, crests and photos stay crisp into the encoder.
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.png`);
       writeFileSync(file, Buffer.from(data, 'base64'));
       frames.push({ file, ts: (date0 + (frames.length + 1) * FRAME_MS) / 1000 });
     };
@@ -183,7 +184,8 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
     } else graph += `;[sfx]anull[mix]`;
     // Phone speakers: loud and even (about -14 LUFS, like other social clips), never clipping.
     graph += `;[mix]apad,atrim=duration=${duration.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100,alimiter=limit=0.89:level=disabled[aout]`;
-    graph += `;[0:v]fps=${FPS},scale=${W}:${H}:flags=lanczos,format=yuv420p${pad > 0 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : ''}[vout]`;
+    // Broadcast colour (limited range, BT.709) so phones show the theme's colours as they are.
+    graph += `;[0:v]fps=${FPS},scale=${W}:${H}:flags=lanczos+accurate_rnd+full_chroma_int:in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p${pad > 0 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : ''}[vout]`;
 
     const out = join(outDir, `${name}.mp4`);
     await run(
@@ -194,8 +196,11 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
         ...inputs.flatMap(f => ['-i', f]),
         '-filter_complex', graph,
         '-map', '[vout]', '-map', '[aout]',
-        '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-r', String(FPS),
-        '-c:a', 'aac', '-b:a', '160k',
+        // High quality for graphics and text: low CRF with a quantiser cap (no soft frames on the
+        // quiet parts), the animation tune, High profile; ~6-12 Mbps, well inside WhatsApp's limits.
+        '-c:v', 'libx264', '-preset', 'slow', '-tune', 'animation', '-crf', '12', '-x264-params', 'qpmax=18:aq-mode=3', '-profile:v', 'high', '-level', '4.2', '-r', String(FPS),
+        '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
+        '-c:a', 'aac', '-b:a', '192k',
         '-t', duration.toFixed(3),
         '-movflags', '+faststart',
         out,
