@@ -233,7 +233,10 @@ async function send(file, caption) {
   sock.ev.on('messages.update', onUpdate);
   sock.ev.on('message-receipt.update', onReceipt);
   try {
-    const msg = await sock.sendMessage(groupJid, { video: readFileSync(file), caption, mimetype: 'video/mp4' });
+    // Our own sharp preview and the video's size and length (renderVideo writes them next to it).
+    const thumb = existsSync(`${file}.thumb.jpg`) ? readFileSync(`${file}.thumb.jpg`) : undefined;
+    const meta = existsSync(`${file}.json`) ? JSON.parse(readFileSync(`${file}.json`, 'utf8')) : {};
+    const msg = await sock.sendMessage(groupJid, { video: readFileSync(file), caption, mimetype: 'video/mp4', ...(thumb ? { jpegThumbnail: thumb } : {}), ...meta });
     id = msg?.key?.id ?? null;
     const r = await Promise.race([verdict, new Promise(ok => setTimeout(() => ok({ ok: true, unconfirmed: true }), ACK_WAIT_MS))]);
     if (!r.ok) throw new Error(`WhatsApp rejected the post (error ${r.code})`);

@@ -11,7 +11,12 @@
  *      page's own script) in the same neural voice as the big screen (Kokoro, am_fenrir, on the
  *      CPU), with the crowd ducked under it. Never Shaiju Damodaran's voice: that is only ever the
  *      reviewed Malayalam phrasebook clips (docs/design/MALAYALAM_COMMENTARY.md);
- *   3. ffmpeg: constant 30 fps H.264 + AAC, faststart.
+ *   3. ffmpeg: one clean downscale of the 2x supersampled frames to 1080 x 1920 (what phones show
+ *      and decode reliably: 4K H.264 is not guaranteed on Android and is shrunk on screen anyway),
+ *      a fine luma grain so dark gradients never band, x264 tuned to keep text edges, High@4.1,
+ *      30 fps, AAC, faststart; plus a sharp 270 x 480 preview from the moment's peak and the
+ *      video's size and length for the message (Baileys' own preview is 32 px wide).
+ *      (reports/WhatsApp clip video quality.md has the research behind these choices.)
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -22,10 +27,28 @@ import { speak } from './tts.mjs';
 import { VCLOCK_SCRIPT } from './vclock.mjs';
 
 const run = promisify(execFile);
-/** 4K portrait. The page is laid out at 360 x 640 (so text is larger in the frame) and drawn at 6x. */
-export const W = 2160;
-export const H = 3840;
+/** The video: 1080 x 1920. The page is laid out at 360 x 640 (text large in the frame) and drawn at
+ * 6x (2160 x 3840), an exact 2x supersample that is scaled down once. */
+export const W = 1080;
+export const H = 1920;
 const VIEW = { width: 360, height: 640 };
+const CAPTURE_SCALE = 6;
+/** The message preview (WhatsApp shows it before the clip is played). */
+const THUMB = { width: 270, height: 480 };
+
+/**
+ * Injected in capture: every element redrawn at its current size each frame. `will-change:
+ * transform` keeps a layer's first raster and stretches it while it scales (soft zooms).
+ */
+const CAPTURE_CSS = `(() => {
+  const add = () => {
+    const s = document.createElement('style');
+    s.textContent = '*,*::before,*::after{will-change:auto!important}';
+    (document.head || document.documentElement).appendChild(s);
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add);
+  else add();
+})();`;
 const FPS = 30;
 /** Recorded before the moment starts (the board settles) and after it ends. */
 const LEAD_S = 0.35;
@@ -36,7 +59,13 @@ async function browser(config) {
   if (!browserPromise) {
     browserPromise = (async () => {
       const { chromium } = await import('playwright-core');
-      return chromium.launch({ channel: config.chromeChannel ?? 'chrome', executablePath: config.chromePath || undefined, headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
+      return chromium.launch({
+        channel: config.chromeChannel ?? 'chrome',
+        executablePath: config.chromePath || undefined,
+        headless: true,
+        // Remotion's defaults plus grayscale text and no late image tiles: consistent, crisp frames.
+        args: ['--autoplay-policy=no-user-gesture-required', '--font-render-hinting=none', '--disable-lcd-text', '--force-color-profile=srgb', '--hide-scrollbars', '--disable-checker-imaging'],
+      });
     })();
   }
   return browserPromise;
@@ -67,9 +96,10 @@ const MAX_FRAMES = FPS * 40;
  */
 async function record(url, config, framesDir) {
   const b = await browser(config);
-  const ctx = await b.newContext({ viewport: VIEW, deviceScaleFactor: W / VIEW.width, reducedMotion: 'no-preference' });
+  const ctx = await b.newContext({ viewport: VIEW, deviceScaleFactor: CAPTURE_SCALE, reducedMotion: 'no-preference' });
   try {
     await ctx.addInitScript(VCLOCK_SCRIPT);
+    await ctx.addInitScript(CAPTURE_CSS);
     const page = await ctx.newPage();
     await page.goto(url, { waitUntil: 'load', timeout: 45_000 });
     await page.waitForFunction(() => ['ready', 'missing'].includes(window.__clip?.state), null, { timeout: 45_000 });
@@ -77,14 +107,17 @@ async function record(url, config, framesDir) {
     await page.evaluate(() => document.fonts.ready);
     // Crests and photos.
     await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+    // Every crest and photo decoded before the clock starts (none pops in mid-clip).
+    await page.evaluate(() => Promise.all([...document.images].map(i => i.decode().catch(() => {})))).catch(() => {});
     const cdp = await ctx.newCDPSession(page);
     const frames = [];
     const date0 = await page.evaluate(() => window.__vt.start());
     const shoot = async () => {
       await page.evaluate(ms => window.__vt.step(ms), FRAME_MS);
-      // Near-lossless 4K frames (PNG at this size is several times slower to grab and write).
-      const { data } = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 95, optimizeForSpeed: true });
-      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.jpg`);
+      // Lossless frames: Chrome's screenshot JPEG always halves colour resolution (4:2:0), even at
+      // q95, softening coloured text before the encoder sees it. optimizeForSpeed = the fast PNG path.
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true });
+      const file = join(framesDir, `f${String(frames.length + 1).padStart(5, '0')}.png`);
       writeFileSync(file, Buffer.from(data, 'base64'));
       frames.push({ file, ts: (date0 + (frames.length + 1) * FRAME_MS) / 1000 });
     };
@@ -187,7 +220,9 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
     // Phone speakers: loud and even (about -14 LUFS, like other social clips), never clipping.
     graph += `;[mix]apad,atrim=duration=${duration.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100,alimiter=limit=0.89:level=disabled[aout]`;
     // Broadcast colour (limited range, BT.709) so phones show the theme's colours as they are.
-    graph += `;[0:v]fps=${FPS},scale=${W}:${H}:flags=lanczos+accurate_rnd+full_chroma_int:in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p${pad > 0 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : ''}[vout]`;
+    // One downscale (2x supersample -> 1080 x 1920), broadcast colour, then a fine luma grain the
+    // encoder keeps (no banding in the dark gradients).
+    graph += `;[0:v]fps=${FPS},scale=${W}:${H}:flags=lanczos+accurate_rnd+full_chroma_int+full_chroma_inp:in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p,noise=c0s=2:c0f=t+u${pad > 0 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : ''}[vout]`;
 
     const out = join(outDir, `${name}.mp4`);
     await run(
@@ -198,9 +233,11 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
         ...inputs.flatMap(f => ['-i', f]),
         '-filter_complex', graph,
         '-map', '[vout]', '-map', '[aout]',
-        // High quality for graphics and text: low CRF with a quantiser cap (no soft frames on the
-        // quiet parts), the animation tune, High profile; ~6-12 Mbps, well inside WhatsApp's limits.
-        '-c:v', 'libx264', '-preset', 'medium', '-tune', 'animation', '-crf', '14', '-x264-params', 'qpmax=20:aq-mode=3', '-profile:v', 'high', '-level', '5.2', '-r', String(FPS),
+        // Text edges kept (no deblock smoothing, psy-rd on), grain kept (no DCT decimation, small
+        // deadzones), dark gradients get bits (aq-mode 3); High@4.1 (ref 4 for the level), capped.
+        '-c:v', 'libx264', '-preset', 'slower', '-crf', '16', '-profile:v', 'high', '-level', '4.1', '-maxrate', '10M', '-bufsize', '20M',
+        '-x264-params', 'deblock=-1,-1:psy-rd=1.0,0.15:aq-mode=3:aq-strength=0.9:no-dct-decimate=1:deadzone-inter=6:deadzone-intra=6:qcomp=0.7:keyint=60:min-keyint=30:bframes=3:ref=4:qpmax=22',
+        '-r', String(FPS),
         '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
         '-c:a', 'aac', '-b:a', '192k',
         '-t', duration.toFixed(3),
@@ -209,6 +246,11 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
       ],
       { maxBuffer: 1 << 24 },
     );
+    // The preview WhatsApp shows before play: a sharp frame from the moment's peak (the scorer card,
+    // the result, the lineups), and the video's size and length for the message.
+    const peak = Math.min(duration - 0.2, info.secondMs != null ? start + info.secondMs / 1000 + 1 : info.impactMs ? impact + 1.2 : duration * 0.75);
+    await run('ffmpeg', ['-y', '-loglevel', 'error', '-ss', Math.max(0, peak).toFixed(3), '-i', out, '-frames:v', '1', '-vf', `scale=${THUMB.width}:${THUMB.height}:flags=lanczos`, '-q:v', '4', `${out}.thumb.jpg`]);
+    writeFileSync(`${out}.json`, JSON.stringify({ width: W, height: H, seconds: Math.round(duration) }));
     return out;
   } finally {
     if (!o.keepWork) rmSync(work, { recursive: true, force: true });
