@@ -8,6 +8,7 @@ import { useRoadSquads } from '@/features/tournament/live/useRoadSquads';
 import { DemoDock } from '@/lib/demo/DemoDock';
 import { PUBLIC_DEMO } from '@/lib/demoFlags';
 import { SoundToggle, SoundUnlockHint } from '@/lib/sfx';
+import { StageWatchingPill } from './live/WatchingCount';
 import { NarratorToggle, useMatchNarration } from '@/lib/announcer';
 import { useTheme } from '@/theme/ThemeProvider';
 import { useTournamentVisuals } from '@/features/tournament/live/visuals';
@@ -77,6 +78,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
           <SoundToggle size={phone ? 44 : 26} />
         </div>
       )}
+      <StageWatchingPill phone={phone} />
       {PUBLIC_DEMO && (
         <span
           className="absolute left-2 bottom-2 z-[70] pointer-events-none select-none px-1.5 py-0.5 rounded-card-sm border border-line bg-bg/70 text-[10px] font-mono uppercase tracking-widest text-muted opacity-70"

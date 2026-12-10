@@ -76,6 +76,8 @@ export const TOPICS: readonly Topic[] = ['auction', 'matches'];
 /** Soundboard presses broadcast per tournament: at most SFX_MAX_PER_WINDOW in any SFX_WINDOW_MS. */
 export const SFX_MAX_PER_WINDOW = 3;
 export const SFX_WINDOW_MS = 1000;
+/** The "N watching" count goes out at most once per this many ms (connects and closes in between share it). */
+export const VIEWERS_DEBOUNCE_MS = 2000;
 export type SfxResult = { limited: false; sent: number } | { limited: true; retryAfterMs: number };
 
 export type AuctionCommand =
@@ -144,6 +146,8 @@ export class AuctionRoom extends DurableObject<Env> {
   private storedTournamentId: string | null = null;
   /** Times (ms) of the soundboard presses broadcast in the last SFX_WINDOW_MS. */
   private sfxTimes: number[] = [];
+  /** Pending "how many are watching" broadcast (connects and closes within VIEWERS_DEBOUNCE_MS share one). */
+  private viewersTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -162,8 +166,34 @@ export class AuctionRoom extends DurableObject<Env> {
     const pair = new WebSocketPair();
     const [client, server] = [pair[0], pair[1]];
     this.ctx.acceptWebSocket(server, [...topics]);
-    server.send(JSON.stringify({ type: 'hello', topics, at: new Date().toISOString() }));
+    server.send(JSON.stringify({ type: 'hello', topics, at: new Date().toISOString(), viewers: this.viewerCount() }));
+    this.viewersChanged();
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** Open screens of this tournament (one socket per browser tab: big screens, phones, pages). */
+  private viewerCount(): number {
+    return this.ctx.getWebSockets().filter(ws => ws.readyState === WebSocket.OPEN).length;
+  }
+
+  /**
+   * "N watching" (owner, 2026-12-10: "how many watching live count"): after a connect or close,
+   * every screen gets the count, at most once per VIEWERS_DEBOUNCE_MS (a burst of reconnects after
+   * a deploy is one frame). The short timer keeps the object awake briefly; nothing is stored.
+   */
+  private viewersChanged(): void {
+    if (this.viewersTimer) return;
+    this.viewersTimer = setTimeout(() => {
+      this.viewersTimer = null;
+      const payload = JSON.stringify({ type: 'viewers', viewers: this.viewerCount(), at: new Date().toISOString() });
+      for (const ws of this.ctx.getWebSockets()) {
+        try {
+          ws.send(payload);
+        } catch {
+          // socket is closing; the runtime cleans it up
+        }
+      }
+    }, VIEWERS_DEBOUNCE_MS);
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
@@ -177,6 +207,7 @@ export class AuctionRoom extends DurableObject<Env> {
     } catch {
       // already closed
     }
+    this.viewersChanged();
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
@@ -185,6 +216,7 @@ export class AuctionRoom extends DurableObject<Env> {
     } catch {
       // already closed
     }
+    this.viewersChanged();
   }
 
   /** Called by the Worker after non-auction writes (matches, players, teams). */

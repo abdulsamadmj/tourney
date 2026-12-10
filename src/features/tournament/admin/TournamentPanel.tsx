@@ -11,6 +11,7 @@ import { isPresetBracket, presetPairs } from '@/lib/tournament/format/resolve';
 import { beatAt, roadPlan, roadStoryOf, MAX_PARADE, ROAD_MAX_MS, type Beat, type RoadStory } from '../live/visuals/road';
 import { currentStepIndex, errorText, formatSummary, groupSizes, sourceLabel, stageSteps } from '../bracket/labels';
 import { drawProgress, groupBoard, lastPickText, playedOf } from './drawProgress';
+import { WatchingCount } from '@/features/auction/live/WatchingCount';
 import { isAutopilotEnabled, isDemoMode, onAutopilotChange, setAutopilotEnabled } from '@/lib/demo/auctionSimulator';
 
 /** Demo only: the shared auction autopilot is switched on (in any tab). */
@@ -401,6 +402,7 @@ export const TournamentPanel: React.FC<{
       <header className="tf-panel-head">
         <span>Tournament</span>
         <span className="flex items-center gap-3">
+          <WatchingCount className="text-muted normal-case" />
           {drawing ? <span className="tf-live">Draw live</span> : stage === 'completed' ? <span className="tf-tag" data-tone="good">Done</span> : null}
         </span>
       </header>

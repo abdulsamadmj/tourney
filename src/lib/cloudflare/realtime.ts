@@ -55,6 +55,9 @@ class TournamentChannel {
   private ws: WebSocket | null = null;
   private listeners = new Map<Topic, Set<() => void>>();
   private sfxListeners = new Set<(msg: SfxMessage) => void>();
+  /** "N watching" (the room's open sockets); passive: never keeps the socket open on its own. */
+  private viewerListeners = new Set<(n: number | null) => void>();
+  viewers: number | null = null;
   private attempt = 0;
   private everOpened = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -98,6 +101,20 @@ class TournamentChannel {
     };
   }
 
+  subscribeViewers(fn: (n: number | null) => void): () => void {
+    this.viewerListeners.add(fn);
+    fn(this.viewers);
+    return () => {
+      this.viewerListeners.delete(fn);
+    };
+  }
+
+  private setViewers(n: number | null): void {
+    if (n === this.viewers) return;
+    this.viewers = n;
+    this.viewerListeners.forEach(fn => fn(n));
+  }
+
   private releaseLater(): void {
     if (this.listenerCount() === 0 && !this.idleTimer) {
       // Grace period so route changes don't drop and re-open the socket.
@@ -139,7 +156,11 @@ class TournamentChannel {
     ws.onmessage = ev => {
       if (typeof ev.data !== 'string' || ev.data === 'pong') return;
       try {
-        const msg = JSON.parse(ev.data) as { type?: string; topic?: Topic; epoch?: string; seq?: number; snapshot?: LiveSnapshot };
+        const msg = JSON.parse(ev.data) as { type?: string; topic?: Topic; epoch?: string; seq?: number; snapshot?: LiveSnapshot; viewers?: unknown };
+        if ((msg.type === 'viewers' || msg.type === 'hello') && typeof msg.viewers === 'number' && Number.isFinite(msg.viewers)) {
+          this.setViewers(Math.max(0, Math.floor(msg.viewers)));
+          return;
+        }
         if (msg.type === 'sfx') {
           const sfx = parseSfxMessage(msg);
           if (sfx) this.sfxListeners.forEach(fn => fn(sfx));
@@ -156,6 +177,7 @@ class TournamentChannel {
     };
     ws.onclose = () => {
       dropLiveSnapshot(this.tournamentId); // updates may be missed until we reconnect
+      this.setViewers(null);
       if (this.heartbeat) clearInterval(this.heartbeat);
       this.heartbeat = null;
       if (this.ws !== ws) return; // replaced or closed on purpose
@@ -225,4 +247,19 @@ export function subscribeSfx(tournamentId: string, onSfx: (msg: SfxMessage) => v
     channels.set(tournamentId, channel);
   }
   return channel.subscribeSfx(onSfx);
+}
+
+/**
+ * How many screens are watching the tournament live ("N watching"): the count the live room
+ * sends, or null while not connected. Passive: it rides on the socket the page already opened
+ * for its topics and never opens one itself.
+ */
+export function subscribeViewers(tournamentId: string, onCount: (n: number | null) => void): () => void {
+  if (typeof window === 'undefined' || typeof WebSocket === 'undefined') return () => {};
+  let channel = channels.get(tournamentId);
+  if (!channel) {
+    channel = new TournamentChannel(tournamentId);
+    channels.set(tournamentId, channel);
+  }
+  return channel.subscribeViewers(onCount);
 }

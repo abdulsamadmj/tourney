@@ -37,6 +37,7 @@ import { useOptionalTournament } from '@/features/tournament/TournamentContext';
 import { useTournamentLive } from '@/features/tournament/live/useTournamentLive';
 import { TournamentPanel } from '@/features/tournament/admin/TournamentPanel';
 import { resolveFormat } from '@/features/tournament/bracket/labels';
+import { WatchingCount } from './live/WatchingCount';
 import { teamHasCaptain } from '@/lib/teamCaptain';
 
 type NextAction = 'nominate' | 'sold' | 'unsold' | 'resume' | null;
@@ -1323,7 +1324,10 @@ const SessionPanel: React.FC<{
   return (
     <section className="tf-panel flex min-h-0 min-w-0 flex-col overflow-hidden" aria-label="Session state">
       <header className="tf-panel-head !min-h-0 !py-2">
-        <span>Session</span>
+        <span className="flex items-center gap-3">
+          Session
+          <WatchingCount className="text-muted normal-case" />
+        </span>
         {auction.status === 'active' ? <span className="tf-live">Active</span> : <span className="tf-tag" data-tone={auction.status === 'paused' ? 'warn' : undefined}>{auction.status}</span>}
       </header>
       <div className="flex min-h-0 flex-1 flex-col justify-between gap-2 px-3 py-2">
