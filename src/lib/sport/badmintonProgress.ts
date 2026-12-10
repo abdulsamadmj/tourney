@@ -173,6 +173,17 @@ export function planDraw(entries: readonly string[], cat: BadmintonCategory, set
   return { ok: true, matches };
 }
 
+/** What the progression did after a result (the API's `progress`). */
+export interface BadmintonProgressResult {
+  category: string;
+  /** The round drawn: its match codes and the lucky loser(s). */
+  next_round?: { round: number; codes: string[]; lucky: string[] };
+  /** The category's champion, when this result decided it. */
+  champion?: string;
+  /** Every category has its champion: the tournament is completed. */
+  completed?: boolean;
+}
+
 export type ProgressPlan =
   | { kind: 'none' }
   | { kind: 'next'; round: number; matches: PlannedMatch[]; lucky: string[] }

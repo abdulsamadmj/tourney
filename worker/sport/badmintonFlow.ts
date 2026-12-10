@@ -16,6 +16,7 @@ import {
   planProgress,
   recordedChampions,
   withChampion,
+  type BadmintonProgressResult,
   type CategoryMatchRow,
   type PlannedMatch,
   type ProgressPlan,
@@ -107,15 +108,7 @@ async function writeChampion(db: D1Database, tournamentId: string, category: str
   console.error(JSON.stringify({ event: 'badminton_champion_write_failed', tournamentId, category }));
 }
 
-export interface ProgressResult {
-  category: string;
-  /** The round drawn (its match ids), when one was. */
-  next_round?: { round: number; codes: string[]; lucky: string[] };
-  /** The category's champion, when this result decided it. */
-  champion?: string;
-  /** Every category has its champion: the tournament is completed. */
-  completed?: boolean;
-}
+export type ProgressResult = BadmintonProgressResult;
 
 /**
  * After a result in `category`: draw its next round or record its champion (and complete the
