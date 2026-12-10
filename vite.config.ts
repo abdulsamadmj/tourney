@@ -73,8 +73,8 @@ export default defineConfig({
   },
   test: {
     // packages/* run their own suites with their own config (e.g. `npm test` in packages/storage).
-    // Vitest's default excludes, plus packages/.
-    exclude: ['**/node_modules/**', '**/dist/**', '**/.{idea,git,cache,output,temp}/**', 'packages/**'],
+    // Vitest's default excludes, plus packages/ and the laptop tools (tools/*: their own node:test runner).
+    exclude: ['**/node_modules/**', '**/dist/**', '**/.{idea,git,cache,output,temp}/**', 'packages/**', 'tools/**'],
   },
   server: {
     proxy: {

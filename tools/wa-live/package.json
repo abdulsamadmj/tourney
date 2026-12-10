@@ -1,0 +1,22 @@
+{
+  "name": "tourney-wa-live",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Posts SpaceBar live match moments to a WhatsApp group as short videos (README.md)",
+  "type": "module",
+  "main": "live.mjs",
+  "scripts": {
+    "start": "node live.mjs",
+    "sample": "node live.mjs --sample",
+    "test": "node --test events.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "7.1.0",
+    "pino": "^9.6.0",
+    "playwright-core": "1.65.1",
+    "qrcode": "^1.5.4"
+  }
+}

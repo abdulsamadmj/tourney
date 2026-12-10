@@ -1,0 +1,15 @@
+{
+  "workerUrl": "https://tourney.samadmj4.workers.dev",
+  "tournamentId": "db21484e-74c0-46f8-b38a-c2377f580d12",
+  "tournamentName": "SpaceBar Cup",
+  "groupName": "PUT THE EXACT GROUP NAME HERE",
+  "pollMs": 4000,
+  "maxLateSeconds": 180,
+  "gapSeconds": 4,
+  "videoSeconds": 7,
+  "narration": true,
+  "voice": "",
+  "voiceRate": 1,
+  "theme": { "accent": "#facc15", "bg": "#0b1020", "ink": "#ffffff", "muted": "#9aa4bf" },
+  "sfx": {}
+}
