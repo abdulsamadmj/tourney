@@ -26,7 +26,7 @@ import {
   listTeams,
 } from '../db/queries';
 import { HttpError, ID_RE, badRequest, conflict, forbidden, id, int, json, notFound, nowIso, readJson, str } from '../http';
-import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
+import { BADMINTON_ENTRIES_MAX, MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT, TIMER_SECONDS_MAX, TIMER_SECONDS_MIN } from '../limits';
 import { BID_RESET_SECONDS_MAX, BID_RESET_SECONDS_MIN } from '../../src/lib/tournament/limits';
 import { extraSettingsPatch } from '../../src/lib/tournament/theme';
 import { SOUNDBOARD_SETTINGS_KEY, parseSoundboardConfig } from '../../src/lib/tournament/soundboard';
@@ -285,10 +285,13 @@ export async function updateSettings(c: Ctx, p: Record<string, string>): Promise
     extra.patch[WRAPPED_SETTINGS_KEY] = w.value;
   }
   const values = encodeOrThrow('tournament_settings', body, SETTINGS_WRITABLE);
-  if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
-    throw badRequest(`max_teams must be <= ${MAX_TEAMS_PER_TOURNAMENT}`);
-  }
   const db = c.env.DB;
+  if (typeof values.max_teams === 'number' && values.max_teams > MAX_TEAMS_PER_TOURNAMENT) {
+    // Badminton: entries, not squads (a higher cap).
+    const sport = await db.prepare('SELECT sport FROM tournaments WHERE id = ?').bind(p.id).first<{ sport: string | null }>();
+    const cap = sport?.sport === 'badminton' ? BADMINTON_ENTRIES_MAX : MAX_TEAMS_PER_TOURNAMENT;
+    if (values.max_teams > cap) throw badRequest(`max_teams must be <= ${cap}`);
+  }
   const formatWrite = await planFormatWrite(db, p.id, formatPatch, values);
   if (extra) {
     // One statement, so two admins changing different keys at once cannot undo each other.
@@ -423,11 +426,16 @@ export async function createTeam(c: Ctx): Promise<Response> {
   const captainId = await requestedCaptain(db, body, tournamentId);
   const [settings, count] = await Promise.all([
     findSettings(db, tournamentId),
-    db.prepare('SELECT COUNT(*) AS n FROM teams WHERE tournament_id = ?').bind(tournamentId).first<{ n: number }>(),
+    db
+      .prepare('SELECT (SELECT COUNT(*) FROM teams WHERE tournament_id = ?1) AS n, (SELECT sport FROM tournaments WHERE id = ?1) AS sport')
+      .bind(tournamentId)
+      .first<{ n: number; sport: string | null }>(),
   ]);
   if (!settings) throw notFound('Tournament not found');
-  if ((count?.n ?? 0) >= MAX_TEAMS_PER_TOURNAMENT) {
-    throw new HttpError(403, `A tournament can have at most ${MAX_TEAMS_PER_TOURNAMENT} teams.`, 'quota_teams');
+  // Badminton entries are teams of one or two players: their own, higher cap.
+  const maxTeams = count?.sport === 'badminton' ? BADMINTON_ENTRIES_MAX : MAX_TEAMS_PER_TOURNAMENT;
+  if ((count?.n ?? 0) >= maxTeams) {
+    throw new HttpError(403, `A tournament can have at most ${maxTeams} ${count?.sport === 'badminton' ? 'entries' : 'teams'}.`, 'quota_teams');
   }
   const teamId = crypto.randomUUID();
   const now = nowIso();

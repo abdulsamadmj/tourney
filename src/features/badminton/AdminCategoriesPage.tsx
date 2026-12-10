@@ -15,7 +15,7 @@ import { useToast } from '@/components/ui/Toast';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { formatPhone } from '@/lib/phone';
 import { defaultCap, rulesOf, type BadmintonCategory, type BadmintonSettings, type CategoryKind } from '@/lib/sport/badminton';
-import { CATEGORY_PRESETS, createEntry, deleteEntry, drawCategory, newCategory, saveBadmintonSettings, updateEntry, type EntryPlayerInput } from '@/lib/sport/badmintonApi';
+import { CATEGORY_PRESETS, advanceCategory, createEntry, deleteEntry, drawCategory, newCategory, saveBadmintonSettings, updateEntry, type EntryPlayerInput } from '@/lib/sport/badmintonApi';
 import { categoryRounds, type DrawOrder } from '@/lib/sport/badmintonDraw';
 import type { Match, Team } from '@/types/database.types';
 import { BadmintonMatchRow, EntryFace, entryPlayers, settingsOf, useBadmintonData, useRoundLabels } from './shared';
@@ -255,6 +255,9 @@ const CategoryCard: React.FC<{
   const labelOf = useRoundLabels(mine);
   const started = mine.some(m => m.status === 'live' || (m.status === 'completed' && m.home_team_id && m.away_team_id));
   const drawn = mine.length > 0;
+  const lastRound = rounds[rounds.length - 1];
+  // A finished round (not the final) whose next round is not drawn yet: the progression's nudge.
+  const nextDue = !!lastRound && lastRound.matches.length > 1 && lastRound.matches.every(m => m.status === 'completed');
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [order, setOrder] = useState<DrawOrder>('as_entered');
@@ -275,12 +278,12 @@ const CategoryCard: React.FC<{
     }
   };
   const draw = async () => {
-    if (drawn && !window.confirm(`Draw ${category.name} again? Its round 1 is replaced.`)) return;
     try {
       setDrawing(true);
-      await drawCategory(tournament.id, category.id, order);
+      if (drawn) await advanceCategory(tournament.id, category.id);
+      else await drawCategory(tournament.id, category.id, order);
       await onChanged();
-      toast.success(`${category.name}: round 1 drawn`, 'Times and courts can be changed on the Fixtures page.');
+      toast.success(`${category.name}: ${drawn ? 'next round' : 'round 1'} drawn`, 'Times and courts can be changed on the Fixtures page.');
     } catch (e) {
       toast.error('Could not draw', errText(e));
     } finally {
@@ -352,7 +355,7 @@ const CategoryCard: React.FC<{
               <button type="button" className="tf-btn tf-btn-quiet tf-btn-sm !h-8 !px-2" onClick={() => setEditing(t.id)} aria-label={`Edit ${t.name}`} title="Edit">
                 <Pencil className="w-4 h-4" />
               </button>
-              {!inDraw(t) || !started ? (
+              {!inDraw(t) ? (
                 <button type="button" className="tf-btn tf-btn-quiet tf-btn-sm !h-8 !px-2" onClick={() => void remove(t)} aria-label={`Remove ${t.name}`} title="Remove" data-testid="entry-remove">
                   <X className="w-4 h-4" />
                 </button>
@@ -376,7 +379,7 @@ const CategoryCard: React.FC<{
       </div>
 
       <div className="px-4 py-3 border-t border-line flex flex-col gap-3 bg-surface-2/40">
-        {!started ? (
+        {!drawn ? (
           <div className="flex flex-wrap items-center gap-2">
             <div className="tf-seg" role="group" aria-label="Draw order">
               <button type="button" className="tf-seg-btn" aria-pressed={order === 'as_entered'} onClick={() => setOrder('as_entered')} data-testid="draw-order-entered">
@@ -386,19 +389,26 @@ const CategoryCard: React.FC<{
                 <Shuffle className="w-3.5 h-3.5" /> Shuffle
               </button>
             </div>
-            <Button variant={drawn ? 'secondary' : 'primary'} size="sm" onClick={() => void draw()} isLoading={drawing} disabled={entries.length < 2} data-testid="draw-round-1">
-              <Trophy className="w-4 h-4" /> {drawn ? 'Draw round 1 again' : 'Draw round 1'}
+            <Button variant="primary" size="sm" onClick={() => void draw()} isLoading={drawing} disabled={entries.length < 2} data-testid="draw-round-1">
+              <Trophy className="w-4 h-4" /> Draw round 1
             </Button>
             {entries.length < 2 && <span className="text-xs text-muted">Needs two entries.</span>}
-            {entries.length % 2 === 1 && entries.length > 1 && !drawn && <span className="text-xs text-muted">Odd number: one entry gets a bye.</span>}
+            {entries.length % 2 === 1 && entries.length > 1 && <span className="text-xs text-muted">Odd number: one entry gets a bye.</span>}
           </div>
         ) : (
-          <p className="text-xs text-muted">
-            Under way: the next round is drawn when this one ends.{' '}
-            <Link to={path('/draws')} className="underline underline-offset-2 text-ink">
-              See the draw
-            </Link>
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-muted">
+              {started ? 'Under way: each next round is drawn as soon as a round ends.' : 'Drawn. The next round is drawn as soon as this one ends.'}{' '}
+              <Link to={path('/draws')} className="underline underline-offset-2 text-ink">
+                See the draw
+              </Link>
+            </p>
+            {nextDue && (
+              <Button variant="secondary" size="sm" onClick={() => void draw()} isLoading={drawing} data-testid="draw-next-round">
+                <Trophy className="w-4 h-4" /> Draw the next round
+              </Button>
+            )}
+          </div>
         )}
         {rounds.map(r => (
           <div key={r.round} className="flex flex-col gap-2" data-testid={`drawn-round-${r.round}`}>

@@ -741,16 +741,6 @@ export const demoMatchdayStore = {
 };
 
 /** The demo admin as seen by the demo co-admin on the Members page. */
-/** Badminton in the offline demo (src/lib/sport/badmintonApi.ts): a tournament's slice, and saving it. */
-export const demoBadmintonStore = {
-  slice(tournamentId: string): LocalSlice | null {
-    return localStore.slices[tournamentId] ?? null;
-  },
-  save(s: LocalSlice): void {
-    localStore.saveToStorage(s);
-  },
-};
-
 const DEMO_OWNER_MEMBER: Member = {
   user_id: '00000000-0000-0000-0000-000000000099',
   display_name: 'Demo Admin',

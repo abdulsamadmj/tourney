@@ -1,22 +1,15 @@
 /**
  * Badminton admin client (docs/design/BADMINTON.md section 2): categories and courts
- * (extra_settings.badminton), entries (a team with its category and one or two players), and the
- * round-1 draw of a category.
- *
- * Cloudflare backend: the settings and the entries go through the usual settings / teams / players
- * routes; the draw is `POST /api/tournaments/:id/badminton/draw {category, order}` (Worker). Demo /
- * offline: the draw runs here on the local store with the same rules (src/lib/sport/badmintonDraw.ts).
+ * (extra_settings.badminton, merged so the recorded champions stay), entries (a team with its
+ * category and one or two players, through the usual teams / players routes), and the draws
+ * (liveApi: `POST /api/tournaments/:id/badminton/draw` and `/advance`, or the offline demo).
  */
-import { BACKEND } from '@/lib/backend';
-import { post } from '@/lib/cloudflare/api';
-import { dataService, demoBadmintonStore } from '@/lib/supabase/dataService';
+import { dataService } from '@/lib/supabase/dataService';
+import { liveApi } from '@/lib/matchday/liveApi';
 import { normalizePhone } from '@/lib/phone';
 import type { Match, Player, Team, TournamentSettings } from '@/types/database.types';
-import { badmintonSettings, categoryOf, type BadmintonCategory, type BadmintonSettings, type CategoryKind } from './badminton';
-import { drawRoundOne, matchMinutes, type DrawOrder } from './badmintonDraw';
-
-const CLOUD = BACKEND === 'cloudflare';
-const enc = encodeURIComponent;
+import { badmintonSettings, type BadmintonCategory, type BadmintonSettings, type CategoryKind } from './badminton';
+import type { DrawOrder } from './badmintonDraw';
 
 /* ------------------------------------------------------------------ categories */
 
@@ -51,7 +44,10 @@ export function newCategory(kind: CategoryKind, taken: readonly string[], rules 
   };
 }
 
-/** Saves the categories and courts (a merge patch: only extra_settings.badminton changes). */
+/**
+ * Saves the categories and courts. A merge patch of extra_settings.badminton: only these two keys
+ * are sent, so the recorded champions (and any other key) stay as they are.
+ */
 export async function saveBadmintonSettings(tournamentId: string, settings: BadmintonSettings): Promise<TournamentSettings> {
   const clean: BadmintonSettings = {
     categories: settings.categories.map((c, i) => ({ ...c, order: i })),
@@ -157,81 +153,10 @@ export async function updateEntry(team: Team, players: { player: Player; input: 
 
 /* ------------------------------------------------------------------ the draw */
 
-export interface DrawResult {
-  /** The new round-1 matches (the Worker may answer without them: reload the matches). */
-  matches?: Match[];
-}
-
 /**
- * Draws round 1 of a category: entries in the order entered, or shuffled; byes for an odd count.
- * A category whose round 1 has not started can be drawn again (the old round is replaced).
+ * Draws round 1 of a category (entries as entered or shuffled; a bye for an odd count) and, as a
+ * manual nudge, the next round once one has ended. Thin wrappers of the referee client
+ * (src/lib/matchday/liveApi.ts: the Worker routes, or the demo with the same rules).
  */
-export async function drawCategory(tournamentId: string, category: string, order: DrawOrder): Promise<DrawResult> {
-  if (CLOUD) return (await post<DrawResult | null>(`/api/tournaments/${enc(tournamentId)}/badminton/draw`, { category, order })) ?? {};
-  return demoDraw(tournamentId, category, order);
-}
-
-/** The offline demo's draw, on the local store. */
-function demoDraw(tournamentId: string, categoryId: string, order: DrawOrder): DrawResult {
-  const s = demoBadmintonStore.slice(tournamentId);
-  if (!s) throw new Error('Tournament not found');
-  const settings = badmintonSettings(s.settings.extra_settings);
-  const category = categoryOf(settings, categoryId);
-  if (!category) throw new Error(`No category ${categoryId}.`);
-  const entries = s.teams
-    .filter(t => t.category === categoryId)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  if (entries.length < 2) throw new Error('A draw needs at least two entries.');
-  const existing = s.matches.filter(m => m.category === categoryId);
-  if (existing.some(m => m.status !== 'scheduled' && !(m.status === 'completed' && (!m.home_team_id || !m.away_team_id)))) {
-    throw new Error('This category has started: its draw cannot change.');
-  }
-  // Drawn again: the old round 1 goes.
-  const gone = new Set(existing.map(m => m.id));
-  s.matches = s.matches.filter(m => !gone.has(m.id));
-  s.matchEvents = s.matchEvents.filter(e => !gone.has(e.match_id));
-
-  // After the last match on the courts that day, else the tournament's start.
-  const day = s.tournament.tournament_date || new Date().toISOString().slice(0, 10);
-  let start = new Date(`${day}T${(s.tournament.start_time || '09:00').slice(0, 5)}:00`);
-  if (Number.isNaN(start.getTime())) start = new Date();
-  for (const m of s.matches) {
-    if (!m.scheduled_at || !m.venue) continue;
-    const cat = categoryOf(settings, m.category);
-    const end = Date.parse(m.scheduled_at) + matchMinutes(cat?.rules) * 60_000;
-    if (end > start.getTime()) start = new Date(end);
-  }
-  const rows = drawRoundOne({ category, entryIds: entries.map(e => e.id), order, courts: settings.courts, start });
-  const now = new Date().toISOString();
-  let number = s.matches.reduce((n, m) => Math.max(n, m.match_number), 0);
-  const created: Match[] = rows.map(r => ({
-    id: `match-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    tournament_id: s.tournament.id,
-    group_id: null,
-    home_team_id: r.home_team_id,
-    away_team_id: r.away_team_id,
-    stage: r.stage,
-    match_number: ++number,
-    scheduled_at: r.scheduled_at,
-    status: r.status,
-    venue: r.venue,
-    home_score: 0,
-    away_score: 0,
-    winner_team_id: r.winner_team_id,
-    is_knockout: true,
-    next_match_id: null,
-    next_match_slot: null,
-    code: r.code,
-    round: r.round,
-    category: r.category,
-    score_detail: null,
-    current_minute: 0,
-    started_at: null,
-    completed_at: r.status === 'completed' ? now : null,
-    created_at: now,
-    updated_at: now,
-  }));
-  s.matches.push(...created);
-  demoBadmintonStore.save(s);
-  return { matches: created };
-}
+export const drawCategory = (tournamentId: string, category: string, order: DrawOrder) => liveApi.badmintonDraw(tournamentId, category, order);
+export const advanceCategory = (tournamentId: string, category: string) => liveApi.badmintonAdvance(tournamentId, category);

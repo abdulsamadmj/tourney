@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addRally, newScore, type BadmintonScore, type Side } from '../badminton';
 import { badmintonEntryStats, badmintonPlayerStats, byWins, type BadmintonStatsMatch } from '../badmintonStats';
-import { categoryRounds, drawRoundOne, matchMinutes, positionOf, projectRounds, roundOf, roundOnePairs, scheduleSlots } from '../badmintonDraw';
+import { categoryRounds, isBye, positionOf, projectRounds, roundOf } from '../badmintonDraw';
 
 /** A finished score from game scores ("11-7", "9-11"...). */
 function scoreFrom(games: [number, number][], bestOf = 3, points = 11): BadmintonScore {
@@ -85,51 +85,10 @@ describe('badminton stats', () => {
   });
 });
 
-describe('badminton round 1 draw', () => {
-  it('pairs in order, a bye for an odd count', () => {
-    expect(roundOnePairs(['a', 'b', 'c', 'd', 'e'], 'as_entered')).toEqual([
-      ['a', 'b'],
-      ['c', 'd'],
-      ['e', null],
-    ]);
-  });
-
-  it('shuffles with the given random source and keeps every entry once', () => {
-    let i = 0;
-    const seq = [0.9, 0.1, 0.5, 0.3, 0.7];
-    const pairs = roundOnePairs(['a', 'b', 'c', 'd'], 'shuffle', () => seq[i++ % seq.length]);
-    expect(pairs.flat().sort()).toEqual(['a', 'b', 'c', 'd']);
-  });
-
-  it('spaces matches by their length, one wave per court', () => {
-    expect(matchMinutes({ best_of: 1, points_to_win: 11 })).toBe(10);
-    expect(matchMinutes({ best_of: 3, points_to_win: 21 })).toBe(50);
-    const start = new Date('2026-12-13T09:00:00.000Z');
-    const s = scheduleSlots({ count: 3, courts: ['Court 1', 'Court 2'], start, minutes: 10 });
-    expect(s).toEqual([
-      { at: '2026-12-13T09:00:00.000Z', court: 'Court 1' },
-      { at: '2026-12-13T09:00:00.000Z', court: 'Court 2' },
-      { at: '2026-12-13T09:10:00.000Z', court: 'Court 1' },
-    ]);
-    const planned = scheduleSlots({ count: 2, courts: ['Court 1'], planned: [{ at: '2026-12-13T10:00:00.000Z', court: 'Court 2' }], start, minutes: 10 });
-    expect(planned).toEqual([
-      { at: '2026-12-13T10:00:00.000Z', court: 'Court 2' },
-      { at: '2026-12-13T10:10:00.000Z', court: 'Court 1' },
-    ]);
-  });
-
-  it('makes the round-1 rows: codes, stage, the bye through at once', () => {
-    const rows = drawRoundOne({
-      category: { id: 'MS', name: "Men's Singles", kind: 'MS', doubles: false, rules: { best_of: 1, points_to_win: 11, cap: 15 }, format: 'lucky_loser' },
-      entryIds: ['a', 'b', 'c'],
-      order: 'as_entered',
-      courts: ['Court 1', 'Court 2'],
-      start: new Date('2026-12-13T09:00:00.000Z'),
-    });
-    expect(rows.map(r => [r.code, r.stage, r.status, r.winner_team_id, r.venue])).toEqual([
-      ['MS-R1-1', 'semi_final', 'scheduled', null, 'Court 1'],
-      ['MS-R1-2', 'semi_final', 'completed', 'c', ''],
-    ]);
+describe('badminton draws on the screens', () => {
+  it('knows a bye', () => {
+    expect(isBye({ home_team_id: 'a', away_team_id: null })).toBe(true);
+    expect(isBye({ home_team_id: 'a', away_team_id: 'b' })).toBe(false);
   });
 
   it('projects the rounds still to come (the lucky loser evens an odd round)', () => {

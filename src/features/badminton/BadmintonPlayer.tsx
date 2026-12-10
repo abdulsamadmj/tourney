@@ -109,7 +109,11 @@ export const BadmintonEntryMatches: React.FC<{ team: Team | null; matches: Match
             </div>
           </Link>
         ) : (
-          <p className="tf-panel px-4 py-6 text-sm text-muted text-center">{done.length ? 'No match to come.' : 'No match yet. It appears here once the draw is made.'}</p>
+          <p className="tf-panel px-4 py-6 text-sm text-muted text-center">{!done.length
+              ? 'No match yet. It appears here once the draw is made.'
+              : winnerSideOf(done[0]) === (done[0].home_team_id === team.id ? 'home' : 'away')
+                ? 'Through: the next match appears once the next round is drawn.'
+                : 'No match to come.'}</p>
         )}
       </section>
       {done.length > 0 && (

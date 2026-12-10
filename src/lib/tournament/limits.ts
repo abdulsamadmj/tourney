@@ -12,6 +12,13 @@ export const APP_LIMITS: Readonly<AppLimits> = Object.freeze({
   co_admins_per_tournament: 5,
 });
 
+/**
+ * Badminton (docs/design/BADMINTON.md): an entry is a team of one or two players, so a tournament
+ * of several categories has many more of them than a football tournament has squads. This cap
+ * replaces teams_per_tournament (and settings.max_teams) for badminton.
+ */
+export const BADMINTON_ENTRIES_MAX = 256;
+
 /** Bid clock bounds (auctions.timer_seconds) for the wizard and settings. */
 export const TIMER_SECONDS_MIN = 10;
 export const TIMER_SECONDS_MAX = 120;
