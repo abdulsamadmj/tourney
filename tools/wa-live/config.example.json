@@ -7,7 +7,8 @@
   "pollMs": 4000,
   "maxLateSeconds": 180,
   "gapSeconds": 4,
-  "narration": true,
+  "narration": false,
   "voice": "",
-  "voiceRate": 1
+  "voiceRate": 1,
+  "crowd": false
 }

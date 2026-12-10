@@ -47,6 +47,10 @@ export interface ClipInfo {
   endMs?: number;
   cues?: (MomentCue & { url: string })[];
   narration?: { text: string; delayMs: number } | null;
+  /** Sound the page rendered itself (the knockout reveal's score): a WAV, base64, from `startedAt`. */
+  audio?: { wav: string; at: number } | null;
+  /** The page is still rendering `audio`. */
+  audioPending?: boolean;
 }
 
 type ClipWindow = Window & { __clip?: ClipInfo; __clipGo?: () => void };

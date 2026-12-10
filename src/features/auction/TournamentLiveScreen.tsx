@@ -18,7 +18,8 @@ import { useBadgePreload, useKiosk, usePrefersReducedMotion, useStageSize, type 
 import { roundsVariantOf } from './live/useStageSize';
 import { useDeployReload } from './rounds';
 import { useChromeActive } from './LiveAuctionScreen';
-import { CLIP, clipState, useClipGo } from '@/features/matchday/live/clip';
+import { CLIP, clipState, siteUrl, useClipGo } from '@/features/matchday/live/clip';
+import { championsCues } from '@/features/matchday/live/cues';
 
 /**
  * Clip mode, an event clip: just the clip's match (a clip is about one match), from the feed or,
@@ -41,7 +42,7 @@ const CHAMPIONS_CLIP_MS = 8000;
  * moment and the knockout reveal report their own end; the champions board is recorded for a
  * fixed time.
  */
-function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undefined): { show: boolean } {
+function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undefined, themeId: string): { show: boolean } {
   const go = useClipGo();
   const ev = CLIP?.type === 'event' ? CLIP : null;
   const found = ev ? !!liveMatches?.find(m => m.match_id === ev.matchId)?.events.some(e => e.id === ev.eventId) : true;
@@ -50,11 +51,12 @@ function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undef
     if (!CLIP || !loaded) return;
     if (go === null) return clipState({ state: found ? 'ready' : 'missing' });
     if (CLIP.type !== 'stage') return;
-    clipState({ state: 'playing', startedAt: go, kind: `stage:${CLIP.stage}`, impactMs: 0, cues: [] });
+    const cues = CLIP.stage === 'completed' ? championsCues(themeId).map(c => ({ ...c, url: siteUrl(c.src) })) : [];
+    clipState({ state: 'playing', startedAt: go, kind: `stage:${CLIP.stage}`, impactMs: 0, cues });
     if (CLIP.stage !== 'completed') return;
     const t = window.setTimeout(() => clipState({ state: 'done', endMs: CHAMPIONS_CLIP_MS }), CHAMPIONS_CLIP_MS);
     return () => window.clearTimeout(t);
-  }, [loaded, found, go]);
+  }, [loaded, found, go, themeId]);
   return { show: !CLIP || go !== null };
 }
 
@@ -82,7 +84,7 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
-  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches);
+  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches, useTheme().themeId);
 
   return (
     <div

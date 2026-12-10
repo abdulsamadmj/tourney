@@ -5,10 +5,11 @@
  *      2.67x), so the tournament's own theme, fonts, crests and animations; the screen is recorded
  *      frame by frame (DevTools screencast) while the page plays the moment once;
  *   2. sound: the moment's cue sheet from the page (the same recordings the big screen plays: the
- *      referee's whistle, the stadium crowd, the theme's goal accent; cues.ts), placed on the
- *      recording's timeline, and the narrator's line (the page's own script, theme flavour included)
- *      spoken by the same neural voice as the big screen (Kokoro, am_fenrir, run here on the CPU),
- *      with the crowd ducked under it. Never Shaiju Damodaran's voice: that is only ever the
+ *      referee's whistle, the net, the theme's goal accent, and the stadium crowd unless
+ *      config.crowd is false; cues.ts) placed on the recording's timeline, the knockout reveal's own
+ *      score (rendered by the page), and, unless config.narration is false, the narrator's line (the
+ *      page's own script) in the same neural voice as the big screen (Kokoro, am_fenrir, on the
+ *      CPU), with the crowd ducked under it. Never Shaiju Damodaran's voice: that is only ever the
  *      reviewed Malayalam phrasebook clips (docs/design/MALAYALAM_COMMENTARY.md);
  *   3. ffmpeg: constant 30 fps H.264 + AAC, faststart.
  */
@@ -75,6 +76,7 @@ async function record(url, config, framesDir) {
     await page.waitForTimeout(LEAD_S * 1000);
     await page.evaluate(() => window.__clipGo());
     await page.waitForFunction(() => window.__clip?.state === 'done', null, { timeout: 90_000, polling: 100 });
+    await page.waitForFunction(() => !window.__clip?.audioPending, null, { timeout: 20_000 }).catch(() => {});
     await page.waitForTimeout(TAIL_S * 1000);
     const endTs = Date.now() / 1000;
     await cdp.send('Page.stopScreencast');
@@ -140,10 +142,18 @@ export async function renderVideo(a, config, outDir, name, o = {}) {
     // Sound: the cues and the narration, crowd ducked under the voice.
     const inputs = [];
     const chains = [];
-    for (const c of info.cues ?? []) {
-      const file = await cached(c.url, o.home ?? outDir);
+    // config.crowd === false: whistles, hits and the theme's accents only.
+    const cues = (info.cues ?? []).filter(c => config.crowd !== false || c.layer !== 'crowd');
+    // Sound the page rendered itself (the knockout reveal's score).
+    if (info.audio?.wav) {
+      const wav = join(work, 'page-audio.wav');
+      writeFileSync(wav, Buffer.from(info.audio.wav, 'base64'));
+      cues.push({ file: wav, at: info.audio.at ?? 0, gain: 1, fromStart: true });
+    }
+    for (const c of cues) {
+      const file = c.file ?? (await cached(c.url, o.home ?? outDir));
       const i = inputs.push(file) - 1;
-      const at = Math.max(0, impact + c.at);
+      const at = Math.max(0, (c.fromStart ? start : impact) + c.at);
       const trim = c.duration != null ? `atrim=start=${c.offset ?? 0}:duration=${c.duration},afade=t=out:st=${Math.max(0, c.duration - 0.35)}:d=0.35,` : `atrim=start=${c.offset ?? 0},`;
       chains.push(`[${i + 1}:a]${trim}asetpts=N/SR/TB,aresample=44100,aformat=channel_layouts=stereo,volume=${c.gain},adelay=${Math.round(at * 1000)}:all=1[c${i}]`);
     }

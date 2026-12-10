@@ -61,6 +61,7 @@ Already done on this laptop: `npm install` in this folder, and
 | `pollMs` | how often the live API is read (default 4000) |
 | `maxLateSeconds` | a moment older than this when first seen (the laptop was off) is skipped (180) |
 | `gapSeconds` | pause between two posts (4) |
+| `crowd` | `false`: no crowd recordings in the videos (whistles, the net and the theme's accents only) |
 | `narration`, `voice`, `voiceRate` | narration on/off, the Kokoro voice (default `am_fenrir`, the big screen's), speed (1 = normal) |
 
 A restart never posts twice (`state.json` keeps what was posted). To unlink, delete the `auth`
