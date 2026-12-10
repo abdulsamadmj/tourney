@@ -11,6 +11,7 @@
  * Pure types/constants. Migrations: 0017_match_live (referee agent), 0018_lineups (lineup agent),
  * 0019_player_accounts (player agent). 0016 (tournament format) is also unapplied in production.
  */
+import type { BadmintonScore } from '../sport/badminton';
 
 /* ------------------------------------------------------------------ match events */
 
@@ -113,6 +114,9 @@ export interface LiveMatch {
   /** Full time (matches.completed_at); the live list keeps a match ~10 minutes after it. */
   ended_at?: string | null;
   winner_team_id?: string | null;
+  /** Badminton (migration 0022, src/lib/sport/badminton.ts): the category, and the rally score. */
+  category?: string | null;
+  badminton?: BadmintonScore | null;
 }
 
 /* ------------------------------------------------------------------ lineups */

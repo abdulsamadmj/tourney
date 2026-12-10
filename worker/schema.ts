@@ -88,6 +88,8 @@ export const TOURNAMENT_STAGES = ['setup', 'group_draw', 'group_stage', 'knockou
 export const MEDIA_BUCKETS = ['player-photos', 'team-logos', 'tournament-assets'] as const;
 export const TOURNAMENT_ROLES = ['owner', 'admin'] as const;
 export const PLATFORM_ROLES = ['user', 'admin'] as const;
+/** tournaments.sport (0022; src/lib/sport/sport.ts). */
+export const SPORTS = ['football', 'badminton'] as const;
 
 export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
   auth_users: {
@@ -128,6 +130,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     // 0006_auth_platform.sql: disabled by the platform admin
     disabled_at: nts(),
     disabled_reason: ntext(),
+    // 0022_multi_sport.sql (src/lib/sport): chosen on create
+    sport: text({ enum: SPORTS }),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -186,6 +190,8 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     // No captain column (0021): a team's captain is its squad player with players.is_captain. API
     // answers add the derived captain_player_id / captain_user_id (worker/db/captains.ts).
     status: text({ enum: ['active', 'inactive', 'disqualified'] }),
+    // 0022: badminton, the entry's event (extra_settings.badminton.categories id)
+    category: ntext(),
     created_at: ts(),
     updated_at: ts(),
   },
@@ -334,6 +340,9 @@ export const TABLES: Record<TableName, Record<string, ColumnDef>> = {
     clock_period_minutes: nint({ min: 1 }),
     live_phase: ntext({ enum: LIVE_PHASES }),
     live_at: nts(),
+    // 0022 (src/lib/sport/badminton.ts): the event, and the rally score (BadmintonScore)
+    category: ntext(),
+    score_detail: { type: 'json', nullable: true },
     created_at: ts(),
     updated_at: ts(),
   },
