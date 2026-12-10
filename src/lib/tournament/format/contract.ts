@@ -347,7 +347,7 @@ export interface StageBoardProps {
   /** Ranked standings per group id (engine output). */
   standings: Record<string, { team_id: string; played: number; won: number; drawn: number; lost: number; gf: number; ga: number; gd: number; points: number; rank: number; qualifies: boolean }[]>;
   /** Compact matches (live first, then next up, then recent). */
-  matches: { id: string; code: string | null; stage: string; status: string; home_team_id: string | null; away_team_id: string | null; home_source: SlotLabel | null; away_source: SlotLabel | null; home_score: number; away_score: number; home_pens: number | null; away_pens: number | null; scheduled_at: string | null; venue: string | null; winner_team_id: string | null }[];
+  matches: { id: string; code: string | null; stage: string; status: string; home_team_id: string | null; away_team_id: string | null; home_source: SlotLabel | null; away_source: SlotLabel | null; home_score: number; away_score: number; home_pens: number | null; away_pens: number | null; scheduled_at: string | null; venue: string | null; winner_team_id: string | null; /** Badminton (0022). */ category?: string | null; round?: number | null }[];
   teamsById: DrawVisualProps['teamsById'];
   format: FormatConfig;
   myTeamId?: string | null;

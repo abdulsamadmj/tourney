@@ -59,6 +59,7 @@ export function compactMatches(matches: readonly LiveMatchRow[]): CompactMatch[]
       scheduled_at: m.scheduled_at,
       venue: m.venue ?? null,
       winner_team_id: m.winner_team_id ?? null,
+      ...((m as { category?: string | null }).category ? { category: (m as { category?: string | null }).category, round: (m as { round?: number | null }).round ?? null } : {}),
     }));
 }
 

@@ -14,7 +14,7 @@ type Row = Record<string, unknown>;
 
 const MATCH_COLS = `id, code, stage, status, group_id, home_team_id, away_team_id, home_score, away_score, is_knockout,
   scheduled_at, match_number, home_pens, away_pens, venue, winner_team_id, home_source, away_source, completed_at,
-  next_match_id, next_match_slot, loser_next_match_id, loser_next_match_slot, round`;
+  next_match_id, next_match_slot, loser_next_match_id, loser_next_match_slot, round, category`;
 
 export type FlowMatchRow = LiveMatchRow & {
   next_match_id: string | null;
