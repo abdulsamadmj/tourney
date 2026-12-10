@@ -5,6 +5,7 @@
  * from the match graph, the podium and the matches panel buckets. No React, unit tested
  * (visuals/__tests__/model.test.ts).
  */
+import { time12 } from '@/lib/clock12';
 import type {
   DrawState,
   FormatConfig,
@@ -499,12 +500,12 @@ export function matchBuckets(matches: BoardMatch[], limits: { next?: number; rec
   return { live, next, recent };
 }
 
-/** "14:30" in the viewer's clock (null when no kick-off time). */
+/** "2:30 PM" in the viewer's clock (null when no kick-off time). */
 export function kickOff(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return time12(d);
 }
 
 export type StandingRow = StageBoardProps['standings'][string][number];

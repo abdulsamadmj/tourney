@@ -16,3 +16,34 @@ export const teamHasCaptain = (team: CaptainFields | null | undefined): boolean 
  * player (the Worker makes the account when it first makes a link). Null with no captain.
  */
 export const captainLinkKey = (team: CaptainFields | null | undefined): string | null => team?.captain_user_id ?? team?.captain_player_id ?? null;
+
+type MemberLike = { player_id: string; assignment_type?: string | null; player?: { is_captain?: boolean | null } | null };
+
+/**
+ * This squad member is the team's captain. The team's derived `captain_player_id` decides when it
+ * is known (a squad player made captain later, a replaced captain); else the player's own
+ * `is_captain`, else the old `assignment_type: 'captain'` (only set when a captain was added from
+ * outside the squad, so it can be stale: never the first choice).
+ */
+export function isCaptainMember(m: MemberLike, team?: Pick<Team, 'captain_player_id'> | null): boolean {
+  if (team && team.captain_player_id !== undefined) return team.captain_player_id === m.player_id;
+  return !!m.player?.is_captain || m.assignment_type === 'captain';
+}
+
+/**
+ * Members for display with the captain marked as the screens expect (`assignment_type: 'captain'`
+ * on the true captain; a stale 'captain' becomes 'pre_registered'). Display only: spend and
+ * acquisition logic must keep using the stored members.
+ */
+export function markCaptain<M extends MemberLike>(members: readonly M[], team?: Pick<Team, 'captain_player_id'> | null): M[] {
+  return members.map(m => {
+    const cap = isCaptainMember(m, team);
+    if (cap && m.assignment_type !== 'captain') return { ...m, assignment_type: 'captain' };
+    if (!cap && m.assignment_type === 'captain') return { ...m, assignment_type: 'pre_registered' };
+    return m;
+  });
+}
+
+/** The team's captain is this player. */
+export const isTeamCaptain = (team: Pick<Team, 'captain_player_id'> | null | undefined, playerId: string | null | undefined, player?: { is_captain?: boolean | null } | null): boolean =>
+  !!playerId && (team?.captain_player_id ? team.captain_player_id === playerId : !!player?.is_captain);

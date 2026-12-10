@@ -17,6 +17,8 @@ import { BadgeImage, badgeAttrs } from '@/features/auction/console/TeamBadge';
 import { BACKEND } from '@/lib/backend';
 import { useTournament } from '@/features/tournament/TournamentContext';
 import { CaptainLinkDialog, CaptainWhatsAppButton, copyPendingText, useCaptainLinks, type CaptainContact } from './CaptainLink';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 /** Captain sign-in links live on the Worker (invite links); the offline demo and Supabase have none. */
 const CAN_SHARE_LINKS = BACKEND === 'cloudflare';
@@ -635,10 +637,11 @@ export const TeamsManagementPage: React.FC = () => {
               {selectedTeam.members.map((member) => (
                 <li key={member.id} className="px-3 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <span className="font-semibold text-sm text-ink block truncate">
-                      {member.player?.full_name || 'Player'}
+                    <span className="font-semibold text-sm text-ink flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{member.player?.full_name || 'Player'}</span>
+                      {isCaptainMember(member, selectedTeam) && <CaptainBadge size={15} />}
                     </span>
-                    <span className="tf-tag">{member.assignment_type.replace('_', ' ')}</span>
+                    <span className="tf-tag">{(member.assignment_type === 'captain' && !isCaptainMember(member, selectedTeam) ? 'pre_registered' : member.assignment_type).replace('_', ' ')}</span>
                   </div>
                   {member.acquisition_price > 0 && (
                     <span className="text-xs font-mono font-bold text-ink flex-shrink-0 tabular-nums">

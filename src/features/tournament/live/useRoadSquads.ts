@@ -4,6 +4,7 @@ import type { RoadSquadPlayer } from '@/lib/tournament/format/contract';
 import type { LiveAuctionState } from '@/features/auction/live/types';
 import { usePlayerLookup } from '@/features/auction/console/useRounds';
 import { sortMembers } from '@/features/auction/rounds/SquadReveal';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 /** Every team's squad as the Road to the Final parades it (captain first, then as the squad reveal orders it). */
 export function roadSquadsOf(teams: readonly Team[], lookup: (id: string) => Player | undefined): Record<string, RoadSquadPlayer[]> {
@@ -16,7 +17,7 @@ export function roadSquadsOf(teams: readonly Team[], lookup: (id: string) => Pla
       nickname: m.player?.nickname ?? null,
       photo_url: m.player?.photo_url ?? null,
       position: m.player?.position ?? null,
-      captain: m.assignment_type === 'captain',
+      captain: isCaptainMember(m, t),
     }));
   }
   return out;

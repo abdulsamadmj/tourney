@@ -11,6 +11,7 @@ import { usePrefersReducedMotion } from '../../../live';
 import { Chip, SNAP, fillOf, glue, inkOn, nameK, pad2, splitName } from '../shared';
 import { slot } from './util';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 
@@ -247,7 +248,7 @@ export const PitWallSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, 
                           {first && <small>{first.charAt(0)}.</small>}
                           {last || m.player?.full_name || 'Player'}
                         </span>
-                        {m.assignment_type === 'captain' && <span className="pwr-trow-c">C</span>}
+                        {isCaptainMember(m, t) && <span className="pwr-trow-c">C</span>}
                       </div>
                     );
                   })}

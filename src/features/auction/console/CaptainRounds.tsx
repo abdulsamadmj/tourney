@@ -26,6 +26,7 @@ import {
   type CaptainRoundMode,
 } from './rounds';
 import type { PickShow } from './useRounds';
+import { markCaptain } from '@/lib/teamCaptain';
 
 const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -428,7 +429,7 @@ export const CaptainSquadRevealView: React.FC<{
   const { SquadReveal } = useRoundsVisuals();
   const teamId = revealTeamId(state);
   const team = teamId ? live.teamsById[teamId] : null;
-  const members = useMemo(() => withPlayers(team?.members, lookup), [team?.members, lookup]);
+  const members = useMemo(() => markCaptain(withPlayers(team?.members, lookup), team), [team, lookup]);
   return (
     <div
       className="relative h-full max-h-[calc(100dvh-var(--tf-topbar-h,56px))] min-h-0 w-full overflow-hidden"
@@ -462,7 +463,7 @@ export const CaptainFinalSquad: React.FC<{
   strip: React.ReactNode;
   lookup: (id: string) => Player | undefined;
 }> = ({ live, myTeam, maxSquad, strip, lookup }) => {
-  const members = useMemo(() => sortSquad(withPlayers(myTeam.members, lookup)), [myTeam.members, lookup]);
+  const members = useMemo(() => sortSquad(markCaptain(withPlayers(myTeam.members, lookup), myTeam)), [myTeam, lookup]);
   const randomIds = useMemo(() => new Set(live.randomised.map(ap => ap.player_id)), [live.randomised]);
   // WhatsApp buttons: the live snapshot carries no phones, so they come from the players list (own squad only).
   const squadIds = useMemo(() => members.map(m => m.player_id), [members]);

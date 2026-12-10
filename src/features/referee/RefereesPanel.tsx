@@ -11,7 +11,7 @@ import type { RefereeLink, RefereeSummary } from '@/lib/matchday/refereeTypes';
 const fmt = (iso: string | null) => {
   if (!iso) return null;
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? null : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 };
 
 /**

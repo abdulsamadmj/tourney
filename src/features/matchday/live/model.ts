@@ -18,6 +18,8 @@ export interface MatchPlayer {
   photo_url?: string | null;
   jersey_number?: number | null;
   team_id?: string | null;
+  /** Their team's captain (the "C" on faces and names). */
+  is_captain?: boolean;
 }
 export type PlayersById = Record<string, MatchPlayer>;
 

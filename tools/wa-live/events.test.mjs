@@ -79,7 +79,7 @@ test('up next: after a full time, and ahead of the first kick-off when nothing i
   const early = announcements({ stage: 'group_stage' }, { stage: 'group_stage', liveMatches: [], matches: sched }, teams, now);
   const up = early.find(a => a.kind === 'up_next');
   assert.equal(up.key, 'next:n1');
-  assert.match(up.caption, /Up next: Mavericks FC v Switch FC · \d\d:\d\d \(.+\) · Turf 1 \(Group A\)/);
+  assert.match(up.caption, /Up next: Mavericks FC v Switch FC · \d{1,2}:\d\d [AP]M \(.+\) · Turf 1 \(Group A\)/);
   // an hour before: not yet
   assert.equal(announcements(null, { liveMatches: [], matches: sched }, teams, now - 3600_000).some(a => a.kind === 'up_next'), false);
   // right after a full time: the next match, whatever the time

@@ -89,3 +89,40 @@ describe('up next lineups', () => {
     expect(upNextLineup(null, [], 'm', 't')).toBeNull();
   });
 });
+
+describe('captain, stats and the 12-hour clock', () => {
+  it('goals, assists, own goals and cards per player', async () => {
+    const { matchStats } = await import('@/features/matchday/lineup/stats');
+    const s = matchStats([
+      { kind: 'goal', player_id: 'a', assist_player_id: 'b' },
+      { kind: 'goal', player_id: 'a', assist_player_id: null },
+      { kind: 'penalty_goal', player_id: 'c', assist_player_id: null },
+      { kind: 'own_goal', player_id: 'd', assist_player_id: null },
+      { kind: 'yellow_card', player_id: 'e', assist_player_id: null },
+      { kind: 'second_yellow', player_id: 'e', assist_player_id: null },
+      { kind: 'red_card', player_id: 'f', assist_player_id: null },
+    ] as never);
+    expect(s.a.goals).toBe(2);
+    expect(s.b.assists).toBe(1);
+    expect(s.c.goals).toBe(1);
+    expect(s.d.ownGoals).toBe(1);
+    expect(s.e).toMatchObject({ yellow: 1, red: 1 });
+    expect(s.f.red).toBe(1);
+  });
+  it('the true captain: the team decides, a stale assignment does not', async () => {
+    const { isCaptainMember, markCaptain } = await import('@/lib/teamCaptain');
+    const team = { captain_player_id: 'p2' };
+    expect(isCaptainMember({ player_id: 'p2', assignment_type: 'pre_registered' }, team)).toBe(true);
+    expect(isCaptainMember({ player_id: 'p1', assignment_type: 'captain' }, team)).toBe(false);
+    expect(isCaptainMember({ player_id: 'p1', assignment_type: 'captain' })).toBe(true);
+    const marked = markCaptain([{ player_id: 'p1', assignment_type: 'captain' }, { player_id: 'p2', assignment_type: 'auction_acquired' }], team);
+    expect(marked.map(m => m.assignment_type)).toEqual(['pre_registered', 'captain']);
+  });
+  it('12-hour times', async () => {
+    const { clock12, hhmm12 } = await import('@/lib/clock12');
+    expect(clock12(18, 0)).toBe('6:00 PM');
+    expect(clock12(0, 5)).toBe('12:05 AM');
+    expect(clock12(12, 30)).toBe('12:30 PM');
+    expect(hhmm12('21:45')).toBe('9:45 PM');
+  });
+});

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { Lineup } from '@/lib/matchday/contract';
 import { toView } from './editorModel';
+import type { MatchStats } from './stats';
 import { PitchMarkings, PlayerFace, shortName, teamPaint, tokenSize, useBoxSize, type PitchPlayer } from './pitchParts';
 
 /**
@@ -28,6 +29,10 @@ export interface LineupPitchProps {
   className?: string;
   /** Accessible name of the figure (default "Lineup"). */
   label?: string;
+  /** Goals, assists and cards so far (badges on the tokens). */
+  stats?: MatchStats | null;
+  /** The team's captain: their "C" when the lineup names no captain of its own. */
+  teamCaptainId?: string | null;
 }
 
 export function LineupPitch(props: LineupPitchProps) {
@@ -35,7 +40,8 @@ export function LineupPitch(props: LineupPitchProps) {
   return <PitchBody {...props} lineup={props.lineup} />;
 }
 
-function PitchBody({ lineup, players, teamColor, variant = 'page', flip = false, showBench = true, showShape = true, className = '', label }: LineupPitchProps & { lineup: Lineup }) {
+function PitchBody({ lineup, players, teamColor, variant = 'page', flip = false, showBench = true, showShape = true, className = '', label, stats, teamCaptainId }: LineupPitchProps & { lineup: Lineup }) {
+  const captainId = lineup.captain_player_id ?? teamCaptainId ?? null;
   const pitchRef = useRef<HTMLDivElement>(null);
   const { width } = useBoxSize(pitchRef);
   const reduce = useReducedMotion();
@@ -79,7 +85,7 @@ function PitchBody({ lineup, players, teamColor, variant = 'page', flip = false,
               data-player={s.player_id}
             >
               <div className="lu-tok-in">
-                <PlayerFace player={p} captain={lineup.captain_player_id === s.player_id} />
+                <PlayerFace player={p} captain={captainId === s.player_id} stats={stats?.[s.player_id]} />
                 <span className="lu-name">{shortName(p)}</span>
               </div>
             </motion.div>
@@ -94,7 +100,7 @@ function PitchBody({ lineup, players, teamColor, variant = 'page', flip = false,
               const p = players[id] as PitchPlayer;
               return (
                 <li key={id} className="lu-bench-item" data-player={id}>
-                  <PlayerFace player={p} captain={lineup.captain_player_id === id} />
+                  <PlayerFace player={p} captain={captainId === id} stats={stats?.[id]} />
                   <span className="lu-name">{shortName(p)}</span>
                 </li>
               );

@@ -387,7 +387,7 @@ describe('format editor rules', () => {
     expect(html).toContain('data-testid="format-day"');
     expect(html).toContain('2 × 5 min halves');
     expect(html).toContain('Fit to the time');
-    expect(html).toContain('16 matches · 10 min · 3 min breaks · Sun 13 Dec 18:00–21:50');
+    expect(html).toContain('16 matches · 10 min · 3 min breaks · Sun 13 Dec 6:00 PM–9:50 PM');
     expect(html).not.toContain('format-plan-problem');
     expect(html).not.toContain('data-testid="format-start"');
     expect(html).not.toContain('format-retime');

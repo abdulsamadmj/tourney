@@ -6,6 +6,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { LiveMatch, MatchEventKind } from '@/lib/matchday/contract';
 import { periodName, readClock } from './clock';
 import { isOnAir, type MatchPlayer } from './model';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
 
 /** Re-render every `ms` while `on`. */
 export function useNow(on: boolean, ms = 500): number {
@@ -197,12 +198,20 @@ export const EventIcon: React.FC<{ kind: MatchEventKind; scored?: boolean }> = (
 /** A player's photo bare (max width / height only), else the jersey number (or initials) on a disc in team colours. */
 export const PlayerFace: React.FC<{ player: MatchPlayer | null | undefined; size: number; fill?: string; ink?: string; className?: string }> = ({ player, size, fill = 'var(--surface-2)', ink = 'var(--ink)', className = '' }) => {
   const [broken, setBroken] = useState(false);
-  if (player?.photo_url && !broken)
-    return <img className={`lm-face-img ${className}`} src={player.photo_url} alt="" style={{ maxWidth: size, maxHeight: size }} onError={() => setBroken(true)} draggable={false} />;
-  const label = player?.jersey_number != null ? String(player.jersey_number) : (player?.name ?? '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+  const cap = player?.is_captain ? <CaptainBadge variant="overlay" size={Math.max(14, Math.round(size * 0.32))} /> : null;
+  const face =
+    player?.photo_url && !broken ? (
+      <img className={`lm-face-img ${className}`} src={player.photo_url} alt="" style={{ maxWidth: size, maxHeight: size }} onError={() => setBroken(true)} draggable={false} />
+    ) : (
+      <span className={`lm-face-disc rd-display ${className}`} style={{ width: size, height: size, background: fill, color: ink, fontSize: size * 0.46 }} aria-hidden>
+        {player?.jersey_number != null ? String(player.jersey_number) : (player?.name ?? '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()}
+      </span>
+    );
+  if (!cap) return face;
   return (
-    <span className={`lm-face-disc rd-display ${className}`} style={{ width: size, height: size, background: fill, color: ink, fontSize: size * 0.46 }} aria-hidden>
-      {label}
+    <span className="relative inline-flex flex-none" style={{ lineHeight: 0 }}>
+      {face}
+      {cap}
     </span>
   );
 };

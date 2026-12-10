@@ -66,7 +66,7 @@ export function kickoff(iso: string | null | undefined): string {
   if (!iso) return 'Time to be set';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
 export const stageName = (stage: string | undefined) =>

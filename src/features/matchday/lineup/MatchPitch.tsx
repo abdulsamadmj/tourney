@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import type { Lineup } from '@/lib/matchday/contract';
+import type { MatchStats } from './stats';
 import { PitchMarkings, PlayerFace, shortName, teamPaint, tokenSize, useBoxSize, type PitchPlayer } from './pitchParts';
 
 /**
@@ -16,6 +17,11 @@ export interface MatchPitchProps {
   awayColor?: string | null;
   className?: string;
   label?: string;
+  /** Goals, assists and cards (badges on the tokens). */
+  stats?: MatchStats | null;
+  /** Each team's captain: their "C" when a lineup names no captain of its own. */
+  homeCaptainId?: string | null;
+  awayCaptainId?: string | null;
 }
 
 /** Fraction of the full pitch box (68 x 105) for a half-pitch spot. Pure. */
@@ -28,12 +34,12 @@ export function matchView(x: number, y: number, side: 'home' | 'away'): { left: 
   return { left, top };
 }
 
-export function MatchPitch({ home, away, players, homeColor, awayColor, className = '', label }: MatchPitchProps) {
+export function MatchPitch({ home, away, players, homeColor, awayColor, className = '', label, stats, homeCaptainId, awayCaptainId }: MatchPitchProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { width } = useBoxSize(ref);
   const sides = [
-    { side: 'home' as const, lineup: home, color: homeColor },
-    { side: 'away' as const, lineup: away, color: awayColor },
+    { side: 'home' as const, lineup: home, color: homeColor, captain: home?.captain_player_id ?? homeCaptainId ?? null },
+    { side: 'away' as const, lineup: away, color: awayColor, captain: away?.captain_player_id ?? awayCaptainId ?? null },
   ];
   // Two teams share the pitch: each token about a tenth of its width (a seven fits its half).
   const n = Math.max(home?.starters.length ?? 0, away?.starters.length ?? 0);
@@ -47,7 +53,7 @@ export function MatchPitch({ home, away, players, homeColor, awayColor, classNam
         style={{ '--tok': `${tok}px`, '--lu-home': teamPaint(homeColor)['--lu-team' as never], '--lu-away': teamPaint(awayColor)['--lu-team' as never] } as React.CSSProperties}
       >
         <PitchMarkings area="full" />
-        {sides.map(({ side, lineup, color }) =>
+        {sides.map(({ side, lineup, color, captain }) =>
           (lineup?.starters ?? [])
             .filter(s => players[s.player_id])
             .map(s => {
@@ -56,7 +62,7 @@ export function MatchPitch({ home, away, players, homeColor, awayColor, classNam
               return (
                 <div key={`${side}:${s.player_id}`} className="lu-tok" data-side={side} style={{ left: `${(v.left * 100).toFixed(3)}%`, top: `${(v.top * 100).toFixed(3)}%`, ...teamPaint(color) }}>
                   <div className="lu-tok-in">
-                    <PlayerFace player={p} captain={lineup?.captain_player_id === s.player_id} />
+                    <PlayerFace player={p} captain={captain === s.player_id} stats={stats?.[s.player_id]} />
                     <span className="lu-name">{shortName(p)}</span>
                   </div>
                 </div>

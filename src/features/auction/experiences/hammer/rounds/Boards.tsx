@@ -14,6 +14,7 @@ import { RostrumGavel } from './RostrumGavel';
 import { assetUrl } from './clock';
 import { boardTally } from './tally';
 import './rounds.css';
+import { isCaptainMember } from '@/lib/teamCaptain';
 
 type Member = TeamMember & { player?: Player };
 
@@ -237,7 +238,7 @@ export const HammerSquadsBoard: React.FC<SquadsBoardProps> = ({ live, players, h
                     <span className="hm-num hmr-sb-lot">{pad2(i + 1)}</span>
                     <span className="hm-display hmr-sb-pos">{posShort(m.player?.position ?? 'ALL_ROUNDER')}</span>
                     <span className="hmr-sb-name">{m.player?.full_name ?? 'Player'}</span>
-                    {m.assignment_type === 'captain' && <span className="hm-display hmr-sb-c">C</span>}
+                    {isCaptainMember(m, t) && <span className="hm-display hmr-sb-c">C</span>}
                   </li>
                 ))}
               </ul>

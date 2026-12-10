@@ -117,7 +117,8 @@ export const CaptainSquadPage: React.FC = () => {
           <div key={entry.member.id} className="relative">
             <PlayerCard
               player={entry.player}
-              badgeLabel={entry.member.assignment_type.replace('_', ' ')}
+              captain={team?.captain_player_id ? team.captain_player_id === entry.player.id : !!entry.player.is_captain}
+              badgeLabel={(entry.member.assignment_type === 'captain' ? 'pre_registered' : entry.member.assignment_type).replace('_', ' ')}
               price={entry.member.acquisition_price > 0 ? entry.member.acquisition_price : undefined}
               onClick={el => details.open(i, el)}
               hasPopup="dialog"

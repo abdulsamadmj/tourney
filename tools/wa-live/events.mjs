@@ -170,7 +170,7 @@ export const UP_NEXT_LEAD_MIN = 20;
 function when(iso) {
   const d = new Date(iso);
   return {
-    time: d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false }),
+    time: d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),
     day: d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }),
   };
 }

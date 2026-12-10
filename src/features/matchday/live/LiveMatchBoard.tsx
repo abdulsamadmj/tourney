@@ -11,6 +11,8 @@ import './live.css';
 import { eventMinuteLabel } from './clock';
 import { EVENT_TITLE, isScoring, kickoffTitle, matchEventKey, onTimeline, scoreAfter, scorersOf, sortedEvents, stageLabel, type PlayersById } from './model';
 import { EventIcon, LiveClock, ScoreNums } from './parts';
+import { matchStats } from '@/features/matchday/lineup/stats';
+import { CaptainBadge } from '@/components/ui/CaptainBadge';
 
 const nameOf = (players: PlayersById, id: string | null | undefined) => (id ? players[id]?.name ?? null : null);
 
@@ -72,7 +74,12 @@ export const Timeline: React.FC<{
             <EventIcon kind={e.kind} scored={e.data?.scored === true} />
             <span className="lm-ev-body">
               <b className="lm-ev-title">{w.title}</b>
-              {w.who && <span className="lm-ev-who">{w.who}</span>}
+              {w.who && (
+                <span className="lm-ev-who">
+                  {w.who}
+                  {e.player_id && players[e.player_id]?.is_captain && <CaptainBadge size={14} className="ml-1" />}
+                </span>
+              )}
               {w.sub && <small className="lm-ev-sub">{w.sub}</small>}
             </span>
             {s ? (
@@ -141,7 +148,15 @@ const Side: React.FC<{ m: LiveMatch; side: 'home' | 'away'; teamsById: TeamsById
       </div>
       <div className="lm-lineup" data-empty={lineup ? undefined : ''}>
         {lineup ? (
-          <LineupPitch lineup={lineup} players={players} teamColor={team?.primary_color ?? null} variant={variant} showShape={false} />
+          <LineupPitch
+            lineup={lineup}
+            players={players}
+            teamColor={team?.primary_color ?? null}
+            variant={variant}
+            showShape={false}
+            stats={matchStats(m.events)}
+            teamCaptainId={(team as { captain_player_id?: string | null } | null)?.captain_player_id ?? null}
+          />
         ) : (
           <div className="lm-lineup-none rd-label">Lineup not set</div>
         )}

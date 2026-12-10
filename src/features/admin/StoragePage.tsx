@@ -46,7 +46,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
 const fmtWhen = (iso: string | null) => {
   if (!iso) return 'never';
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? 'never' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? 'never' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 };
 
 const TIER_LABEL: Record<SupportTier, string> = { launch: 'Recommended', second: 'Supported', experimental: 'Experimental' };
