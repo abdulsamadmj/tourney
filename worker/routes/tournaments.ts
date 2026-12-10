@@ -417,7 +417,8 @@ export async function createTeam(c: Ctx): Promise<Response> {
   requireTournamentRole(c, tournamentId, 'admin');
   const name = str(body, 'name', { required: true, max: 80 })!.trim();
   if (!name) throw badRequest('name is required');
-  const values = encodeOrThrow('teams', body, ['name', 'logo_url', 'primary_color', 'secondary_color'], DERIVED_TEAM_FIELDS);
+  // `category`: a badminton entry's event (0022; extra_settings.badminton.categories id).
+  const values = encodeOrThrow('teams', body, ['name', 'logo_url', 'primary_color', 'secondary_color', 'category'], DERIVED_TEAM_FIELDS);
   const db = c.env.DB;
   const captainId = await requestedCaptain(db, body, tournamentId);
   const [settings, count] = await Promise.all([
@@ -456,7 +457,7 @@ export async function createTeam(c: Ctx): Promise<Response> {
 }
 
 const CAPTAIN_TEAM_FIELDS = ['name', 'logo_url', 'primary_color', 'secondary_color'] as const;
-const ADMIN_TEAM_FIELDS = [...CAPTAIN_TEAM_FIELDS, 'slug', 'status'] as const;
+const ADMIN_TEAM_FIELDS = [...CAPTAIN_TEAM_FIELDS, 'slug', 'status', 'category'] as const;
 
 /**
  * PATCH /api/teams/:id. The tournament's owner / co-admins edit everything, the captain too:

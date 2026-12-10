@@ -21,6 +21,7 @@ import {
 } from '@/lib/tournament/limits';
 import { slugProblem } from '@/lib/tournament/slug';
 import { tPath } from '@/lib/tournament/paths';
+import { featuresOf } from '@/lib/sport/sport';
 import { MalayalamCommentaryPanel } from './MalayalamCommentaryPanel';
 import { WrappedSettingsPanel } from '@/features/auction/wrapped/WrappedSettingsPanel';
 import { OgPreviewsPanel } from '@/features/og/OgPreviewsPanel';
@@ -134,6 +135,8 @@ export const TournamentSettingsPage: React.FC = () => {
   const navigate = useNavigate();
   const { refresh } = useAuth();
   const { tournament: ctxTournament, settings: ctxSettings, isOwner, slug, path, reload } = useTournament();
+  // Badminton (src/lib/sport): no squads, auction, halves, football format or commentary here.
+  const football = !featuresOf(ctxTournament).categories;
   const [tournament, setTournament] = useState<Tournament>(ctxTournament);
   const [settings, setSettings] = useState<TournamentSettings>(ctxSettings);
   const [timer, setTimer] = useState(TIMER_SECONDS_DEFAULT);
@@ -295,8 +298,8 @@ export const TournamentSettingsPage: React.FC = () => {
             </div>
           </Panel>
 
-          {/* 2. Team & Squad Configuration */}
-          <Panel index="02" title="Team & Squad Rules" delay={0.04} reduce={reduce}>
+          {/* 2. Team & Squad Configuration (football: badminton entries are one or two players) */}
+          {football && <Panel index="02" title="Team & Squad Rules" delay={0.04} reduce={reduce}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-3.5">
               <NumField label="Max Number of Teams" min="2" max="32" value={settings.max_teams} onChange={num('max_teams', 6)} />
               <NumField
@@ -324,10 +327,10 @@ export const TournamentSettingsPage: React.FC = () => {
                 onChange={num('max_players_per_team_auction', 6)}
               />
             </div>
-          </Panel>
+          </Panel>}
         </div>
 
-        <div className="space-y-4">
+        {football && <div className="space-y-4">
           {/* 3. Live Auction Configuration */}
           <Panel index="03" title="Auction Rules & Token Economy" delay={0.02} reduce={reduce}>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-3.5">
@@ -361,11 +364,20 @@ export const TournamentSettingsPage: React.FC = () => {
             </div>
             <p className="mt-3 text-[11px] text-muted">Format, points, match length and kick-off times: Format & schedule below.</p>
           </Panel>
-        </div>
+        </div>}
+        {!football && (
+          <p className="text-xs text-muted self-center" data-testid="settings-badminton-note">
+            Badminton: the categories, their scoring and the courts are on the{' '}
+            <Link to={path('/admin/categories')} className="text-ink underline underline-offset-4">
+              Categories
+            </Link>{' '}
+            page.
+          </p>
+        )}
       </div>
     </form>
 
-    <FormatSection
+    {football && <FormatSection
       tournamentId={ctxTournament.id}
       initial={resolveFormat(tLive, ctxSettings)}
       stage={tLive.flow?.stage ?? 'setup'}
@@ -373,7 +385,7 @@ export const TournamentSettingsPage: React.FC = () => {
       settings={ctxSettings}
       tournament={ctxTournament}
       onSaved={reload}
-    />
+    />}
 
     <section className="tf-panel" data-testid="settings-theme">
       <header className="tf-panel-head flex items-center justify-between gap-3">
@@ -389,9 +401,9 @@ export const TournamentSettingsPage: React.FC = () => {
       </div>
     </section>
 
-    <MalayalamCommentaryPanel />
+    {football && <MalayalamCommentaryPanel />}
 
-    <WrappedSettingsPanel />
+    {football && <WrappedSettingsPanel />}
 
     <OgPreviewsPanel />
 

@@ -46,6 +46,8 @@ export interface TournamentSummary extends Membership {
    * when > 0. Optional: absent on backends that do not report it.
    */
   sold_count?: number;
+  /** tournaments.sport (0022). Absent on older backends: football. */
+  sport?: 'football' | 'badminton';
   created_at: string;
 }
 
@@ -150,6 +152,13 @@ export interface CreateTournamentInput {
   is_public?: boolean;
   /** Seconds on the bid clock (auctions.timer_seconds), 10-120. Default 30. */
   timer_seconds?: number;
+  /** tournaments.sport (migration 0022, src/lib/sport/sport.ts). Default football; never changed later. */
+  sport?: 'football' | 'badminton';
+  /**
+   * Badminton only: extra_settings.badminton to start with (BadmintonSettings: categories, courts).
+   * Default no categories and two courts.
+   */
+  badminton?: { categories?: unknown[]; courts?: string[] } | null;
   settings?: Partial<
     Pick<
       TournamentSettings,

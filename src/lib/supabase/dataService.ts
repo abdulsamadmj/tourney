@@ -103,6 +103,8 @@ import { checkPlayers, checkTeams, type RowIssue } from '@/lib/import/rules';
 import { normalizePhone } from '@/lib/phone';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
+import { isSport, sportOf } from '@/lib/sport/sport';
+import { badmintonSettings } from '@/lib/sport/badminton';
 import { parseSfxMessage } from '@/lib/cloudflare/realtime';
 import type { SfxMessage, SoundSearchHit, SoundSearchResult, SoundboardConfig } from '@/lib/soundboard/types';
 import { normalizeSoundboard, padVolume, soundboardOf, soundboardProblem } from '@/features/soundboard/config';
@@ -463,6 +465,7 @@ function sliceSummary(s: LocalSlice, role: TournamentRole): TournamentSummary {
     player_count: s.players.length,
     auction_status: s.auction?.status ?? null,
     sold_count: s.auctionPlayers.filter(ap => ap.status === 'sold' && ap.allocation !== 'random').length,
+    sport: sportOf(t),
     created_at: t.created_at,
   };
 }
@@ -516,9 +519,12 @@ function newSlice(input: CreateTournamentInput, name: string): LocalSlice {
     const v = input.settings?.[k];
     if (v !== undefined && v !== null) (picked as Record<string, unknown>)[k] = v;
   }
+  const sport = isSport(input.sport) ? input.sport : 'football';
   const settings: TournamentSettings = {
     ...clone(INITIAL_SETTINGS),
     ...picked,
+    // Badminton: categories and courts (src/lib/sport/badminton.ts), as POST /api/tournaments seeds them.
+    ...(sport === 'badminton' ? { extra_settings: { badminton: badmintonSettings({ badminton: input.badminton ?? {} }) } } : {}),
     id: `s-${id}`,
     tournament_id: id,
     created_at: now,
@@ -541,6 +547,7 @@ function newSlice(input: CreateTournamentInput, name: string): LocalSlice {
       end_time: '20:00:00',
       status: 'registration',
       is_public: input.is_public ?? true,
+      sport,
       created_at: now,
       updated_at: now,
     },
@@ -734,6 +741,16 @@ export const demoMatchdayStore = {
 };
 
 /** The demo admin as seen by the demo co-admin on the Members page. */
+/** Badminton in the offline demo (src/lib/sport/badmintonApi.ts): a tournament's slice, and saving it. */
+export const demoBadmintonStore = {
+  slice(tournamentId: string): LocalSlice | null {
+    return localStore.slices[tournamentId] ?? null;
+  },
+  save(s: LocalSlice): void {
+    localStore.saveToStorage(s);
+  },
+};
+
 const DEMO_OWNER_MEMBER: Member = {
   user_id: '00000000-0000-0000-0000-000000000099',
   display_name: 'Demo Admin',
@@ -1826,7 +1843,7 @@ const legacyDataService = {
       .sort((a, b) => a.display_name.localeCompare(b.display_name));
   },
 
-  async createTeam(teamData: { tournament_id: string; name: string; primary_color?: string; logo_url?: string; captain_player_id?: string | null }): Promise<Team> {
+  async createTeam(teamData: { tournament_id: string; name: string; primary_color?: string; secondary_color?: string; logo_url?: string; captain_player_id?: string | null; category?: string | null }): Promise<Team> {
     const s = localStore.slice(teamData.tournament_id);
     const slug = teamData.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '');
     if (isSupabaseConfigured()) {
@@ -1853,8 +1870,9 @@ const legacyDataService = {
       slug,
       logo_url: teamData.logo_url || null,
       primary_color: teamData.primary_color || '#10b981',
-      secondary_color: '#064e3b',
+      secondary_color: teamData.secondary_color || '#064e3b',
       status: 'active',
+      ...(teamData.category ? { category: teamData.category } : {}),
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
