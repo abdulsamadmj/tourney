@@ -738,3 +738,35 @@ body:has(.lue[data-dragging]) {
   box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.4);
 }
 .lu-stat-card[data-c='red'] { background: #dc2626; }
+
+/* the lineup reveal (MatchPitch reveal, reveal.ts): each team's crest big on its half, then each
+   player drops onto the spot with a slam; the delays come from the plan */
+.lu-tok[data-reveal] { opacity: 0; animation: lu-drop 0.42s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
+@keyframes lu-drop {
+  0% { opacity: 0; transform: translateY(-14vh) scale(2.6); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+.lu-reveal-crest {
+  position: absolute;
+  left: 50%;
+  z-index: 4;
+  line-height: 0;
+  opacity: 0;
+  pointer-events: none;
+  animation-name: lu-crest;
+  animation-timing-function: cubic-bezier(0.2, 0.9, 0.3, 1);
+  animation-fill-mode: both;
+  filter: drop-shadow(0 1.5vh 3vh rgb(0 0 0 / 0.55));
+}
+.lu-reveal-crest[data-side='home'] { top: 75%; }
+.lu-reveal-crest[data-side='away'] { top: 25%; }
+@keyframes lu-crest {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3) rotate(-12deg); }
+  30% { opacity: 1; transform: translate(-50%, -50%) scale(1.06) rotate(0); }
+  70% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+}
+
+/* both teams on one court: names a size up (readable in the clips) */
+.lu-match .lu-name { font-size: max(10px, calc(var(--tok) * 0.34)); padding-inline: 0.35em; }

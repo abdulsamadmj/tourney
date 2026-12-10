@@ -36,6 +36,9 @@ export const MATCH_SAMPLES = {
   react: `${M}crowd-react.mp3`,
   applause: `${M}applause.mp3`,
   boom: `${M}boom.mp3`,
+  crest: `${M}crest.mp3`,
+  whoosh: `${M}whoosh.mp3`,
+  slam: `${M}slam.mp3`,
 } as const;
 
 interface ThemeSounds {
@@ -170,4 +173,22 @@ const CONFETTI = 'assets/sfx/tinker/popper.mp3';
 export function momentSampleUrls(theme?: string | null): string[] {
   const t = themeSounds(theme);
   return [...Object.values(MATCH_SAMPLES), t.roar, ...(t.accent ? [t.accent] : [])];
+}
+
+/**
+ * The lineup reveal's sounds (reveal.ts plan, `at` = seconds from the impact to the reveal's start):
+ * each crest's swell and bass hit, then a whoosh and a slam for every player who lands, louder
+ * through the squad.
+ */
+export function lineupRevealCues(plan: { home: { crestAt: number; players: number[] }; away: { crestAt: number; players: number[] } }, at: number): MomentCue[] {
+  const out: MomentCue[] = [];
+  for (const side of [plan.home, plan.away]) {
+    out.push({ src: MATCH_SAMPLES.crest, at: at + side.crestAt / 1000 - 0.38, gain: 0.8, layer: 'hit' });
+    side.players.forEach((ms, i) => {
+      const power = side.players.length > 1 ? i / (side.players.length - 1) : 1;
+      out.push({ src: MATCH_SAMPLES.whoosh, at: at + ms / 1000 - 0.32, gain: 0.35, layer: 'hit' });
+      out.push({ src: MATCH_SAMPLES.slam, at: at + ms / 1000 + 0.05, gain: 0.55 + 0.3 * power, layer: 'hit' });
+    });
+  }
+  return out;
 }

@@ -10,5 +10,6 @@ file was trimmed and loudness-matched with ffmpeg (mono, 96 kbps mp3).
 | `crowd-bed.mp3` (4–24 s), `crowd-react.mp3` (30.5–41 s) | "Match amical France-USA - 58241 spectateurs - Action ratée sur faute 21h38.ogg", via Wikimedia Commons | CC0 |
 | `applause.mp3` | "Applause ii.ogg" by thore (PDSounds), via Wikimedia Commons | Public domain |
 | `boom.mp3` | Synthesised for this app (a sine drop with a click) | — |
+| `crest.mp3`, `whoosh.mp3`, `slam.mp3` | Synthesised for this app with ffmpeg, after the squad reveal's synth voices (the crest's swell and bass hit, a player's whoosh and landing) | — |
 
 The goal roars and accents come from each theme's own pack (`public/assets/sfx/<theme>/CREDITS.md`, all CC0).
