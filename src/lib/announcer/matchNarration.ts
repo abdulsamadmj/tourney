@@ -14,6 +14,7 @@ import { readClock } from '@/features/matchday/live/clock';
 import { rosterOf, scoreAfter, scoreBefore, scorerTally, sortedEvents, speakName, stageLabel, type PlayersById } from '@/features/matchday/live/model';
 import type { LineKind } from './narrator';
 import {
+  MATCH_SPEED,
   RecentPicker,
   matchLine,
   scoreCtx,
@@ -27,13 +28,25 @@ import {
   type ScoreCtx,
 } from './matchScript';
 import { numberWords } from './numbers';
+import { splitParts } from './script';
+import { badmintonVariants, type BdMomentCtx, type BdMomentId } from './badmintonScript';
 
 /** Tournament moments beyond the contract's (stage starts). */
 export type TournamentNarration =
   | NarrationMoment
   | { kind: 'stage_start'; stage: 'group_draw' | 'knockout_draw' }
   | { kind: 'knockout_start'; round: string; ties: { home_team_id: string | null; away_team_id: string | null }[] }
-  | { kind: 'fixtures_list'; count: number; knockout: boolean; first: { home_team_id: string | null; away_team_id: string | null } | null };
+  | { kind: 'fixtures_list'; count: number; knockout: boolean; first: { home_team_id: string | null; away_team_id: string | null } | null }
+  | BadmintonNarration;
+
+/**
+ * A badminton big-screen moment (badmintonScript.ts), with its context already in words (the
+ * screen knows the entries, courts and rounds). `key`: claimed once; `delayMs`: lands on the impact.
+ */
+export type BadmintonNarration = { [K in BdMomentId]: { kind: 'badminton'; moment: K; ctx: BdMomentCtx[K]; key: string; delayMs?: number } }[BdMomentId];
+
+/** The match-day moment a badminton line is delivered as (pace and voice). */
+const BD_AS: Record<BdMomentId, MatchMomentId> = { start: 'kickoff', game: 'goal', match: 'fullTime', next: 'kickoff', round: 'fixturesRevealed', champion: 'champions' };
 
 export interface NarrationNames {
   teams: Record<string, { name: string } | undefined>;
@@ -244,6 +257,13 @@ export function narrationFor(m: TournamentNarration, script: MatchScript, picker
       return build('champions', { team: teamName(n, m.team_id, 'Our winners') }, `champions:${m.team_id}`, 'major');
     case 'stage_start':
       return build(m.stage === 'group_draw' ? 'groupDrawStart' : 'knockoutDrawStart', {}, `stage:${m.stage}`, 'major');
+    case 'badminton': {
+      const raw = picker.pick(`bd:${m.moment}`, badmintonVariants(m.moment, m.ctx as never));
+      const parts = raw ? splitParts(raw) : [];
+      if (!parts.length) return null;
+      const as = BD_AS[m.moment];
+      return { line: { text: parts.join(' '), parts, moment: as, speed: MATCH_SPEED[as] ?? 1 }, kind: 'major', key: `bd:${m.key}`, ...(m.delayMs ? { delayMs: m.delayMs } : {}) };
+    }
     case 'knockout_start': {
       const ties = m.ties.filter(t => t.home_team_id && t.away_team_id).map(t => ({ home: teamName(n, t.home_team_id, ''), away: teamName(n, t.away_team_id, '') }));
       return build('knockoutStart', { round: m.round, ties }, 'stage:knockout', 'major');

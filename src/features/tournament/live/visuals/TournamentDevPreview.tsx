@@ -27,10 +27,12 @@ import { TournamentStage } from './TournamentStage';
 import { useTournamentVisuals } from './useTournamentVisuals';
 import { beatAt, roadPlan, roadStoryOf } from './road';
 import { setStagePaused, stageNow } from '@/features/auction/live/stageClock';
+import { BD_MAX_STEP, BD_SCENES, BD_SCENE_LABEL, BD_STEP_LABEL, BadmintonDevStage, type BdScene } from '@/features/matchday/live/badminton/BadmintonDevStage';
 
-type MockScene = BoardScene | LiveMockScene;
+type MockScene = BoardScene | LiveMockScene | BdScene;
 const LIVE_SCENES: LiveMockScene[] = ['live_match', 'live_multi', 'shootout'];
-const MOCK_SCENES: MockScene[] = [...BOARD_SCENES, ...LIVE_SCENES];
+const MOCK_SCENES: MockScene[] = [...BOARD_SCENES, ...LIVE_SCENES, ...BD_SCENES];
+const isBdScene = (s: MockScene): s is BdScene => (BD_SCENES as string[]).includes(s);
 const isLiveScene = (s: MockScene): s is LiveMockScene => (LIVE_SCENES as string[]).includes(s);
 
 const MAX_STEP: Record<MockScene, number> = {
@@ -43,6 +45,7 @@ const MAX_STEP: Record<MockScene, number> = {
   live_match: MATCH_A_STEPS,
   live_multi: MATCH_A_STEPS,
   shootout: SHOOTOUT_STEPS,
+  ...BD_MAX_STEP,
 };
 const SCENE_LABEL: Record<MockScene, string> = {
   group_draw: 'Group draw',
@@ -54,6 +57,7 @@ const SCENE_LABEL: Record<MockScene, string> = {
   live_match: 'Live match',
   live_multi: 'Multi pitch',
   shootout: 'Shoot-out',
+  ...BD_SCENE_LABEL,
 };
 const STEP_LABEL: Record<MockScene, string> = {
   group_draw: 'balls drawn',
@@ -65,6 +69,7 @@ const STEP_LABEL: Record<MockScene, string> = {
   live_match: 'events',
   live_multi: 'events',
   shootout: 'kicks',
+  ...BD_STEP_LABEL,
 };
 
 function param(name: string): string | null {
@@ -105,7 +110,7 @@ export const TournamentDevPreview: React.FC = () => {
     initialScene === 'completed' && param('road') === '1' ? new Date(Date.now() - (Number(param('at')) || 0)).toISOString() : null,
   );
   const base = useMemo(
-    () => (isLiveScene(scene) ? mockLive(scene === 'shootout' ? 'knockout' : 'group_stage', scene === 'shootout' ? 1 : 8, now) : mockLive(scene, step, now, revealT)),
+    () => (isLiveScene(scene) || isBdScene(scene) ? mockLive(scene === 'shootout' ? 'knockout' : 'group_stage', scene === 'shootout' ? 1 : 8, now) : mockLive(scene, step, now, revealT)),
     [scene, step, now, revealT],
   );
   const live = useMemo(() => {
@@ -148,7 +153,7 @@ export const TournamentDevPreview: React.FC = () => {
   // The match-day narrator (the public screen's), so the preview speaks too.
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players: MOCK_LIVE_PLAYERS, tournament: live, liveMatches: liveMatches ?? [], flavour: visuals.matchAnnouncer });
-  const drawScene = scene === 'group_draw' || scene === 'knockout_draw' || isLiveScene(scene);
+  const drawScene = scene === 'group_draw' || scene === 'knockout_draw' || isLiveScene(scene) || scene === 'bd_live';
   const max = MAX_STEP[scene];
 
   const go = useCallback((s: MockScene, n: number) => {
@@ -194,6 +199,9 @@ export const TournamentDevPreview: React.FC = () => {
   return (
     <div className="h-dvh w-full overflow-hidden bg-bg text-ink" data-screen="tournament-preview">
       {/* `key`: a scene change starts a fresh dashboard (a reload: nothing replays). */}
+      {isBdScene(scene) ? (
+        <BadmintonDevStage key={`${scene}:${scene === 'bd_moments' ? 0 : nonce}`} scene={scene} step={step} now={now} variant={variant} reducedMotion={reduced} nonce={nonce} />
+      ) : (
       <TournamentStage
         key={`${scene}:${nonce}`}
         variant={variant}
@@ -205,6 +213,7 @@ export const TournamentDevPreview: React.FC = () => {
         players={MOCK_LIVE_PLAYERS}
         squads={squads}
       />
+      )}
 
       {ui && (
         <div
@@ -249,11 +258,11 @@ export const TournamentDevPreview: React.FC = () => {
                     onClick={next}
                     data-testid="preview-next"
                   >
-                    {isLiveScene(scene) ? 'Next event ▶' : drawScene ? 'Next ball ▶' : '▶'}
+                    {isLiveScene(scene) || isBdScene(scene) ? 'Next event ▶' : drawScene ? 'Next ball ▶' : '▶'}
                   </button>
                   {drawScene && (
                     <button type="button" className="px-2 py-1 border border-line rounded-card-sm" disabled={step >= max} onClick={() => setAuto(a => !a)}>
-                      {auto ? 'Stop' : isLiveScene(scene) ? 'Play all' : 'Draw all'}
+                      {auto ? 'Stop' : isLiveScene(scene) || isBdScene(scene) ? 'Play all' : 'Draw all'}
                     </button>
                   )}
                   <button type="button" className="px-2 py-1 border border-line rounded-card-sm" onClick={() => go(scene, 0)}>

@@ -8,7 +8,7 @@
 import { claimOnce, mtof, noise, preloadSamples, sample, tone } from '@/lib/sfx';
 import { haptic } from '@/lib/haptics';
 import type { MomentKind } from './model';
-import { momentCues, momentSampleUrls } from './cues';
+import { badmintonSampleUrls, momentCues, momentSampleUrls, type MomentCue } from './cues';
 
 const BASE = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
 
@@ -64,6 +64,28 @@ export interface MomentSfxOpts {
   secondS?: number;
   /** The active theme (its crowd and accent recordings). */
   theme?: string;
+}
+
+/**
+ * Play a cue sheet (cues.ts) once per key: each recording at the impact + its offset. The badminton
+ * moments use it (their sheets: badmintonCues and friends); `haptics` buzzes a phone at the impact.
+ */
+export function playCueSheet(key: string, cues: MomentCue[], o: { sound: boolean; impactS?: number; haptics?: number[] | null }): void {
+  if (!claimOnce(`lm:${key}`, 60_000)) return;
+  const i = Math.max(0, o.impactS ?? 0);
+  if (o.sound) {
+    try {
+      for (const c of cues) sample(BASE + c.src, { at: Math.max(0, i + c.at), gain: c.gain, offset: c.offset, duration: c.duration });
+    } catch {
+      /* sound never breaks the screen */
+    }
+  }
+  if (o.haptics?.length) window.setTimeout(() => haptic(o.haptics!), i * 1000);
+}
+
+/** Fetch the badminton moments' recordings now. */
+export function preloadBadmintonSamples(theme?: string | null): void {
+  preloadSamples(badmintonSampleUrls(theme).map(u => BASE + u));
 }
 
 /** Play a moment's sound and haptics once per key. */

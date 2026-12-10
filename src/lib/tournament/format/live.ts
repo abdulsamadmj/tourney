@@ -17,6 +17,9 @@ export interface LiveMatchRow extends FlowMatch {
   home_source?: string | null;
   away_source?: string | null;
   completed_at?: string | null;
+  /** Badminton (0022): passed on to the compact match when set (the big screen's courts and brackets). */
+  category?: string | null;
+  score_detail?: unknown;
 }
 
 export interface LiveInput {
@@ -59,6 +62,9 @@ export function compactMatches(matches: readonly LiveMatchRow[]): CompactMatch[]
       scheduled_at: m.scheduled_at,
       venue: m.venue ?? null,
       winner_team_id: m.winner_team_id ?? null,
+      // Badminton only (football rows have neither): the category and the rally score.
+      ...(m.category ? { category: m.category } : {}),
+      ...(m.score_detail != null ? { score_detail: m.score_detail } : {}),
     }));
 }
 
