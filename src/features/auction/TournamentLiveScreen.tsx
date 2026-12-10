@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import type { TournamentLive } from '@/lib/tournament/format/contract';
+import type { LiveMatch } from '@/lib/matchday/contract';
 import { useOptionalTournament, useTournamentPath } from '@/features/tournament/TournamentContext';
 import { useLiveMatches } from '@/lib/matchday/useLiveMatches';
 import { TournamentStage } from '@/features/tournament/live/visuals';
@@ -19,37 +20,44 @@ import { useDeployReload } from './rounds';
 import { useChromeActive } from './LiveAuctionScreen';
 import { CLIP, clipState, useClipGo } from '@/features/matchday/live/clip';
 
+/**
+ * Clip mode, an event clip: just the clip's match (a clip is about one match), from the feed or,
+ * when the feed dropped it (just ended), from the raw snapshot. Pure.
+ */
+export function withClipMatch(feed: LiveMatch[] | null, raw: LiveMatch[] | null | undefined): LiveMatch[] | null {
+  if (!feed || CLIP?.type !== 'event') return feed;
+  const id = CLIP.matchId;
+  const m = feed.find(x => x.match_id === id) ?? raw?.find(x => x.match_id === id);
+  return m ? [m] : [];
+}
+
 /** Champions clip: how long the board is recorded (ms). */
 const CHAMPIONS_CLIP_MS = 8000;
 
 /**
- * Clip mode, a stage clip (clip.ts): ready once the tournament has loaded; the stage mounts on the
- * recorder's go (so its entrance plays in the recording). The knockout reveal reports its own end;
- * the champions board is recorded for a fixed time.
+ * Clip mode (clip.ts): ready once the tournament (and, for an event, its live match) has loaded;
+ * the stage mounts on the recorder's go, so the clip starts on the moment itself (never on the
+ * board already showing the new score) and a stage's entrance plays in the recording. An event's
+ * moment and the knockout reveal report their own end; the champions board is recorded for a
+ * fixed time.
  */
-function useStageClip(loading: boolean): { show: boolean } {
+function useClipScreen(loading: boolean, liveMatches: LiveMatch[] | null | undefined): { show: boolean } {
   const go = useClipGo();
-  const stageClip = CLIP?.type === 'stage' ? CLIP : null;
+  const ev = CLIP?.type === 'event' ? CLIP : null;
+  const found = ev ? !!liveMatches?.find(m => m.match_id === ev.matchId)?.events.some(e => e.id === ev.eventId) : true;
+  const loaded = !loading && (CLIP?.type !== 'event' || liveMatches != null);
   React.useEffect(() => {
-    if (!stageClip || loading) return;
-    if (go === null) return clipState({ state: 'ready' });
-    clipState({ state: 'playing', startedAt: go, kind: `stage:${stageClip.stage}`, impactMs: 0, cues: [] });
-    if (stageClip.stage !== 'completed') return;
+    if (!CLIP || !loaded) return;
+    if (go === null) return clipState({ state: found ? 'ready' : 'missing' });
+    if (CLIP.type !== 'stage') return;
+    clipState({ state: 'playing', startedAt: go, kind: `stage:${CLIP.stage}`, impactMs: 0, cues: [] });
+    if (CLIP.stage !== 'completed') return;
     const t = window.setTimeout(() => clipState({ state: 'done', endMs: CHAMPIONS_CLIP_MS }), CHAMPIONS_CLIP_MS);
     return () => window.clearTimeout(t);
-  }, [stageClip, loading, go]);
-  return { show: !stageClip || go !== null };
+  }, [loaded, found, go]);
+  return { show: !CLIP || go !== null };
 }
 
-/**
- * The tournament dashboard after the auction (big screen, `/t/:slug/live`): the live draws, the
- * groups board, the bracket and the champions (TournamentStage), with the stage's chrome: a sound
- * toggle on pointer activity (kiosk: the first-gesture hint), the reload on a new deploy while no
- * reveal is playing, the demo badge / dock and a tiny link home. Portrait screens get the phone
- * layout. Teams (names, colours, logos) come from the live auction snapshot. Match day: while a
- * match is live the live match board shows (TournamentStage, fed by the referee engine), and the narrator (default ON here)
- * calls the match events, the draws, the fixtures, the knockout stage and the champions.
- */
 export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament: TournamentLive }> = ({ live, tournament }) => {
   const path = useTournamentPath();
   useBadgePreload(live.teams);
@@ -66,12 +74,15 @@ export const TournamentLiveScreen: React.FC<{ live: LiveAuctionState; tournament
   // Match day: the referee engine's live matches (clock, events, lineups; pushed snapshot on
   // Cloudflare, the local store in the demo).
   const live$ = useLiveMatches(useOptionalTournament()?.tournament.id);
-  const liveMatches = useLiveMatchFeed({ liveMatches: live$.liveMatches, matches: tournament.matches, loading: live$.loading });
+  const feed = useLiveMatchFeed({ liveMatches: live$.liveMatches, matches: tournament.matches, loading: live$.loading });
+  // Clip mode: the requested match stays on the feed even when it has just ended (a fresh page only
+  // keeps a finished match it saw live).
+  const liveMatches = React.useMemo(() => withClipMatch(feed, live$.liveMatches), [feed, live$.liveMatches]);
   const players = useAuctionPlayers(live);
   const { experience } = useTheme();
   const visuals = useTournamentVisuals();
   useMatchNarration({ context: 'screen', teamsById: live.teamsById, players, tournament, liveMatches: liveMatches ?? undefined, voice: experience.announcer ?? null, flavour: visuals.matchAnnouncer });
-  const clip = useStageClip(tournament.loading);
+  const clip = useClipScreen(tournament.loading || live$.loading, liveMatches);
 
   return (
     <div

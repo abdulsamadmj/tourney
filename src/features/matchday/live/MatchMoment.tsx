@@ -4,7 +4,7 @@ import type { LiveMatch, LiveStatus, MatchEventRecord } from '@/lib/matchday/con
 import { useSfxState } from '@/lib/sfx';
 import { useTheme } from '@/theme/ThemeProvider';
 import { monogram } from '@/features/auction/live/teamIdentity';
-import { ShowCrest, paintOf, rand, useShowInk, type TeamPaint } from '@/features/auction/rounds/shared';
+import { ShowCrest, rand, useShowInk, type TeamPaint } from '@/features/auction/rounds/shared';
 import { setRoundsBusy } from '@/features/auction/rounds/busy';
 import { stageClearTimeout, stageTimeout } from '@/features/auction/live/stageClock';
 import { asTeam, Crest, type TeamLike, type TeamsById } from '@/features/tournament/live/visuals/shared';
@@ -14,7 +14,7 @@ import { eventMinuteLabel, readClock } from './clock';
 import { kickoffTitle, momentPlan, scoreAfter, scorerTally, scorersOf, sortedEvents, stageLabel, type MomentKind, type PlayersById } from './model';
 import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
-import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger } from './momentFx';
+import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
 import { momentCues } from './cues';
 import { CLIP, clipState, siteUrl } from './clip';
@@ -156,7 +156,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
   const themeId = useTheme().themeId;
 
   const team = teamOf(teams, e?.team_id);
-  const paint: TeamPaint = paintOf(team ? asTeam(team) : null, dark);
+  const paint: TeamPaint = matchPaint(team ? asTeam(team) : null, dark);
   const mine = !!myTeamId && (m.home_team_id === myTeamId || m.away_team_id === myTeamId);
   const ownSide = !!myTeamId && e?.team_id === myTeamId;
 
@@ -169,11 +169,13 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const timers = [
       plan.impact > 0 ? stageTimeout(() => setPhase('hit'), plan.impact) : null,
       plan.second ? stageTimeout(() => setSecond(true), plan.second) : null,
-      stageTimeout(() => setPhase('out'), Math.max(plan.impact + 200, plan.end - 380)),
+      // A clip holds the moment to its last frame (the board behind may already be further on).
+      CLIP ? null : stageTimeout(() => setPhase('out'), Math.max(plan.impact + 200, plan.end - 380)),
       stageTimeout(() => {
         setRoundsBusy(busy, false);
+        // A clip keeps its last frame on screen (the recorder stops on 'done').
         if (CLIP) clipState({ state: 'done' });
-        doneRef.current();
+        else doneRef.current();
       }, plan.end),
     ].filter(Boolean);
     if (CLIP) {
@@ -242,7 +244,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     const word = kind === 'own_goal' ? 'Own goal' : 'Goal';
     // An own goal's scorer wears the other side's colours.
     const scorerTeam = kind === 'own_goal' ? teamOf(teams, e?.team_id === m.home_team_id ? m.away_team_id : m.home_team_id) : team;
-    const facePaint = kind === 'own_goal' ? paintOf(scorerTeam ? asTeam(scorerTeam) : null, dark) : paint;
+    const facePaint = kind === 'own_goal' ? matchPaint(scorerTeam ? asTeam(scorerTeam) : null, dark) : paint;
     const fx = !reduced && phase !== 'in';
     const tag = tally >= 3 ? 'Hat-trick!' : tally === 2 ? 'Second of the day' : kind === 'penalty_goal' ? 'Penalty' : kind === 'own_goal' ? 'Own goal' : null;
     return (
@@ -259,7 +261,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
         {fx && <Stinger dir={slam === 'away' ? 'rtl' : 'ltr'} key="sting" />}
         {fx && <div className="rd-flash" key="flash" />}
         {fx && <Shockwave delay={0.05} at={{ x: '50%', y: '42%' }} />}
-        {fx && <Confetti colors={[paint.fill, paint.second, '#ffffff']} delay={0.15} />}
+        {fx && <Confetti colors={[paint.fill, paint.second, `color-mix(in srgb, ${paint.fill} 55%, ${paint.second})`]} delay={0.15} />}
         <div className="lm-show-in lm-hitbox">
           {label}
           <div className="lm-goal-a">
@@ -322,8 +324,8 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
               : m.away_team_id
             : null;
     const winName = winner ? teams[winner]?.name : null;
-    const ph = paintOf(h ? asTeam(h) : null, dark);
-    const pa = paintOf(a ? asTeam(a) : null, dark);
+    const ph = matchPaint(h ? asTeam(h) : null, dark);
+    const pa = matchPaint(a ? asTeam(a) : null, dark);
     const stage = [stageLabel(m.code), m.venue].filter(Boolean).join(' · ');
     const caps = kind === 'kickoff' && (period ?? 1) === 1 ? [m.lineups?.home?.captain_player_id, m.lineups?.away?.captain_player_id].map(id => (id ? players[id]?.name ?? null : null)) : [null, null];
     const fx = !reduced && phase !== 'in';
@@ -357,7 +359,11 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
             </span>
           )}
           {cap && <span className="lm-fo-scorers rd-label">Captain · {cap}</span>}
-          {decided && winner === id && <span className="lm-ribbon rd-display">Winners</span>}
+          {decided && winner === id && (
+            <span className="lm-ribbon rd-display" style={{ background: p.second, color: p.fill }}>
+              Winners
+            </span>
+          )}
         </motion.div>
       );
     };
@@ -365,7 +371,7 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
       <motion.div
         className="rd-show lm-show lm-whistle"
         {...common}
-        style={{ ...style, '--lm-home': ph.fill, '--lm-away': pa.fill } as React.CSSProperties}
+        style={{ ...style, '--lm-home': ph.fill, '--lm-away': pa.fill, '--lm-home-2': ph.second, '--lm-away-2': pa.second } as React.CSSProperties}
         aria-label={`${word}: ${matchName(m, teams)} ${s.home}–${s.away}`}
       >
         <div className="rd-layer rd-vignette" />
@@ -375,8 +381,8 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
         </div>
         {!reduced && <PitchLines />}
         {fx && <Shockwave />}
-        {fx && <div className="rd-flash" key="flash" style={{ background: 'radial-gradient(circle at 50% 50%, #fff 0%, transparent 55%)' }} />}
-        {!reduced && second && decided && <Confetti colors={[winPaint.fill, winPaint.second, '#ffffff']} count={80} />}
+        {fx && <div className="rd-flash" key="flash" />}
+        {!reduced && second && decided && <Confetti colors={[winPaint.fill, winPaint.second, `color-mix(in srgb, ${winPaint.fill} 55%, ${winPaint.second})`]} count={80} />}
         <div className="lm-show-in lm-hitbox">
           {stage && <div className="lm-kicker rd-label">{stage}</div>}
           <Big text={word} phase={phase} reduced={reduced} className="lm-whistle-word">
@@ -425,6 +431,8 @@ export const MatchMoment: React.FC<MatchMomentProps> = props => {
     return (
       <motion.div className="lm-ov lm-cardshow" {...common} aria-label={`${word}: ${player?.name ?? team?.name ?? ''}`}>
         <div className="lm-dim" />
+        {!reduced && phase !== 'in' && <Stinger key="sting" />}
+        {!reduced && phase !== 'in' && <Shockwave delay={0.05} at={{ x: '50%', y: '40%' }} />}
         <div className="lm-ov-in lm-hitbox">
           {label}
           <div className="lm-cardstack" data-second={secondYellow ? '' : undefined}>

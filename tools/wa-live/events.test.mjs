@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { announcements, eventAnnouncement, scoreAfter } from './events.mjs';
-import { cardHtml, monogram } from './render.mjs';
+import { clipParam } from './render.mjs';
 
 const teams = [
   { id: 'H', name: 'Mavericks FC', primary_color: '#e11d48', logo_url: null, members: [{ player: { id: 'p1', full_name: 'Aibel Thomas' } }] },
@@ -53,10 +53,16 @@ test('stage changes: knockouts set and champions, only between two polls', () =>
   assert.match(champ[0].caption, /Switch FC are the champions/);
 });
 
-test('the card: logos bare, a monogram when there is none, text escaped', () => {
-  const html = cardHtml({ headline: 'GOAL!', title: '<b>x</b>', home: teams[0], away: teams[1], score: { home: 0, away: 1 } }, { tournamentName: 'SpaceBar Cup' });
-  assert.match(html, /<img src="https:\/\/x\/logo.png" style="max-width:220px;max-height:220px;object-fit:contain"/);
-  assert.match(html, />MA</);
-  assert.ok(!html.includes('<b>x</b>'));
-  assert.equal(monogram('Neon Strikers FC'), 'NS');
+test('the clip each post records: the event moment, the knockout reveal, the champions', () => {
+  assert.equal(clipParam({ key: 'ev:g1', matchId: 'm1' }), 'ev:m1:g1');
+  assert.equal(clipParam({ key: 'stage:knockout' }), 'stage:knockout');
+  assert.equal(clipParam({ key: 'stage:completed' }), 'stage:completed');
+  assert.equal(clipParam({ key: 'ev:g1' }), null);
+});
+
+test('a yellow card is posted, with the player and the team', () => {
+  const m = match([ev('y1', 'yellow_card', 'A', 9, { player_id: 'p2' })]);
+  const a = eventAnnouncement(m, m.events[0], teams);
+  assert.equal(a.kind, 'yellow');
+  assert.match(a.caption, /Yellow card: Rahu \(Switch FC\) 9'/);
 });

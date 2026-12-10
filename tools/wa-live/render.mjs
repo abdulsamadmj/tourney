@@ -1,29 +1,38 @@
 /**
- * One announcement -> a short portrait video (1080 x 1920 MP4, ~7 s) on this laptop:
- *   1. the card: HTML drawn by the machine's Chrome (playwright-core), team logos bare (fitted,
- *      never in a shape) with a monogram when there is none;
- *   2. sound: effects synthesised by ffmpeg (whistle, crowd) unless config.sfx names files (e.g.
- *      the tournament's soundboard downloads), plus English narration from Windows' built-in voice
- *      (System.Speech; config.narration: false turns it off). Never Shaiju Damodaran's voice:
- *      that is only ever the reviewed Malayalam phrasebook clips (docs/design/MALAYALAM_COMMENTARY.md);
- *   3. ffmpeg: a slow zoom on the card, fades, audio mixed, H.264 + AAC, faststart.
+ * One announcement -> a portrait video (1080 x 1920 MP4) that IS the big screen's moment:
+ *   1. picture: the live dashboard in clip mode (`/t/<slug>/live?clip=…`, src/features/matchday/live/clip.ts)
+ *      opened in the machine's Chrome (playwright-core, headless, a 405 x 720 portrait viewport at
+ *      2.67x), so the tournament's own theme, fonts, crests and animations; the screen is recorded
+ *      frame by frame (DevTools screencast) while the page plays the moment once;
+ *   2. sound: the moment's cue sheet from the page (the same recordings the big screen plays: the
+ *      referee's whistle, the stadium crowd, the theme's goal accent; cues.ts), placed on the
+ *      recording's timeline, and the narrator's line (the page's own script, theme flavour included)
+ *      spoken by the same neural voice as the big screen (Kokoro, am_fenrir, run here on the CPU),
+ *      with the crowd ducked under it. Never Shaiju Damodaran's voice: that is only ever the
+ *      reviewed Malayalam phrasebook clips (docs/design/MALAYALAM_COMMENTARY.md);
+ *   3. ffmpeg: constant 30 fps H.264 + AAC, faststart.
  */
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { speak } from './tts.mjs';
 
 const run = promisify(execFile);
 export const W = 1080;
 export const H = 1920;
 const FPS = 30;
+/** Recorded before the moment starts (the board settles) and after it ends. */
+const LEAD_S = 0.35;
+const TAIL_S = 0.5;
 
 let browserPromise = null;
 async function browser(config) {
   if (!browserPromise) {
     browserPromise = (async () => {
       const { chromium } = await import('playwright-core');
-      return chromium.launch({ channel: config.chromeChannel ?? 'chrome', executablePath: config.chromePath || undefined, headless: true });
+      return chromium.launch({ channel: config.chromeChannel ?? 'chrome', executablePath: config.chromePath || undefined, headless: true, args: ['--autoplay-policy=no-user-gesture-required'] });
     })();
   }
   return browserPromise;
@@ -34,152 +43,144 @@ export async function closeRenderer() {
   browserPromise = null;
 }
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-
-const DROP = new Set(['FC', 'SC', 'UNITED', 'AFC', 'CF', 'CLUB']);
-export function monogram(name) {
-  const words = String(name ?? '').split(/[\s\-_.]+/).map(w => w.replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean);
-  const kept = words.filter(w => !DROP.has(w.toUpperCase()));
-  const use = kept.length ? kept : words;
-  if (!use.length) return '?';
-  return use.length === 1 ? use[0].slice(0, 2).toUpperCase() : (use[0][0] + use[1][0]).toUpperCase();
+/** The clip request for an announcement (`ev:<match>:<event>`, `stage:…`), or null. Pure. */
+export function clipParam(a) {
+  if (a.key?.startsWith('ev:') && a.matchId) return `ev:${a.matchId}:${a.key.slice(3)}`;
+  if (a.key === 'stage:knockout' || a.key === 'stage:completed') return a.key;
+  return null;
 }
 
-/** Relative luminance of #rgb / #rrggbb (0 dark .. 1 light); null when not a hex colour. */
-export function luminance(hex) {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex ?? '').trim());
-  if (!m) return null;
-  const h = m[1].length === 3 ? m[1].replace(/./g, c => c + c) : m[1];
-  const [r, g, b] = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** A team colour that reads on the dark card (dark colours fall back to the ink). */
-const readable = (hex, ink) => ((luminance(hex) ?? 0) < 0.06 ? ink : hex);
-
-/** The crest in a fixed box (so names line up): the logo bare, fitted; else the monogram. */
-function crest(team, size, ink = '#ffffff') {
-  const box = `width:${size}px;height:${size}px;display:flex;align-items:center;justify-content:center`;
-  if (!team) return `<div style="${box}"></div>`;
-  return team.logo_url
-    ? `<div style="${box}"><img src="${esc(team.logo_url)}" style="max-width:${size}px;max-height:${size}px;object-fit:contain" alt=""></div>`
-    : `<div style="${box};font:800 ${Math.round(size * 0.42)}px var(--d);color:${esc(readable(team.primary_color, ink))}">${esc(monogram(team.name))}</div>`;
-}
-
-/** The card's HTML (pure; tested). */
-export function cardHtml(a, { tournamentName = '', accent = '#facc15', bg = '#0b1020', ink = '#ffffff', muted = '#9aa4bf' } = {}) {
-  const tint = readable(a.forTeam?.primary_color, accent) || accent;
-  const score = a.score
-    ? `<div class="mid"><div class="score"><span>${a.score.home}</span><i>–</i><span>${a.score.away}</span></div>${a.pens ? `<div class="pens">${a.pens.home}–${a.pens.away} pens</div>` : ''}</div>`
-    : '';
-  const teams =
-    a.home && a.away
-      ? `<div class="teams"><div class="side">${crest(a.home, 220, ink)}<b>${esc(a.home.name)}</b></div>${score || '<div class="v">v</div>'}<div class="side">${crest(a.away, 220, ink)}<b>${esc(a.away.name)}</b></div></div>`
-      : a.home
-        ? `<div class="solo">${crest(a.home, 420, ink)}<b>${esc(a.home.name)}</b></div>`
-        : '';
-  const lines = a.lines?.length ? `<ul>${a.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : '';
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
-  :root{--d:'Bebas Neue','Oswald','Impact','Arial Narrow',sans-serif;--b:'Segoe UI',system-ui,sans-serif}
-  *{box-sizing:border-box;margin:0}
-  body{width:${W}px;height:${H}px;background:radial-gradient(120% 70% at 50% 30%, ${esc(tint)}55, ${esc(bg)} 62%);color:${esc(ink)};font-family:var(--b);display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:120px 70px 140px;overflow:hidden}
-  .top{text-align:center}
-  .t{font:700 40px var(--b);letter-spacing:.16em;text-transform:uppercase;color:${esc(muted)}}
-  .m{margin-top:14px;font:700 44px var(--b);letter-spacing:.08em;text-transform:uppercase;color:${esc(accent)}}
-  h1{width:100%;font:400 230px/0.9 var(--d);letter-spacing:.02em;text-align:center;text-transform:uppercase;text-shadow:0 8px 40px ${esc(tint)}88}
-  .teams{display:flex;align-items:flex-start;justify-content:space-between;width:100%;gap:20px}
-  .side{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:26px;text-align:center}
-  .mid{display:flex;flex-direction:column;align-items:center;padding-top:20px}
-  .side b,.solo b{font:400 64px/1 var(--d);letter-spacing:.03em;text-transform:uppercase}
-  .score{display:flex;align-items:center;gap:18px;font:400 200px/1 var(--d)}
-  .score i{font-style:normal;color:${esc(muted)}}
-  .pens{margin-top:6px;font:700 40px var(--b);color:${esc(muted)}}
-  .v{font:400 90px var(--d);color:${esc(accent)}}
-  .solo{display:flex;flex-direction:column;align-items:center;gap:40px}
-  .solo b{font-size:110px}
-  .detail{font:700 52px/1.2 var(--b);text-align:center;color:${esc(ink)}}
-  ul{list-style:none;padding:0;display:flex;flex-direction:column;gap:28px;font:700 50px/1.2 var(--b);text-align:center}
-  .bar{position:fixed;left:0;right:0;top:0;height:18px;background:${esc(accent)}}
-  </style></head><body><div class="bar"></div>
-  <div class="top"><div class="t">${esc(tournamentName)}</div><div class="m">${esc(a.title ?? '')}${a.minute != null && a.kind !== 'full_time' ? ` · ${esc(a.minute)}'` : ''}</div></div>
-  <h1>${esc(a.headline)}</h1>
-  ${teams}${lines}
-  <div class="detail">${esc(a.detail ?? '')}</div>
-  <script>for(const h of document.querySelectorAll('h1')){let s=230;while(h.scrollWidth>h.clientWidth&&s>90){s-=6;h.style.fontSize=s+'px'}}</script>
-  </body></html>`;
-}
-
-async function renderCard(a, config, file) {
+/** Record the page playing the moment: frames (jpeg + epoch seconds) and the page's clip info. */
+async function record(url, config, framesDir) {
   const b = await browser(config);
-  const page = await b.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
+  const ctx = await b.newContext({ viewport: { width: 405, height: 720 }, deviceScaleFactor: W / 405, reducedMotion: 'no-preference' });
   try {
-    await page.setContent(cardHtml(a, { tournamentName: config.tournamentName, ...(config.theme ?? {}) }), { waitUntil: 'load', timeout: 15000 });
-    await page.waitForTimeout(150);
-    await page.screenshot({ path: file, type: 'png' });
+    const page = await ctx.newPage();
+    await page.goto(url, { waitUntil: 'load', timeout: 45_000 });
+    await page.waitForFunction(() => ['ready', 'missing'].includes(window.__clip?.state), null, { timeout: 45_000 });
+    if ((await page.evaluate(() => window.__clip.state)) === 'missing') throw new Error('the moment is not on the live feed any more');
+    await page.evaluate(() => document.fonts.ready);
+    // Crests and photos.
+    await page.waitForLoadState('networkidle', { timeout: 8000 }).catch(() => {});
+    const cdp = await ctx.newCDPSession(page);
+    const frames = [];
+    let n = 0;
+    cdp.on('Page.screencastFrame', f => {
+      const file = join(framesDir, `f${String(++n).padStart(5, '0')}.jpg`);
+      writeFileSync(file, Buffer.from(f.data, 'base64'));
+      frames.push({ file, ts: f.metadata.timestamp });
+      cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
+    });
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
+    await page.waitForTimeout(LEAD_S * 1000);
+    await page.evaluate(() => window.__clipGo());
+    await page.waitForFunction(() => window.__clip?.state === 'done', null, { timeout: 90_000, polling: 100 });
+    await page.waitForTimeout(TAIL_S * 1000);
+    const endTs = Date.now() / 1000;
+    await cdp.send('Page.stopScreencast');
+    const info = await page.evaluate(() => window.__clip);
+    if (!frames.length) throw new Error('no frames recorded');
+    return { frames, endTs, info };
   } finally {
-    await page.close();
+    await ctx.close().catch(() => {});
   }
 }
 
-/** ffmpeg lavfi recipes: no recorded sounds are shipped. */
-const SYNTH = {
-  whistle: 'sine=f=2900:d=1.1,tremolo=f=26:d=0.9,afade=t=in:d=0.03,afade=t=out:st=0.9:d=0.2,volume=0.30',
-  whistle2: 'sine=f=2900:d=0.5,tremolo=f=26:d=0.9,afade=t=out:st=0.4:d=0.1,volume=0.30,apad=pad_dur=0.25[w1];sine=f=2900:d=1.0,tremolo=f=26:d=0.9,afade=t=out:st=0.8:d=0.2,volume=0.30[w2];[w1][w2]concat=n=2:v=0:a=1',
-  whistle3:
-    'sine=f=2900:d=0.45,tremolo=f=26:d=0.9,volume=0.30,apad=pad_dur=0.2[w1];sine=f=2900:d=0.45,tremolo=f=26:d=0.9,volume=0.30,apad=pad_dur=0.2[w2];sine=f=2900:d=1.4,tremolo=f=26:d=0.9,afade=t=out:st=1.1:d=0.3,volume=0.30[w3];[w1][w2][w3]concat=n=3:v=0:a=1',
-  goal: 'anoisesrc=color=pink:d=6.5:a=0.9,highpass=f=180,lowpass=f=2600,afade=t=in:d=0.25,afade=t=out:st=3.5:d=3,volume=0.55',
+const cacheDir = home => {
+  const d = join(home, 'cache');
+  mkdirSync(d, { recursive: true });
+  return d;
 };
 
-async function sfxFile(kind, config, dir) {
-  const own = config.sfx?.[kind];
-  if (own && existsSync(own)) return own;
-  const file = join(dir, `sfx-${kind}.wav`);
-  if (existsSync(file)) return file;
-  const recipe = SYNTH[kind] ?? SYNTH.whistle;
-  await run(config.ffmpeg ?? 'ffmpeg', ['-y', '-hide_banner', '-loglevel', 'error', '-filter_complex', `${recipe}[out]`, '-map', '[out]', '-ar', '44100', '-ac', '2', file]);
+/** A cue's recording, downloaded once (the site's own static files). */
+async function cached(url, home) {
+  const file = join(cacheDir(home), createHash('sha1').update(url).digest('hex').slice(0, 16) + '.mp3');
+  if (!existsSync(file)) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+  }
   return file;
 }
 
-/** English narration from Windows' built-in voice (System.Speech); null when off or unavailable. */
-async function speak(text, config, file) {
-  if (config.narration === false || process.platform !== 'win32' || !text) return null;
-  const script =
-    'Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; ' +
-    'if ($env:WA_LIVE_VOICE) { try { $s.SelectVoice($env:WA_LIVE_VOICE) } catch {} }; $s.Rate = [int]$env:WA_LIVE_RATE; ' +
-    '$s.SetOutputToWaveFile($env:WA_LIVE_OUT); $s.Speak($env:WA_LIVE_TEXT); $s.Dispose()';
+/**
+ * Render one announcement. `site` is the tournament site (config.workerUrl), `home` the tool's
+ * folder (the sound cache). Returns the MP4 path.
+ */
+export async function renderVideo(a, config, outDir, name, o = {}) {
+  const param = clipParam(a);
+  if (!param) throw new Error(`no clip for ${a.key}`);
+  const site = String(config.workerUrl).replace(/\/+$/, '');
+  const url = `${site}/t/${encodeURIComponent(config.slug)}/live?clip=${encodeURIComponent(param)}`;
+  const work = join(outDir, `${name}.work`);
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(work, { recursive: true });
   try {
-    await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, WA_LIVE_TEXT: text, WA_LIVE_OUT: file, WA_LIVE_VOICE: config.voice ?? '', WA_LIVE_RATE: String(config.voiceRate ?? 1) },
-      timeout: 30000,
-    });
-    return existsSync(file) ? file : null;
-  } catch {
-    return null;
-  }
-}
+    const { frames, endTs, info } = await record(url, config, work);
+    const t0 = frames[0].ts;
+    const start = (info.startedAt ?? Date.now()) / 1000 - t0; // the moment's start on the video timeline (s)
+    const impact = start + (info.impactMs ?? 0) / 1000;
+    let duration = endTs - t0;
 
-/** Render `a` to `<dir>/<name>.mp4`; returns the path. */
-export async function renderVideo(a, config, dir, name) {
-  mkdirSync(dir, { recursive: true });
-  const png = join(dir, `${name}.png`);
-  const voice = join(dir, `${name}.wav`);
-  const out = join(dir, `${name}.mp4`);
-  await renderCard(a, config, png);
-  const sfx = await sfxFile(a.sfx ?? 'whistle', config, dir);
-  const said = await speak(a.speech, config, voice);
-  const seconds = config.videoSeconds ?? 7;
-  const frames = seconds * FPS;
-  const inputs = ['-loop', '1', '-framerate', String(FPS), '-i', png, '-i', sfx];
-  if (said) inputs.push('-i', said);
-  const audio = said
-    ? `[1:a]volume=${config.sfxVolume ?? 0.8}[s];[2:a]adelay=700|700,volume=${config.voiceVolume ?? 1.4}[n];[s][n]amix=inputs=2:duration=longest:normalize=0,alimiter=limit=0.89:level=disabled,apad=whole_dur=${seconds}[a]`
-    : `[1:a]volume=${config.sfxVolume ?? 0.8},alimiter=limit=0.89:level=disabled,apad=whole_dur=${seconds}[a]`;
-  const video = `[0:v]scale=${W}:${H},zoompan=z='min(1.0+on*0.00035,1.07)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${W}x${H}:fps=${FPS},fade=t=in:st=0:d=0.35,fade=t=out:st=${seconds - 0.4}:d=0.4,format=yuv420p[v]`;
-  await run(
-    config.ffmpeg ?? 'ffmpeg',
-    ['-y', '-hide_banner', '-loglevel', 'error', ...inputs, '-filter_complex', `${video};${audio}`, '-map', '[v]', '-map', '[a]', '-t', String(seconds), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart', out],
-    { timeout: 120000 },
-  );
-  writeFileSync(join(dir, `${name}.txt`), `${a.caption}\n`);
-  return out;
+    // Narration: the neural voice, placed after the impact (the whistle / the net first).
+    let narr = null;
+    if (config.narration !== false && info.narration?.text) {
+      const wav = join(work, 'narration.wav');
+      const ms = await speak(info.narration.text, wav, { voice: config.voice || undefined, speed: config.voiceRate ?? 1 });
+      const at = Math.max(start + (info.narration.delayMs ?? 0) / 1000, impact + 0.3);
+      narr = { wav, at, len: ms / 1000 };
+      duration = Math.max(duration, at + ms / 1000 + 0.6);
+    }
+
+    // Picture: variable-rate frames -> constant 30 fps, the last frame held to the end.
+    const list = frames.map((f, i) => `file '${f.file.replace(/\\/g, '/')}'\nduration ${Math.max(0.001, (frames[i + 1]?.ts ?? endTs) - f.ts).toFixed(4)}`).join('\n');
+    writeFileSync(join(work, 'frames.txt'), `${list}\nfile '${frames.at(-1).file.replace(/\\/g, '/')}'\n`);
+    const pad = Math.max(0, duration - (endTs - t0));
+
+    // Sound: the cues and the narration, crowd ducked under the voice.
+    const inputs = [];
+    const chains = [];
+    for (const c of info.cues ?? []) {
+      const file = await cached(c.url, o.home ?? outDir);
+      const i = inputs.push(file) - 1;
+      const at = Math.max(0, impact + c.at);
+      const trim = c.duration != null ? `atrim=start=${c.offset ?? 0}:duration=${c.duration},afade=t=out:st=${Math.max(0, c.duration - 0.35)}:d=0.35,` : `atrim=start=${c.offset ?? 0},`;
+      chains.push(`[${i + 1}:a]${trim}asetpts=N/SR/TB,aresample=44100,aformat=channel_layouts=stereo,volume=${c.gain},adelay=${Math.round(at * 1000)}:all=1[c${i}]`);
+    }
+    const nCues = chains.length;
+    let graph = chains.join(';');
+    let mixIn = Array.from({ length: nCues }, (_, i) => `[c${i}]`).join('');
+    if (nCues) graph += `;${mixIn}amix=inputs=${nCues}:normalize=0:duration=longest[sfx]`;
+    else graph += `anullsrc=r=44100:cl=stereo,atrim=duration=0.1[sfx]`;
+    if (narr) {
+      const ni = inputs.push(narr.wav);
+      // The big screen's "hall": presence lift, gentle compression, a short room.
+      graph += `;[${ni}:a]aresample=44100,aformat=channel_layouts=stereo,highpass=f=85,equalizer=f=180:t=q:w=1:g=2,equalizer=f=3200:t=q:w=0.9:g=3.5,acompressor=threshold=-22dB:ratio=3.2:attack=4:release=140,aecho=0.85:0.5:14|37:0.14|0.09,volume=1.25,adelay=${Math.round(narr.at * 1000)}:all=1,asplit=2[nv][nk]`;
+      graph += `;[sfx][nk]sidechaincompress=threshold=0.03:ratio=5:attack=30:release=400[duck];[duck][nv]amix=inputs=2:normalize=0:duration=longest[mix]`;
+    } else graph += `;[sfx]anull[mix]`;
+    // Phone speakers: loud and even (about -14 LUFS, like other social clips), never clipping.
+    graph += `;[mix]apad,atrim=duration=${duration.toFixed(3)},loudnorm=I=-14:TP=-1.5:LRA=9,aresample=44100,alimiter=limit=0.89:level=disabled[aout]`;
+    graph += `;[0:v]fps=${FPS},scale=${W}:${H}:flags=lanczos,format=yuv420p${pad > 0 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : ''}[vout]`;
+
+    const out = join(outDir, `${name}.mp4`);
+    await run(
+      'ffmpeg',
+      [
+        '-y', '-loglevel', 'error',
+        '-f', 'concat', '-safe', '0', '-i', join(work, 'frames.txt'),
+        ...inputs.flatMap(f => ['-i', f]),
+        '-filter_complex', graph,
+        '-map', '[vout]', '-map', '[aout]',
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-r', String(FPS),
+        '-c:a', 'aac', '-b:a', '160k',
+        '-t', duration.toFixed(3),
+        '-movflags', '+faststart',
+        out,
+      ],
+      { maxBuffer: 1 << 24 },
+    );
+    return out;
+  } finally {
+    if (!o.keepWork) rmSync(work, { recursive: true, force: true });
+  }
 }

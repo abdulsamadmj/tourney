@@ -7,7 +7,7 @@
  */
 
 /** Event kinds that become a post (others, like fouls and corners, stay off the group). */
-export const POSTED_KINDS = new Set(['kickoff', 'goal', 'own_goal', 'penalty_goal', 'red_card', 'second_yellow', 'half_time', 'full_time']);
+export const POSTED_KINDS = new Set(['kickoff', 'goal', 'own_goal', 'penalty_goal', 'yellow_card', 'red_card', 'second_yellow', 'half_time', 'full_time']);
 
 const GOALS = new Set(['goal', 'own_goal', 'penalty_goal']);
 
@@ -95,6 +95,18 @@ export function eventAnnouncement(match, e, teams) {
       caption: `🟥 Red card${who ? `: ${who}` : ''} (${team?.name ?? ''})${min ? ` ${min}` : ''}. ${hn} ${s.home}–${s.away} ${an}`,
       speech: `Red card${who ? ` for ${who}` : ''}${team ? ` of ${team.name}` : ''}. ${team?.name ?? 'They'} are down to fewer players.`,
       sfx: 'whistle',
+    };
+  }
+  if (e.kind === 'yellow_card') {
+    const s = scoreAfter(match, e.id);
+    return {
+      ...base,
+      kind: 'yellow',
+      headline: 'YELLOW CARD',
+      score: s,
+      detail: [who, team?.name, min].filter(Boolean).join(' · '),
+      forTeam: team,
+      caption: `🟨 Yellow card${who ? `: ${who}` : ''} (${team?.name ?? ''})${min ? ` ${min}` : ''}`,
     };
   }
   if (e.kind === 'kickoff') {

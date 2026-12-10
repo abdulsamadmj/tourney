@@ -6,18 +6,22 @@
  * Runs on the organiser's laptop, like the fund listener (tools/wa-listener), but as a SEPARATE
  * WhatsApp account: its own linked-device session in %USERPROFILE%\.spacebar-wa-live (override with
  * WA_LIVE_HOME). It reads the public live API of one tournament (no tokens: the tournament must be
- * public), renders each video here (render.mjs: Chrome + ffmpeg + Windows' voice; nothing runs on
- * the Worker) and sends it to the group named in config.json, one at a time.
+ * public), records each moment as the big screen plays it (render.mjs: the live dashboard in clip
+ * mode in Chrome, the same sound cues, the neural narrator; nothing runs on the Worker) and sends
+ * it to the group named in config.json, one at a time.
  *
  * Unofficial (Baileys): against WhatsApp's terms, a small risk of that number being restricted; use
  * a number you can lose.
  *
  *   node live.mjs              link (QR page opens), then post live
  *   node live.mjs --dry-run    no WhatsApp: render the live posts into out/ only
- *   node live.mjs --sample     render one video of each kind into out/samples (real teams), exit
- *   node live.mjs --sample --send   ...and post them to the group (check it end to end)
  *   node live.mjs --groups     list the groups this account is in, exit
- *   node live.mjs --sample --send --to <phone>   post the samples to one person's chat instead
+ *   node live.mjs --to <phone> post to one person's chat instead of the group (testing)
+ *   node live.mjs --clip ev:<matchId>:<eventId> | stage:knockout | stage:completed
+ *                              render that one moment into out/, exit (--send posts it too)
+ *
+ * Env: WA_LIVE_SITE overrides config.workerUrl (a local copy of the site); WA_LIVE_STATE another
+ * state file (a test run that should not touch the real posted keys).
  *
  * State (WA_LIVE_HOME): config.json, auth/ (delete to unlink), state.json (posted keys, last stage),
  * qr.html, out/ (videos, kept for a day), live.log.
@@ -28,18 +32,22 @@ import { join } from 'node:path';
 import { exec } from 'node:child_process';
 import { announcements } from './events.mjs';
 import { closeRenderer, renderVideo } from './render.mjs';
+import { warmUp } from './tts.mjs';
 
 const HOME = process.env.WA_LIVE_HOME || join(homedir(), '.spacebar-wa-live');
 const AUTH_DIR = join(HOME, 'auth');
 const OUT_DIR = join(HOME, 'out');
-const STATE_FILE = join(HOME, 'state.json');
+const STATE_FILE = process.env.WA_LIVE_STATE || join(HOME, 'state.json');
 const QR_FILE = join(HOME, 'qr.html');
 const LOG_FILE = join(HOME, 'live.log');
 mkdirSync(OUT_DIR, { recursive: true });
 
 const args = new Set(process.argv.slice(2));
 const DRY = args.has('--dry-run');
-const SAMPLE = args.has('--sample');
+const CLIP_ARG = (() => {
+  const i = process.argv.indexOf('--clip');
+  return i < 0 ? null : process.argv[i + 1] ?? null;
+})();
 const SEND = args.has('--send');
 const GROUPS = args.has('--groups');
 // --to <phone>: send to that person's chat instead of the group (testing the posts). Never logged.
@@ -70,6 +78,11 @@ if (!existsSync(configFile)) {
   process.exit(1);
 }
 const config = JSON.parse(readFileSync(configFile, 'utf8'));
+if (process.env.WA_LIVE_SITE) config.workerUrl = process.env.WA_LIVE_SITE;
+if (!config.slug) {
+  console.error(`${configFile}: set "slug" (the tournament's address, e.g. "spacebar-cup").`);
+  process.exit(1);
+}
 const API = `${String(config.workerUrl).replace(/\/+$/, '')}/api`;
 const TID = config.tournamentId;
 const POLL_MS = Math.max(2000, config.pollMs ?? 4000);
@@ -205,16 +218,19 @@ async function send(file, caption) {
 
 const queue = [];
 let working = false;
+/** The announcement being rendered or sent (already off the queue, not yet posted). */
+let current = null;
 async function work() {
   if (working) return;
   working = true;
   try {
     while (queue.length) {
       const a = queue.shift();
+      current = a.key;
       const name = `${Date.now()}-${a.kind}`;
       try {
         const t0 = Date.now();
-        const file = await renderVideo(a, config, OUT_DIR, name);
+        const file = await renderVideo(a, config, OUT_DIR, name, { home: HOME });
         log('rendered', { key: a.key, kind: a.kind, ms: Date.now() - t0, file });
         if (!DRY) {
           await send(file, a.caption);
@@ -232,6 +248,7 @@ async function work() {
     }
   } finally {
     working = false;
+    current = null;
   }
 }
 
@@ -244,7 +261,7 @@ async function tick() {
     const found = announcements(last ?? (prevStage ? { stage: prevStage } : null), next, teams);
     const now = Date.now();
     for (const a of found) {
-      if (posted.has(a.key) || queue.some(q => q.key === a.key)) continue;
+      if (posted.has(a.key) || current === a.key || queue.some(q => q.key === a.key)) continue;
       const ev = a.key.startsWith('ev:') ? next.liveMatches.flatMap(m => m.events ?? []).find(e => `ev:${e.id}` === a.key) : null;
       const late = ev?.created_at ? now - Date.parse(ev.created_at) > MAX_AGE_MS : false;
       if (late || (!last && !prevStage && a.key.startsWith('stage:'))) {
@@ -263,36 +280,28 @@ async function tick() {
   }
 }
 
-// ------------------------------------------------------------------ samples
+// ------------------------------------------------------------------ one clip
 
-function samples(ts) {
-  const [h, a] = ts;
-  const scorer = h?.members?.[0]?.player?.full_name ?? 'A. Player';
-  const base = { home: h, away: a, title: 'Group A' };
-  return [
-    { ...base, key: 's:kickoff', kind: 'kickoff', headline: 'KICK-OFF', score: { home: 0, away: 0 }, detail: 'Turf 1', caption: `🔔 Kick-off! ${h.name} v ${a.name} (Group A)`, speech: `And we are off! ${h.name} against ${a.name}, Group A.`, sfx: 'whistle' },
-    { ...base, key: 's:goal', kind: 'goal', headline: 'GOAL!', minute: 7, score: { home: 1, away: 0 }, detail: `${scorer} · 7'`, forTeam: h, caption: `⚽ GOAL! ${h.name} 1–0 ${a.name} · ${scorer} 7' (Group A)`, speech: `Goal for ${h.name}! Scored by ${scorer}. ${h.name} 1, ${a.name} 0.`, sfx: 'goal' },
-    { ...base, key: 's:red', kind: 'red', headline: 'RED CARD', minute: 8, score: { home: 1, away: 0 }, detail: `${a.name} · 8'`, forTeam: a, caption: `🟥 Red card (${a.name}) 8'`, speech: `Red card for ${a.name}.`, sfx: 'whistle' },
-    { ...base, key: 's:ht', kind: 'half_time', headline: 'HALF TIME', score: { home: 1, away: 0 }, detail: 'Group A', caption: `⏸️ Half time: ${h.name} 1–0 ${a.name}`, speech: `Half time. ${h.name} 1, ${a.name} 0.`, sfx: 'whistle2' },
-    { ...base, key: 's:ft', kind: 'full_time', headline: 'FULL TIME', score: { home: 1, away: 1 }, pens: { home: 4, away: 3 }, detail: `${h.name} win (4–3 on penalties)`, forTeam: h, caption: `🏁 Full time: ${h.name} 1–1 ${a.name} (4–3 on penalties) · ${h.name} win`, speech: `Full time! ${h.name} 1, ${a.name} 1. ${h.name} win it on penalties, 4 to 3.`, sfx: 'whistle3' },
-    { key: 's:ko', kind: 'knockout', headline: 'SEMI-FINALS SET', title: 'Knockouts', lines: [`Semi-final 1: ${ts[0].name} v ${ts[3]?.name}`, `Semi-final 2: ${ts[1].name} v ${ts[2]?.name}`], caption: '🔥 The knockouts are set!', speech: 'The group stage is over. The semi-finals are set.', sfx: 'goal' },
-    { key: 's:champ', kind: 'champions', headline: 'CHAMPIONS', title: 'Final', home: h, forTeam: h, caption: `🏆 ${h.name} are the champions!`, speech: `${h.name} are the champions!`, sfx: 'goal' },
-  ];
+/** `--clip`: the announcement for one clip request (the caption from the live feed when found). */
+async function clipAnnouncement(param) {
+  const m = /^ev:([^:]+):([^:]+)$/.exec(param);
+  if (m) {
+    await loadTeams(true);
+    const { liveMatches } = await poll();
+    const found = announcements(null, { liveMatches, matches: [] }, teams).find(a => a.key === `ev:${m[2]}`);
+    return found ?? { key: `ev:${m[2]}`, matchId: m[1], kind: 'event', caption: '' };
+  }
+  if (param === 'stage:knockout' || param === 'stage:completed') return { key: param, kind: param.slice(6), caption: '' };
+  throw new Error(`--clip: expected ev:<matchId>:<eventId>, stage:knockout or stage:completed, got ${param}`);
 }
 
-async function runSamples() {
-  const ts = await loadTeams(true);
-  if (ts.length < 4) throw new Error('the tournament needs at least 4 teams for the samples');
-  const dir = join(OUT_DIR, 'samples');
-  const files = [];
-  for (const a of samples(ts)) {
-    const t0 = Date.now();
-    const f = await renderVideo(a, config, dir, a.kind);
-    log('sample', { kind: a.kind, ms: Date.now() - t0, file: f });
-    files.push([f, a.caption]);
-  }
+async function renderOne() {
+  const a = await clipAnnouncement(CLIP_ARG);
+  const t0 = Date.now();
+  const file = await renderVideo(a, config, OUT_DIR, `clip-${Date.now()}`, { home: HOME });
+  log('clip', { key: a.key, ms: Date.now() - t0, file });
   await closeRenderer();
-  return files;
+  return { file, caption: a.caption };
 }
 
 // ------------------------------------------------------------------ main
@@ -300,14 +309,14 @@ async function runSamples() {
 process.on('unhandledRejection', e => log('unhandled', { message: String(e) }));
 sweep();
 
-if (SAMPLE && !SEND) {
-  await runSamples();
-  log('samples_done', { dir: join(OUT_DIR, 'samples') });
+if (CLIP_ARG && !SEND) {
+  await renderOne();
   process.exit(0);
 }
 
 if (DRY) {
   log('dry_run', { tournament: TID, every_ms: POLL_MS });
+  warmUp().then(ok => log(ok ? 'voice_ready' : 'voice_failed'));
   await tick();
   setInterval(tick, POLL_MS);
 } else {
@@ -315,17 +324,16 @@ if (DRY) {
   await connect(async () => {
     groupJid = await findGroup();
     if (!groupJid) return;
-    if (SAMPLE && SEND) {
-      for (const [f, caption] of await runSamples()) {
-        await send(f, caption);
-        log('sample_posted', { file: f });
-        await new Promise(r => setTimeout(r, 4000));
-      }
+    if (CLIP_ARG && SEND) {
+      const { file, caption } = await renderOne();
+      await send(file, caption);
+      log('clip_posted', { file });
       process.exit(0);
     }
     if (!started) {
       started = true;
       log('watching', { tournament: TID, every_ms: POLL_MS });
+      warmUp().then(ok => log(ok ? 'voice_ready' : 'voice_failed'));
       await tick();
       setInterval(tick, POLL_MS);
     }

@@ -105,8 +105,7 @@ export function useMatchMomentQueue(loading: boolean, matches: LiveMatch[] | nul
     const e = m?.events.find(x => x.id === req.eventId);
     const kind = e ? momentKindOf(e.kind) : null;
     if (!m || !e || !kind) return clipState({ state: 'missing' });
-    if (go === null) return clipState({ state: 'ready' });
-    if (clipDone.current) return;
+    if (go === null || clipDone.current) return;
     clipDone.current = true;
     setQueue([{ key: `${m.match_id}:${e.id}`, kind, match: m, event: e, status: null }]);
   }, [loading, matches, go]);
