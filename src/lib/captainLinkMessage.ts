@@ -3,22 +3,25 @@
  * so it is unit-tested; the link itself is a bearer token, so callers never log the result.
  */
 import { whatsappUrl } from '@/lib/phone';
+import { INVITE_DESTINATIONS, type InviteDestination } from '@/lib/inviteDestination';
 
 export interface CaptainLinkMessageInput {
   captainName: string | null | undefined;
   tournamentName: string | null | undefined;
   teamName?: string | null;
   url: string;
+  /** Where the link opens (the organiser's pick); the message says so. */
+  to?: InviteDestination;
 }
 
 /** "Hi Aibel, here is your captain link for Tourney Cup 2026 (Mavericks FC): <url> ..." */
-export function captainLinkMessage({ captainName, tournamentName, teamName, url }: CaptainLinkMessageInput): string {
+export function captainLinkMessage({ captainName, tournamentName, teamName, url, to = 'auto' }: CaptainLinkMessageInput): string {
   const name = captainName?.trim();
   const tournament = tournamentName?.trim() || 'the tournament';
   const team = teamName?.trim();
   return [
     `Hi${name ? ` ${name}` : ''}, here is your captain link for ${tournament}${team ? ` (${team})` : ''}: ${url}`,
-    'It opens your squad and the auction without a password. Please keep it private.',
+    `${INVITE_DESTINATIONS[to].message} Please keep it private.`,
   ].join('\n\n');
 }
 

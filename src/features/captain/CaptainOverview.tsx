@@ -5,7 +5,10 @@ import { dataService } from '@/lib/supabase/dataService';
 import { useAuth } from '@/features/authentication/AuthContext';
 import type { Team, Match, Auction } from '@/types/database.types';
 import { Scoreboard } from '@/components/ui/Scoreboard';
-import { Gavel, Users, Coins, ArrowRight } from 'lucide-react';
+import { Gavel, Users, Coins, ArrowRight, CalendarDays } from 'lucide-react';
+import { LineupLink } from '@/features/matchday/lineup/LineupLink';
+import type { FormatMatch } from '@/features/tournament/bracket/labels';
+import { nextTeamMatch } from './nextMatch';
 import { monogram } from '@/features/auction/live/teamIdentity';
 import { inkOn } from '@/components/ui/Crest';
 import { Button } from '@/components/ui/Button';
@@ -81,7 +84,7 @@ export const CaptainOverview: React.FC = () => {
   const members = team.members || [];
   const wallet = team.wallet;
   const remainingTokens = wallet ? wallet.allocated_tokens - wallet.spent_tokens : 1000;
-  const nextMatch = teamMatches.find((m) => m.status === 'scheduled');
+  const nextMatch = nextTeamMatch(teamMatches, team.id);
 
   const stats = [
     { label: 'Remaining Budget', value: `${remainingTokens}`, unit: 'TKN', note: `Spent: ${wallet?.spent_tokens || 0} TKN`, tone: 'text-ink' },
@@ -104,6 +107,13 @@ export const CaptainOverview: React.FC = () => {
       title: 'My Team Squad',
       text: 'Review pre-registered stars and acquired auction players.',
       cta: 'View Squad',
+    },
+    {
+      to: path('/captain/fixtures'),
+      icon: CalendarDays,
+      title: 'Matches & Lineups',
+      text: 'Kick-off times for every match; set the lineup for each one.',
+      cta: 'Open Matches',
     },
     {
       to: path('/captain/wallet'),
@@ -161,9 +171,12 @@ export const CaptainOverview: React.FC = () => {
       {/* Next Fixture Spotlight */}
       {nextMatch && (
         <section className="space-y-2">
-          <h2 className="text-xs font-bold font-display uppercase tracking-wider text-muted">
-            Upcoming Club Match
-          </h2>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-xs font-bold font-display uppercase tracking-wider text-muted">
+              {nextMatch.status === 'live' ? 'Playing now' : 'Upcoming Club Match'}
+            </h2>
+            <LineupLink match={nextMatch as FormatMatch} sub={`/captain/fixtures/${nextMatch.id}/lineup`} />
+          </div>
           <Scoreboard match={nextMatch} />
         </section>
       )}
