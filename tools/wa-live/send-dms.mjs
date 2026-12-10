@@ -4,12 +4,12 @@
  * lineup ... make sure you announce in the group before sending links ... for badminton too"). The
  * links come from scripts/player-links.ts (a private JSON file, never in the repo).
  *
- *   node send-dms.mjs --links <file.json> [--announce <group name>] [--only <phone>] [--dry-run] [--gap 20-45]
+ *   node send-dms.mjs --links <file.json> [--announce <group name>] [--only <phone>] [--dry-run] [--gap 10-180]
  *
  * Uses the same linked-device session as live.mjs (%USERPROFILE%\.spacebar-wa-live\auth). Only ONE
  * connection may use it at a time: stop the "Spacebar Live WhatsApp Updates" task first, start it
  * again after (send-dms.ps1 does both). One message per phone number (a badminton player in two
- * events gets both links in it), one at a time with a random gap (a burst of messages to people who
+ * events gets both links in it), one at a time with a random gap of 10 s to 3 min (owner, 2026-12-11; a burst of messages to people who
  * never chatted with the account can get it restricted). Every result is written back to
  * <file>.sent.json, so a second run sends only what is missing. Phone numbers and links are never
  * printed or logged.
@@ -36,7 +36,7 @@ if (!file || !existsSync(file)) {
   console.error('--links <file.json> (from scripts/player-links.ts) is required');
   process.exit(1);
 }
-const [gapMin, gapMax] = (opt('gap') ?? '20-45').split('-').map(Number);
+const [gapMin, gapMax] = (opt('gap') ?? '10-180').split('-').map(Number);
 const only = opt('only') ? String(opt('only')).replace(/\D/g, '') : null;
 const announceTo = opt('announce') ?? null;
 
@@ -89,11 +89,17 @@ function message(ls, tournament) {
   ].join('\n\n');
 }
 
+/** How long the messages take at the average gap ("hour", "2 hours"). */
+function window() {
+  const hours = Math.max(1, Math.ceil((byPhone.size * (gapMin + gapMax)) / 2 / 3600));
+  return hours === 1 ? 'hour' : `${hours} hours`;
+}
+
 /** The group post before the links: what they are, who gets what, keep it private. */
 function announcement(tournament) {
   const head = `📲 *${tournament}: your personal links are on the way*`;
-  const how = 'Over the next hour every player gets a private WhatsApp message from this number with their own link to the tournament app:';
-  const lock = "🔒 The link signs you in as you: please don't share it. No message within the hour? Ask the organisers.";
+  const how = `Over the next ${window()} every player gets a private WhatsApp message from this number with their own link to the tournament app (one at a time, so it takes a while):`;
+  const lock = "🔒 The link signs you in as you: please don't share it. No message by then? Ask the organisers.";
   if (badminton) {
     return [
       head,
