@@ -1,9 +1,9 @@
 {
   "workerUrl": "https://tourney.samadmj4.workers.dev",
-  "tournamentId": "db21484e-74c0-46f8-b38a-c2377f580d12",
-  "slug": "spacebar-cup",
-  "tournamentName": "SpaceBar Cup",
-  "groupName": "PUT THE EXACT GROUP NAME HERE",
+  "watch": [
+    { "slug": "spacebar-cup", "groupName": "PUT THE EXACT GROUP NAME HERE" },
+    { "slug": "spacebar-badminton", "groupName": "Spacebar Badminton Tournament" }
+  ],
   "pollMs": 4000,
   "maxLateSeconds": 180,
   "gapSeconds": 4,

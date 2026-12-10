@@ -76,11 +76,17 @@ export async function closeRenderer() {
   browserPromise = null;
 }
 
-/** The clip request for an announcement (`ev:<match>:<event>`, `stage:…`), or null. Pure. */
+/**
+ * The clip request for an announcement, or null (a text-only post). Pure. `ev:<match>:<event>`
+ * (a match moment: football events; badminton start, game, result), `next:<match>` (up next),
+ * `stage:knockout` / `stage:completed`, and badminton's `round:<category>:<round>` (a round drawn)
+ * and `champion:<category>`.
+ */
 export function clipParam(a) {
+  if (a.textOnly) return null;
   if (a.key?.startsWith('ev:') && a.matchId) return `ev:${a.matchId}:${a.key.slice(3)}`;
   if (a.key === 'stage:knockout' || a.key === 'stage:completed') return a.key;
-  if (a.key?.startsWith('next:')) return a.key;
+  if (/^(next:[^:]+|round:[^:]+:\d+|champion:[^:]+)$/.test(a.key ?? '')) return a.key;
   return null;
 }
 
