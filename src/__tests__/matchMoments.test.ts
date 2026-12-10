@@ -68,3 +68,19 @@ describe('knockout reveal palette', () => {
     expect(p).toEqual(['#12508b', '#facc15', 'var(--accent)', 'var(--accent)']);
   });
 });
+
+describe('up next lineups', () => {
+  it("the captain's lineup when set, else the squad in order on a 2-2-2-1", async () => {
+    const { upNextLineup, FALLBACK_SPOTS } = await import('@/features/matchday/live/upNext');
+    const set = { match_id: 'm', team_id: 't', starters: [{ player_id: 'p9', x: 0.5, y: 0.5 }], bench: [], captain_player_id: 'p9', shape: null, updated_at: '', updated_by: null };
+    expect(upNextLineup(set, ['p1'], 'm', 't')).toEqual({ lineup: set, set: true });
+    const squad = ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'];
+    const f = upNextLineup(null, squad, 'm', 't')!;
+    expect(f.set).toBe(false);
+    expect(f.lineup.shape).toBe('2-2-2-1');
+    expect(f.lineup.starters.map(s => s.player_id)).toEqual(squad.slice(0, 7));
+    expect(f.lineup.starters[6]).toMatchObject(FALLBACK_SPOTS[6]); // the keeper, last in the list
+    expect(f.lineup.bench).toEqual(['p8']);
+    expect(upNextLineup(null, [], 'm', 't')).toBeNull();
+  });
+});

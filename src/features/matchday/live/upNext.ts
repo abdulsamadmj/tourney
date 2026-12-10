@@ -1,0 +1,41 @@
+import type { Lineup, LineupSpot } from '@/lib/matchday/contract';
+
+/**
+ * The lineup an "Up next" post shows for one team: the captain's lineup when one is set, else the
+ * squad in its listed order on a 2-2-2-1 (front to back: two, two, two, then the keeper). Pure.
+ */
+export interface UpNextLineup {
+  lineup: Lineup;
+  /** The captain set it (else it is the squad laid out 2-2-2-1). */
+  set: boolean;
+}
+
+/** 2-2-2-1 from the front: x/y on the pitch (y 0 = attack, 1 = own goal), in list order. */
+export const FALLBACK_SPOTS: ReadonlyArray<Pick<LineupSpot, 'x' | 'y'>> = [
+  { x: 0.3, y: 0.2 },
+  { x: 0.7, y: 0.2 },
+  { x: 0.3, y: 0.42 },
+  { x: 0.7, y: 0.42 },
+  { x: 0.3, y: 0.64 },
+  { x: 0.7, y: 0.64 },
+  { x: 0.5, y: 0.87 },
+];
+
+export function upNextLineup(captainSet: Lineup | null | undefined, squad: readonly string[], matchId: string, teamId: string): UpNextLineup | null {
+  if (captainSet && captainSet.starters.length) return { lineup: captainSet, set: true };
+  const ids = squad.slice(0, FALLBACK_SPOTS.length);
+  if (!ids.length) return null;
+  return {
+    set: false,
+    lineup: {
+      match_id: matchId,
+      team_id: teamId,
+      starters: ids.map((player_id, i) => ({ player_id, ...FALLBACK_SPOTS[i] })),
+      bench: squad.slice(FALLBACK_SPOTS.length),
+      captain_player_id: null,
+      shape: '2-2-2-1',
+      updated_at: '',
+      updated_by: null,
+    },
+  };
+}
