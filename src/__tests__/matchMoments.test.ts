@@ -56,3 +56,15 @@ describe('narrator: the next kick-off is rendered ahead', () => {
     expect(nextKickoff([m('SF1', '2026-12-13T15:30:00Z', 'scheduled', null, null)])).toBeNull();
   });
 });
+
+describe('knockout reveal palette', () => {
+  it('the fixtures’ team colours, most vivid of each, distinct, accent for the rest', async () => {
+    const { revealPalette } = await import('@/features/tournament/live/visuals/FixturesReveal');
+    const teams = {
+      coma: { id: 'coma', name: 'FC Coma', primary_color: '#12508b', secondary_color: '#fef2f2' },
+      barca: { id: 'barca', name: 'FC Barca', primary_color: '#0f172a', secondary_color: '#facc15' },
+    } as never;
+    const p = revealPalette([{ home: 'coma', away: 'barca' }, { home: null, away: null }], teams, '#0a0a0a');
+    expect(p).toEqual(['#12508b', '#facc15', 'var(--accent)', 'var(--accent)']);
+  });
+});

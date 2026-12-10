@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import type { FixturesRevealProps } from '@/lib/tournament/format/contract';
 import { useSfxState } from '@/lib/sfx';
 import { monogram } from '@/features/auction/live/teamIdentity';
-import { ShowCrest, paintOf, rand, useShowInk } from '@/features/auction/rounds/shared';
+import { ShowCrest, rand, useShowInk } from '@/features/auction/rounds/shared';
+import { matchPaint } from '@/features/matchday/live/momentFx';
 import { setRoundsBusy } from '@/features/auction/rounds/busy';
 import { stageClearTimeout, stageNow, stageTimeout } from '@/features/auction/live/stageClock';
 import '@/features/auction/rounds/rounds.css';
@@ -137,7 +138,18 @@ export const FixturesReveal: React.FC<FixturesRevealProps> = props => {
 
   if (missed) return null;
 
-  const style = { '--rd-dark': dark, '--rd-light': light, '--fx-cols': Math.min(MAX_COLS, Math.max(1, model.beats.length)) } as React.CSSProperties;
+  // The teams' own colours run through the reveal (the intro bands, the glow behind it), most
+  // vivid first, so it is never a grey show.
+  const palette = revealPalette(model.cards, teamsById, dark);
+  const style = {
+    '--rd-dark': dark,
+    '--rd-light': light,
+    '--fx-cols': Math.min(MAX_COLS, Math.max(1, model.beats.length)),
+    '--fx-c1': palette[0],
+    '--fx-c2': palette[1],
+    '--fx-c3': palette[2],
+    '--fx-c4': palette[3],
+  } as React.CSSProperties;
   const beat = s.beat >= 0 ? model.beats[s.beat] : null;
   const nCards = model.cards.length;
   const title = kind === 'group' ? (format.type === 'league' ? 'League fixtures' : 'Group stage fixtures') : 'Knockout fixtures';
@@ -328,7 +340,7 @@ const Lockup: React.FC<{
       data-mine={mine ? '' : undefined}
       data-final={card.final ? '' : undefined}
       data-variant={variant}
-      style={{ '--fx-in': `${Math.round(inMs * 0.94)}ms` } as React.CSSProperties}
+      style={{ '--fx-in': `${Math.round(inMs * 0.94)}ms`, '--fx-h': sideColour(sides[0].team, dark), '--fx-a': sideColour(sides[1].team, dark) } as React.CSSProperties}
       initial={false}
       animate={fly ? { x: fly.x, y: fly.y, scale: fly.scale, opacity: 0.2 } : { x: 0, y: 0, scale: 1, opacity: 1 }}
       transition={fly ? { duration: flyMs / 1000, ease: [0.6, 0, 0.3, 1] } : { duration: 0 }}
@@ -378,7 +390,7 @@ const Side: React.FC<{ side: 'home' | 'away'; team: TeamLike | undefined; source
     );
   }
   const t = asTeam(team);
-  const paint = paintOf(t, dark);
+  const paint = matchPaint(t, dark);
   return (
     <div className="fx-side" data-side={side} style={{ '--fx-fill': paint.fill, '--fx-second': paint.second, '--fx-ink': paint.ink } as React.CSSProperties}>
       <div className="fx-side-crest">
@@ -634,3 +646,22 @@ const Outro: React.FC<{ model: FixturesModel; mine: FixtureCard[]; myTeamId: str
     </motion.div>
   );
 };
+
+/** A side's lead colour on the lock card (the flash and the "v" ring), or the theme accent. */
+const sideColour = (team: Parameters<typeof asTeam>[0] | undefined, dark: string): string => (team ? matchPaint(asTeam(team), dark).fill : 'var(--accent)');
+
+/** Up to four distinct team colours of the reveal's fixtures, in card order (accent fills the rest). Pure. */
+export function revealPalette(cards: readonly { home: string | null; away: string | null }[], teamsById: TeamsById, dark: string): string[] {
+  const out: string[] = [];
+  for (const c of cards) {
+    for (const id of [c.home, c.away]) {
+      const t = id ? teamsById[id] : undefined;
+      if (!t) continue;
+      const f = matchPaint(asTeam(t), dark).fill;
+      if (!out.includes(f)) out.push(f);
+      if (out.length === 4) return out;
+    }
+  }
+  while (out.length < 4) out.push('var(--accent)');
+  return out;
+}

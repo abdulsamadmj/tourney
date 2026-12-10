@@ -14,7 +14,7 @@
   --fx-hero-h: 41vh;
   --fx-board-top: 54vh;
   --fx-gap: clamp(10px, 1.4vw, 28px);
-  --rd-team-2: var(--accent);
+  --rd-team-2: var(--fx-c1, var(--accent));
   --fx-line: color-mix(in srgb, var(--rd-light) 14%, transparent);
   --fx-panel: color-mix(in srgb, var(--rd-light) 6%, var(--rd-dark));
 }
@@ -39,7 +39,7 @@
   width: 220vmax;
   height: 220vmax;
   translate: -50% -50%;
-  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--accent) 22%, transparent) 0deg 3deg, transparent 3deg 14deg);
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--fx-c1, var(--accent)) 28%, transparent) 0deg 3deg, transparent 3deg 7deg, color-mix(in srgb, var(--fx-c2, var(--accent)) 28%, transparent) 7deg 10deg, transparent 10deg 14deg);
   mask-image: radial-gradient(circle, #000 0%, rgb(0 0 0 / 0.45) 12%, transparent 32%);
   -webkit-mask-image: radial-gradient(circle, #000 0%, rgb(0 0 0 / 0.45) 12%, transparent 32%);
   opacity: 0.35;
@@ -95,9 +95,9 @@
 .fx-marquee span { padding-right: 0.3em; }
 .fx-bands { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
 .fx-bands i { position: absolute; top: -20%; bottom: -20%; width: 30vw; left: -50vw; transform: skewX(-18deg); animation: sr-band 0.85s cubic-bezier(0.6, 0, 0.2, 1) 1 forwards; }
-.fx-bands i:nth-child(1) { background: color-mix(in srgb, var(--accent) 85%, transparent); }
-.fx-bands i:nth-child(2) { background: var(--rd-light); animation-delay: 0.07s; width: 16vw; opacity: 0.9; }
-.fx-bands i:nth-child(3) { background: color-mix(in srgb, var(--accent) 35%, transparent); animation-delay: 0.14s; width: 44vw; }
+.fx-bands i:nth-child(1) { background: var(--fx-c1, var(--accent)); }
+.fx-bands i:nth-child(2) { background: var(--fx-c2, var(--rd-light)); animation-delay: 0.07s; width: 16vw; }
+.fx-bands i:nth-child(3) { background: color-mix(in srgb, var(--fx-c3, var(--accent)) 80%, transparent); animation-delay: 0.14s; width: 44vw; }
 .fx-intro[data-instant] .fx-bands { display: none; }
 .fx-intro-core { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: clamp(8px, 1.6vh, 20px); text-align: center; padding: 0 4vw; }
 .fx-intro-kicker {
@@ -204,7 +204,7 @@
   color: var(--fx-ink, var(--rd-light));
   background:
     repeating-linear-gradient(115deg, transparent 0 4vh, color-mix(in srgb, var(--fx-second, #fff) 12%, transparent) 4vh 4.8vh),
-    radial-gradient(ellipse 70% 120% at var(--fx-glow-x, 80%) 50%, color-mix(in srgb, var(--fx-fill, #333) 70%, #fff 30%) 0%, transparent 60%),
+    radial-gradient(ellipse 70% 120% at var(--fx-glow-x, 80%) 50%, color-mix(in srgb, var(--fx-fill, #333) 80%, var(--fx-second, #fff) 20%) 0%, transparent 60%),
     linear-gradient(var(--fx-dir, 90deg), color-mix(in srgb, var(--fx-fill, #333) 55%, var(--rd-dark)) 0%, var(--fx-fill, #333) 100%);
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12);
   overflow: hidden;
@@ -333,7 +333,7 @@
   animation: po-shock 0.75s cubic-bezier(0.1, 0.8, 0.3, 1) 1 forwards;
 }
 .fx-sparks { top: 47.5%; z-index: 4; }
-.fx-flash { z-index: 6; background: radial-gradient(ellipse 40% 50% at 50% 47%, #fff 0%, color-mix(in srgb, var(--accent) 55%, #fff) 30%, transparent 75%); animation-duration: 0.45s; }
+.fx-flash { z-index: 6; background: radial-gradient(ellipse 30% 50% at 38% 47%, color-mix(in srgb, var(--fx-h, var(--accent)) 85%, transparent) 0%, transparent 70%), radial-gradient(ellipse 30% 50% at 62% 47%, color-mix(in srgb, var(--fx-a, var(--accent)) 85%, transparent) 0%, transparent 70%); animation-duration: 0.45s; }
 
 .fx-stamp {
   position: absolute;
@@ -629,3 +629,19 @@
 @media (prefers-reduced-motion: reduce) {
   .fx-marquee > div, .fx-rays, .fx-slot[data-next], .fx-mine, .fx-first { animation: none; }
 }
+
+/* The teams' colours behind the whole reveal: two soft glows (never a grey show). */
+.fx-root::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -4;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 60% at 12% 30%, color-mix(in srgb, var(--fx-c1, var(--accent)) 30%, transparent), transparent 70%),
+    radial-gradient(ellipse 55% 60% at 88% 70%, color-mix(in srgb, var(--fx-c2, var(--accent)) 30%, transparent), transparent 70%),
+    radial-gradient(ellipse 45% 45% at 85% 15%, color-mix(in srgb, var(--fx-c3, var(--accent)) 18%, transparent), transparent 70%),
+    radial-gradient(ellipse 45% 45% at 15% 85%, color-mix(in srgb, var(--fx-c4, var(--accent)) 18%, transparent), transparent 70%);
+}
+/* the "v" between two teams: ringed in their colours */
+.fx-lock:not([data-final]) .fx-vs { border-color: transparent; background: linear-gradient(var(--rd-dark), var(--rd-dark)) padding-box, linear-gradient(90deg, var(--fx-h, var(--accent)), var(--fx-a, var(--accent))) border-box; }
