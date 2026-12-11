@@ -6,6 +6,7 @@
  */
 import type { CsvRecord } from './csv';
 import { normalizePhone } from '../phone';
+import type { SportFeatures } from '../sport/sport';
 
 export const MAX_IMPORT_ROWS = 500;
 export const POSITIONS = ['GK', 'DEF', 'MID', 'FWD', 'ALL_ROUNDER'] as const;
@@ -22,6 +23,10 @@ export const PLAYER_COLUMNS = {
   required: ['full_name', 'position'],
   optional: ['nickname', 'player_number', 'rating', 'registration_status', 'team', 'photo_url', 'notes', 'starting_bid', 'phone'],
 } as const;
+
+/** players.csv columns of a sport: without squads (badminton) position is optional. */
+export const playerColumnsFor = (features?: Pick<SportFeatures, 'squads'>): { required: readonly string[]; optional: readonly string[] } =>
+  features?.squads === false ? { required: ['full_name'], optional: ['position', ...PLAYER_COLUMNS.optional] } : PLAYER_COLUMNS;
 
 export interface RowIssue {
   /** 1-based line in the CSV file (1 is the header). */
@@ -205,11 +210,19 @@ export interface PlayerCheckContext {
   /** Names of players already in the tournament (duplicate warning). */
   existingNames: string[];
   maxSquadSize?: number;
+  /**
+   * The tournament's sport (src/lib/sport/sport.ts; football when absent). Without squads the
+   * position is optional (ALL_ROUNDER, never shown); without an auction players are pre-registered
+   * and auction_pool is refused.
+   */
+  features?: Pick<SportFeatures, 'auction' | 'squads'>;
 }
 
 /** Validate players.csv records. */
 export function checkPlayers(headers: string[], records: CsvRecord[], ctx: PlayerCheckContext): ImportCheck<PlayerImportRow> {
-  const { errors, warnings } = headerIssues(headers, PLAYER_COLUMNS);
+  const squads = ctx.features?.squads !== false;
+  const auction = ctx.features?.auction !== false;
+  const { errors, warnings } = headerIssues(headers, playerColumnsFor(ctx.features));
   checkRowCount(records, errors);
   if (errors.length) return { rows: [], errors, warnings };
 
@@ -228,15 +241,16 @@ export function checkPlayers(headers: string[], records: CsvRecord[], ctx: Playe
     else if (names.has(key(fullName))) warnings.push({ line, field: 'full_name', message: `"${fullName}" appears more than once (photo matching by name needs unique names)` });
 
     const nickname = optionalText(v.nickname, 60, 'nickname', line, errors);
-    const position = normalizePosition(v.position ?? '');
+    const position = !squads && !(v.position ?? '').trim() ? 'ALL_ROUNDER' : normalizePosition(v.position ?? '');
     if (!position) errors.push({ line, field: 'position', message: `position must be one of ${POSITIONS.join(', ')}` });
     const playerNumber = optionalInt(v.player_number, 0, 999, 'player_number', line, errors);
     const rating = optionalInt(v.rating, 40, 99, 'rating', line, errors);
 
     const rawStatus = (v.registration_status ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
-    let status: ImportRegistration = 'auction_pool';
+    let status: ImportRegistration = auction ? 'auction_pool' : 'pre_registered';
     if (rawStatus) {
-      if ((REGISTRATION_STATUSES as readonly string[]).includes(rawStatus)) status = rawStatus as ImportRegistration;
+      if (!auction && rawStatus !== 'pre_registered') errors.push({ line, field: 'registration_status', message: 'registration_status must be pre_registered (no auction in this tournament)' });
+      else if ((REGISTRATION_STATUSES as readonly string[]).includes(rawStatus)) status = rawStatus as ImportRegistration;
       else errors.push({ line, field: 'registration_status', message: 'registration_status must be auction_pool or pre_registered' });
     }
 

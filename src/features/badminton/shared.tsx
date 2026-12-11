@@ -75,6 +75,28 @@ export const scoreOfMatch = (m: Pick<Match, 'score_detail'>): BadmintonScore | n
 export const entryPlayers = (team: Team | null | undefined): Player[] =>
   (team?.members ?? []).map(m => m.player).filter((p): p is Player => !!p);
 
+/** An entry a player is in: its category (null when the category was removed) and their doubles partner. */
+export interface PlayerEvent {
+  team: Team;
+  category: BadmintonCategory | null;
+  partner: Player | null;
+}
+
+/**
+ * A player's events: every entry they are in, in category order. A person in two events usually
+ * has two player rows (one per entry), so this is mostly one event.
+ */
+export function playerEventsOf(playerId: string, teams: readonly Team[], settings: BadmintonSettings): PlayerEvent[] {
+  const order = (e: PlayerEvent) => (e.category ? settings.categories.indexOf(e.category) : settings.categories.length);
+  return teams
+    .filter(t => t.members?.some(m => m.player_id === playerId))
+    .map(team => ({ team, category: categoryOf(settings, team.category), partner: entryPlayers(team).find(p => p.id !== playerId) ?? null }))
+    .sort((a, b) => order(a) - order(b));
+}
+
+/** "Men's Singles", "Mixed Doubles · with Meera". */
+export const playerEventLabel = (e: PlayerEvent) => `${e.category?.name ?? 'No category'}${e.partner ? ` · with ${e.partner.full_name}` : ''}`;
+
 /** "Round 1", "Semi-finals", "Final" for every match (by its category's round size). */
 export function useRoundLabels(matches: readonly Match[]): (m: Match) => string {
   return useMemo(() => {

@@ -22,11 +22,17 @@ export interface SportFeatures {
   cards: boolean;
   /** Events (categories: Men's Singles, Mixed Doubles...), each its own draw. */
   categories: boolean;
+  /**
+   * Squads: a team of many players with positions (GK/DEF/MID/FWD), jersey numbers and ratings.
+   * A badminton entry is one or two players with none of these (players.position is stored as
+   * ALL_ROUNDER, never shown).
+   */
+  squads: boolean;
 }
 
 export const SPORT_FEATURES: Record<Sport, SportFeatures> = {
-  football: { auction: true, captains: true, lineups: true, clock: true, cards: true, categories: false },
-  badminton: { auction: false, captains: false, lineups: false, clock: false, cards: false, categories: true },
+  football: { auction: true, captains: true, lineups: true, clock: true, cards: true, categories: false, squads: true },
+  badminton: { auction: false, captains: false, lineups: false, clock: false, cards: false, categories: true, squads: false },
 };
 
 export const featuresOf = (t: { sport?: string | null } | null | undefined): SportFeatures => SPORT_FEATURES[sportOf(t)];

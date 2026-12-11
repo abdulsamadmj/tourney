@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { dataService } from '@/lib/supabase/dataService';
 import { useToast } from '@/components/ui/Toast';
 import type { Player, PlayerPosition, RegistrationStatus, Team, TeamMember } from '@/types/database.types';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
-import { PlayerCard } from '@/components/ui/PlayerCard';
+import { PlayerCard, PlayerPhoto } from '@/components/ui/PlayerCard';
 import { PositionBadge, Tag } from '@/components/ui/Badge';
 import { UserPlus, Search, Edit2, Trash2, AlertTriangle, LayoutList, LayoutGrid, Phone, Crown } from 'lucide-react';
 import { formatPhone, normalizePhone } from '@/lib/phone';
@@ -15,6 +16,10 @@ import { PhotoBulkUploadDialog } from '@/features/admin/import/PhotoBulkUploadDi
 import { ImageUploadField } from '@/components/ui/ImageUploadField';
 import type { UploadProgressFn } from '@/lib/media/upload';
 import { PlayerLinkButton, usePlayerLinks } from '@/features/player/PlayerLinkActions';
+import { useTournament } from '@/features/tournament/TournamentContext';
+import { featuresOf } from '@/lib/sport/sport';
+import type { BadmintonSettings } from '@/lib/sport/badminton';
+import { playerEventLabel, playerEventsOf, settingsOf, type PlayerEvent } from '@/features/badminton/shared';
 
 const Field: React.FC<{ label: string; className?: string; children: React.ReactNode }> = ({
   label,
@@ -27,12 +32,22 @@ const Field: React.FC<{ label: string; className?: string; children: React.React
   </label>
 );
 
+/**
+ * The admin Players page. Football: the auction pool and squads (position, jersey, rating, team,
+ * captain). A sport without squads or an auction (badminton, src/lib/sport/sport.ts) keeps the
+ * person: name, photo, phone and sign-in link, with the events they play (their entries, made on
+ * the Categories page) in place of a team.
+ */
 export const PlayersManagementPage: React.FC = () => {
   const { success, error } = useToast();
+  const { tournament: current, path } = useTournament();
+  const features = featuresOf(current);
   const [players, setPlayers] = useState<Player[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [playerTeamMap, setPlayerTeamMap] = useState<Record<string, Team>>({});
   const [memberMap, setMemberMap] = useState<Record<string, TeamMember>>({});
+  /** Badminton: the categories, for the events of each player. */
+  const [categorySettings, setCategorySettings] = useState<BadmintonSettings>({ categories: [], courts: [] });
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'table' | 'cards'>('table');
   const reduce = useReducedMotion();
@@ -84,6 +99,7 @@ export const PlayersManagementPage: React.FC = () => {
       const { tournament, settings } = await dataService.getTournament();
       setTournamentId(tournament.id);
       setMaxSquad(settings?.max_squad_size ?? 0);
+      setCategorySettings(settingsOf(settings));
       const [playersData, teamsData] = await Promise.all([
         dataService.getPlayers(tournament.id),
         dataService.getTeams(tournament.id),
@@ -157,6 +173,13 @@ export const PlayersManagementPage: React.FC = () => {
     teamId && regStatus !== 'withdrawn'
       ? { registration_status: 'pre_registered', team_id: teamId }
       : { registration_status: regStatus, team_id: null };
+  /**
+   * Squad fields (football): position, jersey and rating. Without squads (badminton) a new player is
+   * pre-registered on no team with the stored defaults (ALL_ROUNDER is never shown); their entries
+   * are made on the Categories page.
+   */
+  const squadFields = () => ({ position, player_number: jerseyValue(), rating });
+  const plainPlayer = { position: 'ALL_ROUNDER' as const, player_number: null, rating: 75, registration_status: 'pre_registered' as const, team_id: null };
   /** The team that bought the player being edited at auction, if any. */
   const soldTo =
     isEditModalOpen && selectedPlayer && memberMap[selectedPlayer.id]?.assignment_type === 'auction_acquired'
@@ -200,20 +223,23 @@ export const PlayersManagementPage: React.FC = () => {
     try {
       setIsSubmitting(true);
       const { tournament } = await dataService.getTournament();
-      await dataService.createPlayer({
-        tournament_id: tournament.id,
-        full_name: fullName,
-        nickname: nickname || null,
-        photo_url: photoUrl || null,
-        position,
-        player_number: jerseyValue(),
-        rating,
-        stats: {},
-        notes: notes || null,
-        phone: phoneToSave,
-        ...placement(),
-      });
-      success('Player Registered', `${fullName} added to ${teamId ? teams.find(t => t.id === teamId)?.name ?? 'the team' : regStatus.replace('_', ' ')}.`);
+      await dataService.createPlayer(
+        features.squads
+          ? {
+              tournament_id: tournament.id,
+              full_name: fullName,
+              nickname: nickname || null,
+              photo_url: photoUrl || null,
+              ...squadFields(),
+              stats: {},
+              notes: notes || null,
+              phone: phoneToSave,
+              ...placement(),
+            }
+          : { tournament_id: tournament.id, full_name: fullName, nickname: nickname || null, photo_url: photoUrl || null, stats: {}, notes: notes || null, phone: phoneToSave, ...plainPlayer },
+      );
+      if (features.squads) success('Player Registered', `${fullName} added to ${teamId ? teams.find(t => t.id === teamId)?.name ?? 'the team' : regStatus.replace('_', ' ')}.`);
+      else success('Player Registered', `${fullName} added. Their events come from the entries on the Categories page.`);
       setIsAddModalOpen(false);
       loadPlayers();
     } catch (err: any) {
@@ -230,19 +256,23 @@ export const PlayersManagementPage: React.FC = () => {
     if (phoneToSave === undefined) return;
     try {
       setIsSubmitting(true);
-      await dataService.updatePlayer(selectedPlayer.id, {
-        full_name: fullName,
-        nickname: nickname || null,
-        photo_url: photoUrl || null,
-        position,
-        player_number: jerseyValue(),
-        rating,
-        stats: {},
-        notes: notes || null,
-        phone: phoneToSave,
-        // A player bought at auction keeps the team the sale gave them.
-        ...(soldTo ? { registration_status: regStatus } : placement()),
-      });
+      await dataService.updatePlayer(
+        selectedPlayer.id,
+        features.squads
+          ? {
+              full_name: fullName,
+              nickname: nickname || null,
+              photo_url: photoUrl || null,
+              ...squadFields(),
+              stats: {},
+              notes: notes || null,
+              phone: phoneToSave,
+              // A player bought at auction keeps the team the sale gave them.
+              ...(soldTo ? { registration_status: regStatus } : placement()),
+            }
+          : // No squad fields, status or team: the player stays in their entries (Categories page).
+            { full_name: fullName, nickname: nickname || null, photo_url: photoUrl || null, notes: notes || null, phone: phoneToSave },
+      );
       success('Player Updated', 'Profile updated successfully.');
       setIsEditModalOpen(false);
       loadPlayers();
@@ -268,6 +298,14 @@ export const PlayersManagementPage: React.FC = () => {
     }
   };
 
+  /** Badminton: each player's events (their entries), by player id. */
+  const eventsByPlayer = useMemo(() => {
+    const m = new Map<string, PlayerEvent[]>();
+    if (features.categories) for (const p of players) m.set(p.id, playerEventsOf(p.id, teams, categorySettings));
+    return m;
+  }, [features.categories, players, teams, categorySettings]);
+  const eventsOf = (p: Player) => eventsByPlayer.get(p.id) ?? [];
+
   const filteredPlayers = players.filter((p) => {
     const matchesSearch =
       p.full_name.toLowerCase().includes(search.toLowerCase()) ||
@@ -275,9 +313,11 @@ export const PlayersManagementPage: React.FC = () => {
     const matchesPos = positionFilter === 'ALL' || p.position === positionFilter;
     const matchesStatus = statusFilter === 'ALL' || p.registration_status === statusFilter;
     const assignedTeam = playerTeamMap[p.id];
-    const matchesTeam =
-      teamFilter === 'ALL' ||
-      (teamFilter === 'UNASSIGNED' ? !assignedTeam : assignedTeam?.id === teamFilter);
+    // Badminton: the filter holds a category id (UNASSIGNED = in no entry).
+    const matchesTeam = features.categories
+      ? teamFilter === 'ALL' || (teamFilter === 'UNASSIGNED' ? !eventsOf(p).length : eventsOf(p).some(e => e.category?.id === teamFilter))
+      : teamFilter === 'ALL' ||
+        (teamFilter === 'UNASSIGNED' ? !assignedTeam : assignedTeam?.id === teamFilter);
     const matchesRole = roleFilter === 'ALL' || (roleFilter === 'CAPTAINS') === !!p.is_captain;
     return matchesSearch && matchesPos && matchesStatus && matchesTeam && matchesRole;
   });
@@ -314,7 +354,7 @@ export const PlayersManagementPage: React.FC = () => {
   };
 
   const captainBadge = (p: Player) => {
-    const team = captainedTeam(p);
+    const team = features.captains ? captainedTeam(p) : undefined;
     return team ? (
       <Tag tone="accent" title={`Captain of ${team.name}`} data-testid="player-captain-badge">
         <Crown className="w-3 h-3 inline -mt-0.5 mr-0.5" aria-hidden="true" />
@@ -324,7 +364,7 @@ export const PlayersManagementPage: React.FC = () => {
   };
 
   const makeCaptainButton = (p: Player) =>
-    canCaptain(p) ? (
+    features.captains && canCaptain(p) ? (
       <button
         type="button"
         onClick={() => openMakeCaptain(p)}
@@ -337,14 +377,40 @@ export const PlayersManagementPage: React.FC = () => {
       </button>
     ) : null;
 
+  /** Badminton: "Men's Singles · with Meera" per entry, each a link to the Categories page. */
+  const eventLinks = (p: Player) => {
+    const events = eventsOf(p);
+    return events.length ? (
+      <div className="flex flex-col gap-0.5 min-w-0" data-testid="player-events">
+        {events.map((e) => (
+          <Link key={e.team.id} to={path('/admin/categories')} className="text-xs font-semibold text-ink truncate underline-offset-2 hover:underline" title="Entries are made on the Categories page">
+            {playerEventLabel(e)}
+          </Link>
+        ))}
+      </div>
+    ) : (
+      <span className="text-muted text-xs">No event</span>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-          <h1 className="tf-page-title">Tournament Players Roster</h1>
+          <h1 className="tf-page-title">{features.categories ? 'Players' : 'Tournament Players Roster'}</h1>
           <p className="text-xs sm:text-sm text-muted mt-1 max-w-2xl">
-            Manage auction pool contenders, pre-registered squad stars, position ratings, and stats.
+            {features.categories ? (
+              <>
+                Names, photos, phone numbers and sign-in links. Who plays which event, and with whom, is set on{' '}
+                <Link to={path('/admin/categories')} className="underline underline-offset-2 text-ink">
+                  Categories
+                </Link>
+                .
+              </>
+            ) : (
+              'Manage auction pool contenders, pre-registered squad stars, position ratings, and stats.'
+            )}
           </p>
         </div>
 
@@ -389,58 +455,83 @@ export const PlayersManagementPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={positionFilter}
-              onChange={(e) => setPositionFilter(e.target.value)}
-              className="tf-input text-xs font-semibold uppercase font-display"
-              style={{ width: 'auto', minWidth: 140 }}
-            >
-              <option value="ALL">All Positions</option>
-              <option value="GK">Goalkeepers (GK)</option>
-              <option value="DEF">Defenders (DEF)</option>
-              <option value="MID">Midfielders (MID)</option>
-              <option value="FWD">Forwards (FWD)</option>
-              <option value="ALL_ROUNDER">All-Rounders</option>
-            </select>
+            {features.squads && (
+              <select
+                value={positionFilter}
+                onChange={(e) => setPositionFilter(e.target.value)}
+                className="tf-input text-xs font-semibold uppercase font-display"
+                style={{ width: 'auto', minWidth: 140 }}
+              >
+                <option value="ALL">All Positions</option>
+                <option value="GK">Goalkeepers (GK)</option>
+                <option value="DEF">Defenders (DEF)</option>
+                <option value="MID">Midfielders (MID)</option>
+                <option value="FWD">Forwards (FWD)</option>
+                <option value="ALL_ROUNDER">All-Rounders</option>
+              </select>
+            )}
 
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="tf-input text-xs font-semibold uppercase font-display"
-              style={{ width: 'auto', minWidth: 140 }}
-            >
-              <option value="ALL">All Statuses</option>
-              <option value="auction_pool">Auction Pool</option>
-              <option value="pre_registered">Pre-Registered</option>
-            </select>
+            {features.auction && (
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="tf-input text-xs font-semibold uppercase font-display"
+                style={{ width: 'auto', minWidth: 140 }}
+              >
+                <option value="ALL">All Statuses</option>
+                <option value="auction_pool">Auction Pool</option>
+                <option value="pre_registered">Pre-Registered</option>
+              </select>
+            )}
 
-            <select
-              value={teamFilter}
-              onChange={(e) => setTeamFilter(e.target.value)}
-              className="tf-input text-xs font-semibold uppercase font-display"
-              style={{ width: 'auto', minWidth: 140 }}
-            >
-              <option value="ALL">All Teams</option>
-              <option value="UNASSIGNED">Unassigned</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
+            {features.categories ? (
+              <select
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                className="tf-input text-xs font-semibold uppercase font-display"
+                style={{ width: 'auto', minWidth: 140 }}
+                aria-label="Event"
+                data-testid="player-event-filter"
+              >
+                <option value="ALL">All events</option>
+                <option value="UNASSIGNED">No event</option>
+                {categorySettings.categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <select
+                value={teamFilter}
+                onChange={(e) => setTeamFilter(e.target.value)}
+                className="tf-input text-xs font-semibold uppercase font-display"
+                style={{ width: 'auto', minWidth: 140 }}
+              >
+                <option value="ALL">All Teams</option>
+                <option value="UNASSIGNED">Unassigned</option>
+                {teams.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
-              className="tf-input text-xs font-semibold uppercase font-display"
-              style={{ width: 'auto', minWidth: 120 }}
-              aria-label="Captains"
-              data-testid="player-role-filter"
-            >
-              <option value="ALL">Everyone</option>
-              <option value="CAPTAINS">Captains</option>
-              <option value="PLAYERS">Not captains</option>
-            </select>
+            {features.captains && (
+              <select
+                value={roleFilter}
+                onChange={(e) => setRoleFilter(e.target.value)}
+                className="tf-input text-xs font-semibold uppercase font-display"
+                style={{ width: 'auto', minWidth: 120 }}
+                aria-label="Captains"
+                data-testid="player-role-filter"
+              >
+                <option value="ALL">Everyone</option>
+                <option value="CAPTAINS">Captains</option>
+                <option value="PLAYERS">Not captains</option>
+              </select>
+            )}
 
             <div className="flex items-center rounded-card-sm border border-line overflow-hidden" role="group" aria-label="View">
               {([
@@ -470,11 +561,15 @@ export const PlayersManagementPage: React.FC = () => {
               <thead>
                 <tr className="text-left text-[11px] uppercase tracking-wider text-muted">
                   <th className="px-4 py-2.5 font-semibold">Player</th>
-                  <th className="px-3 py-2.5 font-semibold">Pos</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">No.</th>
-                  <th className="px-3 py-2.5 font-semibold text-right">Rating</th>
-                  <th className="px-3 py-2.5 font-semibold">Pool</th>
-                  <th className="px-3 py-2.5 font-semibold">Team</th>
+                  {features.squads && (
+                    <>
+                      <th className="px-3 py-2.5 font-semibold">Pos</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">No.</th>
+                      <th className="px-3 py-2.5 font-semibold text-right">Rating</th>
+                    </>
+                  )}
+                  {features.auction && <th className="px-3 py-2.5 font-semibold">Pool</th>}
+                  <th className="px-3 py-2.5 font-semibold">{features.categories ? 'Events' : 'Team'}</th>
                   <th className="px-3 py-2.5 font-semibold">Phone</th>
                   <th className="px-4 py-2.5 font-semibold text-right">
                     <span className="sr-only">Actions</span>
@@ -510,16 +605,24 @@ export const PlayersManagementPage: React.FC = () => {
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2">
-                        <PositionBadge position={player.position} />
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-muted">{player.player_number ?? '-'}</td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-ink">{player.rating}</td>
-                      <td className="px-3 py-2">
-                        <span className="tf-tag">{statusLabel(player)}</span>
-                      </td>
-                      <td className="px-3 py-2">
-                        {assignedTeam ? (
+                      {features.squads && (
+                        <>
+                          <td className="px-3 py-2">
+                            <PositionBadge position={player.position} />
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums text-muted">{player.player_number ?? '-'}</td>
+                          <td className="px-3 py-2 text-right font-mono tabular-nums font-bold text-ink">{player.rating}</td>
+                        </>
+                      )}
+                      {features.auction && (
+                        <td className="px-3 py-2">
+                          <span className="tf-tag">{statusLabel(player)}</span>
+                        </td>
+                      )}
+                      <td className={features.categories ? 'px-3 py-2 max-w-[16rem]' : 'px-3 py-2'}>
+                        {features.categories ? (
+                          eventLinks(player)
+                        ) : assignedTeam ? (
                           <span className="inline-flex items-center gap-2 text-ink text-xs font-semibold min-w-0">
                             <span
                               className="w-2.5 h-2.5 rounded-full flex-shrink-0"
@@ -576,13 +679,27 @@ export const PlayersManagementPage: React.FC = () => {
               const assignedTeam = playerTeamMap[player.id];
               return (
                 <div key={player.id} className="relative group">
-                  <PlayerCard
-                    player={player}
-                    badgeLabel={assignedTeam ? assignedTeam.name : statusLabel(player)}
-                  />
+                  {features.squads ? (
+                    <PlayerCard
+                      player={player}
+                      badgeLabel={assignedTeam ? assignedTeam.name : statusLabel(player)}
+                    />
+                  ) : (
+                    // No rating plate or position: the photo, the name and the events.
+                    <article className="tf-player-card" data-testid="player-plain-card">
+                      <PlayerPhoto player={player} className="aspect-[4/5]" />
+                      <div className="flex flex-col gap-1.5 p-3.5 pt-2.5 flex-1 min-w-0">
+                        <h4 className="font-display font-extrabold uppercase text-[21px] leading-[0.95] text-ink line-clamp-2 [overflow-wrap:anywhere]">{player.full_name}</h4>
+                        {player.nickname && <p className="text-xs text-muted italic truncate -mt-0.5">{player.nickname}</p>}
+                        {features.categories && eventLinks(player)}
+                      </div>
+                    </article>
+                  )}
 
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    {assignedTeam ? (
+                    {features.categories ? (
+                      <span />
+                    ) : assignedTeam ? (
                       <span className="inline-flex items-center gap-1.5 text-ink text-[11px] font-semibold truncate max-w-[145px]">
                         <span
                           className="w-2 h-2 rounded-full flex-shrink-0"
@@ -667,106 +784,123 @@ export const PlayersManagementPage: React.FC = () => {
               />
             </Field>
 
-            <Field label="Position">
-              <select
-                value={position}
-                onChange={(e) => setPosition(e.target.value as PlayerPosition)}
-                className="tf-input w-full"
-              >
-                <option value="GK">Goalkeeper (GK)</option>
-                <option value="DEF">Defender (DEF)</option>
-                <option value="MID">Midfielder (MID)</option>
-                <option value="FWD">Forward (FWD)</option>
-                <option value="ALL_ROUNDER">All-Rounder</option>
-              </select>
-            </Field>
+            {features.squads && (
+              <Field label="Position">
+                <select
+                  value={position}
+                  onChange={(e) => setPosition(e.target.value as PlayerPosition)}
+                  className="tf-input w-full"
+                >
+                  <option value="GK">Goalkeeper (GK)</option>
+                  <option value="DEF">Defender (DEF)</option>
+                  <option value="MID">Midfielder (MID)</option>
+                  <option value="FWD">Forward (FWD)</option>
+                  <option value="ALL_ROUNDER">All-Rounder</option>
+                </select>
+              </Field>
+            )}
 
-            <Field label="Status Pool">
-              <select
-                value={regStatus}
-                onChange={(e) => setRegStatus(e.target.value as RegistrationStatus)}
-                className="tf-input w-full"
-                disabled={!!soldTo}
-              >
-                <option value="auction_pool">Live Auction Pool (Biddable)</option>
-                <option value="pre_registered">Pre-Registered (Direct Assignment)</option>
-              </select>
-            </Field>
+            {features.auction && (
+              <Field label="Status Pool">
+                <select
+                  value={regStatus}
+                  onChange={(e) => setRegStatus(e.target.value as RegistrationStatus)}
+                  className="tf-input w-full"
+                  disabled={!!soldTo}
+                >
+                  <option value="auction_pool">Live Auction Pool (Biddable)</option>
+                  <option value="pre_registered">Pre-Registered (Direct Assignment)</option>
+                </select>
+              </Field>
+            )}
 
-            <Field label="Team" className="sm:col-span-2">
-              {soldTo ? (
-                <div className="flex flex-wrap items-center gap-2" data-testid="player-team-sold">
-                  <p className="tf-input min-w-0 flex-1 text-muted">
-                    {soldTo.name} (bought at auction{memberMap[selectedPlayer?.id ?? '']?.acquisition_price ? ` for ${memberMap[selectedPlayer?.id ?? ''].acquisition_price} TKN` : ''})
-                  </p>
-                  {confirmUndo ? (
-                    <>
-                      <Button type="button" variant="ghost" onClick={() => setConfirmUndo(false)} disabled={undoing}>
-                        Cancel
-                      </Button>
-                      <Button type="button" variant="danger" onClick={() => void handleUndoSale()} isLoading={undoing} data-testid="player-undo-sale-confirm">
-                        Confirm: refund and make unsold
-                      </Button>
-                    </>
-                  ) : (
-                    <Button type="button" variant="ghost" onClick={() => setConfirmUndo(true)} data-testid="player-undo-sale" title="Take the player off the team, refund the price, and make them unsold in the auction">
-                      Undo sale
-                    </Button>
-                  )}
-                </div>
-              ) : regStatus !== 'withdrawn' ? (
-                <>
-                  <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
-                    <option value="">{regStatus === 'auction_pool' ? 'No team (stays in the auction)' : 'No team yet'}</option>
-                    {teams.map((t) => {
-                      const n = (t.members || []).length;
-                      const current = t.id === (selectedPlayer && isEditModalOpen ? playerTeamMap[selectedPlayer.id]?.id : undefined);
-                      const full = !current && maxSquad > 0 && n >= maxSquad;
-                      return (
-                        <option key={t.id} value={t.id} disabled={full}>
-                          {t.name} ({maxSquad > 0 ? `${n}/${maxSquad}` : `${n} players`}{full ? ', full' : ''})
-                        </option>
-                      );
-                    })}
-                  </select>
-                  {regStatus === 'auction_pool' && teamId && (
-                    <p className="text-xs text-muted pt-1" data-testid="player-team-note">Takes the player out of the auction</p>
-                  )}
-                  {isEditModalOpen && selectedPlayer && (memberMap[selectedPlayer.id]?.acquisition_price ?? 0) > 0 && (
-                    <p className="text-xs text-muted pt-1">
-                      Placed for {memberMap[selectedPlayer.id].acquisition_price} TKN: No team refunds it; another team pays it instead.
+            {features.categories && isEditModalOpen && selectedPlayer && (
+              <Field label="Events" className="sm:col-span-2">
+                <div className="py-1">{eventLinks(selectedPlayer)}</div>
+                <p className="text-xs text-muted pt-1">Entries and partners are changed on the Categories page.</p>
+              </Field>
+            )}
+
+            {features.squads && (
+              <Field label="Team" className="sm:col-span-2">
+                {soldTo ? (
+                  <div className="flex flex-wrap items-center gap-2" data-testid="player-team-sold">
+                    <p className="tf-input min-w-0 flex-1 text-muted">
+                      {soldTo.name} (bought at auction{memberMap[selectedPlayer?.id ?? '']?.acquisition_price ? ` for ${memberMap[selectedPlayer?.id ?? ''].acquisition_price} TKN` : ''})
                     </p>
-                  )}
-                </>
-              ) : (
-                <p className="text-xs text-muted py-2">Withdrawn players are not on a team.</p>
-              )}
-            </Field>
+                    {confirmUndo ? (
+                      <>
+                        <Button type="button" variant="ghost" onClick={() => setConfirmUndo(false)} disabled={undoing}>
+                          Cancel
+                        </Button>
+                        <Button type="button" variant="danger" onClick={() => void handleUndoSale()} isLoading={undoing} data-testid="player-undo-sale-confirm">
+                          Confirm: refund and make unsold
+                        </Button>
+                      </>
+                    ) : (
+                      <Button type="button" variant="ghost" onClick={() => setConfirmUndo(true)} data-testid="player-undo-sale" title="Take the player off the team, refund the price, and make them unsold in the auction">
+                        Undo sale
+                      </Button>
+                    )}
+                  </div>
+                ) : regStatus !== 'withdrawn' ? (
+                  <>
+                    <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="tf-input w-full" data-testid="player-team">
+                      <option value="">{regStatus === 'auction_pool' ? 'No team (stays in the auction)' : 'No team yet'}</option>
+                      {teams.map((t) => {
+                        const n = (t.members || []).length;
+                        const current = t.id === (selectedPlayer && isEditModalOpen ? playerTeamMap[selectedPlayer.id]?.id : undefined);
+                        const full = !current && maxSquad > 0 && n >= maxSquad;
+                        return (
+                          <option key={t.id} value={t.id} disabled={full}>
+                            {t.name} ({maxSquad > 0 ? `${n}/${maxSquad}` : `${n} players`}{full ? ', full' : ''})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    {regStatus === 'auction_pool' && teamId && (
+                      <p className="text-xs text-muted pt-1" data-testid="player-team-note">Takes the player out of the auction</p>
+                    )}
+                    {isEditModalOpen && selectedPlayer && (memberMap[selectedPlayer.id]?.acquisition_price ?? 0) > 0 && (
+                      <p className="text-xs text-muted pt-1">
+                        Placed for {memberMap[selectedPlayer.id].acquisition_price} TKN: No team refunds it; another team pays it instead.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-xs text-muted py-2">Withdrawn players are not on a team.</p>
+                )}
+              </Field>
+            )}
 
-            <Field label="Jersey Number">
-              <input
-                type="number"
-                min="0"
-                max="999"
-                step="1"
-                value={playerNumber}
-                onChange={(e) => setPlayerNumber(e.target.value)}
-                placeholder="None"
-                className="tf-input w-full font-mono tabular-nums"
-                data-testid="player-jersey"
-              />
-            </Field>
+            {features.squads && (
+              <>
+                <Field label="Jersey Number">
+                  <input
+                    type="number"
+                    min="0"
+                    max="999"
+                    step="1"
+                    value={playerNumber}
+                    onChange={(e) => setPlayerNumber(e.target.value)}
+                    placeholder="None"
+                    className="tf-input w-full font-mono tabular-nums"
+                    data-testid="player-jersey"
+                  />
+                </Field>
 
-            <Field label="Overall FIFA Rating (40-99)">
-              <input
-                type="number"
-                min="40"
-                max="99"
-                value={rating}
-                onChange={(e) => setRating(parseInt(e.target.value) || 80)}
-                className="tf-input w-full font-mono tabular-nums font-bold"
-              />
-            </Field>
+                <Field label="Overall FIFA Rating (40-99)">
+                  <input
+                    type="number"
+                    min="40"
+                    max="99"
+                    value={rating}
+                    onChange={(e) => setRating(parseInt(e.target.value) || 80)}
+                    className="tf-input w-full font-mono tabular-nums font-bold"
+                  />
+                </Field>
+              </>
+            )}
 
             <Field label="Phone (WhatsApp)" className="sm:col-span-2">
               <input
@@ -779,7 +913,7 @@ export const PlayersManagementPage: React.FC = () => {
                 className="tf-input w-full font-mono tabular-nums"
                 data-testid="player-phone"
               />
-              <p className="text-xs text-muted pt-1">Optional. Only admins and the captain of the player's team see it.</p>
+              <p className="text-xs text-muted pt-1">{features.captains ? "Optional. Only admins and the captain of the player's team see it." : 'Optional. Only admins see it.'}</p>
             </Field>
 
             <div className="sm:col-span-2">
@@ -819,7 +953,7 @@ export const PlayersManagementPage: React.FC = () => {
       </Modal>
 
       {/* MAKE CAPTAIN MODAL */}
-      <Modal isOpen={!!captainFor} onClose={() => setCaptainFor(null)} title={captainFor ? `Make ${captainFor.full_name} captain` : 'Make captain'} maxWidth="sm">
+      <Modal isOpen={features.captains && !!captainFor} onClose={() => setCaptainFor(null)} title={captainFor ? `Make ${captainFor.full_name} captain` : 'Make captain'} maxWidth="sm">
         {captainFor && (
           <div className="space-y-4 text-sm" data-testid="make-captain-dialog">
             {playerTeamMap[captainFor.id] ? (
@@ -886,8 +1020,11 @@ export const PlayersManagementPage: React.FC = () => {
             <AlertTriangle className="w-5 h-5 flex-shrink-0 text-bad" />
             <span>
               Are you sure you want to remove <strong>{selectedPlayer?.full_name}</strong>?
-              {selectedPlayer && captainedTeam(selectedPlayer) && (
+              {features.captains && selectedPlayer && captainedTeam(selectedPlayer) && (
                 <> They are the captain of {captainedTeam(selectedPlayer)!.name}: the team will have no captain, and their sign-in link stops working.</>
+              )}
+              {features.categories && selectedPlayer && eventsOf(selectedPlayer).length > 0 && (
+                <> They play {eventsOf(selectedPlayer).map(e => e.category?.name ?? 'an event').join(' and ')}: their entry loses them. To change a partner, edit the entry on Categories instead.</>
               )}
             </span>
           </div>

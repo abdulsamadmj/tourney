@@ -38,6 +38,7 @@ import { FORMAT_SETTINGS_KEY, planFormatSave } from '../../src/lib/tournament/fo
 import type { StoredFormat } from '../../src/lib/tournament/format/contract';
 import { decodeRow, encodeWrite, type TableName } from '../schema';
 import { normalizePhone } from '../../src/lib/phone';
+import { featuresOf } from '../../src/lib/sport/sport';
 import { prewarmOg } from '../og/prewarm';
 import { isReferee, mayBeReferee } from '../matchday/access';
 import { DERIVED_TEAM_FIELDS, TEAMS_SELECT, setCaptainStatements } from '../db/captains';
@@ -721,7 +722,12 @@ export async function createPlayer(c: Ctx): Promise<Response> {
   const { team_id: _team, ...fields } = body;
   normalizePhoneField(fields);
   const values = encodeOrThrow('players', fields, PLAYER_FIELDS);
-  if (!values.position) throw badRequest('position is required');
+  if (!values.position) {
+    // A sport without squads (badminton) has no positions: the NOT NULL column gets ALL_ROUNDER, never shown.
+    const sport = await c.env.DB.prepare('SELECT sport FROM tournaments WHERE id = ?').bind(tournamentId).first<{ sport: string | null }>();
+    if (featuresOf(sport).squads) throw badRequest('position is required');
+    values.position = 'ALL_ROUNDER';
+  }
   const teamId = teamIdOf(body);
   const status = String(values.registration_status ?? 'auction_pool');
   if (status === 'auction_pool' && teamId) {
