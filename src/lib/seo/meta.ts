@@ -8,7 +8,9 @@
  *
  * URLs in a PageMeta are paths ('/og/site/home.png'); `absoluteUrl` / `renderHeadTags` add the
  * origin. Every value that reaches HTML goes through `escapeHtml` (tournament names are user input).
+ * Sport-specific words and sections come from src/lib/sport/sport.ts (featuresOf / wordsOf).
  */
+import { featuresOf, wordsOf } from '../sport/sport';
 
 export const SITE_NAME = 'Tourney';
 /** Theme colour of the site pages (index.html). */
@@ -79,6 +81,8 @@ export interface SeoTournament {
   endTime?: string | null;
   /** tournaments.status */
   status?: string | null;
+  /** tournaments.sport (0022): 'football' | 'badminton'; absent = football. */
+  sport?: string | null;
   teamCount?: number | null;
   /** auctions.status: pending | active | paused | completed */
   auctionStatus?: string | null;
@@ -112,6 +116,7 @@ export function seoTournamentFromBundle(
     start_time?: string | null;
     end_time?: string | null;
     status?: string | null;
+    sport?: string | null;
     disabled_at?: string | null;
   },
   settings: { extra_settings?: unknown } | null | undefined,
@@ -139,6 +144,7 @@ export function seoTournamentFromBundle(
     startTime: t.start_time,
     endTime: t.end_time,
     status: t.status,
+    sport: t.sport,
     theme: typeof extra.theme === 'string' ? extra.theme : null,
     og,
   };
@@ -233,19 +239,22 @@ function auctionFinished(t: SeoTournament): boolean {
 }
 
 function auctionLive(t: SeoTournament): boolean {
-  return (t.auctionStatus === 'active' || t.auctionStatus === 'paused') && !auctionFinished(t);
+  return featuresOf(t).auction && (t.auctionStatus === 'active' || t.auctionStatus === 'paused') && !auctionFinished(t);
 }
 
 /** Short status for the description line. */
 export function statusLabel(t: SeoTournament): string | null {
   if (auctionLive(t)) return 'Auction live now';
+  const auction = featuresOf(t).auction;
   switch (t.status) {
     case 'registration':
       return 'Registration open';
     case 'auction':
+      if (!auction) return 'Coming soon';
       return auctionFinished(t) ? 'Auction complete' : 'Player auction';
     case 'ready':
-      return 'Squads set';
+      // Football: the auction filled the squads; other sports: the entries are in.
+      return auction ? 'Squads set' : `${wordsOf(t).teams} confirmed`;
     case 'in_progress':
       return 'Matches in progress';
     case 'completed':
@@ -257,9 +266,10 @@ export function statusLabel(t: SeoTournament): string | null {
   }
 }
 
-/** `venue · date · N teams · status` (the parts that are known). */
+/** `venue · date · N teams · status` (the parts that are known; badminton: N entries). */
 export function factsLine(t: SeoTournament): string {
-  const teams = typeof t.teamCount === 'number' && t.teamCount > 0 ? `${t.teamCount} team${t.teamCount === 1 ? '' : 's'}` : null;
+  const w = wordsOf(t);
+  const teams = typeof t.teamCount === 'number' && t.teamCount > 0 ? `${t.teamCount} ${(t.teamCount === 1 ? w.team : w.teams).toLowerCase()}` : null;
   return [t.venueName?.trim() || null, formatDate(t.date), teams, statusLabel(t)].filter(Boolean).join(' · ');
 }
 
@@ -392,6 +402,8 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
   let index = indexable;
   let titleOverride: string | null = null;
   let canonical = canonicalPath;
+  const features = featuresOf(t);
+  const words = wordsOf(t);
 
   switch (route.section) {
     case '':
@@ -404,27 +416,74 @@ export function resolveMeta(pathname: string, tournament: SeoTournament | null =
       break;
     case 'standings':
       section = 'Standings';
-      description = `Live standings and league table for ${name}.`;
+      description = features.auction ? `Live standings and league table for ${name}.` : `Live standings for ${name}.`;
       break;
-    case 'teams':
-      section = route.rest.length ? 'Team' : 'Teams';
-      description = route.rest.length
-        ? `Squad and results of a team at ${name}.`
-        : typeof t.teamCount === 'number' && t.teamCount > 0
-          ? `The ${t.teamCount} teams and their squads at ${name}.`
-          : `The teams and their squads at ${name}.`;
+    case 'draws':
+      section = 'Draws';
+      description = features.categories
+        ? `The draw of every category at ${name}: the brackets, the byes and every result, round by round.`
+        : `The group and knockout draws of ${name}.`;
       break;
+    case 'teams': {
+      // Football: teams with their auctioned squads; badminton: entries (a player or a pair) by category.
+      const count = typeof t.teamCount === 'number' && t.teamCount > 0 ? ` ${t.teamCount}` : '';
+      section = route.rest.length ? words.team : words.teams;
+      if (features.auction) {
+        description = route.rest.length ? `Squad and results of a team at ${name}.` : `The${count} teams and their squads at ${name}.`;
+      } else {
+        const entry = words.team.toLowerCase();
+        description = route.rest.length
+          ? `Players and results of an ${entry} at ${name}.`
+          : `The${count} ${words.teams.toLowerCase()} at ${name}${features.categories ? ', category by category' : ''}.`;
+      }
+      break;
+    }
     case 'matches':
       section = 'Match';
-      description = `Live score and events of a match at ${name}.`;
+      description = features.clock ? `Live score and events of a match at ${name}.` : `Live score of a match at ${name}, rally by rally.`;
+      break;
+    case 'stats':
+      section = 'Stats';
+      description = features.cards
+        ? `Top scorers, assists and cards at ${name}, updated live.`
+        : `Player stats at ${name}: matches played and won, games and points, updated live.`;
+      break;
+    case 'players':
+      if (!route.rest.length) {
+        section = 'Page not found';
+        description = facts || `${name} on ${SITE_NAME}.`;
+        index = false;
+        break;
+      }
+      section = 'Player';
+      description = `A player's matches and stats at ${name}.`;
+      break;
+    case 'me':
+      // A signed-in player's own page: personal, never indexed.
+      section = 'Your player page';
+      description = `Your matches and stats at ${name}.`;
+      index = false;
+      break;
+    case 'referee':
+      section = 'Referee';
+      description = `Referee console for ${name}.`;
+      index = false;
       break;
     case 'live':
     case 'auction':
       // The tournament dashboard (big screen): the auction, then the draws and the matches. The old
       // /auction URL redirects there and shares its canonical.
-      kind = 'auction';
       section = 'Live dashboard';
       if (route.section === 'auction') canonical = `/t/${route.slug}/live`;
+      if (!features.auction) {
+        // No player auction (badminton): the tournament card; a scoreboard per court, the draws.
+        description = `Follow ${name} live on the big screen: the score on every ${words.venue.toLowerCase()}, the draws${
+          features.categories ? ' of every category' : ''
+        } and every result.`;
+        alt = `${name} tournament dashboard`;
+        break;
+      }
+      kind = 'auction';
       if (auctionLive(t)) {
         description = `The ${name} player auction is live now: follow every bid and signing on the tournament dashboard.`;
         alt = `${name} live auction`;
@@ -506,7 +565,7 @@ function sportsEvent(t: SeoTournament, canonicalPath: string, imageUrl: string):
     '@context': 'https://schema.org',
     '@type': 'SportsEvent',
     name: t.name,
-    sport: 'Football',
+    sport: wordsOf(t).name,
     url: canonicalPath,
     image: [imageUrl],
     organizer: { '@type': 'Organization', name: SITE_NAME, url: '/' },

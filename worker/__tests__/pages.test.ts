@@ -4,7 +4,7 @@
  * hash of the card). The HTTP behaviour is in worker/__tests__/http/pages.api.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { renderHeadTags, resolveMeta } from '../../src/lib/seo/meta';
+import { renderHeadTags, resolveMeta, type SeoTournament } from '../../src/lib/seo/meta';
 import { ogCardDataOf, ogInputsHash } from '../../src/lib/og/inputs';
 import type { OgMap } from '../../src/lib/og/contract';
 import { SAMPLE_WRAPPED } from '../../src/features/auction/wrapped/sample';
@@ -13,7 +13,7 @@ import { toSeoTournament } from '../pages';
 
 const row: OgTournamentRow = {
   id: 't1', name: 'Secret Cup', slug: 's', is_public: 0, disabled_at: null, description: 'x', logo_url: '/media/x.png', venue_name: 'V',
-  venue_address: 'A', tournament_date: '2026-01-01', start_time: null, end_time: null, status: 'draft', extra_settings: null,
+  venue_address: 'A', tournament_date: '2026-01-01', sport: null, start_time: null, end_time: null, status: 'draft', extra_settings: null,
   auction_status: null, auction_phase: null, team_count: 2, sold_count: 0, bid_count: 0,
   fund_enabled: null, fund_goal_rupees: null, fund_sponsored_paise: null, fund_raised_paise: null, fund_donors: null,
 };
@@ -68,6 +68,17 @@ describe('toSeoTournament', () => {
     expect(fresh.og.tournament.type).toBe('jpeg');
     const old = toSeoTournament({ ...base, stored: { tournament: entry('ffffffffffffffff') } }, 's') as { og: Record<string, { type: string }> };
     expect(old.og.tournament.type).toBe('png');
+  });
+
+  it('badminton: the sport reaches the resolver; /live shows the tournament card (no auction)', () => {
+    const f = facts({ is_public: 1, sport: 'badminton' });
+    expect(f.data.sport).toBe('badminton');
+    const pub = toSeoTournament(f, 's') as SeoTournament;
+    expect(pub.sport).toBe('badminton');
+    const html = renderHeadTags(resolveMeta('/t/s/live', pub), 'https://x.example');
+    expect(html).toContain(`/og/t/s/tournament.png?v=${ogInputsHash('tournament', f.data)}`);
+    expect(html).toContain('"sport":"Badminton"');
+    expect(html).not.toMatch(/auction/i);
   });
 
   it('a private tournament renders the generic page', () => {

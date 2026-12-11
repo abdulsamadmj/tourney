@@ -6,6 +6,7 @@
  *   &auction=before|live|after   auction state (default after)
  *   &logo=0                      no tournament / team logos (monogram fallbacks)
  *   &long=1                      a very long tournament name
+ *   &sport=badminton             a badminton tournament (kicker, chips; no auction cards)
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { useTheme } from '@/theme/ThemeProvider';
@@ -13,11 +14,12 @@ import { SAMPLE_WRAPPED } from '@/features/auction/wrapped/sample';
 import { waitForAssets } from '@/features/auction/wrapped/assets';
 import { OG_H, OG_KINDS, OG_W, isOgKind, type OgKind } from '@/lib/og/contract';
 import type { OgAuctionState, OgCardData } from '@/lib/og/inputs';
+import { sportOf, type Sport } from '@/lib/sport/sport';
 import { OgCard } from './OgCard';
 
 const BADGES = ['red-titans', 'blue-thunder', 'golden-hawks', 'neon-strikers'].map(b => `/samples/badges/${b}.svg`);
 
-export function sampleOgData(theme: string, o: { auction?: OgAuctionState; logos?: boolean; long?: boolean } = {}): OgCardData {
+export function sampleOgData(theme: string, o: { auction?: OgAuctionState; logos?: boolean; long?: boolean; sport?: Sport } = {}): OgCardData {
   const logos = o.logos !== false;
   const teams = SAMPLE_WRAPPED.squads.map((s, i) => ({
     id: s.team.id,
@@ -30,6 +32,7 @@ export function sampleOgData(theme: string, o: { auction?: OgAuctionState; logos
   const w = SAMPLE_WRAPPED;
   return {
     theme,
+    sport: o.sport ?? 'football',
     tournament: {
       name: o.long ? 'Malabar Sevens Champions Cup Invitational 2026 Floodlit Edition' : w.tournament.name,
       slug: w.tournament.slug,
@@ -56,7 +59,7 @@ export const OgDevPreview: React.FC = () => {
   const auctionRaw = params.get('auction');
   const auction: OgAuctionState = auctionRaw === 'before' || auctionRaw === 'live' ? auctionRaw : 'after';
   const { themeId } = useTheme();
-  const data = sampleOgData(themeId, { auction, logos: params.get('logo') !== '0', long: params.get('long') === '1' });
+  const data = sampleOgData(themeId, { auction, logos: params.get('logo') !== '0', long: params.get('long') === '1', sport: sportOf({ sport: params.get('sport') }) });
   const ref = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
 
