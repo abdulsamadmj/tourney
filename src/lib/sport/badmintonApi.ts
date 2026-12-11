@@ -117,7 +117,7 @@ export async function createEntry(opts: { tournamentId: string; category: Badmin
       photo_url: null,
       position: 'ALL_ROUNDER',
       player_number: null,
-      rating: 0,
+      rating: 75,
       stats: {},
       notes: p.club?.trim() || null,
       phone: (phones[i] as { value: string | null }).value,
