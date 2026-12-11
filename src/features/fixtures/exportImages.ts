@@ -2,11 +2,13 @@
  * Fixtures as Instagram portrait images (1080 x 1350, 4:5) for the admin's Export button: the
  * fixture list's sections paginated onto pages, drawn on a canvas in the active theme's colours and
  * fonts. Team logos are drawn bare (fitted, never in a shape), a monogram when there is none or it
- * does not load. Pagination is pure (fixturePages); drawing needs a browser canvas.
+ * does not load. Badminton (no logos) passes `rows`: each side's player names, one per line, and the
+ * court and category under the time. Pagination is pure (fixturePages, paginate); drawing needs a
+ * browser canvas.
  */
 import type { Team } from '@/types/database.types';
 import { monogram } from '@/features/auction/live/teamIdentity';
-import { fixtureSections } from '@/features/tournament/bracket/fixtures';
+import { fixtureSections, type FixtureSection } from '@/features/tournament/bracket/fixtures';
 import { sideName, type FormatMatch } from '@/features/tournament/bracket/labels';
 import { venueTime } from '@/lib/tournament/format/schedule';
 
@@ -27,6 +29,11 @@ export type PageItem = { kind: 'heading'; text: string } | { kind: 'match'; matc
  * heading never ends a page. (12 group matches fit one image, the knockouts the next.)
  */
 export function fixturePages(matches: FormatMatch[], league = false, height = CONTENT_BOTTOM - CONTENT_TOP): PageItem[][] {
+  return paginate(fixtureSections(matches, league), height);
+}
+
+/** Any titled sections on pages, by the rules of fixturePages. */
+export function paginate(sections: Pick<FixtureSection, 'title' | 'matches'>[], height = CONTENT_BOTTOM - CONTENT_TOP): PageItem[][] {
   const pages: PageItem[][] = [];
   let page: PageItem[] = [];
   let used = 0;
@@ -35,7 +42,7 @@ export function fixturePages(matches: FormatMatch[], league = false, height = CO
     page = [];
     used = 0;
   };
-  for (const sec of fixtureSections(matches, league)) {
+  for (const sec of sections) {
     const whole = HEADING_H + sec.matches.length * ROW_H;
     if (used > 0 && used + whole > height && whole <= height) flush();
     sec.matches.forEach((m, i) => {
@@ -118,6 +125,15 @@ interface RenderInput {
   offset: number;
   teamsById: Record<string, Pick<Team, 'name' | 'logo_url' | 'primary_color'>>;
   theme: ExportTheme;
+  /** Rows without logos (badminton): each side's lines (none: to be decided) and the line under the time. */
+  rows?: ExportRows;
+}
+
+export interface ExportRows {
+  /** One line per player; [] when the side is not decided yet. */
+  side: (m: FormatMatch, s: 'home' | 'away') => string[];
+  /** Under the time, instead of the match code ("Court 1 · MS"). */
+  sub: (m: FormatMatch) => string;
 }
 
 /** Each page as a PNG blob, 1080 x 1350. */
@@ -192,18 +208,31 @@ export async function renderFixtureImages(input: RenderInput): Promise<Blob[]> {
       // Kick-off and match code.
       const time = m.scheduled_at ? venueTime(m.scheduled_at, offset).time : 'TBC';
       ctx.fillStyle = theme.ink;
-      ctx.font = display(700, 30);
-      ctx.fillText(time, PAD + 20, mid - 8);
+      // "10:00 AM" fits the column (shrunk when the theme's display font is wide).
+      ctx.fillText(fitText(ctx, time, px => display(700, px), 30, 20, 140).text, PAD + 20, mid - 8);
       ctx.fillStyle = theme.muted;
       ctx.font = body(600, 16);
-      ctx.fillText(m.code ?? `#${m.match_number}`, PAD + 20, mid + 17);
+      ctx.fillText(input.rows ? input.rows.sub(m) : m.code ?? `#${m.match_number}`, PAD + 20, mid + 17);
       // Home | v | Away.
-      const left = PAD + 150;
+      const left = PAD + 176;
       const right = IMAGE_W - PAD - 20;
       const centre = (left + right) / 2;
       const logo = 42;
       const nameW = centre - left - logo - 50;
+      const lines = (s: 'home' | 'away') => {
+        const names = input.rows!.side(m, s);
+        const known = names.length > 0;
+        const text = known ? names : ['To be decided'];
+        ctx.fillStyle = known ? theme.ink : theme.muted;
+        ctx.textAlign = s === 'home' ? 'left' : 'right';
+        text.forEach((ln, li) => {
+          const t = fitText(ctx, ln.toUpperCase(), px => (known ? display(700, px) : body(600, px)), text.length > 1 ? 22 : 28, 14, centre - left - 40);
+          ctx.fillText(t.text, s === 'home' ? left : right, mid + (li - (text.length - 1) / 2) * 25);
+        });
+        ctx.textAlign = 'left';
+      };
       const side = (s: 'home' | 'away') => {
+        if (input.rows) return lines(s);
         const id = s === 'home' ? m.home_team_id : m.away_team_id;
         const team = id ? input.teamsById[id] : undefined;
         const label = sideName(m, s);
