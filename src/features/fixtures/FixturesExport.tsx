@@ -4,21 +4,25 @@ import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import type { Team } from '@/types/database.types';
 import type { FormatMatch } from '@/features/tournament/bracket/labels';
-import { fixturePages, renderFixtureImages, themeOf } from './exportImages';
+import { fixturePages, renderFixtureImages, themeOf, type ExportRows, type PageItem } from './exportImages';
 
 /**
  * Admin Fixtures: "Export images" draws the fixtures as Instagram portrait images (1080 x 1350) in
  * the tournament's theme, previews them, and shares them (phone share sheet, e.g. straight to
- * Instagram) or downloads them as PNGs.
+ * Instagram) or downloads them as PNGs. Badminton passes its own pages (category and round sections)
+ * and rows (player names, court).
  */
 export const FixturesExport: React.FC<{
   matches: FormatMatch[];
   teams: Team[];
-  league: boolean;
+  league?: boolean;
   tournament: { name: string; slug: string; logo_url?: string | null };
   /** Venue minutes east of UTC. */
   offset: number;
-}> = ({ matches, teams, league, tournament, offset }) => {
+  /** The pages, when not the fixture list's sections of `matches`. */
+  pages?: () => PageItem[][];
+  rows?: ExportRows;
+}> = ({ matches, teams, league, tournament, offset, pages, rows }) => {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -34,12 +38,13 @@ export const FixturesExport: React.FC<{
     setProblem(null);
     try {
       const blobs = await renderFixtureImages({
-        pages: fixturePages(matches, league),
+        pages: pages ? pages() : fixturePages(matches, league),
         tournamentName: tournament.name,
         tournamentLogo: tournament.logo_url,
         offset,
         teamsById: Object.fromEntries(teams.map(t => [t.id, t])),
         theme: themeOf(anchor.current ?? document.body),
+        rows,
       });
       const named = blobs.map((b, i) => new File([b], `${tournament.slug}-fixtures${blobs.length > 1 ? `-${i + 1}` : ''}.png`, { type: 'image/png' }));
       setFiles(named);
