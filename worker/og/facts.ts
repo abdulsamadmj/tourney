@@ -26,6 +26,8 @@ export interface OgTournamentRow {
   venue_name: string | null;
   venue_address: string | null;
   tournament_date: string | null;
+  /** tournaments.sport (0022): 'football' | 'badminton'. */
+  sport: string | null;
   start_time: string | null;
   end_time: string | null;
   status: string | null;
@@ -56,7 +58,7 @@ export interface OgFacts {
 }
 
 const TOURNAMENT_SQL = `SELECT t.id, t.name, t.slug, t.is_public, t.disabled_at, t.description, t.logo_url, t.venue_name, t.venue_address,
-        t.tournament_date, t.start_time, t.end_time, t.status, s.extra_settings,
+        t.tournament_date, t.sport, t.start_time, t.end_time, t.status, s.extra_settings,
         a.status AS auction_status, a.phase AS auction_phase,
         (SELECT COUNT(*) FROM teams WHERE tournament_id = t.id) AS team_count,
         (SELECT COUNT(*) FROM auction_players WHERE tournament_id = t.id AND status = 'sold') AS sold_count,

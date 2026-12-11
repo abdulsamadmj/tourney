@@ -84,6 +84,8 @@ in-app preview. Kept for the record:
 | `/t/:slug` | `<Tournament>` · Tourney | venue · date · N teams · status | t/<slug>/tournament |
 | `/t/:slug/fixtures|standings|teams|teams/:id|matches/:id` | `<Section> · <Tournament>` (team / match names where cheap) | | t/<slug>/tournament |
 | `/t/:slug/auction` | `Live auction · <Tournament>` (or "Auction results" when completed) | | t/<slug>/auction |
+| `/t/:slug/draws|stats|players/:id` | `Draws` / `Stats` / `Player · <Tournament>` | | t/<slug>/tournament |
+| `/t/:slug/me`, `/t/:slug/referee/*` | `Your player page` / `Referee · <Tournament>` | | t/<slug>/tournament, noindex |
 | `/t/:slug/wrapped` | `Auction Wrapped · <Tournament>` | top signing + biggest spender line (computed from the auction by the server, worker/og/facts.ts) | t/<slug>/wrapped |
 | `/t/:slug/replay` | `Auction replay · <Tournament>` | | t/<slug>/replay |
 | `/t/:slug/admin/*`, `/t/:slug/captain/*` | `<Section> · <Tournament>` | | t/<slug>/tournament, noindex |
@@ -108,6 +110,13 @@ tournament's theme, and on public tournament pages JSON-LD `SportsEvent`. The SP
   sub-pages. robots.txt disallows the same organiser / captain / platform / token paths and `/api/`.
 - A public tournament with a logo gets it as favicon; titles and descriptions are clipped (90 / 200
   chars). Team and match pages say "Team" / "Match" (no extra read for their names).
+- Per sport (`tournaments.sport`, src/lib/sport/sport.ts): the words and sections come from
+  `wordsOf` / `featuresOf` (badminton: "N entries", the JSON-LD `sport`, no squads or auction in the
+  copy). Without the player auction feature `/live` uses the tournament card, and the auction,
+  wrapped and replay images serve the tournament card (`ogKindApplies`). The tournament card's kicker
+  and chips follow the sport ("Badminton tournament", "Fixtures · Draws · Live courts"). The sport is
+  in the input hash only when it is not football, so football hashes did not change and badminton
+  cards first drawn as football are redrawn.
 
 ## Work packages (parallel)
 - **WP1 server meta:** `wrangler.jsonc` `run_worker_first` adds page routes (all non-asset paths:

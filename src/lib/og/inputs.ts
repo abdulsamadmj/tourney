@@ -8,10 +8,11 @@
  * A stored image is stale when its `inputs` differs from the hash of the current inputs. The hash
  * covers only what the card shows (name, logo, date, venue, theme, plus per kind: the teams count,
  * the team names / badges / colours and the auction state (with the sold count and spend once it is
- * over), the wrapped headline (top signing, biggest spender), the replay totals) and
- * OG_TEMPLATE_VERSION, so a template change redraws every card once.
+ * over), the wrapped headline (top signing, biggest spender), the replay totals), the sport (only
+ * when it is not football) and OG_TEMPLATE_VERSION, so a template change redraws every card once.
  */
 import type { WrappedStats, WrappedTeam } from '../../features/auction/wrapped/contract';
+import { SPORT_FEATURES, SPORT_WORDS, sportOf, type Sport } from '../sport/sport';
 import { OG_KINDS, OG_SUMMARY_MAX, type OgKind } from './contract';
 
 /**
@@ -19,6 +20,8 @@ import { OG_KINDS, OG_SUMMARY_MAX, type OgKind } from './contract';
  * every hash changes, so every card is redrawn on its next request (and by the cron).
  * 2: drawn on the server (Browser Run); the auction card's results line is hashed.
  * (The fund card, added later, has its own inputs; the existing cards keep their hashes.)
+ * (Sports other than football (tournaments.sport, 0022) are hashed with the sport, so their cards,
+ * once drawn as football, are redrawn; football cards keep their hashes.)
  */
 export const OG_TEMPLATE_VERSION = 2;
 
@@ -43,6 +46,8 @@ export interface OgTeam {
 /** Everything the four cards need, in display form. */
 export interface OgCardData {
   theme: string | null;
+  /** tournaments.sport (src/lib/sport/sport.ts): the kicker, the chips and which kinds apply. */
+  sport: Sport;
   tournament: {
     name: string;
     slug: string;
@@ -68,6 +73,8 @@ export interface OgSourceInput {
     tournament_date?: string | null;
     venue_name?: string | null;
     venue_address?: string | null;
+    /** tournaments.sport; absent or unknown: football. */
+    sport?: string | null;
   };
   theme: string | null;
   teams: { id: string; name: string; logo_url: string | null; primary_color?: string | null; secondary_color?: string | null; status?: string }[];
@@ -90,6 +97,7 @@ export function ogCardDataOf(src: OgSourceInput): OgCardData {
   const date = clean(src.tournament.tournament_date ?? null);
   return {
     theme: src.theme,
+    sport: sportOf(src.tournament),
     tournament: {
       name: src.tournament.name,
       slug: src.tournament.slug,
@@ -106,9 +114,14 @@ export function ogCardDataOf(src: OgSourceInput): OgCardData {
   };
 }
 
-/** Whether a kind has anything to show: wrapped needs a sale, replay needs a bid or a sale, fund an open fund. */
+/**
+ * Whether a kind has anything to show: wrapped needs a sale, replay needs a bid or a sale, fund an
+ * open fund; auction, wrapped and replay need a sport with the player auction.
+ */
 export function ogKindApplies(kind: OgKind, d: OgCardData): boolean {
   if (kind === 'fund') return !!d.fund;
+  // A sport without the player auction (badminton) shares the tournament card for every auction kind.
+  if (!SPORT_FEATURES[d.sport].auction && (kind === 'auction' || kind === 'wrapped' || kind === 'replay')) return false;
   if (kind === 'wrapped') return !!d.wrapped?.topSigning;
   if (kind === 'replay') return !!d.wrapped && (d.wrapped.totals.playersSold > 0 || d.wrapped.totals.bids > 0);
   return true;
@@ -127,7 +140,9 @@ const teamKey = (t: Pick<WrappedTeam, 'name' | 'logoUrl'> | null | undefined) =>
 /** The values a kind's card shows (what its hash covers). */
 export function ogInputsOf(kind: OgKind, d: OgCardData): unknown {
   const t = d.tournament;
-  const common = [OG_TEMPLATE_VERSION, kind, d.theme ?? '', t.name, t.logoUrl ?? '', t.date ?? '', t.venue ?? ''];
+  const common: unknown[] = [OG_TEMPLATE_VERSION, kind, d.theme ?? '', t.name, t.logoUrl ?? '', t.date ?? '', t.venue ?? ''];
+  // Football (the first sport) adds nothing, so its hashes did not change when sports came.
+  if (d.sport !== 'football') common.push(d.sport);
   const w = d.wrapped;
   switch (kind) {
     case 'tournament':
@@ -179,6 +194,27 @@ export function ogInputsHashes(d: OgCardData): Record<OgKind, string> {
 }
 
 const fmtNum = (n: number) => Math.round(n).toLocaleString('en-IN');
+
+/** The tournament card's kicker: "Football tournament", "Badminton tournament". */
+export const ogSportKicker = (d: Pick<OgCardData, 'sport'>) => `${SPORT_WORDS[d.sport].name} tournament`;
+
+/** The tournament card's count chip: "8 teams", "24 entries" (null without any). */
+export function ogTeamsChip(d: Pick<OgCardData, 'sport' | 'teams'>): string | null {
+  const n = d.teams.length;
+  if (n <= 0) return null;
+  const w = SPORT_WORDS[d.sport];
+  return `${fmtNum(n)} ${(n === 1 ? w.team : w.teams).toLowerCase()}`;
+}
+
+/**
+ * The tournament card's "what is here" chip: "Fixtures · Standings · Live auction" (football),
+ * "Fixtures · Draws · Live courts" (badminton: the draw of each category, a scoreboard per court).
+ */
+export function ogFeaturesChip(d: Pick<OgCardData, 'sport'>): string {
+  const f = SPORT_FEATURES[d.sport];
+  const w = SPORT_WORDS[d.sport];
+  return ['Fixtures', f.categories ? 'Draws' : 'Standings', f.auction ? 'Live auction' : `Live ${w.venues.toLowerCase()}`].join(' · ');
+}
 
 /** Share of the goal raised, 0-100 (0 without a goal). */
 export function fundPercent(f: Pick<OgFund, 'raisedPaise' | 'goalRupees'>): number {

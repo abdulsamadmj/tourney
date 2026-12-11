@@ -18,7 +18,7 @@ import React, { useState } from 'react';
 import { FitText } from '@/features/auction/wrapped/parts';
 import { monogram } from '@/features/auction/live/teamIdentity';
 import { OG_H, OG_W, type OgKind } from '@/lib/og/contract';
-import { fmtRupees, fundPercent, type OgCardData, type OgTeam } from '@/lib/og/inputs';
+import { fmtRupees, fundPercent, ogFeaturesChip, ogSportKicker, ogTeamsChip, type OgCardData, type OgTeam } from '@/lib/og/inputs';
 import type { WrappedPlayer } from '@/features/auction/wrapped/contract';
 import './og.css';
 
@@ -85,7 +85,7 @@ const Brand: React.FC = () => (
 );
 
 const KICKER: Record<OgKind, (d: OgCardData) => string> = {
-  tournament: () => 'Football tournament',
+  tournament: ogSportKicker,
   auction: d => (d.auction === 'after' ? 'Auction results' : 'Live player auction'),
   wrapped: d => (d.auction === 'after' ? 'Auction Wrapped' : 'Auction Wrapped · so far'),
   replay: () => 'Watch the auction again',
@@ -136,18 +136,21 @@ const TeamsRow: React.FC<{ teams: OgTeam[]; size?: number; max?: number }> = ({ 
   );
 };
 
-const TournamentBody: React.FC<{ d: OgCardData }> = ({ d }) => (
-  <>
-    <Head d={d} kind="tournament" logo={210} nameMax={112} />
-    <div className="og-foot">
-      <div className="og-chips">
-        {d.teams.length > 0 && <span className="og-chip og-chip-strong">{plural(d.teams.length, 'team')}</span>}
-        <span className="og-chip">Fixtures · Standings · Live auction</span>
+const TournamentBody: React.FC<{ d: OgCardData }> = ({ d }) => {
+  const count = ogTeamsChip(d);
+  return (
+    <>
+      <Head d={d} kind="tournament" logo={210} nameMax={112} />
+      <div className="og-foot">
+        <div className="og-chips">
+          {count && <span className="og-chip og-chip-strong">{count}</span>}
+          <span className="og-chip">{ogFeaturesChip(d)}</span>
+        </div>
+        <Brand />
       </div>
-      <Brand />
-    </div>
-  </>
-);
+    </>
+  );
+};
 
 const AuctionBody: React.FC<{ d: OgCardData }> = ({ d }) => {
   const w = d.wrapped;

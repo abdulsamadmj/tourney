@@ -14,7 +14,7 @@
  * Pure (no DOM, no Worker APIs): unit-tested in src/__tests__/ogServer.test.ts.
  */
 import { OG_H, OG_W, type OgKind } from './contract';
-import { fmtRupees, fundPercent, type OgCardData, type OgTeam } from './inputs';
+import { fmtRupees, fundPercent, ogFeaturesChip, ogSportKicker, ogTeamsChip, type OgCardData, type OgTeam } from './inputs';
 import { OG_DEFAULT_THEME, OG_THEME_STYLES, OG_TOKEN_NAMES } from './themeTokens';
 import { isTournamentThemeId } from '../tournament/theme';
 
@@ -100,7 +100,7 @@ function fit(tag: string, cls: string, text: string, max: number, min: number, l
 }
 
 const KICKER: Record<OgKind, (d: OgCardData) => string> = {
-  tournament: () => 'Football tournament',
+  tournament: ogSportKicker,
   auction: d => (d.auction === 'after' ? 'Auction results' : 'Live player auction'),
   wrapped: d => (d.auction === 'after' ? 'Auction Wrapped' : 'Auction Wrapped · so far'),
   replay: () => 'Watch the auction again',
@@ -133,10 +133,12 @@ function teamsRow(ctx: Ctx, teams: OgTeam[], size = 66, max = 8): string {
 }
 
 const BODIES: Record<OgKind, (ctx: Ctx, d: OgCardData) => string> = {
-  tournament: (ctx, d) =>
-    `${head(ctx, d, 'tournament', 210, 112)}<div class="og-foot"><div class="og-chips">${
-      d.teams.length > 0 ? `<span class="og-chip og-chip-strong">${esc(plural(d.teams.length, 'team'))}</span>` : ''
-    }<span class="og-chip">Fixtures · Standings · Live auction</span></div>${BRAND}</div>`,
+  tournament: (ctx, d) => {
+    const count = ogTeamsChip(d);
+    return `${head(ctx, d, 'tournament', 210, 112)}<div class="og-foot"><div class="og-chips">${
+      count ? `<span class="og-chip og-chip-strong">${esc(count)}</span>` : ''
+    }<span class="og-chip">${esc(ogFeaturesChip(d))}</span></div>${BRAND}</div>`;
+  },
 
   auction: (ctx, d) => {
     const w = d.wrapped;

@@ -65,6 +65,7 @@ export function toSeoTournament(facts: OgFacts | null, slug: string): CachedMeta
     startTime: row.start_time,
     endTime: row.end_time,
     status: row.status,
+    sport: row.sport,
     teamCount: row.team_count,
     auctionStatus: row.auction_status,
     auctionPhase: row.auction_phase,
