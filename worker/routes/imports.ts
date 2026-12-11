@@ -19,6 +19,7 @@ import { HttpError, badRequest, id, json, notFound, nowIso, readJson } from '../
 import { MAX_PLAYERS_PER_TOURNAMENT, MAX_TEAMS_PER_TOURNAMENT } from '../limits';
 import type { CsvRecord } from '../../src/lib/import/csv';
 import { MAX_IMPORT_ROWS, checkPlayers, checkTeams, type ImportCheck, type RowIssue } from '../../src/lib/import/rules';
+import { featuresOf } from '../../src/lib/sport/sport';
 import { prewarmOg } from '../og/prewarm';
 
 const MAX_BODY = 1024 * 1024;
@@ -250,7 +251,7 @@ export async function players(c: Ctx): Promise<Response> {
   const db = c.env.DB;
   const settings = await findSettings(db, tournamentId);
   if (!settings) throw notFound('Tournament not found');
-  const [teamsRes, namesRes, orderRes, captainsRes] = await db.batch([
+  const [teamsRes, namesRes, orderRes, captainsRes, sportRes] = await db.batch([
     db.prepare(
       `SELECT t.id, t.name, t.slug, (SELECT COUNT(*) FROM team_members m WHERE m.team_id = t.id) AS members
          FROM teams t WHERE t.tournament_id = ?`,
@@ -264,7 +265,10 @@ export async function players(c: Ctx): Promise<Response> {
           WHERE pl.tournament_id = ? AND pl.is_captain = 1`,
       )
       .bind(tournamentId),
+    db.prepare('SELECT sport FROM tournaments WHERE id = ?').bind(tournamentId),
   ]);
+  // Badminton: position optional, everyone pre-registered (no auction).
+  const features = featuresOf((sportRes.results[0] as { sport: string | null } | undefined) ?? null);
   // Rows that are a captain already in (the first row of each captain's name): merged, not added.
   const key = (name: string) => name.trim().toLowerCase();
   const captains = new Map((captainsRes.results as { id: string; full_name: string; team_id: string; team_name: string }[]).map(p => [key(p.full_name), p]));
@@ -282,11 +286,12 @@ export async function players(c: Ctx): Promise<Response> {
       teams: teamsCtx,
       existingNames: (namesRes.results as { full_name: string }[]).map(r => r.full_name).filter(n => !captainNames.has(key(n))),
       maxSquadSize: settings.max_squad_size,
+      features,
     },
   );
   // The merged rows: the same rules, but they never join a squad (their captain has one).
   const merged = mergeLines.size
-    ? checkPlayers(headers, records.filter(r => mergeLines.has(r.line)), { teams: teamsCtx.map(t => ({ ...t, members: 0 })), existingNames: [] })
+    ? checkPlayers(headers, records.filter(r => mergeLines.has(r.line)), { teams: teamsCtx.map(t => ({ ...t, members: 0 })), existingNames: [], features })
     : { rows: [], errors: [], warnings: [] };
   const mergeWarnings: RowIssue[] = merged.rows
     .filter(r => r.team_id && r.team_id !== mergeLines.get(r.line)!.team_id)

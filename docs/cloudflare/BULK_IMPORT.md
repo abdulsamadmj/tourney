@@ -58,6 +58,11 @@ captain their own link, then delete the file.
 | `starting_bid` | no | whole number ≥ 1, only for `auction_pool`; default `min_starting_bid` from Settings |
 | `phone` | no | the player's phone (WhatsApp) number, 8–15 digits. Spaces, dashes, dots and brackets are fine. Stored as `+<country code><number>` (`98765 43210` → `+919876543210`): 10 digits (or 11 starting with `0`) with no country code get **+91** (`DEFAULT_COUNTRY_CODE` in `src/lib/phone.ts`), `00` counts as `+`, any other run of digits must already start with its country code. **Private**: only the tournament's owner, co-admins and platform admins, and the captain of the player's team, ever see it (the captain gets a WhatsApp button on their squad) |
 
+Badminton (`featuresOf(...).squads` and `.auction` false): `position` is optional (empty or
+left out = `ALL_ROUNDER`, never shown), every row is `pre_registered`, and `auction_pool` or
+`starting_bid` is an error. Sample: `public/samples/badminton-players.csv`. Entries (who plays
+which event) are made on the Categories page.
+
 `auction_pool` players are added to the auction catalogue (`auction_players`, status
 `upcoming`) **in file order**, after any players already there. `pre_registered` players with
 a team join its squad (`team_members`, assignment `pre_registered`, price 0, jersey =

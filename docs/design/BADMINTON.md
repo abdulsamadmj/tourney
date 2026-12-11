@@ -30,7 +30,9 @@ future round), `courts[]`.
 Pure modules (shared by Worker, demo and screens):
 
 - `src/lib/sport/sport.ts`: `sportOf`, `featuresOf` (auction / captains / lineups / clock / cards /
-  categories), `wordsOf` ("Entry", "Court"). Screens use the flags, never `sport === ...`.
+  categories / squads), `wordsOf` ("Entry", "Court"). Screens use the flags, never `sport === ...`.
+  `squads` (football only) is the position, jersey number and rating of a player: without it
+  `POST /api/players` and players.csv take no position (stored `ALL_ROUNDER`).
 - `src/lib/sport/badminton.ts`: rules, `newScore`, `addRally`, `undoRally`, `parseScore` (replays
   rallies: the truth), `server`, `serviceCourt`, `pressure` (game / match point), `gamesWon`,
   `totalPoints`, `gamesLine`, settings parsing.
@@ -64,6 +66,9 @@ Pure modules (shared by Worker, demo and screens):
 - Public: fixtures by category (court, 12-hour time), brackets per category, entries, player pages
   with badminton stats (played, won, points for / against, games).
 - Referee console: big two-sided tap targets, undo, the server and service court shown.
+- Admin Players (`/admin/players`): name, photo, phone and sign-in link per player, and an Events
+  column ("Mixed Doubles · with Meera", linking to Categories) in place of the team. No position,
+  jersey, rating, auction pool or captain controls; entries and partners change on Categories.
 
 ## 4. WhatsApp (tools/wa-live)
 

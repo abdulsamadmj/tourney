@@ -103,7 +103,7 @@ import { checkPlayers, checkTeams, type RowIssue } from '@/lib/import/rules';
 import { normalizePhone } from '@/lib/phone';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { createCloudflareDataService } from '@/lib/cloudflare/dataService';
-import { isSport, sportOf } from '@/lib/sport/sport';
+import { featuresOf, isSport, sportOf } from '@/lib/sport/sport';
 import { badmintonSettings } from '@/lib/sport/badminton';
 import { parseSfxMessage } from '@/lib/cloudflare/realtime';
 import type { SfxMessage, SoundSearchHit, SoundSearchResult, SoundboardConfig } from '@/lib/soundboard/types';
@@ -3262,13 +3262,15 @@ const legacyDataService = {
       if (cap && ![...mergeLines.values()].includes(cap)) mergeLines.set(r.line, cap);
     }
     const teamsCtx = s.teams.map(t => ({ id: t.id, name: t.name, slug: t.slug, members: s.teamMembers.filter(m => m.team_id === t.id).length }));
+    const features = featuresOf(s.tournament);
     const check = checkPlayers(headers, records.filter(r => !mergeLines.has(r.line)), {
       teams: teamsCtx,
       existingNames: s.players.filter(p => !p.is_captain).map(p => p.full_name),
       maxSquadSize: s.settings.max_squad_size,
+      features,
     });
     const merged = mergeLines.size
-      ? checkPlayers(headers, records.filter(r => mergeLines.has(r.line)), { teams: teamsCtx.map(t => ({ ...t, members: 0 })), existingNames: [] })
+      ? checkPlayers(headers, records.filter(r => mergeLines.has(r.line)), { teams: teamsCtx.map(t => ({ ...t, members: 0 })), existingNames: [], features })
       : { rows: [], errors: [], warnings: [] };
     const errors = [...check.errors, ...merged.errors].sort((a, b) => a.line - b.line);
     if (errors.length) throw new ImportRejected(`${errors.length} problem(s) in the file; nothing was imported.`, errors, [...check.warnings, ...merged.warnings]);

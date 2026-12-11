@@ -5,9 +5,11 @@ import { Button, buttonClass } from '@/components/ui/Button';
 import { dataService } from '@/lib/supabase/dataService';
 import { parseCsvRecords, type CsvRecord } from '@/lib/import/csv';
 import { DEFAULT_COUNTRY_CODE } from '@/lib/phone';
-import { PLAYER_COLUMNS, TEAM_COLUMNS, checkPlayers, checkTeams, type RowIssue } from '@/lib/import/rules';
+import { TEAM_COLUMNS, checkPlayers, checkTeams, playerColumnsFor, type RowIssue } from '@/lib/import/rules';
 import { ImportRejected, type PlayerImportResult, type TeamImportResult } from '@/lib/import/types';
 import { downloadInviteLinks } from '@/lib/import/download';
+import { useOptionalTournament } from '@/features/tournament/TournamentContext';
+import { featuresOf } from '@/lib/sport/sport';
 
 export type ImportKind = 'teams' | 'players';
 
@@ -44,6 +46,20 @@ const PREVIEW: Record<ImportKind, string[]> = {
   players: ['full_name', 'position', 'registration_status', 'team', 'player_number', 'rating', 'starting_bid', 'phone'],
 };
 
+/**
+ * players.csv in a sport without squads or an auction (badminton): only the people. Who plays
+ * which event is made on the Categories page (an entry per event).
+ */
+const PLAIN_PLAYERS = {
+  sample: '/samples/badminton-players.csv',
+  rules: [
+    'full_name is required; position, rating and player_number are not used (leave them out).',
+    'Everyone is pre-registered: there is no auction. Entries (who plays which event, and with whom) are made on the Categories page.',
+    `phone: optional; spaces and dashes are fine, 10 digits without a country code get +${DEFAULT_COUNTRY_CODE}. Only admins see it.`,
+  ],
+  preview: ['full_name', 'nickname', 'phone', 'notes'],
+};
+
 interface Props {
   kind: ImportKind;
   isOpen: boolean;
@@ -57,6 +73,8 @@ interface Props {
  * problems, then import with one request (all-or-nothing on the server).
  */
 export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImported }) => {
+  const features = featuresOf(useOptionalTournament()?.tournament);
+  const plain = kind === 'players' && !features.squads;
   const [parsed, setParsed] = useState<Parsed | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -95,6 +113,7 @@ export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImpo
           teams: teams.map(t => ({ id: t.id, name: t.name, slug: t.slug, members: t.members?.length ?? 0 })),
           existingNames: players.map(p => p.full_name),
           maxSquadSize: settings.max_squad_size,
+          features: featuresOf(tournament),
         });
       }
       setParsed({ fileName: file.name, headers, records, parseErrors, errors: check.errors, warnings: check.warnings });
@@ -138,7 +157,7 @@ export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImpo
     }
   };
 
-  const columns = PREVIEW[kind];
+  const columns = plain ? PLAIN_PLAYERS.preview : PREVIEW[kind];
   // `kind` can change while a result from the other kind is still shown (a parent that reuses one
   // dialog flips it on close, one render before the reset effect runs): check the shape too.
   const teamResult = kind === 'teams' && result && 'invites' in result ? (result as TeamImportResult) : null;
@@ -161,18 +180,18 @@ export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImpo
                   data-testid="csv-file"
                 />
               </label>
-              <a href={SAMPLE[kind]} download className={buttonClass('quiet', 'sm')}>
+              <a href={plain ? PLAIN_PLAYERS.sample : SAMPLE[kind]} download className={buttonClass('quiet', 'sm')}>
                 <Download className="w-4 h-4" />
                 Download sample CSV
               </a>
               {parsed && <span className="text-xs text-muted font-mono truncate">{parsed.fileName}</span>}
             </div>
             <ul className="text-xs text-muted list-disc pl-5 space-y-0.5">
-              {RULES[kind].map(r => (
+              {(plain ? PLAIN_PLAYERS.rules : RULES[kind]).map(r => (
                 <li key={r}>{r}</li>
               ))}
               <li>
-                Columns: <code className="font-mono">{[...(kind === 'teams' ? TEAM_COLUMNS : PLAYER_COLUMNS).required, ...(kind === 'teams' ? TEAM_COLUMNS : PLAYER_COLUMNS).optional].join(', ')}</code>
+                Columns: <code className="font-mono">{plain ? ['full_name', 'nickname', 'photo_url', 'notes', 'phone'].join(', ') : [...(kind === 'teams' ? TEAM_COLUMNS : playerColumnsFor()).required, ...(kind === 'teams' ? TEAM_COLUMNS : playerColumnsFor()).optional].join(', ')}</code>
               </li>
             </ul>
           </>
@@ -269,7 +288,9 @@ export const CsvImportDialog: React.FC<Props> = ({ kind, isOpen, onClose, onImpo
               <CheckCircle2 className="w-5 h-5 text-good" />
               {kind === 'teams'
                 ? `Imported ${result.created} team${result.created === 1 ? '' : 's'}${teamResult?.captains ? ` and ${teamResult.captains} captain${teamResult.captains === 1 ? '' : 's'}` : ''}.`
-                : `Imported ${result.created} player${result.created === 1 ? '' : 's'} (${(result as PlayerImportResult).auction_pool} in the auction pool, ${(result as PlayerImportResult).pre_registered} pre-registered).`}
+                : plain
+                  ? `Imported ${result.created} player${result.created === 1 ? '' : 's'}.`
+                  : `Imported ${result.created} player${result.created === 1 ? '' : 's'} (${(result as PlayerImportResult).auction_pool} in the auction pool, ${(result as PlayerImportResult).pre_registered} pre-registered).`}
             </div>
             {result.warnings.length > 0 && (
               <ul className="text-xs text-warn space-y-0.5">
