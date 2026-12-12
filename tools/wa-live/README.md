@@ -71,11 +71,22 @@ on the command line sends every tournament to that chat instead (testing); `--sl
 only that tournament. The older single-tournament config (`slug`, `tournamentId`, `groupName` at
 the top) still works, and its posted keys carry over.
 
-## Instagram Stories (once)
+## Instagram Stories
 
-The key moments' clips also go to Instagram Stories (`instagram.mjs`): football results, the
-knockouts set and the champions; badminton's next rounds and each event's champion. Instagram has
-no web upload for Stories, so this uses Meta's official API (Instagram API with Instagram Login,
+The key moments' clips also go to Instagram Stories: football results, the knockouts set and the
+champions; badminton's next rounds and each event's champion (`DEFAULT_STORY_KINDS` in
+`instagram.mjs`), a handful a match day.
+
+**Through Business Suite (what SpaceBar uses).** With no API token saved, each of those clips is
+handed off after its WhatsApp post to `%USERPROFILE%\.spacebar-wa-live\stories\pending\` (`<name>.mp4`,
+re-encoded under 9.5 MB when bigger, plus `<name>.json` with the moment and caption). A Claude Code
+session with Claude in Chrome posts them from the owner's own Chrome, signed in to Meta Business
+Suite as the Instagram account: Create Story → Share to the account → attach the clip → Share now →
+Share, then moves the pair to `stories\posted\`. The session (and Chrome) must stay open during the
+matches; stories go up a few minutes after the moment.
+
+**Through the API (optional).** With a token saved (below) the tool publishes the stories itself
+instead. Instagram has no web upload for Stories, so this uses Meta's official API (Instagram API with Instagram Login,
 `media_type=STORIES`; `reports/` has the research). Meta downloads each clip from the site's media
 store (`<site>/media/stories/...`, deleted after posting). At most 22 stories a day (Meta's cap is 25).
 
