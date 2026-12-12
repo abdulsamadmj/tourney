@@ -109,6 +109,22 @@ const PublicLayout: React.FC = () => {
   );
 };
 
+/**
+ * One-screen pages (the fund): the navbar, then the page fills the rest of the viewport with no
+ * footer and no page scroll. Long lists scroll inside their own panels; a viewport too short for
+ * the page (a phone held sideways) scrolls the main area instead of clipping it.
+ */
+const FitLayout: React.FC = () => {
+  return (
+    <div className="tf-shell flex flex-col h-dvh overflow-hidden">
+      <Navbar />
+      <main className="tf-container flex-1 min-h-0 overflow-y-auto py-3 sm:py-5">
+        <Outlet />
+      </main>
+    </div>
+  );
+};
+
 /** Pre-multi-tenant paths (a splat also matches the bare path): each redirects to the same sub-path under /t/<slug>. */
 const LEGACY_PATHS = ['/auction', '/live', '/fixtures', '/standings', '/teams/*', '/matches/*', '/admin/*', '/captain/*'];
 
@@ -230,11 +246,13 @@ export const App: React.FC = () => {
                   <Route path="draws" element={<BadmintonDrawsPage />} />
                   <Route path="teams" element={<PublicTeamsPage />} />
                   <Route path="teams/:teamId" element={<PublicTeamDetailsPage />} />
-                  <Route path="fund" element={<FundPage />} />
                   {/* Player module: a signed-in player's home, public player pages, stats */}
                   <Route path="me" element={<React.Suspense fallback={null}><PlayerHomePage /></React.Suspense>} />
                   <Route path="players/:playerId" element={<React.Suspense fallback={null}><PublicPlayerPage /></React.Suspense>} />
                   <Route path="stats" element={<React.Suspense fallback={null}><StatsPage /></React.Suspense>} />
+                </Route>
+                <Route element={<FitLayout />}>
+                  <Route path="fund" element={<FundPage />} />
                 </Route>
 
                 {/* Referee console: the tournament's referees and admins (the page checks), no site chrome */}
