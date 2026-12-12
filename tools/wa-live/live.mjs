@@ -32,10 +32,10 @@
  * State (WA_LIVE_HOME): config.json, auth/ (delete to unlink), state.json (per tournament: posted
  * keys, last stage), qr.html, out/ (videos, kept for a day), live.log.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { exec } from 'node:child_process';
+import { basename, join } from 'node:path';
+import { exec, execFileSync } from 'node:child_process';
 import { announcements, bmChampionAnnouncement, bmCompletedAnnouncement, bmRoundAnnouncement, bmUpNextAnnouncement, upNextAnnouncement } from './events.mjs';
 import { clipParam, closeRenderer, renderVideo } from './render.mjs';
 import { warmUp } from './tts.mjs';
@@ -355,18 +355,39 @@ async function send(jid, file, caption) {
 // ------------------------------------------------------------------ the queue (one for every tournament)
 
 /**
- * Instagram Stories (instagram.mjs): the key moments' clips, after their WhatsApp post, one at a
- * time on their own chain (a story takes a minute to process; WhatsApp never waits for it). On when
- * the account is set up (`node instagram.mjs --token`), per watch `instagram: false` turns it off,
- * `instagram: {kinds: [...]}` picks the moments.
+ * Instagram Stories: the key moments' clips, after their WhatsApp post. With an Instagram API token
+ * (`node instagram.mjs --token`) they are published here, one at a time on their own chain (a story
+ * takes a minute to process; WhatsApp never waits for it). Without one (owner, 2026-12-12: Business
+ * Suite in their own Chrome, no developer app) each clip is handed off to STORIES_DIR/pending
+ * (<name>.mp4 + <name>.json), where a Claude Code session posts it with Business Suite's Create
+ * Story through Claude in Chrome and moves it to STORIES_DIR/posted. Per watch `instagram: false`
+ * turns it off, `instagram: {kinds: [...]}` picks the moments.
  */
 let storyChain = Promise.resolve();
 const SITE_FOR_STORIES = process.env.WA_LIVE_STORY_SITE || 'https://tourney.samadmj4.workers.dev';
+const STORIES_DIR = join(HOME, 'stories');
 function storyWanted(w, a) {
   const ig = w.cfg.instagram ?? config.instagram;
-  if (ig === false || TO || !instagramReady()) return false;
+  if (ig === false || TO) return false;
   const kinds = (ig && typeof ig === 'object' && Array.isArray(ig.kinds) && ig.kinds) || DEFAULT_STORY_KINDS;
   return kinds.includes(a.kind);
+}
+/** Claude in Chrome uploads at most 10 MB a file: a bigger clip is re-encoded smaller for the story. */
+const STORY_MAX_BYTES = 9.5 * 1024 * 1024;
+function handOffStory(file, w, a) {
+  const dir = join(STORIES_DIR, 'pending');
+  mkdirSync(dir, { recursive: true });
+  const name = basename(file, '.mp4');
+  const dest = join(dir, `${name}.mp4`);
+  if (statSync(file).size <= STORY_MAX_BYTES) copyFileSync(file, dest);
+  else {
+    // A video bitrate that lands near 9 MB for the clip's length (audio re-encoded at 128k).
+    const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file], { encoding: 'utf8' })) || 60;
+    const kbps = Math.max(800, Math.floor((9 * 1024 * 1024 * 8) / seconds / 1000) - 160);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', file, '-c:v', 'libx264', '-preset', 'medium', '-b:v', `${kbps}k`, '-maxrate', `${kbps}k`, '-bufsize', `${kbps * 2}k`, '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', dest]);
+  }
+  writeFileSync(join(dir, `${name}.json`), JSON.stringify({ slug: w.slug, key: a.key, kind: a.kind, caption: a.caption, at: new Date().toISOString() }, null, 1));
+  log('story_handed_off', { slug: w.slug, key: a.key, kind: a.kind, file: `${name}.mp4` });
 }
 if (!DRY) {
   refreshIfDue(log);
@@ -398,7 +419,16 @@ async function work() {
         } else {
           await send(w.jid, file, a.caption);
           log('posted', { slug: w.slug, key: a.key, kind: a.kind });
-          if (file && storyWanted(w, a)) storyChain = storyChain.then(() => postStory(file, { site: SITE_FOR_STORIES, log: (e, d) => log(e, { slug: w.slug, key: a.key, ...d }) }));
+          if (file && storyWanted(w, a)) {
+            if (instagramReady()) storyChain = storyChain.then(() => postStory(file, { site: SITE_FOR_STORIES, log: (e, d) => log(e, { slug: w.slug, key: a.key, ...d }) }));
+            else {
+              try {
+                handOffStory(file, w, a);
+              } catch (e) {
+                log('story_handoff_failed', { slug: w.slug, key: a.key, message: String(e) });
+              }
+            }
+          }
           // Spacing between posts (a goal and the full time whistle can land together).
           await new Promise(r => setTimeout(r, (config.gapSeconds ?? 4) * 1000));
         }
