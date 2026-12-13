@@ -16,6 +16,7 @@ import { EventIcon, PlayerFace } from './parts';
 import { playMoment } from './sfx';
 import { Confetti, Echoes, Glint, PitchLines, Shockwave, Stinger, matchPaint } from './momentFx';
 import './moments.css';
+import './home-colours.css';
 import { lineupRevealCues, momentCues, upNextCues } from './cues';
 import { REVEAL_HOLD_MS, revealPlan } from '../lineup/reveal';
 import { matchStats } from '../lineup/stats';

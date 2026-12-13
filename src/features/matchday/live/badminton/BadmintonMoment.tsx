@@ -34,6 +34,7 @@ import '@/features/auction/rounds/rounds.css';
 import '../live.css';
 import '../moments.css';
 import './badminton.css';
+import '../home-colours.css';
 import { CLIP, clipState, siteUrl } from '../clip';
 import { badmintonChampionCues, badmintonCues, badmintonUpNextCues, type MomentCue } from '../cues';
 import { playCueSheet } from '../sfx';
