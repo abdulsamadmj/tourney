@@ -1,0 +1,152 @@
+/* ==========================================================================
+   Match moments in HOME COLOURS (owner, 2026-12-13: the live update videos should feel like the
+   home-colours auction). Same moments, same timing and sound cues; only their look changes, to the
+   auction's rules (docs/design/DIRECTIONS_V2.md section 6, auction/experiences/home-colours):
+   graphite ground, no hue of its own, the team's colour as ONE flat field; hard square edges, no
+   gradients, glow, rays, stripes, confetti or court/pitch drawings; heavy uppercase Outfit, mono
+   numbers, small tracked labels; motion in 12-step chase wipes.
+   Football (MatchMoment, lm-*) and badminton (BadmintonMoment / RoundReveal, bd-*).
+   ========================================================================== */
+
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) {
+  --rd-dark: #181716;
+  --rd-light: #ffffff;
+  --rd-glow: transparent;
+  background: var(--bg);
+  font-family: var(--font-body);
+}
+
+/* ---------------------------------------------------------------- no costume, no glow */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.rd-vignette, .lm-rays, .lm-confetti, .lm-echoes, .lm-shock, .lm-glint, .lm-charge, .lm-pitch, .lm-stinger, .bd-court-lines, .bd-marquee) {
+  display: none !important;
+}
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) * { text-shadow: none !important; }
+
+/* ---------------------------------------------------------------- the team's colour: one flat field */
+html[data-theme='home-colours'] .lm-flood { background: var(--rd-team) !important; }
+html[data-theme='home-colours'] .lm-cardshow .lm-dim { background: var(--rd-team) !important; backdrop-filter: none; }
+html[data-theme='home-colours'] .lm-dim { background: var(--bg); backdrop-filter: none; }
+html[data-theme='home-colours'] .lm-halves { background: none; }
+html[data-theme='home-colours'] .bd-round-bg { background: var(--bg) !important; }
+
+/* Two sides: two flat bands meeting on a straight edge (no slant, no seam glow, no shading). */
+html[data-theme='home-colours'] .lm-split-bg::before,
+html[data-theme='home-colours'] .lm-split-bg::after { display: none !important; }
+html[data-theme='home-colours'] .lm-show[data-variant='phone'] .lm-split-bg i[data-side] { clip-path: none !important; height: 50% !important; }
+html[data-theme='home-colours'] .lm-show[data-variant='phone'] .lm-split-bg i[data-side='home'] { top: 0 !important; }
+html[data-theme='home-colours'] .lm-show[data-variant='phone'] .lm-split-bg i[data-side='away'] { bottom: 0 !important; }
+html[data-theme='home-colours'] .lm-split-bg i[data-side='home'] { background: var(--lm-home) !important; }
+html[data-theme='home-colours'] .lm-split-bg i[data-side='away'] { background: var(--lm-away) !important; }
+html[data-theme='home-colours'] .lm-show:not([data-variant='phone']) .lm-split-bg i[data-side] { clip-path: none !important; width: 50% !important; }
+html[data-theme='home-colours'] .lm-show:not([data-variant='phone']) .lm-split-bg i[data-side='home'] { left: 0 !important; }
+html[data-theme='home-colours'] .lm-show:not([data-variant='phone']) .lm-split-bg i[data-side='away'] { right: 0 !important; }
+
+/* The impact: a hard white blink, two steps (no radial bloom). */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.rd-flash, .bd-lock-flash) {
+  background: #fff !important;
+  animation: hc-mo-blink 180ms steps(2, jump-none) 1 forwards !important;
+}
+@keyframes hc-mo-blink {
+  from { opacity: 0.9; }
+  to { opacity: 0; }
+}
+
+/* ---------------------------------------------------------------- type */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .rd-display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 0.86;
+}
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-big, .lm-whistle-word, .lm-goal-word, .bd-word, .bd-gm-word, .bd-champ-word, .bd-round-word) {
+  font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 0.86;
+  color: #fff;
+}
+/* The big word arrives as the auction's chase: a left-to-right wipe in 12 hard steps. */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-big, .bd-round-word) { animation: hc-mo-chase 360ms steps(12, end) 60ms both; }
+@keyframes hc-mo-chase {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.rd-label, .lm-kicker, .bd-round-sub, .bd-lock-tag, .bd-round-count, .bd-champ-cat) {
+  font-family: var(--font-body);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, currentColor 72%, transparent);
+}
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .lm-kicker { color: rgb(255 255 255 / 0.78); }
+/* Numbers are mono, like the auction's bids and purses. */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-fo-score, .lm-sl-nums, .bd-hero-line, .bd-tally-pts, .lm-upnext-when b, .bd-lock-when, .lm-flip-new) {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* ---------------------------------------------------------------- square, flat, no shadow */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-scorer, .lm-sl, .lm-which, .lm-upnext-when, .bd-hero-line, .bd-lock-side, .bd-lock-when, .bd-lucky, .bd-tally-row, .bd-slot, .bd-pair, .lm-bigcard) {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+/* Panels on a team's colour are graphite bars, like the auction's hero band text on the lead colour. */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-scorer, .lm-sl, .bd-hero-line) { background: var(--bg); color: #fff; }
+html[data-theme='home-colours'] .lm-sl-team[data-win] .lm-sl-name { color: #fff; }
+html[data-theme='home-colours'] .lm-flip-new { color: #fff; }
+
+/* People are square photo blocks with hard edges (the auction's photo), monograms on a flat tile.
+   Team crests stay bare (never boxed): only discs and photos are squared. */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .lm-face-img:not(.lm-crest img) { border-radius: 0; }
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .lm-face-disc { border-radius: 0; box-shadow: none; }
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .bd-face {
+  border-radius: 0;
+  background: var(--bd-face-fill);
+  box-shadow: none;
+}
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .bd-face b { font-family: var(--font-display); font-weight: 900; }
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.bd-hero-faces, .bd-hero-faces .lm-glint) { border-radius: 0; }
+/* Initials tiles are graphite on any colour field (a tile in the field's own colour would vanish). */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) .bd-face { background: var(--bg); color: #fff; }
+html[data-theme='home-colours'] .bd-hero-name .bd-name > span { font-weight: 900; line-height: 0.86; }
+
+/* Sides of a face-off and of a round's pairing: flat team-colour cells. */
+html[data-theme='home-colours'] .bd-lock-side { background: var(--bd-c) !important; }
+
+/* The ribbon ("Into the semi-finals", "Champion"): a flat white tag, chased in, never tilted. */
+html[data-theme='home-colours'] :is(.lm-show, .lm-ov) :is(.lm-ribbon, .bd-ribbon) {
+  border-radius: 0;
+  box-shadow: none;
+  background: #fff;
+  color: var(--bg);
+  font-family: var(--font-display);
+  font-weight: 900;
+  transform: none !important;
+}
+html[data-theme='home-colours'] .bd-ribbon[data-champion] { background: var(--accent-2); color: var(--bg); }
+html[data-theme='home-colours'] .lm-whistle[data-beat='result'] .lm-fo-team[data-win] .lm-ribbon,
+html[data-theme='home-colours'] .bd-match[data-beat='result'] .bd-ribbon {
+  animation: hc-mo-ribbon 360ms steps(12, end) 0.4s both !important;
+}
+@keyframes hc-mo-ribbon {
+  from { opacity: 1; clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; clip-path: inset(0 0 0 0); }
+}
+/* An empty ribbon (no next round known) is not shown. */
+html[data-theme='home-colours'] :is(.lm-ribbon, .bd-ribbon):empty { display: none; }
+
+/* The loser greys out flat (no blur or brightness glow). */
+html[data-theme='home-colours'] .lm-whistle[data-beat='result'] .lm-fo-team[data-lose] { filter: grayscale(1); opacity: 0.5; }
+
+/* Cards: the card itself is a flat rectangle in its colour. */
+html[data-theme='home-colours'] .lm-bigcard { background: var(--lm-yellow) !important; }
+
+/* Champions keep their confetti (owner, 2026-12-13): flat square paper in the winner's colours and
+   white, no rounding or shading; it falls as before. */
+html[data-theme='home-colours'] .bd-champ .lm-confetti { display: block !important; }
+html[data-theme='home-colours'] .bd-champ .lm-confetti i {
+  border-radius: 0;
+  width: calc(1.25vmax * var(--w));
+  height: calc(1.25vmax * var(--w));
+}
