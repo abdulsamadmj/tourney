@@ -310,16 +310,18 @@ export async function tournamentStats(db: D1Database, tournamentId: string): Pro
       .bind(tournamentId),
     db.prepare('SELECT * FROM match_events WHERE match_id IN (SELECT id FROM matches WHERE tournament_id = ?)').bind(tournamentId),
     db.prepare('SELECT player_id, team_id FROM team_members WHERE tournament_id = ?').bind(tournamentId),
-    db.prepare('SELECT id FROM players WHERE tournament_id = ?').bind(tournamentId),
+    db.prepare('SELECT id, position FROM players WHERE tournament_id = ?').bind(tournamentId),
   ]);
   const lineups = await loadLineups(db, tournamentId);
-  const ids = new Set((players.results as { id: string }[]).map(r => r.id));
+  const rows = players.results as { id: string; position: string | null }[];
+  const ids = new Set(rows.map(r => r.id));
   return computePlayerStats({
     matches: matches.results as unknown as StatsMatch[],
     events: events.results as unknown as StatsEvent[],
     members: members.results as { player_id: string; team_id: string }[],
     lineups,
     playerIds: [...ids],
+    positions: rows,
   }).filter(s => ids.has(s.player_id));
 }
 

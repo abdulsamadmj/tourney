@@ -1,6 +1,7 @@
 /**
- * /t/:slug/stats: the tournament's player stats. Top scorers, assists and discipline (cards), each a
- * table with shared ranks; rows open the player's public page. Match stats only (no ratings).
+ * /t/:slug/stats (and /admin/stats in the admin panel): the tournament's player stats. Top scorers,
+ * assists, clean sheets (goalkeepers) and discipline (cards), each a table with shared ranks; rows
+ * open the player's public page. Match stats only (no ratings).
  */
 import { BadmintonStatsPage } from '@/features/badminton/BadmintonPlayer';
 import { featuresOf } from '@/lib/sport/sport';
@@ -135,6 +136,7 @@ const FootballStatsPage: React.FC = () => {
   const meId = me && me.tournament.id === tournament.id ? me.player_id : null;
   const goals = leaderboard(data.stats, 'goals', 20);
   const assists = leaderboard(data.stats, 'assists', 20);
+  const cleanSheets = leaderboard(data.stats, 'clean_sheets', 20);
   const cards = disciplineBoard(data.stats).slice(0, 20);
   // Every goal of the tournament (own goals count on the scoreboard too).
   const totalGoals = data.stats.reduce((n, s) => n + s.goals + s.own_goals, 0);
@@ -146,7 +148,7 @@ const FootballStatsPage: React.FC = () => {
       <PageHeader
         eyebrow={tournament.name}
         title="Stats"
-        description="Goals, assists and cards from every match played, updated live."
+        description="Goals, assists, clean sheets and cards from every match played, updated live."
         actions={
           <div className="flex items-center gap-5">
             <span className="flex flex-col items-end">
@@ -187,6 +189,19 @@ const FootballStatsPage: React.FC = () => {
               { label: 'Appearances', short: 'Apps', get: s => s.matches },
             ]}
             empty="No assists yet."
+            {...common}
+          />
+        </Reveal>
+        <Reveal>
+          <BoardTable
+            title="Clean sheets"
+            testId="board-clean-sheets"
+            rows={cleanSheets}
+            columns={[
+              { label: 'Clean sheets', short: 'CS', get: s => s.clean_sheets, strong: true },
+              { label: 'Appearances', short: 'Apps', get: s => s.matches },
+            ]}
+            empty="No clean sheets yet: a keeper gets one for a finished match without conceding."
             {...common}
           />
         </Reveal>

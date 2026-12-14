@@ -45,7 +45,7 @@ export async function localTournamentStats(tournamentId: string): Promise<Player
   const members = teams.flatMap(t => (t.members ?? []).map(m => ({ player_id: m.player_id, team_id: t.id })));
   // Demo: the captains' lineups decide appearances (starters, subs on) like on the Worker.
   const lineups = BACKEND === 'demo' ? demoMatchdayStore.lineupsOf(tournamentId) : [];
-  return computePlayerStats({ matches, events, members, lineups, playerIds: players.map(p => p.id) });
+  return computePlayerStats({ matches, events, members, lineups, playerIds: players.map(p => p.id), positions: players });
 }
 
 /** Every player's match stats in a tournament (public). */

@@ -200,6 +200,8 @@ export interface PlayerStats {
   red_cards: number;
   /** Matches where the player's team won with them in the lineup. */
   wins: number;
+  /** Completed matches they kept goal in without conceding (lib/matchday/stats.ts keeperOf). */
+  clean_sheets: number;
 }
 
 /* ------------------------------------------------------------------ narration

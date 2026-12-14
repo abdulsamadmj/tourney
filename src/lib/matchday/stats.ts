@@ -7,8 +7,9 @@
  *     MatchEventKind, `player_in_id`); unknown kinds are ignored;
  *   - lineups (0018) may be missing entirely, or only for some matches / teams: then a player's
  *     appearances fall back to the matches their team played (and any match they have an event in);
- *   - only matches that started count (live, half time, completed); wins only once completed.
- * Owner rule: match stats only (goals, assists, cards, appearances), never ratings.
+ *   - only matches that started count (live, half time, completed); wins and clean sheets only
+ *     once completed.
+ * Owner rule: match stats only (goals, assists, cards, appearances, clean sheets), never ratings.
  */
 import type { PlayerStats } from './contract';
 
@@ -39,11 +40,14 @@ export interface StatsEvent {
   minute?: number | null;
 }
 
-/** A lineup (0018): starters by player id (a LineupSpot list or plain ids) and the bench. */
+/**
+ * A lineup (0018): starters by player id (a LineupSpot list or plain ids) and the bench. A spot's `y`
+ * (0..1, own goal = 1) tells who is in goal.
+ */
 export interface StatsLineup {
   match_id: string;
   team_id: string;
-  starters: readonly ({ player_id: string } | string)[];
+  starters: readonly ({ player_id: string; y?: number } | string)[];
   bench?: readonly string[] | null;
 }
 
@@ -60,6 +64,8 @@ export interface StatsInput {
   lineups?: readonly StatsLineup[] | null;
   /** Extra player ids to include with zeroes (e.g. every player of the tournament). */
   playerIds?: readonly string[];
+  /** Players' registered positions ('GK', ...): the keeper of a team without a lineup. */
+  positions?: readonly { id: string; position?: string | null }[];
 }
 
 /** Match statuses whose events count (0017 may add half_time to matches.status). */
@@ -93,6 +99,7 @@ export function emptyStats(playerId: string, teamId: string | null = null): Play
     yellow_cards: 0,
     red_cards: 0,
     wins: 0,
+    clean_sheets: 0,
   };
 }
 
@@ -200,6 +207,51 @@ export function appearances(input: StatsInput): Map<string, Map<string, Appearan
   return out;
 }
 
+/** A lineup spot this deep (y, own goal = 1) is in goal: the editor puts the keeper at 0.92. */
+export const KEEPER_MIN_Y = 0.85;
+
+/**
+ * Who kept goal for a team in a match: with a lineup, its deepest starter when in the goal area,
+ * else its starter registered as GK; without one, the squad's only GK. Null when it cannot be told
+ * (no keeper placed, no GK, or several GKs and no lineup): no clean sheet is credited then.
+ */
+export function keeperOf(lineup: StatsLineup | undefined, squad: readonly string[], positionOf: ReadonlyMap<string, string>): string | null {
+  const isGk = (pid: string) => String(positionOf.get(pid) ?? '').toUpperCase() === 'GK';
+  if (lineup) {
+    const spots = (lineup.starters ?? []).map(s => (typeof s === 'string' ? { player_id: s, y: undefined } : s)).filter(s => !!s?.player_id);
+    const deepest = spots
+      .filter(s => typeof s.y === 'number' && s.y >= KEEPER_MIN_Y)
+      .sort((a, b) => (b.y as number) - (a.y as number))[0];
+    if (deepest) return deepest.player_id;
+    const gks = spots.filter(s => isGk(s.player_id));
+    return gks.length === 1 ? gks[0].player_id : null;
+  }
+  const gks = squad.filter(isGk);
+  return gks.length === 1 ? gks[0] : null;
+}
+
+/** Each completed match's clean sheets: the keeper of every side that conceded nothing. */
+export function cleanSheets(input: StatsInput): { match_id: string; team_id: string; keeper_id: string }[] {
+  const positionOf = new Map((input.positions ?? []).map(p => [p.id, String(p.position ?? '')]));
+  const squadOf = new Map<string, string[]>();
+  for (const m of input.members) (squadOf.get(m.team_id) ?? squadOf.set(m.team_id, []).get(m.team_id)!).push(m.player_id);
+  const lineupOf = new Map<string, StatsLineup>();
+  for (const l of input.lineups ?? []) if (l && l.match_id && l.team_id) lineupOf.set(`${l.match_id}:${l.team_id}`, l);
+  const out: { match_id: string; team_id: string; keeper_id: string }[] = [];
+  for (const m of input.matches) {
+    if (m.status !== 'completed' || !m.home_team_id || !m.away_team_id) continue;
+    for (const [teamId, conceded] of [
+      [m.home_team_id, m.away_score],
+      [m.away_team_id, m.home_score],
+    ] as const) {
+      if (conceded !== 0) continue;
+      const keeper = keeperOf(lineupOf.get(`${m.id}:${teamId}`), squadOf.get(teamId) ?? [], positionOf);
+      if (keeper) out.push({ match_id: m.id, team_id: teamId, keeper_id: keeper });
+    }
+  }
+  return out;
+}
+
 /** Stats for every player with a squad, an event, a lineup spot or listed in `playerIds`. */
 export function computePlayerStats(input: StatsInput): PlayerStats[] {
   const teamOf = new Map(input.members.map(m => [m.player_id, m.team_id]));
@@ -221,12 +273,13 @@ export function computePlayerStats(input: StatsInput): PlayerStats[] {
       if (winner && app.team_id === winner) s.wins++;
     }
   }
+  for (const c of cleanSheets(input)) get(c.keeper_id).clean_sheets++;
   return [...byPlayer.values()];
 }
 
 /* ------------------------------------------------------------------ leaderboards */
 
-export type StatKey = 'goals' | 'assists' | 'yellow_cards' | 'red_cards' | 'matches' | 'own_goals' | 'penalties_scored';
+export type StatKey = 'goals' | 'assists' | 'yellow_cards' | 'red_cards' | 'matches' | 'own_goals' | 'penalties_scored' | 'clean_sheets';
 
 export interface LeaderRow {
   rank: number;
@@ -385,9 +438,15 @@ export function parseLineupRow(row: Record<string, unknown>): StatsLineup | null
     }
     return [];
   };
+  // Spots keep their depth (y): it tells who is in goal (keeperOf).
   const starters = list(row.starters)
-    .map(s => (typeof s === 'string' ? s : s && typeof s === 'object' && typeof (s as { player_id?: unknown }).player_id === 'string' ? (s as { player_id: string }).player_id : null))
-    .filter((s): s is string => !!s);
+    .map(s => {
+      if (typeof s === 'string') return s;
+      if (!s || typeof s !== 'object' || typeof (s as { player_id?: unknown }).player_id !== 'string') return null;
+      const { player_id, y } = s as { player_id: string; y?: unknown };
+      return typeof y === 'number' ? { player_id, y } : player_id;
+    })
+    .filter((s): s is string | { player_id: string; y: number } => !!s);
   const bench = list(row.bench).filter((s): s is string => typeof s === 'string');
   return { match_id: matchId, team_id: teamId, starters, bench };
 }
