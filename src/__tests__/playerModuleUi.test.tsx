@@ -22,6 +22,7 @@ const stats = (id: string, over: Partial<PlayerStats> = {}): PlayerStats => ({
   yellow_cards: 0,
   red_cards: 0,
   wins: 0,
+  clean_sheets: 0,
   ...over,
 });
 

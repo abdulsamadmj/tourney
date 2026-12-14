@@ -251,6 +251,7 @@ describe('PlayerDetailsBody match stats (player module)', () => {
     yellow_cards: 1,
     red_cards: 0,
     wins: 4,
+    clean_sheets: 0,
   };
   it('shows apps, goals, assists and cards when given, never the rating attributes', () => {
     const html = renderToStaticMarkup(<PlayerDetailsBody entry={entry()} team={team} matchStats={matchStats} />);

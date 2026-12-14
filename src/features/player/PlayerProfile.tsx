@@ -131,6 +131,7 @@ const ZERO: Omit<PlayerStats, 'player_id' | 'team_id'> = {
   yellow_cards: 0,
   red_cards: 0,
   wins: 0,
+  clean_sheets: 0,
 };
 
 const Tile: React.FC<{ value: number; label: string; tone?: 'accent' | 'ink'; testId?: string }> = ({ value, label, tone = 'ink', testId }) => (
@@ -160,6 +161,7 @@ export const PlayerStatsGrid: React.FC<{ stats: PlayerStats | null | undefined; 
       </div>
       <div className="flex flex-wrap gap-2">
         {showStarts && <Chip value={s.starts} label={s.starts === 1 ? 'start' : 'starts'} />}
+        {s.clean_sheets > 0 && <Chip value={s.clean_sheets} label={s.clean_sheets === 1 ? 'clean sheet' : 'clean sheets'} />}
         <Chip value={s.penalties_scored} label={s.penalties_scored === 1 ? 'penalty' : 'penalties'} />
         <Chip value={s.yellow_cards} label={s.yellow_cards === 1 ? 'yellow' : 'yellows'} swatch="#facc15" />
         <Chip value={s.red_cards} label={s.red_cards === 1 ? 'red' : 'reds'} swatch="#ef4444" />

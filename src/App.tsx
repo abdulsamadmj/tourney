@@ -299,6 +299,7 @@ export const App: React.FC = () => {
                   <Route path="matches" element={<AdminMatchScorerPage />} />
                   <Route path="matches/:matchId/lineup" element={<LineupEditorPage mode="admin" />} />
                   <Route path="standings" element={<StandingsPage />} />
+                  <Route path="stats" element={<React.Suspense fallback={null}><StatsPage /></React.Suspense>} />
                   <Route path="captains" element={<CaptainProvisioningPage />} />
                   <Route path="members" element={<MembersPage />} />
                   <Route path="storage" element={<StoragePage />} />

@@ -5,8 +5,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   appearances,
+  cleanSheets,
   computePlayerStats,
   describeLine,
+  keeperOf,
   leaderboard,
   matchWinner,
   nextMatchFor,
@@ -16,6 +18,7 @@ import {
   recentResultsFor,
   resultFor,
   type StatsEvent,
+  type StatsLineup,
   type StatsMatch,
   type StatsMember,
 } from '@/lib/matchday/stats';
@@ -160,6 +163,7 @@ describe('leaderboard', () => {
     yellow_cards: 0,
     red_cards: 0,
     wins: 0,
+    clean_sheets: 0,
   });
   it('sorts by value, shares ranks on ties, skips zeroes', () => {
     const rows = leaderboard([s('a', 3), s('b', 5), s('c', 3), s('d', 0), s('e', 1)], 'goals');
@@ -219,14 +223,63 @@ describe('fixtures', () => {
 });
 
 describe('parseLineupRow', () => {
-  it('reads JSON text or arrays, spots or ids; null without ids', () => {
+  it('reads JSON text or arrays, spots (keeping their depth) or ids; null without ids', () => {
     expect(parseLineupRow({ match_id: 'm', team_id: 't', starters: '[{"player_id":"p1","x":0.5,"y":0.2},"p2"]', bench: '["p3"]' })).toEqual({
       match_id: 'm',
       team_id: 't',
-      starters: ['p1', 'p2'],
+      starters: [{ player_id: 'p1', y: 0.2 }, 'p2'],
       bench: ['p3'],
     });
     expect(parseLineupRow({ match_id: 'm', team_id: 't', starters: 'not json' })?.starters).toEqual([]);
     expect(parseLineupRow({ team_id: 't' })).toBeNull();
+  });
+});
+
+describe('clean sheets', () => {
+  const positions = [
+    { id: 'a1', position: 'GK' },
+    { id: 'a2', position: 'DEF' },
+    { id: 'a3', position: 'FWD' },
+    { id: 'b1', position: 'GK' },
+    { id: 'b2', position: 'MID' },
+  ];
+  const posOf = new Map(positions.map(p => [p.id, p.position]));
+  const lineup = (matchId: string, teamId: string, starters: StatsLineup['starters']): StatsLineup => ({ match_id: matchId, team_id: teamId, starters });
+
+  it("the keeper is the deepest starter in the goal area, else the starter registered as GK, else the squad's only GK", () => {
+    // a3 (a forward) placed in goal keeps it, whatever the registered positions say.
+    expect(keeperOf(lineup('m', 'A', [{ player_id: 'a1', y: 0.5 }, { player_id: 'a3', y: 0.92 }]), [], posOf)).toBe('a3');
+    // Nobody in the goal area: the starter registered as GK.
+    expect(keeperOf(lineup('m', 'A', [{ player_id: 'a1', y: 0.6 }, { player_id: 'a2', y: 0.4 }]), [], posOf)).toBe('a1');
+    // Plain ids (older lineups): the starter registered as GK.
+    expect(keeperOf(lineup('m', 'A', ['a2', 'a1']), [], posOf)).toBe('a1');
+    // No lineup: the squad's only GK; none or several, nobody.
+    expect(keeperOf(undefined, ['a1', 'a2'], posOf)).toBe('a1');
+    expect(keeperOf(undefined, ['a2', 'a3'], posOf)).toBeNull();
+    expect(keeperOf(undefined, ['a1', 'b1'], posOf)).toBeNull();
+  });
+
+  it('credits the keeper of each side that conceded nothing in a completed match', () => {
+    const matches = [
+      match('m1', { home_score: 2, away_score: 0 }), // A keep a clean sheet
+      match('m2', { home_score: 0, away_score: 0 }), // both do
+      match('m3', { home_score: 1, away_score: 1 }), // nobody
+      match('m4', { status: 'live', home_score: 0, away_score: 0 }), // not finished
+    ];
+    const lineups = [lineup('m1', 'A', [{ player_id: 'a2', y: 0.92 }, { player_id: 'a1', y: 0.3 }])];
+    expect(cleanSheets({ matches, events: [], members, lineups, positions })).toEqual([
+      { match_id: 'm1', team_id: 'A', keeper_id: 'a2' },
+      { match_id: 'm2', team_id: 'A', keeper_id: 'a1' },
+      { match_id: 'm2', team_id: 'B', keeper_id: 'b1' },
+    ]);
+    const stats = computePlayerStats({ matches, events: [], members, lineups, positions });
+    const cs = (id: string) => stats.find(s => s.player_id === id)?.clean_sheets;
+    expect([cs('a1'), cs('a2'), cs('b1'), cs('b2')]).toEqual([1, 1, 1, 0]);
+    expect(leaderboard(stats, 'clean_sheets').map(r => r.stats.player_id)).toHaveLength(3);
+  });
+
+  it('without positions or lineups, nobody is credited', () => {
+    const stats = computePlayerStats({ matches: [match('m', { home_score: 1 })], events: [], members });
+    expect(stats.every(s => s.clean_sheets === 0)).toBe(true);
   });
 });
