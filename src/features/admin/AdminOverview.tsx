@@ -18,7 +18,9 @@ import {
   Sliders,
   PlaySquare,
   HandCoins,
+  Trophy,
 } from 'lucide-react';
+import { awardsOf } from '@/lib/tournament/awards';
 import { Button } from '@/components/ui/Button';
 import { MatchStatusBadge } from '@/components/ui/Badge';
 import { monogram, walletLeft, memberCount } from '@/features/auction/live/teamIdentity';
@@ -27,7 +29,8 @@ import { inkOn } from '@/components/ui/Crest';
 /** AdminOverview of a football tournament (badminton: BadmintonAdminOverview). */
 const FootballAdminOverview: React.FC = () => {
   const { success, error } = useToast();
-  const { path, slug } = useTournament();
+  const { path, slug, settings: liveSettings } = useTournament();
+  const awards = awardsOf(liveSettings);
   const { isDemoMode, config, refresh } = useAuth();
   const navigate = useNavigate();
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -196,6 +199,24 @@ const FootballAdminOverview: React.FC = () => {
                 : teams.length === 0
                   ? 'Add your teams to get the auction going.'
                   : 'Add your players to get the auction going.'}
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-ink transition-transform group-hover:translate-x-1 shrink-0" />
+        </Link>
+      )}
+
+      {/* End the season: the individual awards (suggested from the stats, editable), then publish */}
+      {teams.length > 0 && players.length > 0 && (
+        <Link
+          to={path('/admin/awards')}
+          data-testid="overview-awards-banner"
+          className="tf-panel group flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-l-4 border-l-accent"
+        >
+          <Trophy className="w-5 h-5 text-muted group-hover:text-accent shrink-0" />
+          <div className="min-w-0 flex-1">
+            <p className="font-display font-bold text-ink text-sm">{awards.published ? 'Season awards' : 'End season'}</p>
+            <p className="text-xs text-muted">
+              {awards.published ? 'The awards are live. Change a winner or add an award.' : 'Hand out the individual awards: suggested from the player stats, all editable.'}
             </p>
           </div>
           <ArrowRight className="w-4 h-4 text-ink transition-transform group-hover:translate-x-1 shrink-0" />

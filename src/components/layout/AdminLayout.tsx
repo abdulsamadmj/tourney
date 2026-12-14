@@ -18,6 +18,7 @@ const ADMIN_ITEMS: RailItem[] = [
   { label: 'Match scorer', title: 'Live match scorer', path: '/admin/matches', icon: PlaySquare },
   { label: 'Standings', title: 'Standings', path: '/admin/standings', icon: BarChart3 },
   { label: 'Player stats', title: 'Player stats: scorers, assists, clean sheets, cards', path: '/admin/stats', icon: Award },
+  { label: 'Awards', title: 'End the season: individual awards', path: '/admin/awards', icon: Trophy },
   { label: 'Captains', title: 'Captains and invite links', path: '/admin/captains', icon: Shield },
   { label: 'Funding', title: 'Fund page and payment claims', path: '/admin/funding', icon: HandCoins },
 ];
