@@ -22,6 +22,8 @@ const TournamentDevPreview = React.lazy(() => import('@/features/tournament/live
 const PlayerHomePage = React.lazy(() => import('@/features/player/PlayerHomePage'));
 const PublicPlayerPage = React.lazy(() => import('@/features/player/PublicPlayerPage'));
 const StatsPage = React.lazy(() => import('@/features/player/StatsPage'));
+const AwardsPage = React.lazy(() => import('@/features/awards/AwardsPage'));
+const AdminAwardsPage = React.lazy(() => import('@/features/awards/AdminAwardsPage'));
 /** Referee console (docs/design/MATCHDAY.md): referees and admins of the tournament, mobile first. */
 const RefereeConsole = React.lazy(() => import('@/features/referee/RefereeConsole'));
 /** Auction replay: the finished auction played back on the big-screen stage (public). */
@@ -250,6 +252,7 @@ export const App: React.FC = () => {
                   <Route path="me" element={<React.Suspense fallback={null}><PlayerHomePage /></React.Suspense>} />
                   <Route path="players/:playerId" element={<React.Suspense fallback={null}><PublicPlayerPage /></React.Suspense>} />
                   <Route path="stats" element={<React.Suspense fallback={null}><StatsPage /></React.Suspense>} />
+                  <Route path="awards" element={<React.Suspense fallback={null}><AwardsPage /></React.Suspense>} />
                 </Route>
                 <Route element={<FitLayout />}>
                   <Route path="fund" element={<FundPage />} />
@@ -300,6 +303,7 @@ export const App: React.FC = () => {
                   <Route path="matches/:matchId/lineup" element={<LineupEditorPage mode="admin" />} />
                   <Route path="standings" element={<StandingsPage />} />
                   <Route path="stats" element={<React.Suspense fallback={null}><StatsPage /></React.Suspense>} />
+                  <Route path="awards" element={<React.Suspense fallback={null}><AdminAwardsPage /></React.Suspense>} />
                   <Route path="captains" element={<CaptainProvisioningPage />} />
                   <Route path="members" element={<MembersPage />} />
                   <Route path="storage" element={<StoragePage />} />

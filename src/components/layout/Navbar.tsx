@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { awardsOf } from '@/lib/tournament/awards';
 import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LogIn, LogOut, Menu, X } from 'lucide-react';
@@ -63,7 +64,10 @@ export const Navbar: React.FC = () => {
   };
 
   // Outside /t/:slug (landing, dashboard, login) the navbar has no tournament links.
-  const links = tournament ? publicLinks(tournament.tournament) : [];
+  // Once the season is over and its awards are published, they get a link of their own.
+  const links = tournament
+    ? [...publicLinks(tournament.tournament), ...(awardsOf(tournament.settings).published ? [{ label: 'Awards', path: '/awards' }] : [])]
+    : [];
   const role = tournament?.viewer.role ?? null;
   const portal = tournament
     ? tournament.isManager

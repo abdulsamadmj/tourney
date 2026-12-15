@@ -19,6 +19,8 @@ import type { Player, Team } from '@/types/database.types';
 import { usePlayerLookups, usePlayerModule } from './usePlayerModule';
 import { CaptainBadge } from '@/components/ui/CaptainBadge';
 import { isTeamCaptain } from '@/lib/teamCaptain';
+import { awardsOf } from '@/lib/tournament/awards';
+import { Trophy, ArrowRight } from 'lucide-react';
 
 const initials = (name: string) =>
   name
@@ -128,7 +130,8 @@ const BoardTable: React.FC<{
 
 /** StatsPage of a football tournament (badminton: BadmintonStatsPage). */
 const FootballStatsPage: React.FC = () => {
-  const { tournament } = useTournament();
+  const { tournament, settings, path } = useTournament();
+  const awards = awardsOf(settings);
   const { player: me } = useAuth();
   const data = usePlayerModule(tournament.id);
   const { playerById, teamById } = usePlayerLookups(data);
@@ -162,6 +165,15 @@ const FootballStatsPage: React.FC = () => {
           </div>
         }
       />
+      {awards.published && (
+        <Reveal>
+          <Link to={path('/awards')} className="tf-panel group flex items-center gap-3 px-4 py-3 hover:bg-surface-2 transition-colors border-l-4 border-l-accent" data-testid="stats-awards-link">
+            <Trophy className="w-5 h-5 text-accent shrink-0" aria-hidden />
+            <span className="flex-1 font-display font-bold text-ink text-sm">The season is over: see the awards</span>
+            <ArrowRight className="w-4 h-4 text-ink transition-transform group-hover:translate-x-1 shrink-0" aria-hidden />
+          </Link>
+        </Reveal>
+      )}
       <Reveal>
         <BoardTable
           title="Top scorers"
